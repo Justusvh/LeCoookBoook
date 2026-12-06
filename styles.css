@@ -1,5 +1,7 @@
 :root {
   --app-bg-image:url("backgrounds/default.png");
+  --app-bg-size:92%;
+  --app-bg-desaturate:rgba(128,128,128,.2);
   --bg:#FAFAF9; --surface:#FFFFFF; --surface-raised:#F5F5F4;
   --text-primary:#1C1917; --text-secondary:#57534E; --text-muted:#A8A29E;
   --border:#E7E5E4; --primary:#F59E0B; --primary-hover:#D97706;
@@ -17,8 +19,10 @@ html,body,#app { min-height:100%; }
 body {
   margin:0;
   background-color:var(--bg);
-  background-image:var(--app-bg-image);
-  background-repeat:repeat;
+  background-image:linear-gradient(var(--app-bg-desaturate),var(--app-bg-desaturate)),var(--app-bg-image);
+  background-repeat:repeat,repeat;
+  background-size:auto,var(--app-bg-size);
+  background-blend-mode:saturation,normal;
   color:var(--text-primary);
   font-family:var(--font-sans);
   font-size:16px;
@@ -301,7 +305,18 @@ textarea { min-height:96px; padding:12px; resize:vertical; }
 :root[data-theme="dark"] .import-status.error { color:#FCA5A5; }
 .origin-row { display:grid; grid-template-columns:1fr 60px; gap:12px; align-items:center; margin-bottom:12px; }
 .origin-row input[type=color] { height:48px; width:60px; padding:4px; border:1px solid var(--border); border-radius:8px; }
-.cooking-overlay { position:fixed; inset:0; z-index:200; background:var(--bg); display:flex; flex-direction:column; }
+.cooking-overlay {
+  position:fixed;
+  inset:0;
+  z-index:200;
+  background-color:var(--bg);
+  background-image:linear-gradient(var(--app-bg-desaturate),var(--app-bg-desaturate)),var(--app-bg-image);
+  background-repeat:repeat,repeat;
+  background-size:auto,var(--app-bg-size);
+  background-blend-mode:saturation,normal;
+  display:flex;
+  flex-direction:column;
+}
 .cooking-header { height:64px; border-bottom:1px solid var(--border); display:flex; align-items:center; justify-content:space-between; padding:0 24px; }
 .progress-wrap { flex:1; max-width:400px; margin:0 24px; }
 .progress-track { height:8px; border-radius:999px; background:var(--border); overflow:hidden; }
@@ -358,6 +373,7 @@ textarea { min-height:96px; padding:12px; resize:vertical; }
   --bg:#1C1917; --surface:#292524; --surface-raised:#44403C;
   --text-primary:#FAFAF9; --text-secondary:#D6D3D1; --text-muted:#A8A29E;
   --border:#57534E;
+  --app-bg-desaturate:rgba(128,128,128,.26);
 }
 :root[data-theme="dark"] .navbar,
 :root[data-theme="dark"] .nav-links,
