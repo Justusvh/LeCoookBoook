@@ -78,6 +78,9 @@ const App = (() => {
     document.getElementById("drive-auth")?.addEventListener("click",connectDrive);
   }
   function isActive(path) { const hash=location.hash||"#/"; const current=hash.slice(1).split("/")[1]||""; return path==="/"?current==="":path===`/${current}`; }
+  function canModifyRecipe(recipe) {
+    return Boolean(recipe && RecipeService.isRecipeAuthor(recipe));
+  }
   function route() {
     const nextHash=location.hash==="#/import" ? "#/add/import" : location.hash||"#/";
     const nextIndex=history.state?.recipeRouteIndex;
@@ -103,7 +106,14 @@ const App = (() => {
     else if(hash.startsWith("/recipe/")) {
       const parts=hash.split("/");
       const id=decodeURIComponent(parts[2]);
-      if(parts[3]==="edit" && recipes.some(recipe=>recipe.id===id))renderEditor(recipes.find(r=>r.id===id));
+      if(parts[3]==="edit" && recipes.some(recipe=>recipe.id===id)) {
+        const recipe=recipes.find(r=>r.id===id);
+        if(canModifyRecipe(recipe)) renderEditor(recipe);
+        else {
+          toast("Only the author of a recipe can modify or delete it.");
+          renderDetail(id);
+        }
+      }
       else renderDetail(id);
     } else if(hash.startsWith("/cook/"))renderCook(decodeURIComponent(hash.split("/")[2]));
     else if(hash==="/pantry")renderPantry();
@@ -379,12 +389,13 @@ const App = (() => {
   }
   function renderRecipeRating(recipe) {
     const current=recipeRatingValue(recipe);
+    const canModify=canModifyRecipe(recipe);
     const choices=[1,2,3,4,5].map(rating=>
       `<option value="${rating}" ${String(rating)===current?"selected":""}>${rating} / 5</option>`
     ).join("");
     return `<label class="recipe-rating-control">
       <span aria-hidden="true">★</span>
-      <select id="recipe-rating" aria-label="Recipe rating" title="Change recipe rating" data-recipe-id="${Forms.escapeHtml(recipe.id)}" ${pendingRatings.has(recipe.id)?"disabled":""}>
+      <select id="recipe-rating" aria-label="Recipe rating" title="${canModify?"Change recipe rating":"Only the author can modify this recipe"}" data-recipe-id="${Forms.escapeHtml(recipe.id)}" ${pendingRatings.has(recipe.id)||!canModify?"disabled":""}>
         <option value="" disabled ${current?"":"selected"}>Rate recipe</option>
         ${choices}
       </select>
@@ -394,14 +405,20 @@ const App = (() => {
     const select=document.getElementById("recipe-rating");
     if(select?.dataset.recipeId!==recipe.id) return;
     select.value=recipeRatingValue(recipe);
-    select.disabled=busy;
-    document.getElementById("edit-detail").disabled=busy;
+    select.disabled=busy||!canModifyRecipe(recipe);
+    const edit=document.getElementById("edit-detail");
+    if(edit) edit.disabled=busy;
   }
   function bindRecipeRating(id) {
     const select=document.getElementById("recipe-rating");
     select.addEventListener("change",async()=>{
       const recipe=recipes.find(item=>item.id===id);
       if(!recipe) return;
+      if(!canModifyRecipe(recipe)) {
+        toast("Only the author of a recipe can modify it.");
+        setRatingControls(recipe,false);
+        return;
+      }
       const rating=Number(select.value);
       select.value=recipeRatingValue(recipe);
       if(pendingRatings.has(id)||rating<1||rating>5||!Number.isInteger(rating)||String(rating)===select.value) return;
@@ -431,6 +448,7 @@ const App = (() => {
   function renderDetail(id) {
     const r=recipes.find(x=>x.id===id);
     if(!r){renderDashboard();return;}
+    const canModify=canModifyRecipe(r);
     const originColors=Inventory.originColors(recipes);
     const origin=Inventory.originName(r.origin,Object.keys(originColors));
     const photo=RecipePhotos.cover(r);
@@ -441,7 +459,7 @@ const App = (() => {
           <span aria-hidden="true">←</span><span class="recipe-back-label">Recipes</span>
         </button>
         <div class="detail-actions">
-          <button class="button button-ghost" id="edit-detail" ${pendingRatings.has(id)?"disabled":""}>Edit</button>
+          <button class="button button-ghost" id="edit-detail" ${pendingRatings.has(id)||!canModify?"hidden":""}>Edit</button>
         </div>
       </div>
       <header class="card recipe-overview ${photo?"with-photo":""}">
@@ -520,6 +538,10 @@ const App = (() => {
     const editor=form.closest(".recipe-editor-page");
     const saveButton=editor.querySelector("[data-save-recipe]");
     button.addEventListener("click",async()=>{
+      if(!canModifyRecipe(recipe)) {
+        toast("Only the author of a recipe can delete it.");
+        return;
+      }
       if(editor.inert || saveButton.disabled) return;
       if(connectingDrive) { toast("Wait for Google Drive to finish connecting, then try again."); return; }
       const warnings=[`Are you sure you want to delete “${recipe.title}”?`];
@@ -714,7 +736,7 @@ const App = (() => {
       client_id:clientId,
       redirect_uri:redirectUri,
       response_type:"token",
-      scope,
+      scope:`${scope} openid email profile`,
       include_granted_scopes:"true",
       state,
       prompt:"consent"
@@ -763,7 +785,7 @@ const App = (() => {
     try {
       const tokenClient=google.accounts.oauth2.initTokenClient({
         client_id:clientId,
-        scope:driveScope,
+        scope:`${driveScope} openid email profile`,
         error_callback:error=>{
           if(error?.type==="popup_failed_to_open"&&redirectDriveAuthorization(clientId,driveScope)) return;
           signInFailed();

@@ -7,6 +7,7 @@ const RecipeService = (() => {
   };
   let token = null;
   let rootFolderId = null;
+  let currentAuthor = null;
   const imageURLs = new Map();
 
   const seed = [
@@ -84,15 +85,16 @@ const RecipeService = (() => {
   }
   async function save(recipe) {
     const shared=Boolean(token);
-    if(shared) await saveToDrive(recipe);
+    const owned=shared ? withRecipeAuthor(recipe) : recipe;
+    if(shared) await saveToDrive(owned);
     const recipes=[...getCache()];
-    const index=recipes.findIndex(r=>r.id===recipe.id);
-    if(index>=0) recipes[index]=recipe; else recipes.unshift(recipe);
+    const index=recipes.findIndex(r=>r.id===owned.id);
+    if(index>=0) recipes[index]=owned; else recipes.unshift(owned);
     setCache(recipes);
     const state=localRecipeState();
-    if(shared) state.ids.delete(recipe.id); else state.ids.add(recipe.id);
+    if(shared) state.ids.delete(owned.id); else state.ids.add(owned.id);
     saveLocalRecipeState(state);
-    return recipe;
+    return owned;
   }
   async function remove(id) {
     if(token) await deleteFromDrive(id);
@@ -114,6 +116,7 @@ const RecipeService = (() => {
       if(folder?.mimeType!==FOLDER_TYPE) throw new Error("The configured Google Drive destination is not a folder.");
       if(!folder.capabilities?.canAddChildren) throw new Error("Your Google account needs edit access to the shared recipe folder.");
       rootFolderId=folderId;
+      await loadDriveAuthor();
       return await list();
     } catch(error) {
       disconnectDrive();
@@ -123,6 +126,7 @@ const RecipeService = (() => {
   function disconnectDrive() {
     token=null;
     rootFolderId=null;
+    currentAuthor=null;
     for (const id of imageURLs.keys()) releaseRecipeImages(id);
   }
   function imageSource(recipeId, path) {
@@ -214,6 +218,30 @@ const RecipeService = (() => {
     }
     return result||{};
   }
+  async function loadDriveAuthor() {
+    const response=await fetch("https://www.googleapis.com/oauth2/v3/userinfo",{
+      headers:{Authorization:`Bearer ${token}`}
+    });
+    if(!response.ok) return;
+    let identity;
+    try { identity=await response.json(); } catch { return; }
+    currentAuthor=identity.email||identity.id||identity.name||null;
+  }
+  function withRecipeAuthor(recipe) {
+    if(!currentAuthor) throw new Error("Could not verify the signed-in Google account.");
+    if(recipe.author && recipe.author!==currentAuthor) {
+      const error=new Error("Only the author of this recipe can modify it.");
+      error.status=403;
+      error.reason="recipeOwnedByAnotherAuthor";
+      throw error;
+    }
+    return {...recipe,author:recipe.author||currentAuthor};
+  }
+  function isRecipeAuthor(recipe) {
+    if(!token) return true;
+    if(!recipe?.author) return true;
+    return Boolean(currentAuthor&&recipe.author===currentAuthor);
+  }
   async function saveToDrive(recipe) {
     const recipesFolderId=await findOrCreateFolder("recipes",rootFolderId);
     const folderId=await findOrCreateFolder(recipe.id,recipesFolderId);
@@ -277,10 +305,26 @@ const RecipeService = (() => {
     const [recipesFolder]=await listFolders(rootFolderId,"recipes");
     if(!recipesFolder) return;
     for(const folder of await listFolders(recipesFolder.id,id)) {
+      const fileId=await findDriveFileId("recipe.json",folder.id);
+      if(fileId) {
+        const recipe=await driveJson(`files/${encodeURIComponent(fileId)}?alt=media&supportsAllDrives=true`);
+        if(recipe.author && recipe.author!==currentAuthor) {
+          const error=new Error("Only the author of this recipe can delete it.");
+          error.status=403;
+          error.reason="recipeOwnedByAnotherAuthor";
+          throw error;
+        }
+      }
+      const folderFiles=await listFiles(`'${queryValue(folder.id)}' in parents and trashed=false`,"id");
+      for(const file of folderFiles) {
+        await driveJson(`files/${encodeURIComponent(file.id)}?supportsAllDrives=true`,{
+          method:"PATCH",body:{trashed:true}
+        });
+      }
       await driveJson(`files/${encodeURIComponent(folder.id)}?supportsAllDrives=true`,{
         method:"PATCH",body:{trashed:true}
       });
     }
   }
-  return {list,save,remove,initDrive,disconnectDrive,getCache,imageSource};
+  return {list,save,remove,initDrive,disconnectDrive,getCache,imageSource,isRecipeAuthor,getAuthor:()=>currentAuthor};
 })();

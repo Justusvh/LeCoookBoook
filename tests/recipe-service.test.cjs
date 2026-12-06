@@ -55,6 +55,10 @@ function fakeDrive() {
       const [,data] = url.split(",");
       return new Response(Buffer.from(data, "base64"), {headers:{"Content-Type":"image/webp"}});
     }
+    if (url === "https://www.googleapis.com/oauth2/v3/userinfo") {
+      assert.equal(options.headers.Authorization, "Bearer fixture-token");
+      return new Response(JSON.stringify({id:"fixture-user",email:"fixture@example.com",name:"Fixture User"}));
+    }
     const endpoint = new URL(url);
     assert.equal(endpoint.hostname, "www.googleapis.com");
     assert.equal(options.headers.Authorization, "Bearer fixture-token");
@@ -71,7 +75,7 @@ function fakeDrive() {
           const name=/name='([^']+)'/.exec(q)?.[1];
           const mimeType=/mimeType='([^']+)'/.exec(q)?.[1];
           const matches=[...entries.values()].filter(file=>
-            file.parents?.includes(parent)&&(!name||file.name===name)&&(!mimeType||file.mimeType===mimeType)
+            !file.trashed&&file.parents?.includes(parent)&&(!name||file.name===name)&&(!mimeType||file.mimeType===mimeType)
           );
           const index=Number(endpoint.searchParams.get("pageToken"))||0;
           return new Response(JSON.stringify({
@@ -124,7 +128,7 @@ function fakeDrive() {
     fetch,Blob,URL,URLSearchParams,crypto:webcrypto,console
   });
   vm.runInContext(source + "\nglobalThis.testService = RecipeService;",context,{filename:"recipeService.js"});
-  const recordedRecipes = () => [...entries.values()].filter(file=>file.name==="recipe.json");
+  const recordedRecipes = () => [...entries.values()].filter(file=>file.name==="recipe.json"&&!file.trashed);
   return {service:context.testService, entries, uploads, storage, faults, recordedRecipes};
 }
 
@@ -249,4 +253,24 @@ test("connecting retains old and newly saved device recipes until they are expli
   assert.equal(JSON.parse(recordedRecipes()[0].bytes).id,local.id);
   const refreshed = await service.list();
   assert.deepEqual(Array.from(refreshed,item=>item.id),[prior.id,local.id]);
+});
+
+test("shared recipe JSON includes a stable author and only that author can modify or delete it", async () => {
+  const {service,recordedRecipes} = fakeDrive();
+  await service.initDrive("fixture-token");
+  const saved=await service.save(recipe("authored"));
+  assert.equal(saved.author,"fixture@example.com");
+  assert.equal(JSON.parse(recordedRecipes()[0].bytes).author,"fixture@example.com");
+  await assert.rejects(service.save({...saved,author:"another@example.com",rating:5}),error=>
+    error.status===403&&error.reason==="recipeOwnedByAnotherAuthor"
+  );
+  await service.remove("authored");
+  assert.equal(recordedRecipes().length,0);
+
+  await assert.rejects(service.save(recipe("someone-elses",{author:"another@example.com"})),error=>
+    error.status===403&&error.reason==="recipeOwnedByAnotherAuthor"
+  );
+  await assert.rejects(service.save(recipe("someone-elses",{author:"another@example.com",rating:4})),error=>
+    error.status===403&&error.reason==="recipeOwnedByAnotherAuthor"
+  );
 });
