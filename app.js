@@ -748,7 +748,7 @@ const App = (() => {
       navigate("#/settings");
       return;
     }
-    if(!window.google?.accounts?.oauth2||!window.gapi?.load){toast("Google Drive is still loading. Try again.");return;}
+    if(!window.google?.accounts?.oauth2){toast("Google sign-in is still loading. Try again.");return;}
     connectingDrive=true;
     updateDriveButton();
     const finishConnection=()=>{

@@ -43,7 +43,6 @@ function fakeDrive() {
   const storage = new Map();
   const entries = new Map([[rootId, {id:rootId, name:"Family", mimeType:folderType, capabilities:{canAddChildren:true}}]]);
   const uploads = [];
-  let token = null;
   let nextId = 0;
   const faults = {root: null, list: null, upload: null};
   function add(entry) {
@@ -51,40 +50,6 @@ function fakeDrive() {
     entries.set(file.id, file);
     return file;
   }
-  const files = {
-    async get({fileId, alt, supportsAllDrives}) {
-      assert.equal(supportsAllDrives, true);
-      if (fileId === rootId && faults.root) throw faults.root;
-      const file = entries.get(fileId);
-      assert.ok(file, `Unknown Drive file ${fileId}`);
-      return {result:alt === "media" ? JSON.parse(file.bytes.toString()) : file};
-    },
-    async list({q, pageToken, supportsAllDrives, includeItemsFromAllDrives}) {
-      assert.equal(supportsAllDrives, true);
-      assert.equal(includeItemsFromAllDrives, true);
-      if (faults.list) throw faults.list;
-      const parent = /'([^']+)' in parents/.exec(q)?.[1];
-      assert.ok(parent, `Drive list requires a parent: ${q}`);
-      const name = /name='([^']+)'/.exec(q)?.[1];
-      const mimeType = /mimeType='([^']+)'/.exec(q)?.[1];
-      const matches = [...entries.values()].filter(file =>
-        file.parents?.includes(parent) && (!name || file.name === name) && (!mimeType || file.mimeType === mimeType)
-      );
-      const index = Number(pageToken) || 0;
-      return {result:{files:matches.slice(index,index+1), nextPageToken:index+1 < matches.length ? String(index+1) : undefined}};
-    },
-    async create({resource,supportsAllDrives}) {
-      assert.ok(token);
-      assert.equal(supportsAllDrives,true);
-      assert.equal(resource.mimeType,folderType);
-      assert.ok(entries.has(resource.parents[0]));
-      return {result:add(resource)};
-    }
-  };
-  const gapi = {
-    load(_module, options) { options.callback(); },
-    client: {init:async()=>{}, setToken:next=>{token=next?.access_token ?? null;}, drive:{files}}
-  };
   async function fetch(url, options = {}) {
     if (url.startsWith("data:image/")) {
       const [,data] = url.split(",");
@@ -95,10 +60,44 @@ function fakeDrive() {
     assert.equal(options.headers.Authorization, "Bearer fixture-token");
     assert.equal(endpoint.searchParams.get("supportsAllDrives"), "true");
     const id = endpoint.pathname.split("/").at(-1);
-    if (options.method === "GET" || !options.method) {
-      assert.equal(endpoint.searchParams.get("alt"),"media");
-      const file = entries.get(id);
-      return file ? new Response(file.bytes,{headers:{"Content-Type":file.mimeType}}) : new Response(null,{status:404});
+    if (endpoint.pathname.startsWith("/drive/v3/files")) {
+      if (!options.method || options.method === "GET") {
+        if (id === "files") {
+          assert.equal(endpoint.searchParams.get("includeItemsFromAllDrives"),"true");
+          if (faults.list) throw faults.list;
+          const q=endpoint.searchParams.get("q");
+          const parent=/'([^']+)' in parents/.exec(q)?.[1];
+          assert.ok(parent,`Drive list requires a parent: ${q}`);
+          const name=/name='([^']+)'/.exec(q)?.[1];
+          const mimeType=/mimeType='([^']+)'/.exec(q)?.[1];
+          const matches=[...entries.values()].filter(file=>
+            file.parents?.includes(parent)&&(!name||file.name===name)&&(!mimeType||file.mimeType===mimeType)
+          );
+          const index=Number(endpoint.searchParams.get("pageToken"))||0;
+          return new Response(JSON.stringify({
+            files:matches.slice(index,index+1),
+            nextPageToken:index+1<matches.length?String(index+1):undefined
+          }));
+        }
+        if (id === rootId && faults.root) throw faults.root;
+        const file=entries.get(id);
+        assert.ok(file,`Unknown Drive file ${id}`);
+        if(endpoint.searchParams.get("alt")==="media") {
+          return new Response(file.bytes,{headers:{"Content-Type":file.mimeType}});
+        }
+        return new Response(JSON.stringify(file));
+      }
+      const resource=JSON.parse(options.body);
+      if(options.method==="POST") {
+        assert.equal(id,"files");
+        assert.equal(resource.mimeType,folderType);
+        assert.ok(entries.has(resource.parents[0]));
+        return new Response(JSON.stringify({id:add(resource).id}));
+      }
+      assert.equal(options.method,"PATCH");
+      assert.ok(entries.has(id));
+      Object.assign(entries.get(id),resource);
+      return new Response(JSON.stringify({id}));
     }
     assert.match(endpoint.pathname,/^\/upload\/drive\/v3\/files(?:\/[^/]+)?$/);
     assert.equal(endpoint.searchParams.get("uploadType"),"multipart");
@@ -120,13 +119,13 @@ function fakeDrive() {
     return new Response(JSON.stringify({id}));
   }
   const context = vm.createContext({
-    window:{LECOOOKBOOOK_CONFIG:{googleDriveFolderId:rootId},gapi},
+    window:{LECOOOKBOOOK_CONFIG:{googleDriveFolderId:rootId}},
     localStorage:{getItem:key=>storage.get(key)??null,setItem:(key,value)=>storage.set(key,value)},
-    gapi,fetch,Blob,URL,crypto:webcrypto,console
+    fetch,Blob,URL,URLSearchParams,crypto:webcrypto,console
   });
   vm.runInContext(source + "\nglobalThis.testService = RecipeService;",context,{filename:"recipeService.js"});
   const recordedRecipes = () => [...entries.values()].filter(file=>file.name==="recipe.json");
-  return {service:context.testService, entries, uploads, storage, faults, recordedRecipes, getToken:()=>token};
+  return {service:context.testService, entries, uploads, storage, faults, recordedRecipes};
 }
 
 test("shared Drive storage requests the full Drive scope", () => {
@@ -142,9 +141,9 @@ test("shared Drive storage requests the full Drive scope", () => {
   assert.match(htmlSource,/recipeService\.js\?v=/);
 });
 
-test("Drive initialization waits for the Google API script", () => {
-  assert.match(source,/window\.gapi\?\.load/);
-  assert.match(source,/setTimeout\(ready,50\)/);
+test("Drive operations use authenticated REST requests directly", () => {
+  assert.match(source,/async function driveJson/);
+  assert.doesNotMatch(source,/\bgapi\b/);
 });
 
 test("connected saves send valid Drive multipart data and reload from the recipe folder", async () => {
@@ -223,15 +222,13 @@ test("replacing a photo cannot change the old recipe when its JSON upload fails"
 });
 
 test("failed folder access or listing clears authentication and leaves the browser library intact", async () => {
-  const {service,faults,getToken,uploads} = fakeDrive();
+  const {service,faults,uploads} = fakeDrive();
   await service.save(recipe("device-only"));
   faults.root = {status:404};
   await assert.rejects(service.initDrive("fixture-token"),error=>error.status===404);
-  assert.equal(getToken(),null);
   faults.root = null;
   faults.list = {status:403};
   await assert.rejects(service.initDrive("fixture-token"),error=>error.status===403);
-  assert.equal(getToken(),null);
   await service.save(recipe("still-local"));
   assert.deepEqual(uploads,[]);
   assert.equal(service.getCache()[0].id,"still-local");

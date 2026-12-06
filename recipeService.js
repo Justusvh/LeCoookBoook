@@ -107,36 +107,13 @@ const RecipeService = (() => {
     disconnectDrive();
     const folderId=window.LECOOOKBOOOK_CONFIG?.googleDriveFolderId;
     if(!folderId) throw new Error("The shared Google Drive folder is not configured.");
-    await new Promise((resolve,reject)=>{
-      const startedAt=Date.now();
-      function ready() {
-        if(window.gapi?.load) { resolve(); return; }
-        if(Date.now()-startedAt>=10000) {
-          reject(new Error("Google Drive could not load."));
-          return;
-        }
-        setTimeout(ready,50);
-      }
-      ready();
-    });
-    await new Promise((resolve,reject)=>{
-      gapi.load("client",{
-        callback:resolve,
-        onerror:()=>reject(new Error("Google Drive could not load.")),
-        timeout:10000,
-        ontimeout:()=>reject(new Error("Google Drive took too long to load. Try again."))
-      });
-    });
-    await gapi.client.init({discoveryDocs:["https://www.googleapis.com/discovery/v1/apis/drive/v3/rest"]});
-    gapi.client.setToken({access_token:accessToken});
+    token=accessToken;
     try {
-      const {result:folder}=await gapi.client.drive.files.get({
-        fileId:folderId,fields:"id,mimeType,capabilities(canAddChildren)",supportsAllDrives:true
-      });
+      const fields=encodeURIComponent("id,mimeType,capabilities(canAddChildren)");
+      const folder=await driveJson(`files/${encodeURIComponent(folderId)}?fields=${fields}&supportsAllDrives=true`);
       if(folder?.mimeType!==FOLDER_TYPE) throw new Error("The configured Google Drive destination is not a folder.");
       if(!folder.capabilities?.canAddChildren) throw new Error("Your Google account needs edit access to the shared recipe folder.");
       rootFolderId=folderId;
-      token=accessToken;
       return await list();
     } catch(error) {
       disconnectDrive();
@@ -147,7 +124,6 @@ const RecipeService = (() => {
     token=null;
     rootFolderId=null;
     for (const id of imageURLs.keys()) releaseRecipeImages(id);
-    window.gapi?.client?.setToken?.(null);
   }
   function imageSource(recipeId, path) {
     return imageURLs.get(recipeId)?.get(path) || "";
@@ -163,11 +139,13 @@ const RecipeService = (() => {
     const files=[];
     let pageToken;
     do {
-      const response=await gapi.client.drive.files.list({
-        q,fields:`nextPageToken,files(${fields})`,pageToken,supportsAllDrives:true,includeItemsFromAllDrives:true
+      const params=new URLSearchParams({
+        q,fields:`nextPageToken,files(${fields})`,supportsAllDrives:"true",includeItemsFromAllDrives:"true"
       });
-      files.push(...(response.result.files||[]));
-      pageToken=response.result.nextPageToken;
+      if(pageToken) params.set("pageToken",pageToken);
+      const response=await driveJson(`files?${params}`);
+      files.push(...(response.files||[]));
+      pageToken=response.nextPageToken;
     } while(pageToken);
     return files;
   }
@@ -178,10 +156,10 @@ const RecipeService = (() => {
   async function findOrCreateFolder(name,parentId) {
     const [existing]=await listFolders(parentId,name);
     if(existing) return existing.id;
-    const created=await gapi.client.drive.files.create({
-      resource:{name,mimeType:FOLDER_TYPE,parents:[parentId]},fields:"id",supportsAllDrives:true
+    const created=await driveJson("files?supportsAllDrives=true&fields=id",{
+      method:"POST",body:{name,mimeType:FOLDER_TYPE,parents:[parentId]}
     });
-    return created.result.id;
+    return created.id;
   }
   async function findDriveFileId(name, folderId) {
     const [file]=await listFiles(`name='${queryValue(name)}' and '${queryValue(folderId)}' in parents and trashed=false`,"id");
@@ -210,6 +188,31 @@ const RecipeService = (() => {
       error.reason=reason;
       throw error;
     }
+  }
+  async function driveJson(path,{method="GET",body}={}) {
+    const response=await fetch(`https://www.googleapis.com/drive/v3/${path}`,{
+      method,
+      headers:{
+        Authorization:`Bearer ${token}`,
+        ...(body?{"Content-Type":"application/json"}:{})
+      },
+      ...(body?{body:JSON.stringify(body)}:{})
+    });
+    let result;
+    const text=await response.text();
+    if(text) {
+      try { result=JSON.parse(text); } catch { result=null; }
+    }
+    if(!response.ok) {
+      const detail=result?.error;
+      const reason=detail?.errors?.[0]?.reason;
+      const error=new Error(detail?.message||`Google Drive request failed (${response.status}).`);
+      error.status=response.status;
+      error.reason=reason;
+      error.result=result;
+      throw error;
+    }
+    return result||{};
   }
   async function saveToDrive(recipe) {
     const recipesFolderId=await findOrCreateFolder("recipes",rootFolderId);
@@ -263,8 +266,7 @@ const RecipeService = (() => {
     for(const folder of await listFolders(recipesFolder.id)) {
       const fileId=await findDriveFileId("recipe.json",folder.id);
       if(!fileId) continue;
-      const res=await gapi.client.drive.files.get({fileId,alt:"media",supportsAllDrives:true});
-      const recipe=res.result||JSON.parse(res.body||"{}");
+      const recipe=await driveJson(`files/${encodeURIComponent(fileId)}?alt=media&supportsAllDrives=true`);
       recipes.push(recipe);
       photos.push(loadRecipeImages(recipe,folder.id));
     }
@@ -275,7 +277,9 @@ const RecipeService = (() => {
     const [recipesFolder]=await listFolders(rootFolderId,"recipes");
     if(!recipesFolder) return;
     for(const folder of await listFolders(recipesFolder.id,id)) {
-      await gapi.client.drive.files.update({fileId:folder.id,resource:{trashed:true},supportsAllDrives:true});
+      await driveJson(`files/${encodeURIComponent(folder.id)}?supportsAllDrives=true`,{
+        method:"PATCH",body:{trashed:true}
+      });
     }
   }
   return {list,save,remove,initDrive,disconnectDrive,getCache,imageSource};
