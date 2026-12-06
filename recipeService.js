@@ -145,6 +145,9 @@ const RecipeService = (() => {
     const slug=String(source).trim().toLowerCase().replace(/[^a-z0-9]+/g,"-").replace(/^-|-$/g,"");
     return slug || "recipe";
   }
+  function recipeStorageFileName(recipe={}) {
+    return `${recipeStorageName(recipe)}.json`;
+  }
   async function listFiles(q,fields) {
     const files=[];
     let pageToken;
@@ -174,7 +177,10 @@ const RecipeService = (() => {
   async function resolveRecipeFolder(recipe, recipesFolderId) {
     const targetName=recipeStorageName(recipe);
     const [namedFolder]=await listFolders(recipesFolderId,targetName);
-    if(namedFolder) return namedFolder.id;
+    if(namedFolder) {
+      const namedRecipeFile=await findRecipeFile(namedFolder.id,recipe.id);
+      if(namedRecipeFile) return namedFolder.id;
+    }
 
     const [legacyFolder]=await listFolders(recipesFolderId,recipe.id);
     if(legacyFolder) {
@@ -187,10 +193,8 @@ const RecipeService = (() => {
     }
 
     for(const folder of await listFolders(recipesFolderId)) {
-      const fileId=await findDriveFileId("recipe.json",folder.id);
-      if(!fileId) continue;
-      const saved=await driveJson(`files/${encodeURIComponent(fileId)}?alt=media&supportsAllDrives=true`);
-      if(saved.id!==recipe.id) continue;
+      const recipeFile=await findRecipeFile(folder.id,recipe.id);
+      if(!recipeFile) continue;
       if(folder.name!==targetName) {
         await driveJson(`files/${encodeURIComponent(folder.id)}?supportsAllDrives=true`,{
           method:"PATCH",body:{name:targetName}
@@ -203,6 +207,22 @@ const RecipeService = (() => {
   async function findDriveFileId(name, folderId) {
     const [file]=await listFiles(`name='${queryValue(name)}' and '${queryValue(folderId)}' in parents and trashed=false`,"id");
     return file?.id;
+  }
+  async function findRecipeFile(folderId, recipeId) {
+    const files=await listFiles(`'${queryValue(folderId)}' in parents and trashed=false`,"id,name,mimeType");
+    const jsonFiles=files.filter(file=>
+      file.mimeType==="application/json" || /\.json$/i.test(file.name||"")
+    );
+    const prioritized=jsonFiles.sort((a,b)=>{
+      if(a.name==="recipe.json") return -1;
+      if(b.name==="recipe.json") return 1;
+      return String(a.name||"").localeCompare(String(b.name||""));
+    });
+    for(const file of prioritized) {
+      const recipe=await driveJson(`files/${encodeURIComponent(file.id)}?alt=media&supportsAllDrives=true`);
+      if(recipeId===undefined || recipe.id===recipeId) return {id:file.id,name:file.name,recipe};
+    }
+    return null;
   }
   async function uploadDriveFile(metadata, media, fileId) {
     const metadataPart=new Blob([JSON.stringify(metadata)],{type:"application/json; charset=UTF-8"});
@@ -292,9 +312,10 @@ const RecipeService = (() => {
       if(!fileId) await uploadDriveFile({name:filename,mimeType:blob.type||"image/webp",parents:[folderId]},blob);
       driveRecipe.image_paths[i]=filename;
     }
-    const fileId=await findDriveFileId("recipe.json",folderId);
+    const fileId=(await findRecipeFile(folderId,recipe.id))?.id;
+    const filename=recipeStorageFileName(recipe);
     const blob=new Blob([JSON.stringify(driveRecipe,null,2)],{type:"application/json"});
-    await uploadDriveFile({name:"recipe.json",mimeType:"application/json",parents:fileId?undefined:[folderId]},blob,fileId);
+    await uploadDriveFile({name:filename,mimeType:"application/json",parents:fileId?undefined:[folderId]},blob,fileId);
   }
   async function loadRecipeImages(recipe, folderId) {
     const names=(recipe.image_paths||[]).filter(path=>
@@ -327,9 +348,9 @@ const RecipeService = (() => {
     const recipes=[];
     const photos=[];
     for(const folder of await listFolders(recipesFolder.id)) {
-      const fileId=await findDriveFileId("recipe.json",folder.id);
-      if(!fileId) continue;
-      const recipe=await driveJson(`files/${encodeURIComponent(fileId)}?alt=media&supportsAllDrives=true`);
+      const recipeFile=await findRecipeFile(folder.id);
+      if(!recipeFile) continue;
+      const recipe=recipeFile.recipe;
       recipes.push(recipe);
       photos.push(loadRecipeImages(recipe,folder.id));
     }
@@ -341,27 +362,14 @@ const RecipeService = (() => {
     if(!recipesFolder) return;
     const folders=await listFolders(recipesFolder.id);
     for(const folder of folders) {
-      let recipeFileId;
-      let recipe;
-      if(folder.name===id) recipeFileId=await findDriveFileId("recipe.json",folder.id);
-      else {
-        recipeFileId=await findDriveFileId("recipe.json",folder.id);
-        if(recipeFileId) {
-          recipe=await driveJson(`files/${encodeURIComponent(recipeFileId)}?alt=media&supportsAllDrives=true`);
-          if(recipe.id!==id) continue;
-        } else continue;
-      }
-      if(!recipe && recipeFileId) {
-        recipe=await driveJson(`files/${encodeURIComponent(recipeFileId)}?alt=media&supportsAllDrives=true`);
-        if(recipe.id!==id) continue;
-      }
-      if(recipeFileId) {
-        if(recipe.author && recipe.author!==currentAuthor) {
-          const error=new Error("Only the author of this recipe can delete it.");
-          error.status=403;
-          error.reason="recipeOwnedByAnotherAuthor";
-          throw error;
-        }
+      const recipeFile=await findRecipeFile(folder.id,id);
+      if(!recipeFile) continue;
+      const recipe=recipeFile.recipe;
+      if(recipe.author && recipe.author!==currentAuthor) {
+        const error=new Error("Only the author of this recipe can delete it.");
+        error.status=403;
+        error.reason="recipeOwnedByAnotherAuthor";
+        throw error;
       }
       const folderFiles=await listFiles(`'${queryValue(folder.id)}' in parents and trashed=false`,"id");
       for(const file of folderFiles) {

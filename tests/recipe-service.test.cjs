@@ -19,6 +19,11 @@ function recipe(id, fields = {}) {
     ingredients: [{name:"Apple",quantity:"1",prep:"Slice."}], steps: [], image_paths: [], ...fields
   };
 }
+function recipeFileName(recipeLike = {}) {
+  const source = recipeLike.title || recipeLike.id || "recipe";
+  const slug = String(source).trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+  return `${slug || "recipe"}.json`;
+}
 
 function unpackUpload(headers, body) {
   const contentType = headers["Content-Type"];
@@ -128,7 +133,9 @@ function fakeDrive() {
     fetch,Blob,URL,URLSearchParams,crypto:webcrypto,console
   });
   vm.runInContext(source + "\nglobalThis.testService = RecipeService;",context,{filename:"recipeService.js"});
-  const recordedRecipes = () => [...entries.values()].filter(file=>file.name==="recipe.json"&&!file.trashed);
+  const recordedRecipes = () => [...entries.values()].filter(file=>
+    file.mimeType==="application/json" && String(file.name||"").endsWith(".json") && !file.trashed
+  );
   return {service:context.testService, entries, uploads, storage, faults, recordedRecipes};
 }
 
@@ -161,6 +168,7 @@ test("connected saves send valid Drive multipart data and reload from the recipe
   await service.save(recipe("recipe-two"));
   const file = recordedRecipes().find(entry=>JSON.parse(entry.bytes).id==="recipe-one");
   assert.ok(file);
+  assert.equal(file.name,recipeFileName(withPhoto));
   const parents = [entries.get(file.parents[0]),entries.get(entries.get(file.parents[0]).parents[0])];
   assert.deepEqual(parents.map(parent=>parent.name),["recipe-one","recipes"]);
   const storedRecipe = JSON.parse(file.bytes);
@@ -188,7 +196,7 @@ test("a failed Drive upload leaves the saved copy intact and a retry updates the
   const original = recipe("existing");
   await service.save(original);
   const id = recordedRecipes()[0].id;
-  faults.upload = "recipe.json";
+  faults.upload = recipeFileName(original);
   await assert.rejects(service.save({...original,rating:5}),error=>
     error.status === 403 && error.reason === "insufficientFilePermissions"
   );
@@ -209,7 +217,7 @@ test("replacing a photo cannot change the old recipe when its JSON upload fails"
   await service.save(original);
   const shared = recordedRecipes()[0];
   const oldPaths = JSON.parse(shared.bytes).image_paths;
-  faults.upload = "recipe.json";
+  faults.upload = recipeFileName(original);
   const updated = {...original,image_paths:[original.image_paths[1],photo([5,6])]};
   await assert.rejects(service.save(updated),error=>error.status===403);
   assert.deepEqual(JSON.parse(shared.bytes).image_paths,oldPaths);
@@ -221,7 +229,7 @@ test("replacing a photo cannot change the old recipe when its JSON upload fails"
   faults.upload = null;
   const requestCount = uploads.length;
   await service.save(updated);
-  assert.deepEqual(uploads.slice(requestCount).map(upload=>upload.name),["recipe.json"]);
+  assert.deepEqual(uploads.slice(requestCount).map(upload=>upload.name),[recipeFileName(updated)]);
   assert.equal(JSON.parse(shared.bytes).image_paths[0],oldPaths[1]);
 });
 
@@ -293,6 +301,7 @@ test("Drive folder name uses recipe title slug and migrates legacy id folders", 
   const record=recordedRecipes()[0];
   const folder=entries.get(record.parents[0]);
   assert.equal(folder.name,"creamy-tomato-pasta");
+  assert.equal(record.name,"creamy-tomato-pasta.json");
   assert.equal(saved.id,"f47ac10b-58cc-4372-a567-0e02b2c3d479");
 
   await service.save({...saved,rating:5});
@@ -301,4 +310,19 @@ test("Drive folder name uses recipe title slug and migrates legacy id folders", 
 
   await service.remove(saved.id);
   assert.equal(recordedRecipes().length,0);
+});
+
+test("renaming a shared recipe also renames its Drive JSON file", async () => {
+  const {service,recordedRecipes} = fakeDrive();
+  await service.initDrive("fixture-token");
+  const saved=await service.save(recipe("rename-me",{title:"Old Title"}));
+  const previous=recordedRecipes().find(entry=>JSON.parse(entry.bytes).id===saved.id);
+  assert.ok(previous);
+  assert.equal(previous.name,"old-title.json");
+
+  await service.save({...saved,title:"New Title"});
+  const renamed=recordedRecipes().find(entry=>JSON.parse(entry.bytes).id===saved.id);
+  assert.ok(renamed);
+  assert.equal(renamed.id,previous.id);
+  assert.equal(renamed.name,"new-title.json");
 });

@@ -67,6 +67,6 @@ Edit [`config.js`](./config.js):
 
 If you want one shared family folder, share that folder with each family member account with edit access.
 
-Select **Connect Drive** in the app before saving to the shared collection. A connected save writes `recipes/<recipe-name-slug>/recipe.json` inside the configured folder (for example `creamy-tomato-pasta`). A save that says **on this device** stays in that browser. To share it, connect to Drive, open the recipe, and save it again.
+Select **Connect Drive** in the app before saving to the shared collection. A connected save writes `recipes/<recipe-name-slug>/<recipe-name-slug>.json` inside the configured folder (for example `creamy-tomato-pasta/creamy-tomato-pasta.json`). Renaming a recipe updates both the folder name and JSON filename on Drive. A save that says **on this device** stays in that browser. To share it, connect to Drive, open the recipe, and save it again.
 
 Google Drive edit access and permission for the OAuth app are separate. The configured shared-folder workflow uses Google's full `drive` scope because the app needs access to a folder and files that it did not create. The account must still be shared on the folder with edit access. In Google Auth Platform's **Data Access** page, ensure the Google Drive scope is declared for the OAuth consent screen.

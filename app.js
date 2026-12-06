@@ -705,6 +705,10 @@ const App = (() => {
   function connectDrive() {
     if(connectingDrive) return;
     if(pendingRatings.size) { toast("Wait for the rating to save, then connect to Google Drive."); return; }
+    if(location.protocol!=="http:"&&location.protocol!=="https:") {
+      toast("Google Drive sign-in requires an http(s) app URL. Open the hosted app URL (for example GitHub Pages) instead of file://.");
+      return;
+    }
     const clientId=window.LECOOOKBOOOK_CONFIG?.googleOAuthClientId;
     if(!clientId){
       toast("Configure googleOAuthClientId in config.js.");
