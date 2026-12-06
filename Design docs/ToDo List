@@ -3,11 +3,16 @@
 The lock screen on toggle should have info when you highlight it and also have a visual "on" and "off" state.
 The rating should be saved on each recipe but the users should be able to rate the recipe not the recipe creator. Instead of a dropdown they should be 5 starts next to eachother and the user can just select the amount (auto filled from the left - if the user presses the right most start, it shoudl fill all of them).
 
-
 There should be a Json file in the google drive folder that governs all of our origins, colors, max pot count and any other global settings.
 Adding a new country/origin should automatically add it to that json and assign a random color.
 
+When you press "back" on the first part of teh cooking process it should back out to the recipe.
 
+The pictures used for the display cards should ucentered not using top down allignment.
+
+Make sure the "Edit button" is only visible to the author.
+
+For each cooking step, if it requires ingredeince, write the quantity of the ingredient on the side of the window as a list. instead of listing them underneath
 
 ########################## Recipe Card updates ####################
 
@@ -18,6 +23,7 @@ Starter
 Dessert
 Drink
 Sauce
+Bread
 
 Each catergory should be seperated in the main view by a horizontal parting and a small heading
 add a filter by catergory dropdown in the filters.
@@ -27,9 +33,9 @@ For each ingredience list add "sections", let the user title each section, such 
 
 The steps should also have sections so we can split items that need to be preppered a few hours or a day before prep.
 
+Any card that has a step to complete either a day or multiple hours before cooking should have an icon that highlights that on the display card. This should be a toggle in the recipe editor
 
 In the prep state, dont show ingredience items that dont need prepping (you dont need to prep minced meat, but you do chopped vegetables etc.)
-
 
 Update the exiting import prompt and json to account all of the above.
 

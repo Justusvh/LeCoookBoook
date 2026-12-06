@@ -1,4 +1,5 @@
 :root {
+  --app-bg-image:none;
   --bg:#FAFAF9; --surface:#FFFFFF; --surface-raised:#F5F5F4;
   --text-primary:#1C1917; --text-secondary:#57534E; --text-muted:#A8A29E;
   --border:#E7E5E4; --primary:#F59E0B; --primary-hover:#D97706;
@@ -13,7 +14,16 @@
 }
 * { box-sizing:border-box; }
 html,body,#app { min-height:100%; }
-body { margin:0; background:var(--bg); color:var(--text-primary); font-family:var(--font-sans); font-size:16px; line-height:1.6; }
+body {
+  margin:0;
+  background-color:var(--bg);
+  background-image:var(--app-bg-image);
+  background-repeat:repeat;
+  color:var(--text-primary);
+  font-family:var(--font-sans);
+  font-size:16px;
+  line-height:1.6;
+}
 button,input,select,textarea { font:inherit; }
 button { cursor:pointer; }
 :focus-visible { outline:2px solid var(--primary); outline-offset:2px; }

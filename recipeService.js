@@ -9,6 +9,7 @@ const RecipeService = (() => {
   let rootFolderId = null;
   let currentAuthor = null;
   const imageURLs = new Map();
+  let backgroundImageURL = "";
 
   const seed = [
     {id:"seed-chicken-curry",title:"Chicken Curry",origin:"India",cook_time:45,servings:4,rating:5,meat_type:"Poultry",pot_count:1,
@@ -129,6 +130,7 @@ const RecipeService = (() => {
     rootFolderId=null;
     currentAuthor=null;
     for (const id of imageURLs.keys()) releaseRecipeImages(id);
+    releaseBackgroundImage();
   }
   function imageSource(recipeId, path) {
     return imageURLs.get(recipeId)?.get(path) || "";
@@ -136,6 +138,14 @@ const RecipeService = (() => {
   function releaseRecipeImages(recipeId) {
     for (const url of imageURLs.get(recipeId)?.values() || []) URL.revokeObjectURL(url);
     imageURLs.delete(recipeId);
+  }
+  function releaseBackgroundImage() {
+    if(!backgroundImageURL) return;
+    URL.revokeObjectURL(backgroundImageURL);
+    backgroundImageURL="";
+  }
+  function appBackgroundImageSource() {
+    return backgroundImageURL;
   }
   function queryValue(value) {
     return String(value).replace(/\\/g,"\\\\").replace(/'/g,"\\'");
@@ -342,6 +352,28 @@ const RecipeService = (() => {
     releaseRecipeImages(recipe.id);
     imageURLs.set(recipe.id,downloaded);
   }
+  async function loadAppBackgroundImage() {
+    releaseBackgroundImage();
+    if(!token || !rootFolderId) return "";
+    const [backgroundsFolder]=await listFolders(rootFolderId,"backgrounds");
+    if(!backgroundsFolder) return "";
+    const [defaultFile]=await listFiles(`name='default.png' and '${queryValue(backgroundsFolder.id)}' in parents and trashed=false`,"id");
+    if(!defaultFile) return "";
+    const sessionToken=token;
+    const response=await fetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(defaultFile.id)}?alt=media&supportsAllDrives=true`,{
+      headers:{Authorization:`Bearer ${sessionToken}`}
+    });
+    if(!response.ok) return "";
+    const blob=await response.blob();
+    if(!blob.type.startsWith("image/") || blob.type==="image/svg+xml") return "";
+    const objectURL=URL.createObjectURL(blob);
+    if(token!==sessionToken) {
+      URL.revokeObjectURL(objectURL);
+      return "";
+    }
+    backgroundImageURL=objectURL;
+    return backgroundImageURL;
+  }
   async function listFromDrive() {
     const [recipesFolder]=await listFolders(rootFolderId,"recipes");
     if(!recipesFolder) return [];
@@ -382,5 +414,8 @@ const RecipeService = (() => {
       });
     }
   }
-  return {list,save,remove,initDrive,disconnectDrive,getCache,imageSource,isRecipeAuthor,getAuthor:()=>currentAuthor};
+  return {
+    list,save,remove,initDrive,disconnectDrive,getCache,imageSource,
+    isRecipeAuthor,getAuthor:()=>currentAuthor,loadAppBackgroundImage,appBackgroundImageSource
+  };
 })();

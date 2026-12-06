@@ -18,6 +18,7 @@ const App = (() => {
   async function init() {
     bindGlobal();
     applyTheme();
+    applyBackgroundImage(RecipeService.appBackgroundImageSource());
     recipes=RecipeService.getCache();
     const redirected=consumeDriveRedirect();
     route();
@@ -28,6 +29,9 @@ const App = (() => {
     const theme=Inventory.getSettings().theme||"system";
     const dark=theme==="dark"||(theme==="system"&&matchMedia("(prefers-color-scheme:dark)").matches);
     document.documentElement.dataset.theme=dark?"dark":"light";
+  }
+  function applyBackgroundImage(source) {
+    document.documentElement.style.setProperty("--app-bg-image",source?`url("${source}")`:"none");
   }
   function bindGlobal() {
     window.addEventListener("hashchange",route);
@@ -689,11 +693,13 @@ const App = (() => {
     try {
       recipes=await RecipeService.initDrive(response.access_token);
       driveConnected=true;
+      applyBackgroundImage(await RecipeService.loadAppBackgroundImage());
       toast("Connected to Google Drive");
       return true;
     } catch(error) {
       RecipeService.disconnectDrive();
       driveConnected=false;
+      applyBackgroundImage("");
       toast(`Could not connect to Google Drive. ${driveErrorMessage(error)}`);
       return false;
     } finally {
