@@ -8,6 +8,7 @@ const path = require("node:path");
 const source = readFileSync(path.join(__dirname, "..", "recipeService.js"), "utf8");
 const appSource = readFileSync(path.join(__dirname, "..", "app.js"), "utf8");
 const configSource = readFileSync(path.join(__dirname, "..", "config.js"), "utf8");
+const htmlSource = readFileSync(path.join(__dirname, "..", "index.html"), "utf8");
 const folderType = "application/vnd.google-apps.folder";
 const rootId = "family-root";
 const cacheKey = "lecoookboook.recipes.v1";
@@ -136,6 +137,8 @@ test("shared Drive storage requests the full Drive scope", () => {
   assert.match(appSource,/accounts\.google\.com\/o\/oauth2\/v2\/auth/);
   assert.match(appSource,/consumeDriveRedirect/);
   assert.doesNotMatch(appSource,/scope:\s*"https:\/\/www\.googleapis\.com\/auth\/drive\.file"/);
+  assert.match(htmlSource,/config\.js\?v=/);
+  assert.match(htmlSource,/app\.js\?v=/);
 });
 
 test("connected saves send valid Drive multipart data and reload from the recipe folder", async () => {
