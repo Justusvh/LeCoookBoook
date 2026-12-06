@@ -3,6 +3,8 @@ const App = (() => {
   let recipes=[], layout="grid", driveConnected=false, connectingDrive=false, filter={search:"",ingredient:"",time:"",rating:"",origin:"",meat:"",pots:""};
   let draftCheck=null, renderedHash=null, routeIndex=0, cookActionObserver=null;
   const pendingRatings=new Set();
+  const DRIVE_OAUTH_STATE_KEY="lecoookboook.drive-oauth-state.v1";
+  const DRIVE_OAUTH_RETURN_KEY="lecoookboook.drive-oauth-return.v1";
   const discardMessage="You have unsaved recipe changes. Leave without saving?";
   const countries=["India","France","Italy","Japan","Mexico","Spain","Thailand","United States"];
   let filtersExpanded=false;
@@ -13,11 +15,14 @@ const App = (() => {
     return [...options.values()].sort((a,b) => a.localeCompare(b));
   }
 
-  function init() {
+  async function init() {
     bindGlobal();
     applyTheme();
     recipes=RecipeService.getCache();
+    const redirected=consumeDriveRedirect();
     route();
+    if(redirected?.error) toast(redirected.error);
+    else if(redirected?.access_token) await completeDriveConnection(redirected);
   }
   function applyTheme() {
     const theme=Inventory.getSettings().theme||"system";
@@ -604,6 +609,55 @@ const App = (() => {
     if(status===403||status===404) return "Check that the signed-in Google account can edit the shared recipe folder and that the app has access to it.";
     return error instanceof Error ? error.message : "Google Drive could not complete the request. Try again.";
   }
+  function consumeDriveRedirect() {
+    const fragment=new URLSearchParams(location.hash.slice(1));
+    if(!fragment.has("access_token")&&!fragment.has("error")) return null;
+    const expectedState=sessionStorage.getItem(DRIVE_OAUTH_STATE_KEY);
+    const returnRoute=sessionStorage.getItem(DRIVE_OAUTH_RETURN_KEY)||"#/";
+    sessionStorage.removeItem(DRIVE_OAUTH_STATE_KEY);
+    sessionStorage.removeItem(DRIVE_OAUTH_RETURN_KEY);
+    history.replaceState(history.state,"",`${location.pathname}${location.search}${returnRoute}`);
+    if(!expectedState||fragment.get("state")!==expectedState) {
+      return {error:"Google Drive sign-in could not be verified. Try again."};
+    }
+    if(fragment.has("error")) return {error:"Google Drive sign-in did not complete. Try again."};
+    return {access_token:fragment.get("access_token")};
+  }
+  function redirectDriveAuthorization(clientId,scope) {
+    const redirectUri=window.LECOOOKBOOOK_CONFIG?.googleOAuthRedirectUri;
+    if(!redirectUri||`${location.origin}${location.pathname}`!==redirectUri) return false;
+    const state=crypto.randomUUID();
+    sessionStorage.setItem(DRIVE_OAUTH_STATE_KEY,state);
+    sessionStorage.setItem(DRIVE_OAUTH_RETURN_KEY,location.hash||"#/");
+    const params=new URLSearchParams({
+      client_id:clientId,
+      redirect_uri:redirectUri,
+      response_type:"token",
+      scope,
+      include_granted_scopes:"true",
+      state,
+      prompt:"consent"
+    });
+    location.assign(`https://accounts.google.com/o/oauth2/v2/auth?${params}`);
+    return true;
+  }
+  async function completeDriveConnection(response) {
+    try {
+      recipes=await RecipeService.initDrive(response.access_token);
+      driveConnected=true;
+      toast("Connected to Google Drive");
+      return true;
+    } catch(error) {
+      RecipeService.disconnectDrive();
+      driveConnected=false;
+      toast(`Could not connect to Google Drive. ${driveErrorMessage(error)}`);
+      return false;
+    } finally {
+      connectingDrive=false;
+      updateDriveButton();
+      route();
+    }
+  }
   function connectDrive() {
     if(connectingDrive) return;
     if(pendingRatings.size) { toast("Wait for the rating to save, then connect to Google Drive."); return; }
@@ -624,26 +678,18 @@ const App = (() => {
       finishConnection();
       toast("Google Drive sign-in didn’t complete. Try again.");
     };
+    const driveScope=window.LECOOOKBOOOK_CONFIG?.googleDriveScope||"https://www.googleapis.com/auth/drive";
     try {
-      const driveScope=window.LECOOOKBOOOK_CONFIG?.googleDriveScope||"https://www.googleapis.com/auth/drive";
       const tokenClient=google.accounts.oauth2.initTokenClient({
         client_id:clientId,
         scope:driveScope,
-        error_callback:signInFailed,
+        error_callback:error=>{
+          if(error?.type==="popup_failed_to_open"&&redirectDriveAuthorization(clientId,driveScope)) return;
+          signInFailed();
+        },
         callback:async response=>{
           if(response.error||!response.access_token){signInFailed();return;}
-          try {
-            recipes=await RecipeService.initDrive(response.access_token);
-            driveConnected=true;
-          } catch(error) {
-            RecipeService.disconnectDrive();
-            driveConnected=false;
-            toast(`Could not connect to Google Drive. ${driveErrorMessage(error)}`);
-          } finally {
-            finishConnection();
-          }
-          route();
-          if(driveConnected) toast("Connected to Google Drive");
+          await completeDriveConnection(response);
         }
       });
       tokenClient.requestAccessToken({prompt:"consent"});

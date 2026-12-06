@@ -130,7 +130,11 @@ function fakeDrive() {
 
 test("shared Drive storage requests the full Drive scope", () => {
   assert.match(configSource,/googleDriveScope:\s*"https:\/\/www\.googleapis\.com\/auth\/drive"/);
+  assert.match(configSource,/googleOAuthRedirectUri:\s*"https:\/\/[^"]+\/"/);
   assert.match(appSource,/googleDriveScope/);
+  assert.match(appSource,/popup_failed_to_open/);
+  assert.match(appSource,/accounts\.google\.com\/o\/oauth2\/v2\/auth/);
+  assert.match(appSource,/consumeDriveRedirect/);
   assert.doesNotMatch(appSource,/scope:\s*"https:\/\/www\.googleapis\.com\/auth\/drive\.file"/);
 });
 

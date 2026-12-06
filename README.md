@@ -37,6 +37,12 @@ In **Google Cloud Console → APIs & Services → Credentials**:
    - `https://<your-github-username>.github.io`
    - Add `http://localhost:8000` too if you test Google sign-in in the local preview.
 
+   Also add the exact deployed app URL to **Authorized redirect URIs**:
+
+   - `https://<your-github-username>.github.io/<your-repo-name>/`
+
+   The app uses the popup flow normally and falls back to this redirect when browser popup blocking prevents Google sign-in.
+
 ### 2) Configure consent screen
 
 In **OAuth consent screen**:
