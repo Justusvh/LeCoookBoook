@@ -10,21 +10,22 @@ const RecipeImport = (() => {
     pot_count: 2,
     imageEmoji: "🍋",
     ingredients: [
-      {name: "Rice", quantity: "150 g"},
+      {name: "Rice", quantity: "150 g", prep: "Rinse under cold water."},
       {name: "Water", quantity: "300 ml"},
-      {name: "Onion", quantity: "1"},
-      {name: "Chickpeas", quantity: "1 can (400 g)"},
+      {name: "Onion", quantity: "1", prep: "Finely dice."},
+      {name: "Chickpeas", quantity: "1 can (400 g)", prep: "Drain and rinse."},
       {name: "Olive oil", quantity: "1 tbsp"},
-      {name: "Lemon", quantity: "1"}
+      {name: "Lemon", quantity: "1", prep: "Juice the lemon."}
     ],
     steps: [
-      {stage: "prep", action: "Rinse the rice, dice the onion, drain the chickpeas, and juice the lemon.", ingredient_ids: ["rice", "onion", "chickpeas", "lemon"], heat: "none", duration: 5},
       {stage: "cook", action: "Bring the rice and water to a boil, then cover and simmer on low for about 15 minutes. Move on to the chickpeas while the rice cooks.", ingredient_ids: ["rice", "water"], heat: "low", duration: 0},
       {stage: "cook", action: "Heat the oil, soften the onion, then stir in the chickpeas and cook until hot. Check that the rice is tender before plating.", ingredient_ids: ["olive-oil", "onion", "chickpeas", "rice"], heat: "medium", duration: 10},
       {stage: "finish", action: "Fluff the cooked rice, spoon the chickpeas over it, and finish with lemon juice.", ingredient_ids: ["rice", "chickpeas", "lemon"], heat: "none", duration: 0}
     ]
   };
-  const prompt = `Convert the recipe I provide into one JSON object for Le CoookBoook. Return only valid JSON with double quotes, no Markdown fences or comments.
+  const prompt = `Convert the recipe I provide into one JSON object for Le CoookBoook. I may provide recipe website links, text, photos, screenshots, or a mix of these. Read all the material and combine it with any changes I request. If a key ingredient, amount, or instruction is unreadable or missing, ask me to clarify before generating the JSON. When you have the details, return only valid JSON with double quotes, no Markdown fences or comments.
+
+For website links: Open the provided recipe page if you can. Use the recipe card for the ingredient quantities, servings, and method. Use relevant notes for timing, preparation, or substitutions, and ignore ads, comments, and unrelated recipes. If you cannot open the link or the full card is missing, ask me to paste the ingredient list and method or attach screenshots. Do not invent missing details from the URL or page title.
 
 Fields
 - title: a nonempty string for the recipe name.
@@ -34,11 +35,11 @@ Fields
 - meat_type: one of ${Forms.meatTypes.join(", ")}.
 - pot_count: integer 0 or greater. Count the pots and pans needed, including those for sides.
 - imageEmoji: optional string containing one emoji. Leave out id and image_paths. The app creates an ID and photos can be added in the recipe editor.
-- ingredients: a nonempty array of objects with name (a nonempty string) and quantity (a string with units, or "to taste"). Include sides, oil, water, and garnishes when used. List an ingredient once with its total quantity. Its step ID is its lowercase name with runs of characters outside a-z and 0-9 replaced by hyphens, with hyphens removed from the ends. If that ID is empty or would duplicate another one, add a unique explicit id to the ingredient using lowercase letters, digits, and single separating hyphens.
-- steps: a nonempty array in execution order. Each step has stage ("prep", "cook", or "finish"), action (one clear, complete instruction), ingredient_ids (an array of matching ingredient IDs, or [] if none), heat ("none", "low", "medium", or "high"), and duration (whole minutes, or 0 if no timer is needed).
+- ingredients: a nonempty array of objects with name (a nonempty string), quantity (a string with units, or "to taste"), and optional prep (free text such as "Finely chop", "Rinse and drain", or "Bring to room temperature"). Keep the name as the plain ingredient, e.g. "Onion", and put its preparation in prep. Omit prep if it can be used as is. Include sides, oil, water, and garnishes when used. List an ingredient once with its total quantity. Its step ID is its lowercase name with runs of characters outside a-z and 0-9 replaced by hyphens, with hyphens removed from the ends. If that ID is empty or would duplicate another one, add a unique explicit id to the ingredient using lowercase letters, digits, and single separating hyphens.
+- steps: an array in execution order, or [] if the prep checklist covers the entire recipe. Each step has stage ("prep", "cook", or "finish"), action (one clear, complete instruction), ingredient_ids (an array of matching ingredient IDs, or [] if none), heat ("none", "low", "medium", or "high"), and duration (whole minutes, or 0 if no timer is needed).
 
 How to order the steps
-1. Prep: Put chopping, peeling, measuring, rinsing, draining, and other ingredient prep here, before heating starts. Name what to prepare and how.
+1. Prep: The app automatically starts with a checklist of ingredients, amounts, and prep notes. Put simple chopping, peeling, rinsing, and draining in the ingredient's prep field. Add "prep" steps for tasks that need separate instructions, timing, or a specific order. If an ingredient is used in different ways, name each amount and purpose in the step, for example "Dice half the onion for the sauce and slice the other half for the topping." Do not repeat simple checklist notes as steps. Use duration 0 for tasks like chopping that do not need a countdown, and a positive duration for a timed wait, such as a 30-minute marinade.
 2. Cook: Plan backward from serving time. Put rice, pasta, and other sides into this stage and start them early enough to be ready with the main dish. State when to start a second task while another is cooking and when to check each component for doneness. Include preheating, cooking, and necessary resting. Put each timer on the step where its countdown starts. Skip this stage for a no-cook recipe.
 3. Finish: Only assemble, garnish, and serve once all components are ready. Never introduce a side dish that still needs to cook here. Skip any stage with no work.
 
@@ -46,7 +47,7 @@ Example:
 ${JSON.stringify(example, null, 2)}
 
 Recipe to convert:
-[Paste your recipe here]`;
+[Add a recipe website URL, paste the recipe text, and/or attach photos or screenshots.]`;
 
   function requiredText(value, field) {
     if (typeof value !== "string" || !value.trim()) {
@@ -88,8 +89,8 @@ Recipe to convert:
     if (!Array.isArray(data.ingredients) || !data.ingredients.length) {
       throw new Error("ingredients must contain at least one ingredient.");
     }
-    if (!Array.isArray(data.steps) || !data.steps.length) {
-      throw new Error("steps must contain at least one step.");
+    if (!Array.isArray(data.steps)) {
+      throw new Error("steps must be an array. Use [] if the prep checklist covers the whole recipe.");
     }
 
     const ids = new Set();
@@ -99,12 +100,16 @@ Recipe to convert:
       if (typeof ingredient.quantity !== "string") {
         throw new Error(`${field} quantity must be a string.`);
       }
+      if (ingredient.prep !== undefined && typeof ingredient.prep !== "string") {
+        throw new Error(`${field} prep must be a string when provided.`);
+      }
       const id = ingredient.id ?? Forms.ingredientId(name);
       if (typeof id !== "string" || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(id) || ids.has(id)) {
         throw new Error(`${field} needs a unique id using lowercase letters, digits, and separating hyphens.`);
       }
       ids.add(id);
-      return {id, name, quantity: ingredient.quantity.trim()};
+      const prep = ingredient.prep?.trim();
+      return {id, name, quantity: ingredient.quantity.trim(), ...(prep ? {prep} : {})};
     });
 
     let lastStage = -1;
@@ -139,36 +144,55 @@ Recipe to convert:
   }
 
   function render() {
-    return `<main class="main import-page">
-      <h1>Import Recipe</h1>
-      <div class="import-grid">
-        <section class="card import-card">
-          <div class="import-card-head">
-            <h2>Recipe prompt</h2>
-            <button type="button" class="button button-ghost import-copy-button" id="copy-recipe-prompt">Copy prompt</button>
+    return `<div class="card import-flow">
+        <ol class="import-progress" role="list" aria-label="Import progress">
+          <li aria-current="step">Copy prompt</li>
+          <li>Paste output</li>
+        </ol>
+        <section class="import-stage" id="recipe-import-copy">
+          <h2>Get the recipe prompt</h2>
+          <p>Paste the prompt into your AI tool. Add a recipe website link, paste the recipe text, or attach photos.</p>
+          <div class="import-stage-actions">
+            <button type="button" class="button button-primary import-main-action" id="copy-recipe-prompt">Copy prompt</button>
+            <button type="button" class="button button-ghost" id="import-skip-prompt">I already have JSON</button>
           </div>
-          <p>Paste this prompt into your AI tool and replace the last line with your recipe.</p>
           <details class="import-prompt-details" id="recipe-prompt-details">
             <summary><span class="show-prompt-label">Show prompt</span><span class="hide-prompt-label">Hide prompt</span></summary>
             <pre class="import-prompt" id="recipe-prompt" tabindex="0">${Forms.escapeHtml(prompt)}</pre>
           </details>
+          <button type="button" class="button button-ghost" id="import-prompt-continue" hidden>I’ve copied the prompt</button>
         </section>
-        <form class="card import-card" id="import-recipe-form">
-          <div class="import-card-head"><h2><label for="import-recipe-json">Recipe JSON</label></h2></div>
-          <p>Paste the generated JSON or choose a .json file.</p>
-          <textarea class="input import-json" id="import-recipe-json" spellcheck="false" placeholder='{"title": "Lemon Chickpeas with Rice", …}'></textarea>
-          <div class="import-actions">
-            <input id="import-recipe-file" type="file" accept=".json,application/json" aria-label="Choose a recipe JSON file">
-            <button type="submit" class="button button-primary">Import recipe</button>
+        <section class="import-stage" id="recipe-import-output" hidden>
+          <h2>Bring your recipe back</h2>
+          <p>Send your AI the prompt and the recipe link, text, or photos. Then copy the entire JSON block it returns and come back here.</p>
+          <div class="import-stage-actions">
+            <button type="button" class="button button-primary import-main-action" id="paste-recipe-output">Paste output</button>
+            <button type="button" class="button button-ghost" id="import-back-to-prompt">Back to prompt</button>
           </div>
-          <p class="import-status" id="import-recipe-status" role="status" aria-live="polite"></p>
-        </form>
-      </div>
-    </main>`;
+          <button type="button" class="button button-ghost" id="import-manual-output">Paste manually or upload a file</button>
+          <form class="import-output-form" id="import-recipe-form" hidden>
+            <label for="import-recipe-json">Recipe JSON</label>
+            <textarea class="input import-json" id="import-recipe-json" spellcheck="false" aria-describedby="import-recipe-status" placeholder="Paste the AI’s JSON here"></textarea>
+            <div class="import-actions">
+              <input id="import-recipe-file" type="file" accept=".json,application/json" aria-label="Choose a recipe JSON file">
+              <button type="submit" class="button button-primary">Import recipe</button>
+            </div>
+            <p class="import-status" id="import-recipe-status" role="status"></p>
+          </form>
+        </section>
+    </div>`;
   }
 
-  function bind(save, toast) {
+  function bind(save, toast, onDraftStateChange) {
     const copy = document.getElementById("copy-recipe-prompt");
+    const paste = document.getElementById("paste-recipe-output");
+    const copyStep = document.getElementById("recipe-import-copy");
+    const outputStep = document.getElementById("recipe-import-output");
+    const [copyProgress, outputProgress] = document.querySelectorAll(".import-progress li");
+    const manualOutput = document.getElementById("import-manual-output");
+    const promptDetails = document.getElementById("recipe-prompt-details");
+    const promptPreview = document.getElementById("recipe-prompt");
+    const continueButton = document.getElementById("import-prompt-continue");
     const form = document.getElementById("import-recipe-form");
     const json = document.getElementById("import-recipe-json");
     const file = document.getElementById("import-recipe-file");
@@ -176,46 +200,102 @@ Recipe to convert:
     const submit = form.querySelector('button[type="submit"]');
     let draft;
 
-    function show(message) {
+    function show(message, error = false) {
       status.textContent = message;
-      status.classList.toggle("error", Boolean(message));
+      status.classList.toggle("error", error);
+    }
+
+    function setOutputStep(active) {
+      copyStep.hidden = active;
+      outputStep.hidden = !active;
+      const current = active ? outputProgress : copyProgress;
+      const previous = active ? copyProgress : outputProgress;
+      current.setAttribute("aria-current", "step");
+      previous.removeAttribute("aria-current");
+      (active ? paste : copy).focus();
+    }
+
+    function openOutputForm() {
+      form.hidden = false;
+      manualOutput.hidden = true;
+      json.focus();
+    }
+
+    function setBusy(busy) {
+      paste.disabled = busy;
+      submit.disabled = busy;
+      file.disabled = busy;
+      json.readOnly = busy;
     }
 
     copy.addEventListener("click", async () => {
+      copy.disabled = true;
       try {
         await navigator.clipboard.writeText(prompt);
+        if (!copy.isConnected) return;
+        setOutputStep(true);
         toast("Recipe prompt copied");
       } catch {
-        const preview = document.getElementById("recipe-prompt");
-        if (!preview) return;
-        document.getElementById("recipe-prompt-details").open = true;
+        if (!copy.isConnected) return;
+        promptDetails.open = true;
+        continueButton.hidden = false;
         const selection = window.getSelection();
         const range = document.createRange();
-        range.selectNodeContents(preview);
-        preview.focus();
+        range.selectNodeContents(promptPreview);
+        promptPreview.focus();
         selection.removeAllRanges();
         selection.addRange(range);
-        toast("Prompt selected. Copy it with your keyboard.");
+        toast("Prompt selected. Copy it, then choose I’ve copied the prompt.");
+      } finally {
+        copy.disabled = false;
+      }
+    });
+    document.getElementById("import-back-to-prompt").addEventListener("click", () => setOutputStep(false));
+    continueButton.addEventListener("click", () => setOutputStep(true));
+    document.getElementById("import-skip-prompt").addEventListener("click", () => {
+      setOutputStep(true);
+      openOutputForm();
+    });
+    manualOutput.addEventListener("click", openOutputForm);
+    paste.addEventListener("click", async () => {
+      setBusy(true);
+      try {
+        const output = await navigator.clipboard.readText();
+        if (output.trim().replace(/\r\n/g, "\n") === prompt) {
+          show("Your clipboard still has the prompt. Copy the JSON reply from your AI tool and try again.");
+        } else if (output.trim()) {
+          json.value = output;
+          onDraftStateChange();
+          show("Output pasted. Select Import recipe to save it.");
+        } else {
+          show("Your clipboard is empty. Copy the JSON from your AI tool, then paste it here.");
+        }
+      } catch {
+        show("Paste the copied JSON into the box using your keyboard or device’s Paste menu.");
+      } finally {
+        setBusy(false);
+        openOutputForm();
       }
     });
 
-    json.addEventListener("input", () => show(""));
+    json.addEventListener("input", () => {
+      show("");
+      onDraftStateChange();
+    });
     file.addEventListener("change", async () => {
       const selected = file.files[0];
       if (!selected) return;
-      submit.disabled = true;
-      file.disabled = true;
-      json.readOnly = true;
+      setBusy(true);
+      onDraftStateChange();
       try {
         json.value = await selected.text();
         show("");
       } catch {
-        show("Could not read that file. Try pasting its contents.");
+        show("Could not read that file. Try pasting its contents.", true);
       } finally {
         file.value = "";
-        submit.disabled = false;
-        file.disabled = false;
-        json.readOnly = false;
+        setBusy(false);
+        onDraftStateChange();
       }
     });
 
@@ -226,23 +306,20 @@ Recipe to convert:
       try {
         if (draft?.source !== json.value) draft = {source: json.value, recipe: parse(json.value)};
       } catch (error) {
-        show(error.message);
+        show(error.message, true);
         json.focus();
         return;
       }
-      submit.disabled = true;
-      file.disabled = true;
-      json.readOnly = true;
+      setBusy(true);
       try {
         await save(draft.recipe);
       } catch {
-        show("Could not save your recipe. Try importing again.");
+        show("Could not save your recipe. Try importing again.", true);
       } finally {
-        submit.disabled = false;
-        file.disabled = false;
-        json.readOnly = false;
+        setBusy(false);
       }
     });
+    return () => Boolean(json.value.trim() || file.files.length);
   }
 
   return {render, bind};

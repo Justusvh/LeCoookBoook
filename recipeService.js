@@ -5,15 +5,24 @@ const RecipeService = (() => {
 
   const seed = [
     {id:"seed-chicken-curry",title:"Chicken Curry",origin:"India",cook_time:45,rating:5,meat_type:"Poultry",pot_count:1,
-      ingredients:[{name:"Chicken",quantity:"500g"},{name:"Onion",quantity:"1"},{name:"Garlic",quantity:"3 cloves"},{name:"Tomato",quantity:"2"}],
+      ingredients:[
+        {name:"Chicken",quantity:"500 g",prep:"Cut into bite-sized pieces."},
+        {name:"Onion",quantity:"1",prep:"Finely chop."},
+        {name:"Garlic",quantity:"3 cloves",prep:"Mince."},
+        {name:"Tomato",quantity:"2",prep:"Dice."}
+      ],
       steps:[
-        {action:"Prepare",ingredient_ids:["onion","garlic","tomato"],heat:"low",duration:5},
         {action:"Cook",ingredient_ids:["chicken","onion","garlic"],heat:"high",duration:15},
         {action:"Simmer",ingredient_ids:["tomato"],heat:"medium",duration:25}
       ],
       image_paths:[""],imageEmoji:"🍛"},
     {id:"seed-pasta",title:"Creamy Tomato Pasta",origin:"Italy",cook_time:30,rating:4,meat_type:"Vegetarian",pot_count:2,
-      ingredients:[{name:"Pasta",quantity:"400g"},{name:"Tomato",quantity:"4"},{name:"Cream",quantity:"200ml"},{name:"Parmesan",quantity:"50g"}],
+      ingredients:[
+        {name:"Pasta",quantity:"400 g"},
+        {name:"Tomato",quantity:"4",prep:"Dice."},
+        {name:"Cream",quantity:"200 ml"},
+        {name:"Parmesan",quantity:"50 g",prep:"Finely grate."}
+      ],
       steps:[
         {action:"Boil",ingredient_ids:["pasta"],heat:"high",duration:10},
         {action:"Cook",ingredient_ids:["tomato"],heat:"medium",duration:12},
@@ -21,9 +30,13 @@ const RecipeService = (() => {
       ],
       image_paths:[""],imageEmoji:"🍝"},
     {id:"seed-ratatouille",title:"Garden Ratatouille",origin:"France",cook_time:50,rating:5,meat_type:"Vegan",pot_count:2,
-      ingredients:[{name:"Bell Pepper",quantity:"2"},{name:"Tomato",quantity:"5"},{name:"Onion",quantity:"1"},{name:"Garlic",quantity:"2 cloves"}],
+      ingredients:[
+        {name:"Bell Pepper",quantity:"2",prep:"Remove the seeds and dice."},
+        {name:"Tomato",quantity:"5",prep:"Dice."},
+        {name:"Onion",quantity:"1",prep:"Slice."},
+        {name:"Garlic",quantity:"2 cloves",prep:"Mince."}
+      ],
       steps:[
-        {action:"Prepare",ingredient_ids:["bell-pepper","tomato","onion","garlic"],heat:"low",duration:10},
         {action:"Fry",ingredient_ids:["onion","garlic","bell-pepper"],heat:"medium",duration:15},
         {action:"Simmer",ingredient_ids:["tomato"],heat:"low",duration:25}
       ],image_paths:[""],imageEmoji:"🥘"}

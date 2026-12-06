@@ -9,8 +9,8 @@ Represents an individual recipe document stored as a JSON file in Google Drive.
 - **rating** (number, required) — 1 to 5 integer.
 - **meat_type** (string, required) — e.g., Poultry, Beef, Vegan, Vegetarian.
 - **pot_count** (number, required) — Number of pots/pans required.
-- **ingredients** (array, required) — List of objects {name: string, quantity: string}.
-- **steps** (array, required) — List of objects {action: string, ingredient_ids: array, heat: string, duration: number}.
+- **ingredients** (array, required) — List of objects with a plain ingredient name, quantity, optional ID, and optional free-text `prep` note. Cooking Mode uses the amounts and prep notes to build the opening checklist. Pantry matching uses the plain ingredient name.
+- **steps** (array, required) — Ordered actions with ingredient IDs, heat, duration in minutes, and an optional `stage` of `prep`, `cook`, or `finish`. Set duration to 0 for steps without a timer. Use an empty array when the prep checklist covers the entire recipe.
 - **image_paths** (array, required) — List of filenames stored in the folder.
 
 ### LocalPantry
@@ -35,8 +35,8 @@ Stored in browser LocalStorage to track user-specific inventory.
   "rating": 5,
   "meat_type": "Poultry",
   "pot_count": 1,
-  "ingredients": [{"name": "Chicken", "quantity": "500g"}],
-  "steps": [{"action": "Cook", "ingredient_ids": ["chicken-id"], "heat": "medium", "duration": 15}],
+  "ingredients": [{"name": "Chicken", "quantity": "500g", "prep": "Cut into bite-sized pieces."}],
+  "steps": [{"stage": "cook", "action": "Cook the chicken", "ingredient_ids": ["chicken"], "heat": "medium", "duration": 15}],
   "image_paths": ["main.webp"]
 }
 ```

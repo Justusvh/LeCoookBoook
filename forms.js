@@ -44,11 +44,16 @@ const Forms = (() => {
     modal.addEventListener("click",e=>{if(e.target===modal)close();});
   }
 
+  function renderEditorActions() {
+    return `<div class="editor-actions" id="recipe-editor-actions">
+      <button type="button" class="button button-ghost" data-back>Cancel</button>
+      <button type="submit" form="recipe-form" class="button button-primary" data-save-recipe>Save Recipe</button>
+    </div>`;
+  }
   function renderEditor(recipe=null, originNames=[]) {
     const r=recipe||{title:"",origin:"",cook_time:30,rating:3,meat_type:"Vegetarian",pot_count:1,ingredients:[{name:"",quantity:""}],steps:[{action:"Cook",ingredient_ids:[],heat:"medium",duration:10,method:""}],image_paths:[],imageEmoji:""};
     const origin=Inventory.originName(r.origin,originNames);
-    return `<main class="main"><div class="editor-shell"><div class="editor-head"><h1>${recipe?"Edit Recipe":"New Recipe"}</h1><div style="display:flex;gap:8px"><button class="button button-ghost" data-back>Cancel</button><button class="button button-primary" data-save-recipe>Save Recipe</button></div></div>
-      <form class="card editor-card" id="recipe-form">
+    return `<form class="card editor-card" id="recipe-form">
         <div class="field"><label for="title">Recipe name</label><input id="title" class="input" value="${escapeHtml(r.title)}" required placeholder="Grandma's soup"></div>
         <div class="form-grid">
           <div class="field"><label for="origin">Country / origin</label><input id="origin" class="input" value="${escapeHtml(origin)}" list="origin-list" required><datalist id="origin-list">${originNames.map(name=>`<option value="${escapeHtml(name)}"></option>`).join("")}</datalist></div>
@@ -61,72 +66,183 @@ const Forms = (() => {
         <div class="section-builder"><h2>Ingredients</h2><div id="ingredient-manager">${r.ingredients.map(i=>ingredientManagerRow(i)).join("")}</div><button type="button" class="button button-ghost" data-add-ingredient>＋ Add ingredient</button></div>
         <div class="section-builder"><h2>Cooking steps</h2><div id="step-builder">${r.steps.map(s=>stepRow(s,r.ingredients)).join("")}</div><button type="button" class="button button-ghost" data-add-step>＋ Add step</button></div>
         <div class="section-builder"><h2>Images</h2><label class="image-upload" for="image-input"><span><strong>Upload images</strong><br><small>Converted to WebP</small></span></label><input id="image-input" type="file" accept="image/*" multiple hidden><div class="image-previews" id="image-previews">${(r.image_paths||[]).filter(p=>p.startsWith("data:")).map(p=>`<img class="image-preview" src="${p}" alt="">`).join("")}</div></div>
-      </form></div></main>`;
+      </form>`;
   }
   function ingredientManagerRow(i={name:"",quantity:""}) {
-    return `<div class="ingredient-manager" data-id="${escapeHtml(i.id||"")}"><div class="field"><label>Ingredient</label><input class="input ingredient-name" value="${escapeHtml(i.name)}" placeholder="Type or ING" required></div><div class="field quantity-field"><label>Quantity</label><input class="input ingredient-quantity" value="${escapeHtml(i.quantity)}" placeholder="500g"></div><button type="button" class="remove-button" data-remove-row aria-label="Remove">×</button></div>`;
+    return `<div class="ingredient-manager" data-id="${escapeHtml(i.id||"")}">
+      <label class="field"><span>Ingredient</span><input class="input ingredient-name" value="${escapeHtml(i.name)}" placeholder="Type or ING" required></label>
+      <label class="field"><span>Quantity</span><input class="input ingredient-quantity" value="${escapeHtml(i.quantity)}" placeholder="500 g"></label>
+      <label class="field prep-field"><span>Prep note (optional)</span><input class="input ingredient-prep" value="${escapeHtml(i.prep??"")}" placeholder="e.g. finely chopped"></label>
+      <button type="button" class="remove-button" data-remove-row aria-label="Remove ingredient">×</button>
+    </div>`;
   }
   function stepRow(s={action:"Cook",ingredient_ids:[],heat:"medium",duration:10}, ingredients=[]) {
     const ids=s.ingredient_ids||[];
     const selected=ids.map(id=>ingredientName(ingredients,id)).join(", ");
     return `<div class="step-row" data-stage="${escapeHtml(s.stage||"")}"><input class="input step-action" value="${escapeHtml(s.action||"")}" placeholder="Action (ING for ingredients)" required><button type="button" class="button button-ghost step-ingredients" data-ids="${escapeHtml(ids.join(","))}" title="Choose ingredients">${escapeHtml(selected||"Choose ING")}</button><select class="input step-heat"><option value="high" ${s.heat==="high"?"selected":""}>High</option><option value="medium" ${s.heat==="medium"?"selected":""}>Medium</option><option value="low" ${s.heat==="low"?"selected":""}>Low</option><option value="none" ${s.heat==="none"?"selected":""}>No heat</option></select><input class="input step-duration" type="number" min="0" value="${s.duration||0}" placeholder="Min"><button type="button" class="remove-button" data-remove-row aria-label="Remove">×</button></div>`;
   }
-  function bindEditor(recipe) {
-    let images=(recipe?.image_paths||[]).filter(Boolean);
-    document.querySelector("[data-back]").addEventListener("click",()=>history.length>1?history.back():location.hash="#/");
-    document.querySelector("[data-add-ingredient]").addEventListener("click",()=>document.getElementById("ingredient-manager").insertAdjacentHTML("beforeend",ingredientManagerRow()));
-    document.querySelector("[data-add-step]").addEventListener("click",()=>document.getElementById("step-builder").insertAdjacentHTML("beforeend",stepRow()));
-    document.getElementById("recipe-form").addEventListener("click",e=>{
-      const remove=e.target.closest("[data-remove-row]");
-      if(remove) remove.closest(".ingredient-manager,.step-row").remove();
-    });
-    document.getElementById("step-builder").addEventListener("click",e=>{
-      const button=e.target.closest(".step-ingredients"); if(!button)return;
-      openSelector((button.dataset.ids||"").split(",").filter(Boolean),true,ids=>{
-        button.dataset.ids=ids.join(",");
-        button.textContent=ids.map(id=>ingredientName(recipe?.ingredients,id)).join(", ")||"Choose ING";
-      });
-    });
-    document.querySelectorAll(".ingredient-name").forEach(input=>input.addEventListener("input",()=>{
-      if(input.value.toUpperCase().includes("ING")) openSelector([],true,ids=>{
-        const names=Inventory.ingredients.filter(i=>ids.includes(i.id)).map(i=>i.name);
-        input.value=names.join(", ");
-      });
-    }));
-    document.getElementById("image-input").addEventListener("change",async e=>{
-      const previews=document.getElementById("image-previews");
-      for(const file of [...e.target.files]) {
-        const data=await convertToWebp(file);
-        if(data){images.push(data);previews.insertAdjacentHTML("beforeend",`<img class="image-preview" src="${data}" alt="">`);}
-      }
-    });
-    document.querySelector("[data-save-recipe]").addEventListener("click",async()=>{
-      const form=document.getElementById("recipe-form");
-      if(!form.reportValidity())return;
-      const ingredients=[...document.querySelectorAll(".ingredient-manager")].map(row=>{
+  function bindEditor(recipe, {onCancel, onSave, onDraftStateChange} = {}) {
+    const form=document.getElementById("recipe-form");
+    const editor=form.closest(".recipe-editor-page");
+    const saveButton=editor.querySelector("[data-save-recipe]");
+    const imageInput=form.querySelector("#image-input");
+    const previews=form.querySelector("#image-previews");
+    const ingredientManager=form.querySelector("#ingredient-manager");
+    const stepBuilder=form.querySelector("#step-builder");
+    const images=(recipe?.image_paths||[]).filter(Boolean);
+    let id=recipe?.id;
+    let pendingImageLoads=0;
+    let saving=false;
+
+    function readDraft() {
+      const field=key=>form.querySelector(`#${key}`).value;
+      const ingredients=[...ingredientManager.querySelectorAll(".ingredient-manager")].map(row=>{
         const ingredient={name:row.querySelector(".ingredient-name").value.trim(),quantity:row.querySelector(".ingredient-quantity").value.trim()};
+        const prep=row.querySelector(".ingredient-prep").value.trim();
+        if(prep) ingredient.prep=prep;
         if(row.dataset.id) ingredient.id=row.dataset.id;
         return ingredient;
-      }).filter(i=>i.name);
-      const steps=[...document.querySelectorAll(".step-row")].map(row=>{
+      });
+      const steps=[...stepBuilder.querySelectorAll(".step-row")].map(row=>{
         const ids=(row.querySelector(".step-ingredients").dataset.ids||"").split(",").filter(Boolean);
         const step={action:row.querySelector(".step-action").value.trim(),ingredient_ids:ids,heat:row.querySelector(".step-heat").value,duration:Number(row.querySelector(".step-duration").value)||0};
         if(row.dataset.stage) step.stage=row.dataset.stage;
         return step;
-      }).filter(s=>s.action);
-      const out={id:recipe?.id||newRecipeId(),title:document.getElementById("title").value.trim(),origin:document.getElementById("origin").value.trim(),cook_time:Number(document.getElementById("cook-time").value),rating:Number(document.getElementById("rating").value),meat_type:document.getElementById("meat-type").value,pot_count:Number(document.getElementById("pot-count").value),ingredients,steps,image_paths:images,imageEmoji:document.getElementById("emoji").value.trim()};
-      await App.saveRecipe(out);
+      });
+      return {
+        title:field("title").trim(),
+        origin:field("origin").trim(),
+        cook_time:Number(field("cook-time")),
+        rating:Number(field("rating")),
+        meat_type:field("meat-type"),
+        pot_count:field("pot-count")===""?null:Number(field("pot-count")),
+        imageEmoji:field("emoji").trim(),
+        ingredients,
+        steps
+      };
+    }
+
+    let savedDraft=JSON.stringify(readDraft());
+    let savedImageCount=images.length;
+    let wasDirty=false;
+    function hasUnsavedChanges() {
+      return pendingImageLoads>0 || images.length!==savedImageCount || JSON.stringify(readDraft())!==savedDraft;
+    }
+    function updateDraftState() {
+      if (!form.isConnected) return;
+      const dirty=hasUnsavedChanges();
+      if(dirty!==wasDirty) {
+        wasDirty=dirty;
+        onDraftStateChange?.(dirty);
+      }
+    }
+
+    editor.querySelector("[data-back]").addEventListener("click",()=>onCancel?.());
+    form.addEventListener("input",event=>{
+      const input=event.target;
+      if(input.matches(".ingredient-name") && input.value.trim().toUpperCase()==="ING") {
+        openSelector([],true,ids=>{
+          const names=Inventory.ingredients.filter(i=>ids.includes(i.id)).map(i=>i.name);
+          input.value=names.join(", ");
+          updateDraftState();
+        });
+      }
+      updateDraftState();
     });
+    form.addEventListener("change",updateDraftState);
+    form.querySelector("[data-add-ingredient]").addEventListener("click",()=>{
+      ingredientManager.insertAdjacentHTML("beforeend",ingredientManagerRow());
+      updateDraftState();
+    });
+    form.querySelector("[data-add-step]").addEventListener("click",()=>{
+      stepBuilder.insertAdjacentHTML("beforeend",stepRow());
+      updateDraftState();
+    });
+    form.addEventListener("click",event=>{
+      const remove=event.target.closest("[data-remove-row]");
+      if(remove) {
+        remove.closest(".ingredient-manager,.step-row").remove();
+        updateDraftState();
+      }
+    });
+    stepBuilder.addEventListener("click",event=>{
+      const button=event.target.closest(".step-ingredients");
+      if(!button)return;
+      openSelector((button.dataset.ids||"").split(",").filter(Boolean),true,ids=>{
+        button.dataset.ids=ids.join(",");
+        button.textContent=ids.map(id=>ingredientName(recipe?.ingredients,id)).join(", ")||"Choose ING";
+        updateDraftState();
+      });
+    });
+    imageInput.addEventListener("change",async()=>{
+      const files=[...imageInput.files];
+      if(!files.length)return;
+      pendingImageLoads++;
+      saveButton.disabled=true;
+      updateDraftState();
+      try {
+        for(const file of files) {
+          const data=await convertToWebp(file);
+          if(!form.isConnected) return;
+          if(data) {
+            images.push(data);
+            previews.insertAdjacentHTML("beforeend",`<img class="image-preview" src="${data}" alt="">`);
+          }
+        }
+      } finally {
+        pendingImageLoads--;
+        imageInput.value="";
+        saveButton.disabled=saving||pendingImageLoads>0;
+        updateDraftState();
+      }
+    });
+    form.addEventListener("submit",async event=>{
+      event.preventDefault();
+      if(saving||pendingImageLoads>0||!onSave)return;
+      const draft=readDraft();
+      id??=newRecipeId();
+      const out={
+        ...draft,
+        id,
+        ingredients:draft.ingredients.filter(ingredient=>ingredient.name),
+        steps:draft.steps.filter(step=>step.action),
+        image_paths:[...images]
+      };
+      saving=true;
+      form.inert=true;
+      saveButton.disabled=true;
+      try {
+        if(await onSave(out)===true) {
+          savedDraft=JSON.stringify(draft);
+          savedImageCount=images.length;
+          updateDraftState();
+        }
+      } finally {
+        saving=false;
+        form.inert=false;
+        saveButton.disabled=pendingImageLoads>0;
+      }
+    });
+    return hasUnsavedChanges;
   }
   async function convertToWebp(file) {
     return new Promise(resolve=>{
       const reader=new FileReader();
+      reader.onerror=reader.onabort=()=>resolve(null);
       reader.onload=()=>{
         const img=new Image();
-        img.onload=()=>{const canvas=document.createElement("canvas");canvas.width=img.naturalWidth;canvas.height=img.naturalHeight;canvas.getContext("2d").drawImage(img,0,0);resolve(canvas.toDataURL("image/webp",.82));};
+        img.onload=()=>{
+          try {
+            const canvas=document.createElement("canvas");
+            canvas.width=img.naturalWidth;
+            canvas.height=img.naturalHeight;
+            canvas.getContext("2d").drawImage(img,0,0);
+            resolve(canvas.toDataURL("image/webp",.82));
+          } catch { resolve(null); }
+        };
         img.onerror=()=>resolve(null); img.src=reader.result;
       }; reader.readAsDataURL(file);
     });
   }
-  return {renderEditor,bindEditor,openSelector,escapeHtml,newRecipeId,ingredientId,ingredientName,meatTypes};
+  return {renderEditor,renderEditorActions,bindEditor,openSelector,escapeHtml,newRecipeId,ingredientId,ingredientName,meatTypes};
 })();

@@ -1,11 +1,10 @@
-Make the filters only show when you expand the search perameters.
-when adding a recipe give a warning when the user goes to a different pages that it wont save the recipe.
 The pantry doesn't work, you should be able to add items, remove items.
-Some ingredience need to have more info like "sliced" or "finely chopped".
-on cook, some steps dont require a timer like preparing ingredience.
-Every recipe should automatically start with a prep step. In the "prep" step, it should list all ingredeince to prep and how to prep them and the amounts.
 The lock screen on toggle should have info when you highlight it and also have a visual "on" and "off" state.
 The rating should be saved on each recipe but the users should be able to rate the recipe not the recipe creator.
 
 There should be a Json file in the google drive folder that governs all of our origins, colors, max pot count and any other global settings.
 Adding a new country/origin should automatically add it to that json and assign a random color.
+
+Let users add a photo before saving a new recipe, including during JSON import. Allow pasting an image, choosing a file, or entering an image URL. Show a preview and save the photo with the recipe.
+
+easy way to rate or change ratig without opening edit
