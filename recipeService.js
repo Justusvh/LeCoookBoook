@@ -108,6 +108,18 @@ const RecipeService = (() => {
     const folderId=window.LECOOOKBOOOK_CONFIG?.googleDriveFolderId;
     if(!folderId) throw new Error("The shared Google Drive folder is not configured.");
     await new Promise((resolve,reject)=>{
+      const startedAt=Date.now();
+      function ready() {
+        if(window.gapi?.load) { resolve(); return; }
+        if(Date.now()-startedAt>=10000) {
+          reject(new Error("Google Drive could not load."));
+          return;
+        }
+        setTimeout(ready,50);
+      }
+      ready();
+    });
+    await new Promise((resolve,reject)=>{
       gapi.load("client",{
         callback:resolve,
         onerror:()=>reject(new Error("Google Drive could not load.")),

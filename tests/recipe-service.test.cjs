@@ -139,6 +139,12 @@ test("shared Drive storage requests the full Drive scope", () => {
   assert.doesNotMatch(appSource,/scope:\s*"https:\/\/www\.googleapis\.com\/auth\/drive\.file"/);
   assert.match(htmlSource,/config\.js\?v=/);
   assert.match(htmlSource,/app\.js\?v=/);
+  assert.match(htmlSource,/recipeService\.js\?v=/);
+});
+
+test("Drive initialization waits for the Google API script", () => {
+  assert.match(source,/window\.gapi\?\.load/);
+  assert.match(source,/setTimeout\(ready,50\)/);
 });
 
 test("connected saves send valid Drive multipart data and reload from the recipe folder", async () => {
