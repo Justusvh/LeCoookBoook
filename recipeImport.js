@@ -141,7 +141,7 @@ Recipe to convert:
       throw new Error("imageEmoji must be a string.");
     }
     return {
-      id: Forms.newRecipeId(), title, origin, cook_time, rating, meat_type: data.meat_type, pot_count,
+      id: Forms.recipeId(title), title, origin, cook_time, rating, meat_type: data.meat_type, pot_count,
       ...(servings !== undefined ? {servings} : {}),
       ingredients, steps, image_paths: [], imageEmoji: data.imageEmoji?.trim() || ""
     };

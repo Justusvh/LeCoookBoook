@@ -81,6 +81,23 @@ const App = (() => {
   function canModifyRecipe(recipe) {
     return Boolean(recipe && RecipeService.isRecipeAuthor(recipe));
   }
+  function recipeNameKey(name) {
+    return String(name||"").trim().toLowerCase();
+  }
+  function recipeConflict(recipe) {
+    const id=recipe.id||Forms.recipeId(recipe.title);
+    const name=recipeNameKey(recipe.title);
+    const others=recipes.filter(item=>item.id!==recipe.id);
+    return others.find(item=>recipeNameKey(item.title)===name) || others.find(item=>item.id===id) || null;
+  }
+  function approveRecipeOverwrite(conflict, draftTitle) {
+    if(!conflict) return true;
+    if(!canModifyRecipe(conflict)) {
+      alert(`A recipe named “${conflict.title}” already exists and belongs to another author. You can’t overwrite it.`);
+      return false;
+    }
+    return confirm(`A recipe named “${conflict.title}” already exists.\n\nSaving “${draftTitle}” will overwrite it. Continue?`);
+  }
   function route() {
     const nextHash=location.hash==="#/import" ? "#/add/import" : location.hash||"#/";
     const nextIndex=history.state?.recipeRouteIndex;
@@ -684,9 +701,12 @@ const App = (() => {
   }
   async function saveAndOpen(recipe,message,form) {
     if(connectingDrive) throw new Error("Wait for Google Drive to finish connecting, then save again.");
+    const conflict=recipeConflict(recipe);
+    if(!approveRecipeOverwrite(conflict,recipe.title)) return false;
     const shared=driveConnected;
+    const saveId=conflict?.id || recipe.id || Forms.recipeId(recipe.title);
     let saved;
-    try { saved=await persistRecipe(recipe); }
+    try { saved=await persistRecipe({...recipe,id:saveId}); }
     catch(error) {
       const details=shared ? driveErrorMessage(error) : "Try again.";
       throw new Error(`Could not save the recipe. ${details}`);

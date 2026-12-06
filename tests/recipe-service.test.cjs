@@ -274,3 +274,14 @@ test("shared recipe JSON includes a stable author and only that author can modif
     error.status===403&&error.reason==="recipeOwnedByAnotherAuthor"
   );
 });
+
+test("shared saves reject overwriting an existing recipe id owned by another author", async () => {
+  const {service,storage} = fakeDrive();
+  await service.initDrive("fixture-token");
+  storage.set(cacheKey,JSON.stringify([
+    recipe("creamy-tomato-pasta",{title:"Creamy Tomato Pasta",author:"another@example.com"})
+  ]));
+  await assert.rejects(service.save(recipe("creamy-tomato-pasta",{title:"Creamy Tomato Pasta"})),error=>
+    error.status===403&&error.reason==="recipeOwnedByAnotherAuthor"
+  );
+});

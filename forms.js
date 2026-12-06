@@ -1,6 +1,9 @@
 const Forms = (() => {
   const meatTypes = ["Poultry", "Beef", "Pork", "Fish", "Vegetarian", "Vegan"];
-  function newRecipeId() { return "recipe-"+crypto.randomUUID(); }
+function recipeId(value="") {
+  const slug=String(value).trim().toLowerCase().replace(/[^a-z0-9]+/g,"-").replace(/^-|-$/g,"");
+  return slug || "recipe";
+}
   function ingredientId(name) { return name.toLowerCase().replace(/[^a-z0-9]+/g,"-").replace(/^-|-$/g,""); }
   function ingredientName(ingredients, id) {
     return ingredients?.find(item => (item.id ?? ingredientId(item.name)) === id)?.name
@@ -189,7 +192,7 @@ const Forms = (() => {
       if(photos.hasPendingURL() && !await photos.addPendingURL()) return;
       if(!form.isConnected)return;
       const draft=readDraft();
-      id??=newRecipeId();
+      id??=recipeId(draft.title);
       const out={
         ...draft,
         id,
@@ -214,5 +217,5 @@ const Forms = (() => {
     });
     return hasUnsavedChanges;
   }
-  return {renderEditor,renderEditorActions,bindEditor,openSelector,escapeHtml,newRecipeId,ingredientId,ingredientName,meatTypes};
+  return {renderEditor,renderEditorActions,bindEditor,openSelector,escapeHtml,recipeId,ingredientId,ingredientName,meatTypes};
 })();

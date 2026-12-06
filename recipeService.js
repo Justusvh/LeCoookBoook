@@ -85,9 +85,10 @@ const RecipeService = (() => {
   }
   async function save(recipe) {
     const shared=Boolean(token);
-    const owned=shared ? withRecipeAuthor(recipe) : recipe;
-    if(shared) await saveToDrive(owned);
     const recipes=[...getCache()];
+    const existing=recipes.find(item=>item.id===recipe.id);
+    const owned=shared ? withRecipeAuthor(existing ? {...recipe,author:recipe.author||existing.author} : recipe) : recipe;
+    if(shared) await saveToDrive(owned);
     const index=recipes.findIndex(r=>r.id===owned.id);
     if(index>=0) recipes[index]=owned; else recipes.unshift(owned);
     setCache(recipes);
