@@ -1,5 +1,41 @@
+########## General Updates ##############
+
 The lock screen on toggle should have info when you highlight it and also have a visual "on" and "off" state.
-The rating should be saved on each recipe but the users should be able to rate the recipe not the recipe creator.
+The rating should be saved on each recipe but the users should be able to rate the recipe not the recipe creator. Instead of a dropdown they should be 5 starts next to eachother and the user can just select the amount (auto filled from the left - if the user presses the right most start, it shoudl fill all of them).
+
 
 There should be a Json file in the google drive folder that governs all of our origins, colors, max pot count and any other global settings.
 Adding a new country/origin should automatically add it to that json and assign a random color.
+
+
+
+########################## Recipe Card updates ####################
+
+lets add catergories to each card - 
+Dinner
+Breakfast
+Starter
+Dessert
+Drink
+Sauce
+
+Each catergory should be seperated in the main view by a horizontal parting and a small heading
+add a filter by catergory dropdown in the filters.
+Save items in the google in subfolders where each recipe folder is in the folder of its catagory. Make sure to updated their position as you set the category of existing recipes
+
+For each ingredience list add "sections", let the user title each section, such as "marinage","Sauce","toppings" etc.
+
+The steps should also have sections so we can split items that need to be preppered a few hours or a day before prep.
+
+
+In the prep state, dont show ingredience items that dont need prepping (you dont need to prep minced meat, but you do chopped vegetables etc.)
+
+
+Update the exiting import prompt and json to account all of the above.
+
+############ Filter Updates ################
+The filter dont really work as intended yet, make them more logical - Time filter should show all items less than the selected time. Rating should show only items at and above the requested rating. Remove the "ingredient" filter and just have the "meat" one
+
+########### Pantry Updates ###################
+
+Remove the pantry and all references to it entirely.
