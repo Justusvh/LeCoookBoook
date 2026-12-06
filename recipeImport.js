@@ -5,6 +5,7 @@ const RecipeImport = (() => {
     title: "Lemon Chickpeas with Rice",
     origin: "Mediterranean",
     cook_time: 30,
+    servings: 2,
     rating: 4,
     meat_type: "Vegan",
     pot_count: 2,
@@ -31,10 +32,11 @@ Fields
 - title: a nonempty string for the recipe name.
 - origin: one full country name in English, with standard capitalization (for example "United States", "United Kingdom", or "South Korea"). Use "United States" for USA, US, and United States of America. Do not use abbreviations, country codes, nationality adjectives, or alternate spellings. If the recipe is attributed to a broader region, use its standard English name (for example "Mediterranean"). Use "Unspecified" if the origin is unknown.
 - cook_time: total elapsed minutes as a positive integer, including prep and resting. Account for work done in parallel.
+- servings: optional positive whole number. Use the number of people the amounts in the source recipe serve. Omit it if the source doesn't say how many people it serves.
 - rating: integer from 1 to 5. Use 3 if no rating is supplied.
 - meat_type: one of ${Forms.meatTypes.join(", ")}.
 - pot_count: integer 0 or greater. Count the pots and pans needed, including those for sides.
-- imageEmoji: optional string containing one emoji. Leave out id and image_paths. The app creates an ID and photos can be added in the recipe editor.
+- imageEmoji: optional string containing one emoji. Leave out id and image_paths. The app creates an ID and lets the user attach photos before saving.
 - ingredients: a nonempty array of objects with name (a nonempty string), quantity (a string with units, or "to taste"), and optional prep (free text such as "Finely chop", "Rinse and drain", or "Bring to room temperature"). Keep the name as the plain ingredient, e.g. "Onion", and put its preparation in prep. Omit prep if it can be used as is. Include sides, oil, water, and garnishes when used. List an ingredient once with its total quantity. Its step ID is its lowercase name with runs of characters outside a-z and 0-9 replaced by hyphens, with hyphens removed from the ends. If that ID is empty or would duplicate another one, add a unique explicit id to the ingredient using lowercase letters, digits, and single separating hyphens.
 - steps: an array in execution order, or [] if the prep checklist covers the entire recipe. Each step has stage ("prep", "cook", or "finish"), action (one clear, complete instruction), ingredient_ids (an array of matching ingredient IDs, or [] if none), heat ("none", "low", "medium", or "high"), and duration (whole minutes, or 0 if no timer is needed).
 
@@ -81,6 +83,7 @@ Recipe to convert:
     const origin = Inventory.originName(requiredText(data.origin, "origin"));
     if (!origin) throw new Error("origin must name a country or region, or be Unspecified.");
     const cook_time = integer(data.cook_time, "cook_time", 1);
+    const servings = data.servings === undefined ? undefined : integer(data.servings, "servings", 1);
     const rating = integer(data.rating, "rating", 1, 5);
     const pot_count = integer(data.pot_count, "pot_count", 0);
     if (!Forms.meatTypes.includes(data.meat_type)) {
@@ -139,6 +142,7 @@ Recipe to convert:
     }
     return {
       id: Forms.newRecipeId(), title, origin, cook_time, rating, meat_type: data.meat_type, pot_count,
+      ...(servings !== undefined ? {servings} : {}),
       ingredients, steps, image_paths: [], imageEmoji: data.imageEmoji?.trim() || ""
     };
   }
@@ -173,6 +177,10 @@ Recipe to convert:
           <form class="import-output-form" id="import-recipe-form" hidden>
             <label for="import-recipe-json">Recipe JSON</label>
             <textarea class="input import-json" id="import-recipe-json" spellcheck="false" aria-describedby="import-recipe-status" placeholder="Paste the AI’s JSON here"></textarea>
+            <section class="section-builder">
+              <h2>Photos <small class="photo-optional">(optional)</small></h2>
+              ${RecipePhotos.render("import-image-input")}
+            </section>
             <div class="import-actions">
               <input id="import-recipe-file" type="file" accept=".json,application/json" aria-label="Choose a recipe JSON file">
               <button type="submit" class="button button-primary">Import recipe</button>
@@ -198,7 +206,13 @@ Recipe to convert:
     const file = document.getElementById("import-recipe-file");
     const status = document.getElementById("import-recipe-status");
     const submit = form.querySelector('button[type="submit"]');
+    const photoPicker = form.querySelector("[data-recipe-photos]");
     let draft;
+    let working = false;
+    const photos = RecipePhotos.bind(form, null, () => {
+      submit.disabled = working || photos.isBusy();
+      onDraftStateChange();
+    });
 
     function show(message, error = false) {
       status.textContent = message;
@@ -222,10 +236,12 @@ Recipe to convert:
     }
 
     function setBusy(busy) {
+      working = busy;
       paste.disabled = busy;
-      submit.disabled = busy;
+      submit.disabled = busy || photos.isBusy();
       file.disabled = busy;
       json.readOnly = busy;
+      photoPicker.inert = busy || photos.isBusy();
     }
 
     copy.addEventListener("click", async () => {
@@ -266,7 +282,7 @@ Recipe to convert:
         } else if (output.trim()) {
           json.value = output;
           onDraftStateChange();
-          show("Output pasted. Select Import recipe to save it.");
+          show("Output pasted. Add a photo if you like, then select Import recipe.");
         } else {
           show("Your clipboard is empty. Copy the JSON from your AI tool, then paste it here.");
         }
@@ -310,16 +326,18 @@ Recipe to convert:
         json.focus();
         return;
       }
+      if (photos.hasPendingURL() && !await photos.addPendingURL()) return;
+      if (!form.isConnected) return;
       setBusy(true);
       try {
-        await save(draft.recipe);
-      } catch {
-        show("Could not save your recipe. Try importing again.", true);
+        await save({...draft.recipe, image_paths: photos.snapshot()});
+      } catch (error) {
+        show(error.message, true);
       } finally {
         setBusy(false);
       }
     });
-    return () => Boolean(json.value.trim() || file.files.length);
+    return () => Boolean(json.value.trim() || file.files.length || photos.isBusy() || photos.hasPendingURL() || photos.snapshot().length);
   }
 
   return {render, bind};

@@ -4,7 +4,3 @@ The rating should be saved on each recipe but the users should be able to rate t
 
 There should be a Json file in the google drive folder that governs all of our origins, colors, max pot count and any other global settings.
 Adding a new country/origin should automatically add it to that json and assign a random color.
-
-Let users add a photo before saving a new recipe, including during JSON import. Allow pasting an image, choosing a file, or entering an image URL. Show a preview and save the photo with the recipe.
-
-easy way to rate or change ratig without opening edit

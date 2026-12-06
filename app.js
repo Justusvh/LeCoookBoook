@@ -1,7 +1,8 @@
 const App = (() => {
   const app=document.getElementById("app");
-  let recipes=[], layout="grid", accessToken=null, filter={search:"",ingredient:"",time:"",rating:"",origin:"",meat:"",pots:""};
-  let draftCheck=null, renderedHash=null, routeIndex=0;
+  let recipes=[], layout="grid", driveConnected=false, connectingDrive=false, filter={search:"",ingredient:"",time:"",rating:"",origin:"",meat:"",pots:""};
+  let draftCheck=null, renderedHash=null, routeIndex=0, cookActionObserver=null;
+  const pendingRatings=new Set();
   const discardMessage="You have unsaved recipe changes. Leave without saving?";
   const countries=["India","France","Italy","Japan","Mexico","Spain","Thailand","United States"];
   let filtersExpanded=false;
@@ -51,10 +52,20 @@ const App = (() => {
   async function refreshRecipes(showError=true) {
     try { recipes=await RecipeService.list(); } catch(e) { if(showError)toast("Failed to connect to Google Drive. Check permissions."); recipes=RecipeService.getCache(); }
   }
+  function driveButtonLabel() {
+    if(connectingDrive) return "Connecting Drive…";
+    return driveConnected ? "Drive connected" : "Connect Drive";
+  }
+  function updateDriveButton() {
+    const button=document.getElementById("drive-auth");
+    if(!button) return;
+    button.textContent=driveButtonLabel();
+    button.disabled=connectingDrive;
+  }
   function shell(content) {
     return `<div class="app-shell"><header class="navbar"><div class="nav-inner"><button class="brand" data-nav="#/"><span class="brand-mark">🍲</span><span class="brand-name">Le CoookBoook</span></button>
       <button class="hamburger" id="menu-toggle" aria-label="Open navigation">☰</button>
-      <nav class="nav-links" id="nav-links"><button class="nav-link ${isActive("/")?"active":""}" data-nav="#/">Home</button><button class="nav-link ${isActive("/pantry")?"active":""}" data-nav="#/pantry">Pantry</button><button class="nav-link ${isActive("/settings")?"active":""}" data-nav="#/settings">Settings</button><button class="button button-ghost auth-button" id="drive-auth">${accessToken?"Drive connected":"Connect Drive"}</button></nav></div></header>${content}</div>`;
+      <nav class="nav-links" id="nav-links"><button class="nav-link ${isActive("/")?"active":""}" data-nav="#/">Home</button><button class="nav-link ${isActive("/pantry")?"active":""}" data-nav="#/pantry">Pantry</button><button class="nav-link ${isActive("/settings")?"active":""}" data-nav="#/settings">Settings</button><button class="button button-ghost auth-button" id="drive-auth" ${connectingDrive?"disabled":""}>${driveButtonLabel()}</button></nav></div></header>${content}</div>`;
   }
   function bindShell() {
     document.querySelectorAll("[data-nav]").forEach(b=>b.addEventListener("click",()=>navigate(b.dataset.nav)));
@@ -74,6 +85,8 @@ const App = (() => {
 
     watchDraft();
     document.querySelector(".selector-modal")?.remove();
+    cookActionObserver?.disconnect();
+    cookActionObserver=null;
     CookMode.close();
     if (Number.isInteger(nextIndex)) routeIndex=nextIndex;
     else if (renderedHash!==null) routeIndex++;
@@ -149,10 +162,14 @@ const App = (() => {
   function filterSelect(key,label,options,suffix="") {
     return `<select class="input filter-select" data-filter="${key}" aria-label="${label}"><option value="">${label}</option>${options.map(v=>`<option value="${Forms.escapeHtml(v)}" ${filter[key]==String(v)?"selected":""}>${Forms.escapeHtml(v)}${suffix?" "+suffix:""}</option>`).join("")}</select>`;
   }
+  function recipeArtwork(recipe,fallbackClass) {
+    const source=RecipePhotos.cover(recipe);
+    if(source) return `<img src="${Forms.escapeHtml(source)}" alt="${Forms.escapeHtml(recipe.title)}" referrerpolicy="no-referrer">`;
+    return `<span class="${fallbackClass}">${Forms.escapeHtml(recipe.imageEmoji||"🍽️")}</span>`;
+  }
   function card(r, origin, originColors) {
-    const image=(r.image_paths||[]).find(p=>p?.startsWith("data:"));
     const missing=(r.ingredients||[]).filter(i=>!Inventory.isOwned(i.name)).length;
-    return `<article class="card recipe-card" data-id="${r.id}"><div class="origin-strip" style="background:${Forms.escapeHtml(originColors[origin]||"#F59E0B")}"></div><div class="card-image">${image?`<img src="${image}" alt="${Forms.escapeHtml(r.title)}">`:`<span class="card-placeholder">${Forms.escapeHtml(r.imageEmoji||"🍽️")}</span>`}</div><div class="card-body"><div class="card-title-row"><h3>${Forms.escapeHtml(r.title)}</h3><span class="rating">★ ${r.rating}</span></div><div class="card-meta"><span>${r.cook_time} min</span><span>${Forms.escapeHtml(r.meat_type)}</span>${missing?`<span style="color:var(--danger)">${missing} missing</span>`:""}</div></div></article>`;
+    return `<article class="card recipe-card" data-id="${Forms.escapeHtml(r.id)}"><div class="origin-strip" style="background:${Forms.escapeHtml(originColors[origin]||"#F59E0B")}"></div><div class="card-image">${recipeArtwork(r,"card-placeholder")}</div><div class="card-body"><div class="card-title-row"><h3>${Forms.escapeHtml(r.title)}</h3><span class="rating">★ ${r.rating}</span></div><div class="card-meta"><span>${r.cook_time} min</span><span>${Forms.escapeHtml(r.meat_type)}</span>${missing?`<span style="color:var(--danger)">${missing} missing</span>`:""}</div></div></article>`;
   }
   function detailStep(step, index, ingredients) {
     const names=(step.ingredient_ids||[]).map(id=>Forms.ingredientName(ingredients,id)).join(", ");
@@ -161,51 +178,226 @@ const App = (() => {
     const meta=[stage,names,heat,step.duration ? `${step.duration} min` : ""].filter(Boolean).join(" · ");
     return `<div class="step-item"><div class="step-number">${index+1}</div><div><strong>${Forms.escapeHtml(step.action)}</strong><p class="step-meta">${Forms.escapeHtml(meta)}</p></div></div>`;
   }
-  function detailIngredient(ingredient) {
+  function detailIngredient(ingredient,system,scale,missing) {
     const prep=ingredient.prep ? `<small class="ingredient-prep">${Forms.escapeHtml(ingredient.prep)}</small>` : "";
-    return `<div class="ingredient-row ${Inventory.isOwned(ingredient.name)?"":"missing"}">
-      <div><span>${Forms.escapeHtml(ingredient.name)}</span>${prep}</div>
-      <strong>${Forms.escapeHtml(ingredient.quantity)}</strong>
+    const marker=missing ? `<span class="ingredient-stock-marker" role="img" aria-label="Missing from pantry" title="Missing from pantry"></span>` : "";
+    return `<div class="ingredient-row">
+      <div><span>${Forms.escapeHtml(ingredient.name)}</span>${marker}${prep}</div>
+      <strong class="ingredient-amount">${Forms.escapeHtml(RecipeUnits.formatQuantity(ingredient.quantity,system,scale))}</strong>
     </div>`;
+  }
+  function unitSwapLabel(alternate,system) {
+    if(system!=="original") return "Show original units";
+    return alternate==="us" ? "Show US units" : "Show metric units";
+  }
+  function renderIngredientCard(recipe) {
+    const settings=Inventory.getSettings();
+    const alternate=RecipeUnits.alternateSystem(recipe);
+    const system=RecipeUnits.recipeSystem(recipe);
+    const servings=RecipeUnits.recipeServings(recipe,settings);
+    const scale=RecipeUnits.servingScale(recipe,settings);
+    const note=recipeQuantityNote(servings,scale,system);
+    const rows=recipe.ingredients.map(ingredient=>({ingredient,missing:!Inventory.isOwned(ingredient.name)}));
+    const missingCount=rows.filter(row=>row.missing).length;
+    return `<div class="card ingredients-card">
+      <div class="ingredients-heading">
+        <div class="ingredients-title-row">
+          <h2>Ingredients</h2>
+          ${missingCount?`<span class="ingredients-pantry-status">${missingCount} missing from pantry</span>`:""}
+        </div>
+        <div class="recipe-quantity-controls">
+          ${servings?`<label class="recipe-units-control">Servings
+            <input id="recipe-target-servings" class="input recipe-servings-input" type="number" min="1" step="1" value="${servings}" aria-describedby="recipe-units-note">
+          </label>
+          <button type="button" class="button button-ghost recipe-servings-reset" id="reset-recipe-servings" ${RecipeUnits.servingOverride(recipe.id,settings)?"":"hidden"}>Reset servings</button>`:""}
+          ${alternate?`<button type="button" class="button button-ghost recipe-unit-swap" id="recipe-unit-swap" aria-describedby="recipe-units-note">${unitSwapLabel(alternate,system)}</button>`:""}
+        </div>
+      </div>
+      <p class="small recipe-units-note" id="recipe-units-note" ${note?"":"hidden"}>${note}</p>
+      ${rows.map(({ingredient,missing})=>detailIngredient(ingredient,system,scale,missing)).join("")}
+    </div>`;
+  }
+  function recipeQuantityNote(servings,scale,system) {
+    const notes=[];
+    if(!servings) notes.push("Set the recipe’s serving count in Edit to scale quantities.");
+    if(scale!==1) notes.push("Recognized amounts are scaled. Other amounts and directions stay as written.");
+    if(system!=="original") notes.push("Converted amounts are approximate.");
+    return notes.join(" ");
+  }
+  function bindRecipeUnits(recipe) {
+    const swap=document.getElementById("recipe-unit-swap");
+    const alternate=RecipeUnits.alternateSystem(recipe);
+    const servingInput=document.getElementById("recipe-target-servings");
+    const resetServings=document.getElementById("reset-recipe-servings");
+    const note=document.getElementById("recipe-units-note");
+    function updateAmounts() {
+      const settings=Inventory.getSettings();
+      const system=RecipeUnits.recipeSystem(recipe);
+      const scale=RecipeUnits.servingScale(recipe,settings);
+      const servings=RecipeUnits.recipeServings(recipe,settings);
+      note.textContent=recipeQuantityNote(servings,scale,system);
+      note.hidden=!note.textContent;
+      if(swap) swap.textContent=unitSwapLabel(alternate,system);
+      if(servingInput) {
+        servingInput.value=servings;
+        resetServings.hidden=!RecipeUnits.servingOverride(recipe.id,settings);
+      }
+      document.querySelectorAll(".ingredient-amount").forEach((amount,index)=>{
+        amount.textContent=RecipeUnits.formatQuantity(recipe.ingredients[index].quantity,system,scale);
+      });
+    }
+    swap?.addEventListener("click",()=>{
+      RecipeUnits.swapSystem(recipe);
+      updateAmounts();
+    });
+    function saveServings(value) {
+      try { RecipeUnits.saveServingOverride(recipe.id,value); }
+      catch { toast("Could not save servings."); }
+      updateAmounts();
+    }
+    servingInput?.addEventListener("change",()=>{
+      if(!servingInput.reportValidity()) return;
+      if(servingInput.value&&!RecipeUnits.servingCount(servingInput.value)) {
+        toast("Enter a whole number above zero.");
+        return;
+      }
+      saveServings(servingInput.value);
+    });
+    resetServings?.addEventListener("click",()=>{
+      saveServings(null);
+      servingInput.focus();
+    });
+  }
+  function recipeRatingValue(recipe) {
+    const rating=Number(recipe.rating);
+    return Number.isInteger(rating)&&rating>=1&&rating<=5 ? String(rating) : "";
+  }
+  function renderRecipeRating(recipe) {
+    const current=recipeRatingValue(recipe);
+    const choices=[1,2,3,4,5].map(rating=>
+      `<option value="${rating}" ${String(rating)===current?"selected":""}>${rating} / 5</option>`
+    ).join("");
+    return `<label class="recipe-rating-control">
+      <span aria-hidden="true">★</span>
+      <select id="recipe-rating" aria-label="Recipe rating" title="Change recipe rating" data-recipe-id="${Forms.escapeHtml(recipe.id)}" ${pendingRatings.has(recipe.id)?"disabled":""}>
+        <option value="" disabled ${current?"":"selected"}>Rate recipe</option>
+        ${choices}
+      </select>
+    </label>`;
+  }
+  function setRatingControls(recipe, busy) {
+    const select=document.getElementById("recipe-rating");
+    if(select?.dataset.recipeId!==recipe.id) return;
+    select.value=recipeRatingValue(recipe);
+    select.disabled=busy;
+    document.getElementById("edit-detail").disabled=busy;
+  }
+  function bindRecipeRating(id) {
+    const select=document.getElementById("recipe-rating");
+    select.addEventListener("change",async()=>{
+      const recipe=recipes.find(item=>item.id===id);
+      if(!recipe) return;
+      const rating=Number(select.value);
+      select.value=recipeRatingValue(recipe);
+      if(pendingRatings.has(id)||rating<1||rating>5||!Number.isInteger(rating)||String(rating)===select.value) return;
+      if(connectingDrive) { toast("Wait for Google Drive to finish connecting, then try again."); return; }
+      const restoreFocus=document.activeElement===select;
+      pendingRatings.add(id);
+      setRatingControls(recipe,true);
+      let updated=recipe;
+      try {
+        updated=await RecipeService.save({...recipe,rating});
+        recipes=recipes.map(item=>item.id===id ? updated : item);
+        toast(driveConnected?"Rating saved to Google Drive.":"Rating saved on this device.");
+        if(!location.hash||location.hash==="#/") {
+          const searchFocused=document.activeElement?.id==="search";
+          renderDashboard();
+          if(searchFocused) document.getElementById("search").focus();
+        }
+      } catch(error) {
+        toast(driveConnected ? `Could not save your rating. ${driveErrorMessage(error)}` : "Could not save your rating. Try again.");
+      } finally {
+        pendingRatings.delete(id);
+        setRatingControls(updated,false);
+        if(restoreFocus&&select.isConnected&&document.activeElement===document.body) select.focus();
+      }
+    });
   }
   function renderDetail(id) {
     const r=recipes.find(x=>x.id===id);
     if(!r){renderDashboard();return;}
     const originColors=Inventory.originColors(recipes);
     const origin=Inventory.originName(r.origin,Object.keys(originColors));
-    const image=(r.image_paths||[]).find(p=>p?.startsWith("data:"));
-    app.innerHTML=shell(`<main class="main">
+    const photo=RecipePhotos.cover(r);
+    const hasSteps=r.steps?.length>0;
+    app.innerHTML=shell(`<main class="main recipe-detail-page">
       <div class="detail-header">
-        <button class="icon-button" id="back-detail" aria-label="Back">←</button>
+        <button class="button button-ghost recipe-back" id="back-detail" aria-label="Back to recipes">
+          <span aria-hidden="true">←</span><span class="recipe-back-label">Recipes</span>
+        </button>
         <div class="detail-actions">
-          <button class="button button-ghost" id="edit-detail">Edit</button>
-          <button class="icon-button" id="delete-detail" aria-label="Delete recipe" title="Delete recipe" style="color:var(--danger)">
+          <button class="button button-ghost" id="edit-detail" ${pendingRatings.has(id)?"disabled":""}>Edit</button>
+        </div>
+      </div>
+      <header class="card recipe-overview ${photo?"with-photo":""}">
+        <div class="recipe-summary">
+          ${photo?"":`<span class="recipe-mark" aria-hidden="true">${Forms.escapeHtml(r.imageEmoji||"🍽️")}</span>`}
+          <div class="recipe-summary-text">
+            <h1>${Forms.escapeHtml(r.title)}</h1>
+            <div class="recipe-facts">
+              <span class="tag">${Forms.escapeHtml(r.cook_time)} min</span>
+              <span class="tag" style="border-left:4px solid ${Forms.escapeHtml(originColors[origin]||"#F59E0B")}">${Forms.escapeHtml(origin)}</span>
+              <span class="tag">${Forms.escapeHtml(r.meat_type)}</span>
+              <span class="tag">${Forms.escapeHtml(r.pot_count)} ${r.pot_count===1?"pot":"pots"}</span>
+              ${renderRecipeRating(r)}
+            </div>
+          </div>
+        </div>
+        <div class="recipe-cook-action">
+          <button class="button button-primary recipe-cook-button" id="cook-detail">Start cooking</button>
+        </div>
+        ${photo?`<div class="gallery">${recipeArtwork(r,"recipe-mark")}</div>`:""}
+      </header>
+      <div class="recipe-detail-content${hasSteps?"":" prep-only"}">
+        ${renderIngredientCard(r)}
+        ${hasSteps?`<section class="card steps-card">
+          <h2>Steps</h2>
+          ${r.steps.map((step,index)=>detailStep(step,index,r.ingredients)).join("")}
+        </section>`:""}
+      </div>
+    </main>`);
+    bindShell();
+    bindRecipeRating(id);
+    bindRecipeUnits(r);
+    document.getElementById("back-detail").addEventListener("click",()=>location.hash="#/");
+    document.getElementById("edit-detail").addEventListener("click",()=>location.hash=`#/recipe/${encodeURIComponent(id)}/edit`);
+    const cookButton=document.getElementById("cook-detail");
+    cookButton.addEventListener("click",()=>{
+      history.pushState({fromRecipeDetail:id},"",`#/cook/${encodeURIComponent(id)}`);
+      route();
+    });
+    const stickyTop=document.querySelector(".navbar").offsetHeight+document.querySelector(".detail-header").offsetHeight;
+    if("IntersectionObserver" in window) {
+      cookActionObserver=new IntersectionObserver(([entry])=>{
+        cookButton.classList.toggle("is-docked",entry.boundingClientRect.top<(entry.rootBounds?.top??stickyTop));
+      },{rootMargin:`-${stickyTop}px 0px 0px 0px`,threshold:1});
+      cookActionObserver.observe(cookButton.parentElement);
+    }
+  }
+  function renderEditor(recipe) {
+    const originNames=originOptions(Inventory.originColors(recipes));
+    app.innerHTML=shell(`<main class="main recipe-editor-page">
+      <header class="recipe-editor-header">
+        <div class="recipe-editor-heading">
+          <h1>Edit Recipe</h1>
+          <button type="button" class="icon-button" id="delete-recipe" aria-label="Delete recipe" title="Delete recipe" style="color:var(--danger)">
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
               <path d="M4 7h16M9 7V4h6v3m3 0-1 13H7L6 7m4 4v5m4-5v5"/>
             </svg>
           </button>
         </div>
-      </div>
-      <div class="detail-layout"><div><div class="gallery">${image?`<img src="${image}" alt="${Forms.escapeHtml(r.title)}">`:`<span class="display">${Forms.escapeHtml(r.imageEmoji||"🍽️")}</span>`}</div></div><div class="detail-info"><p class="eyebrow">${Forms.escapeHtml(origin)} · ${r.cook_time} minutes</p><h1>${Forms.escapeHtml(r.title)}</h1><div class="tag-row"><span class="tag">★ ${r.rating}</span><span class="tag" style="border-left:5px solid ${Forms.escapeHtml(originColors[origin]||"#F59E0B")}">${Forms.escapeHtml(origin)}</span><span class="tag">${Forms.escapeHtml(r.meat_type)}</span><span class="tag">${r.pot_count} pot(s)</span></div><div class="card ingredients-card"><h2>Ingredients</h2>${r.ingredients.map(detailIngredient).join("")}</div>${r.steps?.length?`<div class="card steps-card"><h2>Steps</h2>${r.steps.map((step,index)=>detailStep(step,index,r.ingredients)).join("")}</div>`:""}<button class="button button-primary" id="cook-detail" style="width:100%;margin-top:24px;height:64px">Cook this recipe</button></div></div></main>`);
-    bindShell();
-    document.getElementById("back-detail").addEventListener("click",()=>location.hash="#/");
-    document.getElementById("edit-detail").addEventListener("click",()=>location.hash=`#/recipe/${encodeURIComponent(id)}/edit`);
-    document.getElementById("delete-detail").addEventListener("click",async()=>{
-      const sharedWarning=accessToken ? "\n\nThis removes the recipe from the shared Google Drive collection." : "";
-      if(!confirm(`Are you sure you want to delete “${r.title}”?${sharedWarning}`))return;
-      await RecipeService.remove(id);
-      const pantry=Inventory.getPantry();pantry.cooked_history=pantry.cooked_history.filter(x=>x!==id);Inventory.savePantry(pantry);
-      await refreshRecipes(false);toast("Recipe deleted");location.hash="#/";
-    });
-    document.getElementById("cook-detail").addEventListener("click",()=>{
-      history.pushState({fromRecipeDetail:id},"",`#/cook/${encodeURIComponent(id)}`);
-      route();
-    });
-  }
-  function renderEditor(recipe) {
-    const originNames=originOptions(Inventory.originColors(recipes));
-    app.innerHTML=shell(`<main class="main recipe-editor-page">
-      <header class="recipe-editor-header"><h1>Edit Recipe</h1>${Forms.renderEditorActions()}</header>
+        ${Forms.renderEditorActions()}
+      </header>
       ${Forms.renderEditor(recipe,originNames)}
     </main>`);
     bindShell();
@@ -216,6 +408,37 @@ const App = (() => {
       onDraftStateChange:syncDraftWarning
     });
     watchDraft(isDirty);
+    bindRecipeDelete(recipe,form,isDirty);
+  }
+  function bindRecipeDelete(recipe,form,isDirty) {
+    const button=document.getElementById("delete-recipe");
+    const editor=form.closest(".recipe-editor-page");
+    const saveButton=editor.querySelector("[data-save-recipe]");
+    button.addEventListener("click",async()=>{
+      if(editor.inert || saveButton.disabled) return;
+      if(connectingDrive) { toast("Wait for Google Drive to finish connecting, then try again."); return; }
+      const warnings=[`Are you sure you want to delete “${recipe.title}”?`];
+      if(driveConnected) warnings.push("This removes the recipe from the shared Google Drive collection.");
+      if(isDirty()) warnings.push("Your unsaved changes will also be lost.");
+      if(!confirm(warnings.join("\n\n"))) return;
+      editor.inert=true;
+      try { await RecipeService.remove(recipe.id); }
+      catch(error) {
+        editor.inert=false;
+        if(button.isConnected) button.focus();
+        toast(`Could not delete the recipe. ${driveErrorMessage(error)}`);
+        return;
+      }
+      const pantry=Inventory.getPantry();
+      pantry.cooked_history=pantry.cooked_history.filter(id=>id!==recipe.id);
+      Inventory.savePantry(pantry);
+      await refreshRecipes(false);
+      toast("Recipe deleted");
+      if(editor.isConnected) {
+        watchDraft();
+        location.hash="#/";
+      } else if(!location.hash || location.hash==="#/") renderDashboard();
+    });
   }
   function renderAddRecipe(initialTab) {
     const originNames=originOptions(Inventory.originColors(recipes));
@@ -306,11 +529,18 @@ const App = (() => {
     const originColors=Inventory.originColors(recipes);
     const configuredFolder=window.LECOOOKBOOOK_CONFIG?.googleDriveFolderId||"";
     const configuredClient=window.LECOOOKBOOOK_CONFIG?.googleOAuthClientId||"";
-    app.innerHTML=shell(`<main class="main"><div class="settings-head"><div><p class="eyebrow">Preferences</p><h1>Settings</h1></div><button class="button button-primary" id="save-settings">Save Settings</button></div><div class="settings-grid"><div class="card settings-card"><h2>Origin colors</h2><div id="origin-colors">${Object.entries(originColors).map(([name,color])=>`<div class="origin-row"><input class="input origin-name" value="${Forms.escapeHtml(name)}" aria-label="Origin name"><input type="color" class="origin-color" value="${Forms.escapeHtml(color)}" aria-label="${Forms.escapeHtml(name)} color"></div>`).join("")}</div><button class="button button-ghost" id="add-origin">＋ Add origin</button></div><div class="card settings-card"><h2>Appearance</h2><div class="field"><label for="theme">Color mode</label><select id="theme" class="input"><option value="system" ${settings.theme==="system"?"selected":""}>System</option><option value="light" ${settings.theme==="light"?"selected":""}>Light</option><option value="dark" ${settings.theme==="dark"?"selected":""}>Dark</option></select></div><h2>Google Drive</h2><p class="small">${configuredFolder?"Folder configured: "+Forms.escapeHtml(configuredFolder):"No Google Drive folder configured."}</p><p class="small">${configuredClient?(accessToken?"Connected and ready to sync.":"OAuth client configured."):"OAuth Web Client ID is not configured in config.js."}</p></div></div></main>`);
+    app.innerHTML=shell(`<main class="main"><div class="settings-head"><div><p class="eyebrow">Preferences</p><h1>Settings</h1></div><button class="button button-primary" id="save-settings">Save Settings</button></div><div class="settings-grid"><div class="card settings-card"><h2>Origin colors</h2><div id="origin-colors">${Object.entries(originColors).map(([name,color])=>`<div class="origin-row"><input class="input origin-name" value="${Forms.escapeHtml(name)}" aria-label="Origin name"><input type="color" class="origin-color" value="${Forms.escapeHtml(color)}" aria-label="${Forms.escapeHtml(name)} color"></div>`).join("")}</div><button class="button button-ghost" id="add-origin">＋ Add origin</button></div><div class="card settings-card"><h2>Appearance</h2><div class="field"><label for="theme">Color mode</label><select id="theme" class="input"><option value="system" ${settings.theme==="system"?"selected":""}>System</option><option value="light" ${settings.theme==="light"?"selected":""}>Light</option><option value="dark" ${settings.theme==="dark"?"selected":""}>Dark</option></select></div><div class="field"><label for="default-target-servings">Default servings</label><input id="default-target-servings" class="input" type="number" min="1" step="1" value="${RecipeUnits.servingCount(settings.defaultServings)||""}" placeholder="Use each recipe’s serving count"></div><h2>Google Drive</h2><p class="small">${configuredFolder?"Folder configured: "+Forms.escapeHtml(configuredFolder):"No Google Drive folder configured."}</p><p class="small">${configuredClient?(driveConnected?"Connected. New saves go to Google Drive.":"Connect Drive to save recipes to the shared folder."):"OAuth Web Client ID is not configured in config.js."}</p></div></div></main>`);
     bindShell();
     document.getElementById("add-origin").addEventListener("click",()=>document.getElementById("origin-colors").insertAdjacentHTML("beforeend",`<div class="origin-row"><input class="input origin-name" value="" placeholder="Country"><input type="color" class="origin-color" value="#F59E0B"></div>`));
     document.getElementById("save-settings").addEventListener("click",()=>{
       settings.theme=document.getElementById("theme").value;
+      const servings=document.getElementById("default-target-servings");
+      if(!servings.reportValidity()) return;
+      if(servings.value&&!RecipeUnits.servingCount(servings.value)) {
+        toast("Enter a whole number above zero for default servings.");
+        return;
+      }
+      settings.defaultServings=RecipeUnits.servingCount(servings.value);
       const editedOrigins=new Map();
       const names=originOptions(originColors);
       document.querySelectorAll(".origin-row").forEach(row=>{
@@ -345,10 +575,17 @@ const App = (() => {
     return saved;
   }
   async function saveAndOpen(recipe,message,form) {
-    const saved=await persistRecipe(recipe);
+    if(connectingDrive) throw new Error("Wait for Google Drive to finish connecting, then save again.");
+    const shared=driveConnected;
+    let saved;
+    try { saved=await persistRecipe(recipe); }
+    catch(error) {
+      const details=shared ? driveErrorMessage(error) : "Try again.";
+      throw new Error(`Could not save the recipe. ${details}`);
+    }
     if (recipes.some(item=>item.id===saved.id)) recipes=recipes.map(item=>item.id===saved.id?saved:item);
     else recipes=[saved,...recipes];
-    toast(message);
+    toast(shared ? `${message} to Google Drive.` : `${message} on this device. Connect Drive and save it again to share it.`);
     if (form.isConnected) {
       watchDraft();
       location.hash=`#/recipe/${encodeURIComponent(saved.id)}`;
@@ -357,29 +594,59 @@ const App = (() => {
   }
   async function saveManualRecipe(recipe,form) {
     try { return await saveAndOpen(recipe,"Recipe saved",form); }
-    catch { toast("Failed to save recipe."); return false; }
+    catch(error) { toast(error.message); return false; }
   }
-  async function connectDrive() {
+  function driveErrorMessage(error) {
+    const status=Number(error?.status??error?.result?.error?.code);
+    const reason=error?.reason??error?.result?.error?.errors?.[0]?.reason;
+    if(status===401) return "Your Google Drive session expired. Connect Drive again and retry.";
+    if(reason==="appNotAuthorizedToFile") return "This app hasn’t been granted access to the shared recipe folder.";
+    if(status===403||status===404) return "Check that the signed-in Google account can edit the shared recipe folder and that the app has access to it.";
+    return error instanceof Error ? error.message : "Google Drive could not complete the request. Try again.";
+  }
+  function connectDrive() {
+    if(connectingDrive) return;
+    if(pendingRatings.size) { toast("Wait for the rating to save, then connect to Google Drive."); return; }
     const clientId=window.LECOOOKBOOOK_CONFIG?.googleOAuthClientId;
     if(!clientId){
       toast("Configure googleOAuthClientId in config.js.");
       navigate("#/settings");
       return;
     }
-    if(!window.google?.accounts?.oauth2){toast("Google Identity Services is still loading.");return;}
-    const tokenClient=google.accounts.oauth2.initTokenClient({client_id:clientId,scope:"https://www.googleapis.com/auth/drive.file",callback:async response=>{
-      if(response.error){toast("Google authentication failed.");return;}
-      accessToken=response.access_token;
-      await RecipeService.initDrive(accessToken);
-      try{
-        await refreshRecipes(true);
-        const driveButton=document.getElementById("drive-auth");
-        if(driveButton) driveButton.textContent="Drive connected";
-        route();
-        toast("Connected to Google Drive");
-      }catch(e){toast("Failed to connect to Google Drive. Check permissions.");}
-    }});
-    tokenClient.requestAccessToken({prompt:"consent"});
+    if(!window.google?.accounts?.oauth2||!window.gapi?.load){toast("Google Drive is still loading. Try again.");return;}
+    connectingDrive=true;
+    updateDriveButton();
+    const finishConnection=()=>{
+      connectingDrive=false;
+      updateDriveButton();
+    };
+    const signInFailed=()=>{
+      finishConnection();
+      toast("Google Drive sign-in didn’t complete. Try again.");
+    };
+    try {
+      const tokenClient=google.accounts.oauth2.initTokenClient({
+        client_id:clientId,
+        scope:"https://www.googleapis.com/auth/drive.file",
+        error_callback:signInFailed,
+        callback:async response=>{
+          if(response.error||!response.access_token){signInFailed();return;}
+          try {
+            recipes=await RecipeService.initDrive(response.access_token);
+            driveConnected=true;
+          } catch(error) {
+            RecipeService.disconnectDrive();
+            driveConnected=false;
+            toast(`Could not connect to Google Drive. ${driveErrorMessage(error)}`);
+          } finally {
+            finishConnection();
+          }
+          route();
+          if(driveConnected) toast("Connected to Google Drive");
+        }
+      });
+      tokenClient.requestAccessToken({prompt:"consent"});
+    } catch { signInFailed(); }
   }
   function toast(message) {
     const region=document.getElementById("toast-region");

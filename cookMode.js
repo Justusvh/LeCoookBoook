@@ -44,11 +44,14 @@ const CookMode = (() => {
   }
   function prepChecklist() {
     const ingredients=Array.isArray(state.recipe.ingredients)?state.recipe.ingredients:[];
+    const system=RecipeUnits.recipeSystem(state.recipe);
+    const scale=RecipeUnits.servingScale(state.recipe);
     const rows=ingredients.map((ingredient,index)=>{
       const prep=typeof ingredient.prep==="string"?ingredient.prep.trim():"";
+      const quantity=RecipeUnits.formatQuantity(ingredient.quantity,system,scale);
       return `<li><label class="prep-ingredient">
         <input type="checkbox" data-prep-item="${index}" ${state.prepared.has(index)?"checked":""}>
-        <span><strong>${Forms.escapeHtml(ingredient.name)}</strong>${ingredient.quantity?` <span class="prep-quantity">${Forms.escapeHtml(ingredient.quantity)}</span>`:""}${prep?`<span class="prep-note">${Forms.escapeHtml(prep)}</span>`:""}</span>
+        <span><strong>${Forms.escapeHtml(ingredient.name)}</strong>${quantity?` <span class="prep-quantity">${Forms.escapeHtml(quantity)}</span>`:""}${prep?`<span class="prep-note">${Forms.escapeHtml(prep)}</span>`:""}</span>
       </label></li>`;
     }).join("");
     return `<section class="step-card"><p class="eyebrow">Prep</p><h2 id="cook-step-heading" tabindex="-1">Prepare ingredients</h2>

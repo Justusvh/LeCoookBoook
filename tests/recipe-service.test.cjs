@@ -1,0 +1,234 @@
+const assert = require("node:assert/strict");
+const {webcrypto} = require("node:crypto");
+const {readFileSync} = require("node:fs");
+const {test} = require("node:test");
+const vm = require("node:vm");
+const path = require("node:path");
+
+const source = readFileSync(path.join(__dirname, "..", "recipeService.js"), "utf8");
+const folderType = "application/vnd.google-apps.folder";
+const rootId = "family-root";
+const cacheKey = "lecoookboook.recipes.v1";
+
+function recipe(id, fields = {}) {
+  return {
+    id, title: id, origin: "Italy", rating: 3, cook_time: 10, meat_type: "Vegan", pot_count: 0,
+    ingredients: [{name:"Apple",quantity:"1",prep:"Slice."}], steps: [], image_paths: [], ...fields
+  };
+}
+
+function unpackUpload(headers, body) {
+  const contentType = headers["Content-Type"];
+  const boundary = /^multipart\/related;\s*boundary=([\w-]+)$/.exec(contentType)?.[1];
+  assert.ok(boundary, `Drive upload must use multipart/related, received ${contentType}`);
+  const firstHeader = Buffer.from(`--${boundary}\r\nContent-Type: application/json; charset=utf-8\r\n\r\n`);
+  const nextHeader = Buffer.from(`\r\n--${boundary}\r\nContent-Type: `);
+  const closing = Buffer.from(`\r\n--${boundary}--\r\n`);
+  assert.ok(body.subarray(0, firstHeader.length).equals(firstHeader));
+  assert.ok(body.subarray(-closing.length).equals(closing));
+  const nextPart = body.indexOf(nextHeader, firstHeader.length);
+  assert.notEqual(nextPart, -1, "The file must follow its metadata");
+  const mediaStart = body.indexOf("\r\n\r\n", nextPart + nextHeader.length);
+  assert.notEqual(mediaStart, -1, "The media part needs its own Content-Type header");
+  return {
+    metadata: JSON.parse(body.subarray(firstHeader.length, nextPart).toString()),
+    bytes: body.subarray(mediaStart + 4, body.length - closing.length)
+  };
+}
+
+function fakeDrive() {
+  const storage = new Map();
+  const entries = new Map([[rootId, {id:rootId, name:"Family", mimeType:folderType, capabilities:{canAddChildren:true}}]]);
+  const uploads = [];
+  let token = null;
+  let nextId = 0;
+  const faults = {root: null, list: null, upload: null};
+  function add(entry) {
+    const file = {...entry, id: `drive-${++nextId}`};
+    entries.set(file.id, file);
+    return file;
+  }
+  const files = {
+    async get({fileId, alt, supportsAllDrives}) {
+      assert.equal(supportsAllDrives, true);
+      if (fileId === rootId && faults.root) throw faults.root;
+      const file = entries.get(fileId);
+      assert.ok(file, `Unknown Drive file ${fileId}`);
+      return {result:alt === "media" ? JSON.parse(file.bytes.toString()) : file};
+    },
+    async list({q, pageToken, supportsAllDrives, includeItemsFromAllDrives}) {
+      assert.equal(supportsAllDrives, true);
+      assert.equal(includeItemsFromAllDrives, true);
+      if (faults.list) throw faults.list;
+      const parent = /'([^']+)' in parents/.exec(q)?.[1];
+      assert.ok(parent, `Drive list requires a parent: ${q}`);
+      const name = /name='([^']+)'/.exec(q)?.[1];
+      const mimeType = /mimeType='([^']+)'/.exec(q)?.[1];
+      const matches = [...entries.values()].filter(file =>
+        file.parents?.includes(parent) && (!name || file.name === name) && (!mimeType || file.mimeType === mimeType)
+      );
+      const index = Number(pageToken) || 0;
+      return {result:{files:matches.slice(index,index+1), nextPageToken:index+1 < matches.length ? String(index+1) : undefined}};
+    },
+    async create({resource,supportsAllDrives}) {
+      assert.ok(token);
+      assert.equal(supportsAllDrives,true);
+      assert.equal(resource.mimeType,folderType);
+      assert.ok(entries.has(resource.parents[0]));
+      return {result:add(resource)};
+    }
+  };
+  const gapi = {
+    load(_module, options) { options.callback(); },
+    client: {init:async()=>{}, setToken:next=>{token=next?.access_token ?? null;}, drive:{files}}
+  };
+  async function fetch(url, options = {}) {
+    if (url.startsWith("data:image/")) {
+      const [,data] = url.split(",");
+      return new Response(Buffer.from(data, "base64"), {headers:{"Content-Type":"image/webp"}});
+    }
+    const endpoint = new URL(url);
+    assert.equal(endpoint.hostname, "www.googleapis.com");
+    assert.equal(options.headers.Authorization, "Bearer fixture-token");
+    assert.equal(endpoint.searchParams.get("supportsAllDrives"), "true");
+    const id = endpoint.pathname.split("/").at(-1);
+    if (options.method === "GET" || !options.method) {
+      assert.equal(endpoint.searchParams.get("alt"),"media");
+      const file = entries.get(id);
+      return file ? new Response(file.bytes,{headers:{"Content-Type":file.mimeType}}) : new Response(null,{status:404});
+    }
+    assert.match(endpoint.pathname,/^\/upload\/drive\/v3\/files(?:\/[^/]+)?$/);
+    assert.equal(endpoint.searchParams.get("uploadType"),"multipart");
+    const {metadata, bytes} = unpackUpload(options.headers,Buffer.from(await options.body.arrayBuffer()));
+    uploads.push({method:options.method, name:metadata.name, bytes});
+    if (metadata.name === faults.upload) {
+      return new Response(JSON.stringify({error:{errors:[{reason:"insufficientFilePermissions"}]}}),{status:403});
+    }
+    if (options.method === "POST") {
+      assert.equal(id,"files");
+      assert.equal(metadata.parents.length,1);
+      assert.ok(entries.has(metadata.parents[0]));
+      return new Response(JSON.stringify({id:add({...metadata,bytes}).id}));
+    }
+    assert.equal(options.method,"PATCH");
+    assert.equal(metadata.parents,undefined,"Updating a file must preserve its parent");
+    assert.ok(entries.has(id));
+    Object.assign(entries.get(id),metadata,{bytes});
+    return new Response(JSON.stringify({id}));
+  }
+  const context = vm.createContext({
+    window:{LECOOOKBOOOK_CONFIG:{googleDriveFolderId:rootId},gapi},
+    localStorage:{getItem:key=>storage.get(key)??null,setItem:(key,value)=>storage.set(key,value)},
+    gapi,fetch,Blob,URL,crypto:webcrypto,console
+  });
+  vm.runInContext(source + "\nglobalThis.testService = RecipeService;",context,{filename:"recipeService.js"});
+  const recordedRecipes = () => [...entries.values()].filter(file=>file.name==="recipe.json");
+  return {service:context.testService, entries, uploads, storage, faults, recordedRecipes, getToken:()=>token};
+}
+
+test("connected saves send valid Drive multipart data and reload from the recipe folder", async () => {
+  const drive = fakeDrive();
+  const {service,uploads,entries,storage,recordedRecipes} = drive;
+  const image = Buffer.from([0,255,13,10,128,45,54]);
+  const withPhoto = recipe("recipe-one",{image_paths:[`data:image/webp;base64,${image.toString("base64")}`]});
+  await service.initDrive("fixture-token");
+  assert.equal(entries.size,1,"Connecting should only read Drive");
+  await service.save(withPhoto);
+  await service.save(recipe("recipe-two"));
+  const file = recordedRecipes().find(entry=>JSON.parse(entry.bytes).id==="recipe-one");
+  assert.ok(file);
+  const parents = [entries.get(file.parents[0]),entries.get(entries.get(file.parents[0]).parents[0])];
+  assert.deepEqual(parents.map(parent=>parent.name),["recipe-one","recipes"]);
+  const storedRecipe = JSON.parse(file.bytes);
+  assert.equal(storedRecipe.ingredients[0].prep,"Slice.");
+  assert.match(storedRecipe.image_paths[0],/\.webp$/);
+  const attachment = [...entries.values()].find(entry=>entry.name===storedRecipe.image_paths[0]);
+  assert.ok(attachment.bytes.equals(image));
+  assert.deepEqual(uploads.map(upload=>upload.method),["POST","POST","POST"]);
+  const refreshed = await service.list();
+  assert.deepEqual(Array.from(refreshed,item=>item.id).sort(),["recipe-one","recipe-two"]);
+  const preview = service.imageSource(withPhoto.id,storedRecipe.image_paths[0]);
+  assert.match(preview,/^blob:/);
+  assert.ok(Buffer.from(await (await fetch(preview)).arrayBuffer()).equals(image));
+  assert.ok(!storage.get(cacheKey).includes("blob:"),"Drive preview URLs must stay out of storage");
+  await service.save({...refreshed.find(item=>item.id==="recipe-one"),rating:5});
+  assert.equal(uploads.at(-1).method,"PATCH");
+  assert.equal(JSON.parse(file.bytes).rating,5);
+  assert.equal(recordedRecipes().length,2);
+  service.disconnectDrive();
+});
+
+test("a failed Drive upload leaves the saved copy intact and a retry updates the same file", async () => {
+  const {service,faults,recordedRecipes,uploads} = fakeDrive();
+  await service.initDrive("fixture-token");
+  const original = recipe("existing");
+  await service.save(original);
+  const id = recordedRecipes()[0].id;
+  faults.upload = "recipe.json";
+  await assert.rejects(service.save({...original,rating:5}),error=>
+    error.status === 403 && error.reason === "insufficientFilePermissions"
+  );
+  assert.equal(service.getCache()[0].rating,3);
+  assert.equal(JSON.parse(recordedRecipes()[0].bytes).rating,3);
+  faults.upload = null;
+  await service.save({...original,rating:5});
+  assert.equal(uploads.at(-1).method,"PATCH");
+  assert.equal(recordedRecipes()[0].id,id);
+  assert.equal(recordedRecipes().length,1);
+});
+
+test("replacing a photo cannot change the old recipe when its JSON upload fails", async () => {
+  const {service,faults,entries,recordedRecipes,uploads} = fakeDrive();
+  const photo = bytes=>`data:image/webp;base64,${Buffer.from(bytes).toString("base64")}`;
+  const original = recipe("photo-replacement",{image_paths:[photo([1,2]),photo([3,4])]});
+  await service.initDrive("fixture-token");
+  await service.save(original);
+  const shared = recordedRecipes()[0];
+  const oldPaths = JSON.parse(shared.bytes).image_paths;
+  faults.upload = "recipe.json";
+  const updated = {...original,image_paths:[original.image_paths[1],photo([5,6])]};
+  await assert.rejects(service.save(updated),error=>error.status===403);
+  assert.deepEqual(JSON.parse(shared.bytes).image_paths,oldPaths);
+  const oldPhotos=oldPaths.map(name=>{
+    const file=[...entries.values()].find(entry=>entry.name===name);
+    return Array.from(file.bytes);
+  });
+  assert.deepEqual(oldPhotos,[[1,2],[3,4]]);
+  faults.upload = null;
+  const requestCount = uploads.length;
+  await service.save(updated);
+  assert.deepEqual(uploads.slice(requestCount).map(upload=>upload.name),["recipe.json"]);
+  assert.equal(JSON.parse(shared.bytes).image_paths[0],oldPaths[1]);
+});
+
+test("failed folder access or listing clears authentication and leaves the browser library intact", async () => {
+  const {service,faults,getToken,uploads} = fakeDrive();
+  await service.save(recipe("device-only"));
+  faults.root = {status:404};
+  await assert.rejects(service.initDrive("fixture-token"),error=>error.status===404);
+  assert.equal(getToken(),null);
+  faults.root = null;
+  faults.list = {status:403};
+  await assert.rejects(service.initDrive("fixture-token"),error=>error.status===403);
+  assert.equal(getToken(),null);
+  await service.save(recipe("still-local"));
+  assert.deepEqual(uploads,[]);
+  assert.equal(service.getCache()[0].id,"still-local");
+  assert.equal(service.getCache()[1].id,"device-only");
+});
+
+test("connecting retains old and newly saved device recipes until they are explicitly shared", async () => {
+  const {service,uploads,storage,recordedRecipes} = fakeDrive();
+  const prior = recipe("saved-before-update");
+  storage.set(cacheKey,JSON.stringify([prior]));
+  const local = recipe("saved-while-disconnected");
+  await service.save(local);
+  const connected = await service.initDrive("fixture-token");
+  assert.deepEqual(Array.from(connected,item=>item.id),[local.id,prior.id]);
+  assert.equal(uploads.length,0);
+  await service.save(local);
+  assert.equal(uploads.length,1);
+  assert.equal(JSON.parse(recordedRecipes()[0].bytes).id,local.id);
+  const refreshed = await service.list();
+  assert.deepEqual(Array.from(refreshed,item=>item.id),[prior.id,local.id]);
+});

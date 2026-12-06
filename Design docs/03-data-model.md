@@ -6,12 +6,13 @@ Represents an individual recipe document stored as a JSON file in Google Drive.
 - **title** (string, required) — The name of the recipe.
 - **origin** (string, required) — Country of origin for color-coding.
 - **cook_time** (number, required) — Total time in minutes.
+- **servings** (number, optional) — Original number of people the ingredient amounts serve. User adjustments change displayed amounts without changing the saved recipe.
 - **rating** (number, required) — 1 to 5 integer.
 - **meat_type** (string, required) — e.g., Poultry, Beef, Vegan, Vegetarian.
 - **pot_count** (number, required) — Number of pots/pans required.
 - **ingredients** (array, required) — List of objects with a plain ingredient name, quantity, optional ID, and optional free-text `prep` note. Cooking Mode uses the amounts and prep notes to build the opening checklist. Pantry matching uses the plain ingredient name.
 - **steps** (array, required) — Ordered actions with ingredient IDs, heat, duration in minutes, and an optional `stage` of `prep`, `cook`, or `finish`. Set duration to 0 for steps without a timer. Use an empty array when the prep checklist covers the entire recipe.
-- **image_paths** (array, required) — List of filenames stored in the folder.
+- **image_paths** (array, required) — List of attached image filenames or image URLs. Device-only recipes can store pasted or uploaded photos inline until saved to Drive.
 
 ### LocalPantry
 Stored in browser LocalStorage to track user-specific inventory.

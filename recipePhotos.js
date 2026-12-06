@@ -1,0 +1,212 @@
+const RecipePhotos = (() => {
+  function imageURL(value) {
+    try {
+      const url = new URL(value);
+      if (["https:", "http:"].includes(url.protocol) && !url.username && !url.password) return url.href;
+    } catch {}
+    return "";
+  }
+
+  function source(recipeId, path) {
+    if (typeof path !== "string") return "";
+    if (/^data:image\/(?:png|jpeg|gif|webp|avif);base64,/i.test(path)) return path;
+    return imageURL(path) || RecipeService.imageSource(recipeId, path);
+  }
+
+  function cover(recipe) {
+    for (const path of recipe.image_paths || []) {
+      const src = source(recipe.id, path);
+      if (src) return src;
+    }
+    return "";
+  }
+
+  function render(fileId) {
+    const urlId = `${fileId}-url`;
+    return `<div class="recipe-photos" data-recipe-photos>
+      <div class="photo-controls">
+        <input id="${fileId}" type="file" accept="image/*" aria-label="Choose recipe photos" multiple>
+        <button type="button" class="button button-ghost" data-paste-photo>Paste image</button>
+      </div>
+      <label class="photo-url-label" for="${urlId}">Image URL</label>
+      <div class="photo-url-controls">
+        <input id="${urlId}" class="input" type="text" inputmode="url" autocomplete="off" placeholder="https://…" data-photo-url>
+        <button type="button" class="button button-ghost" data-add-photo-url>Add URL</button>
+      </div>
+      <ul class="image-previews" data-photo-previews hidden></ul>
+      <p class="photo-status" data-photo-status role="status"></p>
+    </div>`;
+  }
+
+  function loadImage(url) {
+    return new Promise((resolve,reject) => {
+      const image = new Image();
+      image.referrerPolicy = "no-referrer";
+      const failed = () => {
+        clearTimeout(timeout);
+        image.onload = image.onerror = null;
+        reject(new Error("Could not load that image."));
+      };
+      const timeout = setTimeout(failed, 10000);
+      image.onload = () => {
+        clearTimeout(timeout);
+        resolve(image);
+      };
+      image.onerror = failed;
+      image.src = url;
+    });
+  }
+
+  async function convertFile(file) {
+    const objectURL = URL.createObjectURL(file);
+    try {
+      const image = await loadImage(objectURL);
+      const scale = Math.min(1, 1200 / Math.max(image.naturalWidth, image.naturalHeight));
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
+      canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
+      canvas.getContext("2d").drawImage(image, 0, 0, canvas.width, canvas.height);
+      return canvas.toDataURL("image/webp", .82);
+    } finally { URL.revokeObjectURL(objectURL); }
+  }
+
+  function bind(form, recipe, onChange) {
+    const picker = form.querySelector("[data-recipe-photos]");
+    const file = picker.querySelector('input[type="file"]');
+    const paste = picker.querySelector("[data-paste-photo]");
+    const url = picker.querySelector("[data-photo-url]");
+    const addURL = picker.querySelector("[data-add-photo-url]");
+    const previews = picker.querySelector("[data-photo-previews]");
+    const status = picker.querySelector("[data-photo-status]");
+    const images = (recipe?.image_paths || []).filter(Boolean);
+    let busy = false;
+
+    function show(message) { status.textContent = message; }
+
+    function drawPreviews() {
+      previews.hidden = images.length === 0;
+      previews.replaceChildren(...images.map((path, index) => {
+        const row = document.createElement("li");
+        const image = document.createElement("img");
+        image.className = "image-preview";
+        image.alt = `Recipe photo ${index + 1}`;
+        image.referrerPolicy = "no-referrer";
+        const fallback = document.createElement("span");
+        fallback.className = "photo-preview-unavailable";
+        fallback.textContent = "Preview unavailable";
+        const src = source(recipe?.id, path);
+        image.hidden = !src;
+        fallback.hidden = Boolean(src);
+        image.addEventListener("error", () => {
+          image.hidden = true;
+          fallback.hidden = false;
+        });
+        if (src) image.src = src;
+        const remove = document.createElement("button");
+        remove.type = "button";
+        remove.className = "icon-button photo-remove";
+        remove.setAttribute("aria-label", `Remove photo ${index + 1}`);
+        remove.textContent = "×";
+        remove.addEventListener("click", () => {
+          if (busy) return;
+          images.splice(index, 1);
+          drawPreviews();
+          (previews.children[index]?.querySelector("button") || file).focus();
+          onChange();
+        });
+        row.append(image, fallback, remove);
+        return row;
+      }));
+    }
+
+    async function process(operation) {
+      if (busy || picker.inert) return false;
+      busy = true;
+      picker.inert = true;
+      show("");
+      onChange();
+      try {
+        await operation();
+        return true;
+      } catch (error) {
+        show(error.message || "Could not add that image.");
+        return false;
+      } finally {
+        busy = false;
+        picker.inert = false;
+        drawPreviews();
+        onChange();
+      }
+    }
+
+    async function appendFiles(files) {
+      let failed = false;
+      for (const selected of files) {
+        try {
+          const image = await convertFile(selected);
+          if (!images.includes(image)) images.push(image);
+        } catch { failed = true; }
+      }
+      if (failed) throw new Error("Some images could not be opened. Try a PNG, JPEG, or WebP file.");
+    }
+
+    function addPendingURL() {
+      const entered = url.value.trim();
+      if (!entered) return Promise.resolve(true);
+      const address = imageURL(entered);
+      if (!address) {
+        show("Enter a full image URL starting with https:// or http://.");
+        url.focus();
+        return Promise.resolve(false);
+      }
+      return process(async () => {
+        await loadImage(address);
+        if (!images.includes(address)) images.push(address);
+        url.value = "";
+      });
+    }
+
+    file.addEventListener("change", () => {
+      const files = Array.from(file.files);
+      file.value = "";
+      if (files.length) void process(() => appendFiles(files));
+    });
+    form.addEventListener("paste", event => {
+      const files = Array.from(event.clipboardData?.files || []).filter(item => item.type.startsWith("image/"));
+      if (files.length && !picker.inert) {
+        event.preventDefault();
+        void process(() => appendFiles(files));
+      }
+    });
+    paste.addEventListener("click", () => void process(async () => {
+      let entries;
+      try { entries = await navigator.clipboard.read(); }
+      catch { throw new Error("Use your device’s Paste command in the form, or choose an image file."); }
+      const files = [];
+      for (const entry of entries) {
+        const imageType = entry.types.find(type => type.startsWith("image/"));
+        if (imageType) files.push(await entry.getType(imageType));
+      }
+      if (!files.length) throw new Error("Copy an image first, then try Paste image again.");
+      await appendFiles(files);
+    }));
+    url.addEventListener("input", onChange);
+    url.addEventListener("keydown", event => {
+      if (event.key === "Enter") {
+        event.preventDefault();
+        void addPendingURL();
+      }
+    });
+    addURL.addEventListener("click", () => void addPendingURL());
+    drawPreviews();
+
+    return {
+      snapshot: () => [...images],
+      isBusy: () => busy,
+      hasPendingURL: () => Boolean(url.value.trim()),
+      addPendingURL
+    };
+  }
+
+  return {render, bind, cover};
+})();

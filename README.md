@@ -2,6 +2,8 @@
 
 Static recipe app with optional Google Drive sync.
 
+Run the regression tests with `node --test` on Node.js 22 or newer. The Drive tests use a fake service and never access a Google account. GitHub Actions also runs the tests on pushes and pull requests.
+
 ## Deploy to GitHub Pages
 
 This repository includes a GitHub Actions workflow at `.github/workflows/deploy-pages.yml` that deploys the site on every push to `main`.
@@ -33,6 +35,7 @@ In **Google Cloud Console → APIs & Services → Credentials**:
 2. Ensure client type is **Web application**
 3. Add this to **Authorized JavaScript origins**:
    - `https://<your-github-username>.github.io`
+   - Add `http://localhost:8000` too if you test Google sign-in in the local preview.
 
 ### 2) Configure consent screen
 
@@ -53,3 +56,7 @@ Edit [`config.js`](./config.js):
 - `googleDriveFolderId`: the Drive folder ID to store recipes
 
 If you want one shared family folder, share that folder with each family member account with edit access.
+
+Select **Connect Drive** in the app before saving to the shared collection. A connected save writes `recipes/<recipe-id>/recipe.json` inside the configured folder. A save that says **on this device** stays in that browser. To share it, connect to Drive, open the recipe, and save it again.
+
+Google Drive edit access and permission for the OAuth app are separate. The app uses Google's per-file `drive.file` scope. If it reports that it hasn't been granted access, the configured folder must also be authorized for the app. See [Google's guidance on Drive file authorization](https://developers.google.com/workspace/drive/api/guides/handle-errors#appNotAuthorizedToFile).

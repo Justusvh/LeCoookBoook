@@ -57,15 +57,16 @@ const Forms = (() => {
         <div class="field"><label for="title">Recipe name</label><input id="title" class="input" value="${escapeHtml(r.title)}" required placeholder="Grandma's soup"></div>
         <div class="form-grid">
           <div class="field"><label for="origin">Country / origin</label><input id="origin" class="input" value="${escapeHtml(origin)}" list="origin-list" required><datalist id="origin-list">${originNames.map(name=>`<option value="${escapeHtml(name)}"></option>`).join("")}</datalist></div>
-          <div class="field"><label for="cook-time">Cook time (minutes)</label><input id="cook-time" type="number" min="1" class="input" value="${r.cook_time}" required></div>
-          <div class="field"><label for="rating">Rating</label><select id="rating" class="input">${[1,2,3,4,5].map(n=>`<option ${n===r.rating?"selected":""}>${n}</option>`).join("")}</select></div>
           <div class="field"><label for="meat-type">Meat type</label><select id="meat-type" class="input">${meatTypes.map(v=>`<option ${v===r.meat_type?"selected":""}>${v}</option>`).join("")}</select></div>
+          <div class="field"><label for="cook-time">Cook time (minutes)</label><input id="cook-time" type="number" min="1" class="input" value="${r.cook_time}" required></div>
+          <div class="field"><label for="servings">Servings (optional)</label><input id="servings" type="number" min="1" max="${Number.MAX_SAFE_INTEGER}" step="1" class="input" value="${escapeHtml(r.servings??"")}" placeholder="e.g. 4"></div>
+          <div class="field"><label for="rating">Rating</label><select id="rating" class="input">${[1,2,3,4,5].map(n=>`<option ${n===r.rating?"selected":""}>${n}</option>`).join("")}</select></div>
           <div class="field"><label for="pot-count">Pot / pan count</label><input id="pot-count" type="number" min="0" class="input" value="${r.pot_count}" required></div>
           <div class="field"><label for="emoji">Card emoji</label><input id="emoji" class="input" maxlength="2" value="${escapeHtml(r.imageEmoji||"")}" placeholder="🍲"></div>
         </div>
         <div class="section-builder"><h2>Ingredients</h2><div id="ingredient-manager">${r.ingredients.map(i=>ingredientManagerRow(i)).join("")}</div><button type="button" class="button button-ghost" data-add-ingredient>＋ Add ingredient</button></div>
         <div class="section-builder"><h2>Cooking steps</h2><div id="step-builder">${r.steps.map(s=>stepRow(s,r.ingredients)).join("")}</div><button type="button" class="button button-ghost" data-add-step>＋ Add step</button></div>
-        <div class="section-builder"><h2>Images</h2><label class="image-upload" for="image-input"><span><strong>Upload images</strong><br><small>Converted to WebP</small></span></label><input id="image-input" type="file" accept="image/*" multiple hidden><div class="image-previews" id="image-previews">${(r.image_paths||[]).filter(p=>p.startsWith("data:")).map(p=>`<img class="image-preview" src="${p}" alt="">`).join("")}</div></div>
+        <div class="section-builder"><h2>Photos</h2>${RecipePhotos.render("image-input")}</div>
       </form>`;
   }
   function ingredientManagerRow(i={name:"",quantity:""}) {
@@ -85,14 +86,14 @@ const Forms = (() => {
     const form=document.getElementById("recipe-form");
     const editor=form.closest(".recipe-editor-page");
     const saveButton=editor.querySelector("[data-save-recipe]");
-    const imageInput=form.querySelector("#image-input");
-    const previews=form.querySelector("#image-previews");
     const ingredientManager=form.querySelector("#ingredient-manager");
     const stepBuilder=form.querySelector("#step-builder");
-    const images=(recipe?.image_paths||[]).filter(Boolean);
     let id=recipe?.id;
-    let pendingImageLoads=0;
     let saving=false;
+    const photos=RecipePhotos.bind(form,recipe,()=>{
+      saveButton.disabled=saving||photos.isBusy();
+      updateDraftState();
+    });
 
     function readDraft() {
       const field=key=>form.querySelector(`#${key}`).value;
@@ -113,6 +114,7 @@ const Forms = (() => {
         title:field("title").trim(),
         origin:field("origin").trim(),
         cook_time:Number(field("cook-time")),
+        ...(field("servings") ? {servings:Number(field("servings"))} : {}),
         rating:Number(field("rating")),
         meat_type:field("meat-type"),
         pot_count:field("pot-count")===""?null:Number(field("pot-count")),
@@ -123,10 +125,12 @@ const Forms = (() => {
     }
 
     let savedDraft=JSON.stringify(readDraft());
-    let savedImageCount=images.length;
+    let savedPhotos=photos.snapshot();
     let wasDirty=false;
     function hasUnsavedChanges() {
-      return pendingImageLoads>0 || images.length!==savedImageCount || JSON.stringify(readDraft())!==savedDraft;
+      const currentPhotos=photos.snapshot();
+      const photosChanged=currentPhotos.length!==savedPhotos.length || currentPhotos.some((path,index)=>path!==savedPhotos[index]);
+      return photos.isBusy() || photos.hasPendingURL() || photosChanged || JSON.stringify(readDraft())!==savedDraft;
     }
     function updateDraftState() {
       if (!form.isConnected) return;
@@ -174,31 +178,11 @@ const Forms = (() => {
         updateDraftState();
       });
     });
-    imageInput.addEventListener("change",async()=>{
-      const files=[...imageInput.files];
-      if(!files.length)return;
-      pendingImageLoads++;
-      saveButton.disabled=true;
-      updateDraftState();
-      try {
-        for(const file of files) {
-          const data=await convertToWebp(file);
-          if(!form.isConnected) return;
-          if(data) {
-            images.push(data);
-            previews.insertAdjacentHTML("beforeend",`<img class="image-preview" src="${data}" alt="">`);
-          }
-        }
-      } finally {
-        pendingImageLoads--;
-        imageInput.value="";
-        saveButton.disabled=saving||pendingImageLoads>0;
-        updateDraftState();
-      }
-    });
     form.addEventListener("submit",async event=>{
       event.preventDefault();
-      if(saving||pendingImageLoads>0||!onSave)return;
+      if(saving||photos.isBusy()||!onSave)return;
+      if(photos.hasPendingURL() && !await photos.addPendingURL()) return;
+      if(!form.isConnected)return;
       const draft=readDraft();
       id??=newRecipeId();
       const out={
@@ -206,7 +190,7 @@ const Forms = (() => {
         id,
         ingredients:draft.ingredients.filter(ingredient=>ingredient.name),
         steps:draft.steps.filter(step=>step.action),
-        image_paths:[...images]
+        image_paths:photos.snapshot()
       };
       saving=true;
       form.inert=true;
@@ -214,35 +198,16 @@ const Forms = (() => {
       try {
         if(await onSave(out)===true) {
           savedDraft=JSON.stringify(draft);
-          savedImageCount=images.length;
+          savedPhotos=photos.snapshot();
           updateDraftState();
         }
       } finally {
         saving=false;
         form.inert=false;
-        saveButton.disabled=pendingImageLoads>0;
+        saveButton.disabled=photos.isBusy();
       }
     });
     return hasUnsavedChanges;
-  }
-  async function convertToWebp(file) {
-    return new Promise(resolve=>{
-      const reader=new FileReader();
-      reader.onerror=reader.onabort=()=>resolve(null);
-      reader.onload=()=>{
-        const img=new Image();
-        img.onload=()=>{
-          try {
-            const canvas=document.createElement("canvas");
-            canvas.width=img.naturalWidth;
-            canvas.height=img.naturalHeight;
-            canvas.getContext("2d").drawImage(img,0,0);
-            resolve(canvas.toDataURL("image/webp",.82));
-          } catch { resolve(null); }
-        };
-        img.onerror=()=>resolve(null); img.src=reader.result;
-      }; reader.readAsDataURL(file);
-    });
   }
   return {renderEditor,renderEditorActions,bindEditor,openSelector,escapeHtml,newRecipeId,ingredientId,ingredientName,meatTypes};
 })();

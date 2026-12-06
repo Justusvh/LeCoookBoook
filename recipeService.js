@@ -1,10 +1,16 @@
 const RecipeService = (() => {
   const CACHE_KEY = "lecoookboook.recipes.v1";
+  const LOCAL_RECIPES_KEY = "lecoookboook.local-recipes.v1";
+  const FOLDER_TYPE = "application/vnd.google-apps.folder";
+  const photoExtensions = {
+    "image/webp":"webp", "image/jpeg":"jpg", "image/png":"png", "image/gif":"gif", "image/avif":"avif"
+  };
   let token = null;
   let rootFolderId = null;
+  const imageURLs = new Map();
 
   const seed = [
-    {id:"seed-chicken-curry",title:"Chicken Curry",origin:"India",cook_time:45,rating:5,meat_type:"Poultry",pot_count:1,
+    {id:"seed-chicken-curry",title:"Chicken Curry",origin:"India",cook_time:45,servings:4,rating:5,meat_type:"Poultry",pot_count:1,
       ingredients:[
         {name:"Chicken",quantity:"500 g",prep:"Cut into bite-sized pieces."},
         {name:"Onion",quantity:"1",prep:"Finely chop."},
@@ -16,7 +22,7 @@ const RecipeService = (() => {
         {action:"Simmer",ingredient_ids:["tomato"],heat:"medium",duration:25}
       ],
       image_paths:[""],imageEmoji:"🍛"},
-    {id:"seed-pasta",title:"Creamy Tomato Pasta",origin:"Italy",cook_time:30,rating:4,meat_type:"Vegetarian",pot_count:2,
+    {id:"seed-pasta",title:"Creamy Tomato Pasta",origin:"Italy",cook_time:30,servings:4,rating:4,meat_type:"Vegetarian",pot_count:2,
       ingredients:[
         {name:"Pasta",quantity:"400 g"},
         {name:"Tomato",quantity:"4",prep:"Dice."},
@@ -29,7 +35,7 @@ const RecipeService = (() => {
         {action:"Add",ingredient_ids:["cream","parmesan"],heat:"low",duration:5}
       ],
       image_paths:[""],imageEmoji:"🍝"},
-    {id:"seed-ratatouille",title:"Garden Ratatouille",origin:"France",cook_time:50,rating:5,meat_type:"Vegan",pot_count:2,
+    {id:"seed-ratatouille",title:"Garden Ratatouille",origin:"France",cook_time:50,servings:4,rating:5,meat_type:"Vegan",pot_count:2,
       ingredients:[
         {name:"Bell Pepper",quantity:"2",prep:"Remove the seeds and dice."},
         {name:"Tomato",quantity:"5",prep:"Dice."},
@@ -41,112 +47,224 @@ const RecipeService = (() => {
         {action:"Simmer",ingredient_ids:["tomato"],heat:"low",duration:25}
       ],image_paths:[""],imageEmoji:"🥘"}
   ];
-  function getCache() {
-    try { const c=JSON.parse(localStorage.getItem(CACHE_KEY)); return Array.isArray(c)?c:seed; }
-    catch { return seed; }
+  function readCache() {
+    try {
+      const cached=JSON.parse(localStorage.getItem(CACHE_KEY));
+      return Array.isArray(cached)?cached:null;
+    } catch { return null; }
   }
+  function getCache() { return readCache()||seed; }
   function setCache(recipes) { localStorage.setItem(CACHE_KEY,JSON.stringify(recipes)); }
+  function localRecipeState() {
+    try {
+      const state=JSON.parse(localStorage.getItem(LOCAL_RECIPES_KEY));
+      return {ids:new Set(state?.ids||[]),reconciled:state?.reconciled===true};
+    } catch { return {ids:new Set(),reconciled:false}; }
+  }
+  function saveLocalRecipeState(state) {
+    localStorage.setItem(LOCAL_RECIPES_KEY,JSON.stringify({ids:[...state.ids],reconciled:state.reconciled}));
+  }
   async function list() {
-    if (token && gapi?.client) {
-      try { return await listFromDrive(); } catch (e) { console.error(e); throw e; }
+    if(!token) return getCache();
+    const shared=await listFromDrive();
+    const state=localRecipeState();
+    if(!state.reconciled) {
+      const sharedIds=new Set(shared.map(recipe=>recipe.id));
+      const defaultSeeds=new Set(seed.map(recipe=>JSON.stringify(recipe)));
+      for(const recipe of readCache()||[]) {
+        if(!sharedIds.has(recipe.id)&&!defaultSeeds.has(JSON.stringify(recipe))) state.ids.add(recipe.id);
+      }
+      state.reconciled=true;
     }
-    return getCache();
+    const local=(readCache()||[]).filter(recipe=>state.ids.has(recipe.id));
+    const recipes=[...local,...shared.filter(recipe=>!state.ids.has(recipe.id))];
+    setCache(recipes);
+    saveLocalRecipeState(state);
+    return recipes;
   }
   async function save(recipe) {
-    if(token && gapi?.client) await saveToDrive(recipe);
+    const shared=Boolean(token);
+    if(shared) await saveToDrive(recipe);
     const recipes=[...getCache()];
     const index=recipes.findIndex(r=>r.id===recipe.id);
     if(index>=0) recipes[index]=recipe; else recipes.unshift(recipe);
     setCache(recipes);
+    const state=localRecipeState();
+    if(shared) state.ids.delete(recipe.id); else state.ids.add(recipe.id);
+    saveLocalRecipeState(state);
     return recipe;
   }
   async function remove(id) {
+    if(token) await deleteFromDrive(id);
+    releaseRecipeImages(id);
     setCache(getCache().filter(r=>r.id!==id));
-    if(token && gapi?.client) await deleteFromDrive(id);
+    const state=localRecipeState();
+    state.ids.delete(id);
+    saveLocalRecipeState(state);
   }
 
   async function initDrive(accessToken) {
-    token=accessToken;
+    disconnectDrive();
+    const folderId=window.LECOOOKBOOOK_CONFIG?.googleDriveFolderId;
+    if(!folderId) throw new Error("The shared Google Drive folder is not configured.");
     await new Promise((resolve,reject)=>{
-      gapi.load("client",async()=>{
-        try {
-          await gapi.client.init({discoveryDocs:["https://www.googleapis.com/discovery/v1/apis/drive/v3/rest"]});
-          gapi.client.setToken({access_token:accessToken});
-          resolve();
-        } catch(e){reject(e);}
+      gapi.load("client",{
+        callback:resolve,
+        onerror:()=>reject(new Error("Google Drive could not load.")),
+        timeout:10000,
+        ontimeout:()=>reject(new Error("Google Drive took too long to load. Try again."))
       });
     });
+    await gapi.client.init({discoveryDocs:["https://www.googleapis.com/discovery/v1/apis/drive/v3/rest"]});
+    gapi.client.setToken({access_token:accessToken});
+    try {
+      const {result:folder}=await gapi.client.drive.files.get({
+        fileId:folderId,fields:"id,mimeType,capabilities(canAddChildren)",supportsAllDrives:true
+      });
+      if(folder?.mimeType!==FOLDER_TYPE) throw new Error("The configured Google Drive destination is not a folder.");
+      if(!folder.capabilities?.canAddChildren) throw new Error("Your Google account needs edit access to the shared recipe folder.");
+      rootFolderId=folderId;
+      token=accessToken;
+      return await list();
+    } catch(error) {
+      disconnectDrive();
+      throw error;
+    }
   }
-  async function ensureGapi() {
-    await new Promise((resolve,reject)=>{
-      let tries=0;
-      const poll=()=>{if(window.gapi?.client?.drive)resolve();else if(++tries>50)reject(new Error("Google API did not load"));else setTimeout(poll,100)};
-      poll();
+  function disconnectDrive() {
+    token=null;
+    rootFolderId=null;
+    for (const id of imageURLs.keys()) releaseRecipeImages(id);
+    window.gapi?.client?.setToken?.(null);
+  }
+  function imageSource(recipeId, path) {
+    return imageURLs.get(recipeId)?.get(path) || "";
+  }
+  function releaseRecipeImages(recipeId) {
+    for (const url of imageURLs.get(recipeId)?.values() || []) URL.revokeObjectURL(url);
+    imageURLs.delete(recipeId);
+  }
+  function queryValue(value) {
+    return String(value).replace(/\\/g,"\\\\").replace(/'/g,"\\'");
+  }
+  async function listFiles(q,fields) {
+    const files=[];
+    let pageToken;
+    do {
+      const response=await gapi.client.drive.files.list({
+        q,fields:`nextPageToken,files(${fields})`,pageToken,supportsAllDrives:true,includeItemsFromAllDrives:true
+      });
+      files.push(...(response.result.files||[]));
+      pageToken=response.result.nextPageToken;
+    } while(pageToken);
+    return files;
+  }
+  function listFolders(parentId,name) {
+    const nameFilter=name===undefined ? "" : ` and name='${queryValue(name)}'`;
+    return listFiles(`mimeType='${FOLDER_TYPE}' and '${queryValue(parentId)}' in parents and trashed=false${nameFilter}`,"id,name");
+  }
+  async function findOrCreateFolder(name,parentId) {
+    const [existing]=await listFolders(parentId,name);
+    if(existing) return existing.id;
+    const created=await gapi.client.drive.files.create({
+      resource:{name,mimeType:FOLDER_TYPE,parents:[parentId]},fields:"id",supportsAllDrives:true
     });
-  }
-  async function findOrCreateFolder(name,parentId="root") {
-    const q=`mimeType='application/vnd.google-apps.folder' and name='${name}' and '${parentId}' in parents and trashed=false`;
-    const found=await gapi.client.drive.files.list({q,fields:"files(id,name)"});
-    if(found.result.files?.length) return found.result.files[0].id;
-    const created=await gapi.client.drive.files.create({resource:{name,mimeType:"application/vnd.google-apps.folder",parents:[parentId]},fields:"id"});
     return created.result.id;
   }
+  async function findDriveFileId(name, folderId) {
+    const [file]=await listFiles(`name='${queryValue(name)}' and '${queryValue(folderId)}' in parents and trashed=false`,"id");
+    return file?.id;
+  }
+  async function uploadDriveFile(metadata, media, fileId) {
+    const metadataPart=new Blob([JSON.stringify(metadata)],{type:"application/json; charset=UTF-8"});
+    const boundary=`lecoookboook-${crypto.randomUUID()}`;
+    const contentType=`multipart/related; boundary=${boundary}`;
+    const body=new Blob([
+      `--${boundary}\r\nContent-Type: ${metadataPart.type}\r\n\r\n`,metadataPart,
+      `\r\n--${boundary}\r\nContent-Type: ${media.type||"application/octet-stream"}\r\n\r\n`,media,
+      `\r\n--${boundary}--\r\n`
+    ],{type:contentType});
+    const path=fileId?`/${encodeURIComponent(fileId)}`:"";
+    const response=await fetch(`https://www.googleapis.com/upload/drive/v3/files${path}?uploadType=multipart&supportsAllDrives=true`,{
+      method:fileId?"PATCH":"POST",
+      headers:{Authorization:`Bearer ${token}`,"Content-Type":contentType},
+      body
+    });
+    if(!response.ok) {
+      let reason;
+      try { reason=(await response.json()).error?.errors?.[0]?.reason; } catch {}
+      const error=new Error(`Could not save ${metadata.name} to Google Drive (${response.status}${reason?`: ${reason}`:""}).`);
+      error.status=response.status;
+      error.reason=reason;
+      throw error;
+    }
+  }
   async function saveToDrive(recipe) {
-    await ensureGapi();
-    rootFolderId=window.LECOOOKBOOOK_CONFIG?.googleDriveFolderId||"";
-    if(!rootFolderId) throw new Error("Google Drive folder is not configured.");
     const recipesFolderId=await findOrCreateFolder("recipes",rootFolderId);
     const folderId=await findOrCreateFolder(recipe.id,recipesFolderId);
     const driveRecipe={...recipe,image_paths:[...(recipe.image_paths||[])]};
     for(let i=0;i<(recipe.image_paths||[]).length;i++){
       const image=recipe.image_paths[i];
       if(!image?.startsWith("data:image/")) continue;
-      const filename=`image-${i+1}.webp`;
       const blob=await (await fetch(image)).blob();
-      const imageMetadata={name:filename,mimeType:"image/webp",parents:[folderId]};
-      const imageForm=new FormData();
-      imageForm.append("metadata",new Blob([JSON.stringify(imageMetadata)],{type:"application/json"}));
-      imageForm.append("file",blob);
-      await fetch(`https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart`,{method:"POST",headers:{Authorization:`Bearer ${token}`},body:imageForm});
+      const digest=await crypto.subtle.digest("SHA-256",await blob.arrayBuffer());
+      const hash=Array.from(new Uint8Array(digest),byte=>byte.toString(16).padStart(2,"0")).join("");
+      const filename=`image-${hash}.${photoExtensions[blob.type]||"webp"}`;
+      const fileId=await findDriveFileId(filename,folderId);
+      if(!fileId) await uploadDriveFile({name:filename,mimeType:blob.type||"image/webp",parents:[folderId]},blob);
       driveRecipe.image_paths[i]=filename;
     }
-    const q=`name='recipe.json' and '${folderId}' in parents and trashed=false`;
-    const existing=await gapi.client.drive.files.list({q,fields:"files(id)"});
+    const fileId=await findDriveFileId("recipe.json",folderId);
     const blob=new Blob([JSON.stringify(driveRecipe,null,2)],{type:"application/json"});
-    const metadata={name:"recipe.json",mimeType:"application/json",parents:existing.result.files?.length?undefined:[folderId]};
-    const form=new FormData();
-    form.append("metadata",new Blob([JSON.stringify(metadata)],{type:"application/json"}));
-    form.append("file",blob);
-    const method=existing.result.files?.length?"PATCH":"POST";
-    const path=existing.result.files?.length
-      ?`https://www.googleapis.com/upload/drive/v3/files/${existing.result.files[0].id}?uploadType=multipart`
-      :`https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart`;
-    const response=await fetch(path,{method,headers:{Authorization:`Bearer ${token}`},body:form});
-    if(!response.ok) throw new Error(`Could not save recipe to Google Drive (${response.status}).`);
+    await uploadDriveFile({name:"recipe.json",mimeType:"application/json",parents:fileId?undefined:[folderId]},blob,fileId);
+  }
+  async function loadRecipeImages(recipe, folderId) {
+    const names=(recipe.image_paths||[]).filter(path=>
+      typeof path==="string" && /^[^/:\\]+\.(?:webp|png|jpe?g|gif|avif)$/i.test(path)
+    );
+    if(!names.length) return;
+    const files=await listFiles(`'${queryValue(folderId)}' in parents and trashed=false`,"id,name");
+    const downloaded=new Map();
+    const sessionToken=token;
+    await Promise.allSettled([...new Set(names)].map(async name=>{
+      const file=files.find(candidate=>candidate.name===name);
+      if(!file) return;
+      const response=await fetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(file.id)}?alt=media&supportsAllDrives=true`,{
+        headers:{Authorization:`Bearer ${sessionToken}`}
+      });
+      if(!response.ok) return;
+      const blob=await response.blob();
+      if(blob.type.startsWith("image/") && blob.type!=="image/svg+xml") downloaded.set(name,URL.createObjectURL(blob));
+    }));
+    if(token!==sessionToken) {
+      for(const src of downloaded.values()) URL.revokeObjectURL(src);
+      return;
+    }
+    releaseRecipeImages(recipe.id);
+    imageURLs.set(recipe.id,downloaded);
   }
   async function listFromDrive() {
-    await ensureGapi();
-    rootFolderId=window.LECOOOKBOOOK_CONFIG?.googleDriveFolderId||"";
-    if(!rootFolderId) throw new Error("Google Drive folder is not configured.");
-    const recipesFolderId=await findOrCreateFolder("recipes",rootFolderId);
-    const folders=await gapi.client.drive.files.list({q:`'${recipesFolderId}' in parents and mimeType='application/vnd.google-apps.folder' and trashed=false`,fields:"files(id,name)"});
+    const [recipesFolder]=await listFolders(rootFolderId,"recipes");
+    if(!recipesFolder) return [];
     const recipes=[];
-    for(const folder of folders.result.files||[]) {
-      const files=await gapi.client.drive.files.list({q:`name='recipe.json' and '${folder.id}' in parents and trashed=false`,fields:"files(id)"});
-      if(!files.result.files?.length) continue;
-      const res=await gapi.client.drive.files.get({fileId:files.result.files[0].id,alt:"media"});
-      recipes.push(res.result||JSON.parse(res.body||"{}"));
+    const photos=[];
+    for(const folder of await listFolders(recipesFolder.id)) {
+      const fileId=await findDriveFileId("recipe.json",folder.id);
+      if(!fileId) continue;
+      const res=await gapi.client.drive.files.get({fileId,alt:"media",supportsAllDrives:true});
+      const recipe=res.result||JSON.parse(res.body||"{}");
+      recipes.push(recipe);
+      photos.push(loadRecipeImages(recipe,folder.id));
     }
-    setCache(recipes);
+    await Promise.allSettled(photos);
     return recipes;
   }
   async function deleteFromDrive(id) {
-    await ensureGapi();
-    rootFolderId=window.LECOOOKBOOOK_CONFIG?.googleDriveFolderId||"";
-    if(!rootFolderId) throw new Error("Google Drive folder is not configured.");
-    const recipesFolderId=await findOrCreateFolder("recipes",rootFolderId);
-    const found=await gapi.client.drive.files.list({q:`name='${id}' and '${recipesFolderId}' in parents and mimeType='application/vnd.google-apps.folder' and trashed=false`,fields:"files(id)"});
-    for(const file of found.result.files||[]) await gapi.client.drive.files.update({fileId:file.id,resource:{trashed:true}});
+    const [recipesFolder]=await listFolders(rootFolderId,"recipes");
+    if(!recipesFolder) return;
+    for(const folder of await listFolders(recipesFolder.id,id)) {
+      await gapi.client.drive.files.update({fileId:folder.id,resource:{trashed:true},supportsAllDrives:true});
+    }
   }
-  return {list,save,remove,initDrive,getCache};
+  return {list,save,remove,initDrive,disconnectDrive,getCache,imageSource};
 })();
