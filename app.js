@@ -113,6 +113,7 @@ const App = (() => {
   function renderDashboard() {
     const originColors=Inventory.originColors(recipes);
     const originNames=originOptions(originColors);
+    const pantry=Inventory.getPantry();
     const selectedOrigin=Inventory.originKey(filter.origin);
     const activeFilters=Object.entries(filter).filter(([key,value])=>key!=="search"&&value).length;
     const filtered=recipes.filter(r=>{
@@ -127,7 +128,11 @@ const App = (() => {
       if(filter.pots&&r.pot_count>Number(filter.pots))return false;
       return true;
     });
-    app.innerHTML=shell(`<main class="main"><div class="dashboard-head"><div class="dashboard-title"><p class="eyebrow">Recipe library</p><h1>Your recipes</h1></div><div class="dashboard-actions"><button class="button button-primary" id="add-recipe"><span>＋</span><span>Add Recipe</span></button></div></div>
+    app.innerHTML=shell(`<main class="main dashboard-page">
+      <header class="dashboard-head">
+        <h1>Your recipes</h1>
+        <button class="button button-primary" id="add-recipe"><span aria-hidden="true">＋</span> Add Recipe</button>
+      </header>
       <div class="recipe-search">
         <div class="search-toolbar">
           <div class="search"><span class="search-icon" aria-hidden="true">⌕</span><input id="search" class="input" aria-label="Search recipes" placeholder="Search recipes…" value="${Forms.escapeHtml(filter.search)}"></div>
@@ -143,7 +148,7 @@ const App = (() => {
           ${filterSelect("pots","Pot count",["0","1","2","3"])}
         </div>
       </div>
-      ${filtered.length?`<div class="recipe-grid ${layout==="list"?"list":""}" id="recipe-grid">${filtered.map(recipe=>card(recipe,Inventory.originName(recipe.origin,originNames),originColors)).join("")}</div>`:`<div class="empty-state"><div class="empty-icon">🥣</div><h2>No recipes found. Add your first recipe to get started.</h2><button class="button button-primary" id="empty-add">Add Recipe</button></div>`}</main>`);
+      ${filtered.length?`<div class="recipe-grid ${layout==="list"?"list":""}" id="recipe-grid">${filtered.map(recipe=>card(recipe,Inventory.originName(recipe.origin,originNames),originColors,pantry)).join("")}</div>`:`<div class="empty-state"><div class="empty-icon">🥣</div><h2>No recipes found. Add your first recipe to get started.</h2><button class="button button-primary" id="empty-add">Add Recipe</button></div>`}</main>`);
     bindShell();
     document.getElementById("add-recipe")?.addEventListener("click",()=>location.hash="#/add");
     document.getElementById("empty-add")?.addEventListener("click",()=>location.hash="#/add");
@@ -172,8 +177,8 @@ const App = (() => {
     if(source) return `<img src="${Forms.escapeHtml(source)}" alt="${Forms.escapeHtml(recipe.title)}" referrerpolicy="no-referrer">`;
     return `<span class="${fallbackClass}">${Forms.escapeHtml(recipe.imageEmoji||"🍽️")}</span>`;
   }
-  function card(r, origin, originColors) {
-    const missing=(r.ingredients||[]).filter(i=>!Inventory.isOwned(i.name)).length;
+  function card(r, origin, originColors, pantry) {
+    const missing=(r.ingredients||[]).filter(ingredient=>Inventory.pantryStatus(ingredient,pantry).status==="missing").length;
     return `<article class="card recipe-card" data-id="${Forms.escapeHtml(r.id)}"><div class="origin-strip" style="background:${Forms.escapeHtml(originColors[origin]||"#F59E0B")}"></div><div class="card-image">${recipeArtwork(r,"card-placeholder")}</div><div class="card-body"><div class="card-title-row"><h3>${Forms.escapeHtml(r.title)}</h3><span class="rating">★ ${r.rating}</span></div><div class="card-meta"><span>${r.cook_time} min</span><span>${Forms.escapeHtml(r.meat_type)}</span>${missing?`<span style="color:var(--danger)">${missing} missing</span>`:""}</div></div></article>`;
   }
   function detailStep(step, index, ingredients) {
@@ -183,13 +188,51 @@ const App = (() => {
     const meta=[stage,names,heat,step.duration ? `${step.duration} min` : ""].filter(Boolean).join(" · ");
     return `<div class="step-item"><div class="step-number">${index+1}</div><div><strong>${Forms.escapeHtml(step.action)}</strong><p class="step-meta">${Forms.escapeHtml(meta)}</p></div></div>`;
   }
-  function detailIngredient(ingredient,system,scale,missing) {
+  function detailIngredient(ingredient,index,system,scale,{status,item}) {
+    const name=Forms.escapeHtml(ingredient.name);
     const prep=ingredient.prep ? `<small class="ingredient-prep">${Forms.escapeHtml(ingredient.prep)}</small>` : "";
-    const marker=missing ? `<span class="ingredient-stock-marker" role="img" aria-label="Missing from pantry" title="Missing from pantry"></span>` : "";
+    const stockLabel=item?"Out of stock":"Missing from pantry";
+    const marker=status==="missing" ? `<span class="ingredient-stock-marker" role="img" aria-label="${stockLabel}" title="${stockLabel}"></span>` : "";
+    const onHand=item?.quantity>0 ? `<small class="ingredient-on-hand">Have ${Forms.escapeHtml(RecipeUnits.pantryQuantityLabel(item.quantity,item.unit))}</small>` : "";
     return `<div class="ingredient-row">
-      <div><span>${Forms.escapeHtml(ingredient.name)}</span>${marker}${prep}</div>
-      <strong class="ingredient-amount">${Forms.escapeHtml(RecipeUnits.formatQuantity(ingredient.quantity,system,scale))}</strong>
+      <div class="ingredient-description"><span>${name}</span>${marker}${prep}</div>
+      <div class="ingredient-details">
+        <div class="ingredient-quantities">
+          <strong class="ingredient-amount">${Forms.escapeHtml(RecipeUnits.formatQuantity(ingredient.quantity,system,scale))}</strong>
+          ${onHand}
+        </div>
+        <button type="button" class="icon-button ingredient-stock-add" data-ingredient-stock-add="${index}"
+          aria-label="Add ${name} to pantry" title="Add to pantry" aria-expanded="false"><span aria-hidden="true">+</span></button>
+      </div>
     </div>`;
+  }
+  function detailStockForm(ingredient,index,scale) {
+    const {item}=Inventory.pantryStatus(ingredient);
+    const {quantity,unit}=Inventory.recipeStockDefaults(ingredient,item,scale);
+    const dimension=item?.quantity>0 ? RecipeUnits.convertibleAmount(1,item.unit)?.dimension : null;
+    const units=PantryView.unitOptions(unit, option=>!dimension || RecipeUnits.convertibleAmount(1,option)?.dimension===dimension);
+    return `<form class="ingredient-stock-form" id="recipe-stock-form-${index}" data-ingredient-stock-form="${index}"
+      aria-label="Add ${Forms.escapeHtml(ingredient.name)} to pantry">
+      <label>Amount to add
+        <input class="input" name="amount" type="number" min="0" step="any" inputmode="decimal" value="${quantity??""}"
+          aria-describedby="recipe-stock-hint-${index}">
+      </label>
+      <label>Unit<select class="input" name="unit">${units}</select></label>
+      <p class="ingredient-stock-hint" id="recipe-stock-hint-${index}">Leave blank to mark on hand.</p>
+      <div class="ingredient-stock-form-actions">
+        <button type="button" class="button button-ghost" data-ingredient-stock-cancel>Cancel</button>
+        <button type="submit" class="button button-primary">Add to pantry</button>
+      </div>
+      <p class="ingredient-stock-error" role="alert" hidden></p>
+    </form>`;
+  }
+  function ingredientRows(recipe,system,scale) {
+    const pantry=Inventory.getPantry();
+    const rows=recipe.ingredients.map(ingredient=>({ingredient,stock:Inventory.pantryStatus(ingredient,pantry,scale)}));
+    const missing=rows.filter(row=>row.stock.status==="missing").length;
+    const short=rows.filter(row=>row.stock.status==="short").length;
+    const summary=[missing?`${missing} missing from pantry`:"",short?`${short} short on amount`:""].filter(Boolean).join(" · ");
+    return {summary,html:rows.map(({ingredient,stock},index)=>detailIngredient(ingredient,index,system,scale,stock)).join("")};
   }
   function unitSwapLabel(alternate,system) {
     if(system!=="original") return "Show original units";
@@ -202,13 +245,12 @@ const App = (() => {
     const servings=RecipeUnits.recipeServings(recipe,settings);
     const scale=RecipeUnits.servingScale(recipe,settings);
     const note=recipeQuantityNote(servings,scale,system);
-    const rows=recipe.ingredients.map(ingredient=>({ingredient,missing:!Inventory.isOwned(ingredient.name)}));
-    const missingCount=rows.filter(row=>row.missing).length;
+    const rows=ingredientRows(recipe,system,scale);
     return `<div class="card ingredients-card">
       <div class="ingredients-heading">
         <div class="ingredients-title-row">
           <h2>Ingredients</h2>
-          ${missingCount?`<span class="ingredients-pantry-status">${missingCount} missing from pantry</span>`:""}
+          <span class="ingredients-pantry-status" id="recipe-pantry-status" ${rows.summary?"":"hidden"}>${rows.summary}</span>
         </div>
         <div class="recipe-quantity-controls">
           ${servings?`<label class="recipe-units-control">Servings
@@ -219,7 +261,7 @@ const App = (() => {
         </div>
       </div>
       <p class="small recipe-units-note" id="recipe-units-note" ${note?"":"hidden"}>${note}</p>
-      ${rows.map(({ingredient,missing})=>detailIngredient(ingredient,system,scale,missing)).join("")}
+      <div id="recipe-ingredient-list">${rows.html}</div>
     </div>`;
   }
   function recipeQuantityNote(servings,scale,system) {
@@ -235,6 +277,8 @@ const App = (() => {
     const servingInput=document.getElementById("recipe-target-servings");
     const resetServings=document.getElementById("reset-recipe-servings");
     const note=document.getElementById("recipe-units-note");
+    const pantryStatus=document.getElementById("recipe-pantry-status");
+    const ingredientList=document.getElementById("recipe-ingredient-list");
     function updateAmounts() {
       const settings=Inventory.getSettings();
       const system=RecipeUnits.recipeSystem(recipe);
@@ -247,9 +291,10 @@ const App = (() => {
         servingInput.value=servings;
         resetServings.hidden=!RecipeUnits.servingOverride(recipe.id,settings);
       }
-      document.querySelectorAll(".ingredient-amount").forEach((amount,index)=>{
-        amount.textContent=RecipeUnits.formatQuantity(recipe.ingredients[index].quantity,system,scale);
-      });
+      const rows=ingredientRows(recipe,system,scale);
+      pantryStatus.textContent=rows.summary;
+      pantryStatus.hidden=!rows.summary;
+      ingredientList.innerHTML=rows.html;
     }
     swap?.addEventListener("click",()=>{
       RecipeUnits.swapSystem(recipe);
@@ -271,6 +316,61 @@ const App = (() => {
     resetServings?.addEventListener("click",()=>{
       saveServings(null);
       servingInput.focus();
+    });
+    bindRecipeStock(recipe,ingredientList,updateAmounts);
+  }
+  function bindRecipeStock(recipe,list,refresh) {
+    function closeForm(restoreFocus=false) {
+      const current=list.querySelector('[data-ingredient-stock-add][aria-expanded="true"]');
+      if(!current) return;
+      current.closest(".ingredient-row").querySelector(".ingredient-stock-form").remove();
+      current.setAttribute("aria-expanded","false");
+      current.removeAttribute("aria-controls");
+      if(restoreFocus) current.focus();
+    }
+    list.addEventListener("click",event=>{
+      const add=event.target.closest("[data-ingredient-stock-add]");
+      if(event.target.closest("[data-ingredient-stock-cancel]") || add?.getAttribute("aria-expanded")==="true") {
+        closeForm(true);
+        return;
+      }
+      if(!add) return;
+      closeForm();
+      const index=Number(add.dataset.ingredientStockAdd);
+      const row=add.closest(".ingredient-row");
+      row.insertAdjacentHTML("beforeend",detailStockForm(recipe.ingredients[index],index,RecipeUnits.servingScale(recipe)));
+      const form=row.querySelector(".ingredient-stock-form");
+      add.setAttribute("aria-expanded","true");
+      add.setAttribute("aria-controls",form.id);
+      form.elements.amount.focus();
+      form.elements.amount.select();
+    });
+    list.addEventListener("keydown",event=>{
+      if(event.key==="Escape" && event.target.closest('.ingredient-stock-form,[data-ingredient-stock-add][aria-expanded="true"]')) {
+        event.preventDefault();
+        closeForm(true);
+      }
+    });
+    list.addEventListener("submit",event=>{
+      const form=event.target;
+      if(!form.matches(".ingredient-stock-form")) return;
+      event.preventDefault();
+      const index=Number(form.dataset.ingredientStockForm);
+      const {amount,unit}=form.elements;
+      let item;
+      try { item=Inventory.addRecipeStock(recipe.ingredients[index],amount.value,unit.value); }
+      catch(error) {
+        const status=form.querySelector(".ingredient-stock-error");
+        status.hidden=false;
+        status.textContent=["QuotaExceededError","SecurityError"].includes(error.name)
+          ? "Could not save your pantry in this browser." : error.message;
+        return;
+      }
+      refresh();
+      list.querySelector(`[data-ingredient-stock-add="${index}"]`).focus({preventScroll:true});
+      toast(item.quantity>0
+        ? `${RecipeUnits.pantryQuantityLabel(item.quantity,item.unit)} of ${item.name} in your pantry.`
+        : `${item.name} is on hand.`);
     });
   }
   function recipeRatingValue(recipe) {
@@ -506,28 +606,9 @@ const App = (() => {
     selectTab(initialTab==="import"?1:0);
   }
   function renderPantry() {
-    app.innerHTML=shell(`<main class="main"><div class="pantry-head"><div><p class="eyebrow">Inventory</p><h1>My Ingredients</h1></div><button class="button button-primary" id="save-pantry">Save Pantry</button></div><div class="card inventory-card"><div class="category-tabs" id="pantry-tabs">${["Meat","Fish","Dairy","Veg","Starch"].map((x,i)=>`<button class="category-tab ${i===0?"active":""}" data-category="${x.toLowerCase()}">${x}</button>`).join("")}</div><div id="inventory-list"></div></main>`);
+    app.innerHTML=shell(PantryView.render(recipes));
     bindShell();
-    const pantry=Inventory.getPantry();
-    function renderCategory(category) {
-      document.getElementById("inventory-list").innerHTML=Inventory.ingredients.filter(i=>i.category===category).map(i=>`<label class="inventory-row"><input type="checkbox" data-id="${i.id}" ${pantry.owned_ingredients.includes(i.id)?"checked":""}><span>${Forms.escapeHtml(i.name)}</span><small>${i.group}</small></label>`).join("");
-      document.querySelectorAll(".inventory-row input").forEach(input=>input.addEventListener("change",()=>{
-        if(input.checked){if(!pantry.owned_ingredients.includes(input.dataset.id))pantry.owned_ingredients.push(input.dataset.id);}
-        else{pantry.owned_ingredients=pantry.owned_ingredients.filter(id=>id!==input.dataset.id);}
-      }));
-    }
-    renderCategory("meat");
-    document.querySelectorAll("#pantry-tabs .category-tab").forEach(t=>t.addEventListener("click",()=>{
-      document.querySelectorAll("#pantry-tabs .category-tab").forEach(x=>x.classList.remove("active"));t.classList.add("active");renderCategory(t.dataset.category);
-    }));
-    document.getElementById("save-pantry").addEventListener("click",()=>{
-      const activeCategory=document.querySelector("#pantry-tabs .category-tab.active").dataset.category;
-      const categoryIds=Inventory.ingredients.filter(i=>i.category===activeCategory).map(i=>i.id);
-      pantry.owned_ingredients=pantry.owned_ingredients.filter(id=>!categoryIds.includes(id));
-      pantry.owned_ingredients.push(...[...document.querySelectorAll(".inventory-row input:checked")].map(i=>i.dataset.id));
-      pantry.owned_ingredients=[...new Set(pantry.owned_ingredients)];
-      Inventory.savePantry(pantry);toast("Pantry saved");
-    });
+    PantryView.bind(recipes);
   }
   function renderSettings() {
     const settings=Inventory.getSettings();

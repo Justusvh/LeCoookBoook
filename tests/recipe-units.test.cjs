@@ -15,6 +15,17 @@ function unitsWithSettings(initial={}) {
   return runInNewContext(source+"\nRecipeUnits;",{Inventory});
 }
 
+test("pantry comparisons normalize compatible amounts and leave unsupported quantities unknown",()=>{
+  const units=unitsWithSettings();
+  assert.equal(units.convertibleAmount(0.4,"kg").amount,400);
+  assert.equal(units.pantryAmount("2–3 onions"),null);
+  assert.equal(units.pantryAmount("2–3","each").amount,2);
+  assert.equal(units.pantryAmount("2","clove").dimension,"count:clove");
+  assert.equal(units.pantryAmount("2","g").dimension,"count:piece");
+  assert.equal(units.pantryAmount("1 can (400 g)").dimension,"count:can");
+  assert.equal(units.pantryAmount("to taste"),null);
+});
+
 test("converts customary and metric quantities within their dimensions",()=>{
   const units=unitsWithSettings();
   assert.equal(units.formatQuantity("1 cup","metric"),"237 mL");

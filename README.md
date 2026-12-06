@@ -4,6 +4,10 @@ Static recipe app with optional Google Drive sync.
 
 Run the regression tests with `node --test` on Node.js 22 or newer. The Drive tests use a fake service and never access a Google account. GitHub Actions also runs the tests on pushes and pull requests.
 
+Pantry changes save automatically and are restored when you reopen the same site in the same browser profile. The pantry is personal and stays separate from the shared Google Drive collection. Empty items stay in the pantry for easy restocking, and the trash icon removes an item from the list. Use **+** beside a recipe ingredient to add the amount you bought to your pantry. Leave the amount blank to mark it on hand. Missing or short amounts are advisory and never hide recipes.
+
+After cooking, review the ingredients used from your pantry. Change the suggested amounts or mark an ingredient out of stock if you finished it. The pantry changes only if you choose to apply the review. You can also finish the recipe without updating stock.
+
 ## Deploy to GitHub Pages
 
 This repository includes a GitHub Actions workflow at `.github/workflows/deploy-pages.yml` that deploys the site on every push to `main`.

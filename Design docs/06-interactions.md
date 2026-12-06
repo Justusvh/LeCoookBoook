@@ -1,7 +1,7 @@
 ## Interaction Flows
 1. Adding a Recipe: User clicks "Add New". System opens modal. User inputs Title, Country (select), Time, Rating, Ingredients. Step inputs use "ING" shortcut to trigger ingredient table popup. System auto-bundles identical ingredients.
-2. Cooking Mode: User selects recipe. Clicks "Cook". Screen enters fullscreen. Displays "Prepare ingredients". Buttons: "Back", "Next" (with step count display).
-3. Stock Filtering: User updates "My Ingredients" (Local Storage). Recipe view cross-references this, highlighting missing items in red text.
+2. Cooking Mode: The user selects a recipe, starts cooking, and works through the prep checklist and steps. At Finish, they can review what they used from the pantry, correct amounts, or mark an ingredient out of stock. They can apply the changes or finish without updating stock.
+3. Pantry: Users add ingredients, optionally track amounts, and mark empty items out of stock for easy restocking. They can delete items they no longer want to track. On a recipe, the plus button beside each ingredient opens a field for the amount bought, which is added to any tracked stock. Leaving it blank marks the item on hand. Changes save automatically in their browser. Missing ingredients and short amounts never hide or block recipes.
 
 ## Screen States
 ### Recipe Dashboard

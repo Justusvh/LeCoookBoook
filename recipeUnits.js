@@ -103,6 +103,40 @@ const RecipeUnits = (() => {
   function unitName(value="") {
     return value.toLowerCase().replaceAll(".","").replace(/\s+/g," ").trim();
   }
+  function convertibleAmount(value,unit="each") {
+    if((typeof value!=="number"&&typeof value!=="string")||String(value).trim()==="") return null;
+    if(typeof unit!=="string") return null;
+    const amount=Number(value);
+    if(!Number.isFinite(amount)||amount<0) return null;
+    const name=unitName(unit);
+    const definition=units.get(aliases.get(name));
+    if(definition) {
+      const baseAmount=amount*definition.factor;
+      return Number.isFinite(baseAmount)?{amount:baseAmount,dimension:definition.kind}:null;
+    }
+    const count=["each","count","pc","pcs"].includes(name)?"piece":counts.get(name)?.[0];
+    return count ? {amount,dimension:`count:${count}`} : null;
+  }
+  function pantryAmount(quantity,defaultUnit="each") {
+    if(typeof quantity!=="string"&&typeof quantity!=="number") return null;
+    const text=String(quantity).trim().replaceAll("⁄","/");
+    const packageAmount=/^(.*?)\s*\(([^()]*)\)$/.exec(text);
+    const match=(packageAmount?.[1]??text).match(quantityPattern);
+    if(!match) return null;
+    const [,first,last,unitText]=match;
+    const amount=readAmount(first);
+    if(last&&(!Number.isFinite(readAmount(last))||readAmount(last)<amount)) return null;
+    if(packageAmount&&!packageNames.has(unitName(unitText))) return null;
+    if(unitText) return convertibleAmount(amount,unitText);
+    const preferred=convertibleAmount(1,defaultUnit);
+    return convertibleAmount(amount,preferred?.dimension.startsWith("count:")?defaultUnit:"each");
+  }
+  function pantryQuantityLabel(quantity,unit) {
+    const name=unitName(unit);
+    const label=name==="each" ? "" : counts.get(name)?.[quantity===1?0:1] ??
+      ({ml:"mL",l:"L"}[name]||unit);
+    return `${numbers.format(quantity)}${label?` ${label}`:""}`;
+  }
   function formatQuantity(quantity,system,scale=1) {
     const scaled=Number.isFinite(scale)&&scale>0&&scale!==1;
     const conversion=system==="metric"||system==="us";
@@ -141,6 +175,7 @@ const RecipeUnits = (() => {
 
   return {
     alternateSystem,recipeSystem,swapSystem,
-    servingCount,servingOverride,recipeServings,servingScale,saveServingOverride,formatQuantity
+    servingCount,servingOverride,recipeServings,servingScale,saveServingOverride,formatQuantity,
+    convertibleAmount,pantryAmount,pantryQuantityLabel
   };
 })();

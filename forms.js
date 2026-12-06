@@ -5,28 +5,33 @@ const Forms = (() => {
   function ingredientName(ingredients, id) {
     return ingredients?.find(item => (item.id ?? ingredientId(item.name)) === id)?.name
       ?? Inventory.ingredients.find(item => item.id === id)?.name
+      ?? Inventory.getPantry().items.find(item => item.id === id)?.name
       ?? id;
   }
   function escapeHtml(value="") { return String(value).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#039;"}[c])); }
 
-  function ingredientSelector(onChange) {
+  function ingredientSelector(categories) {
     return `<div class="selector-modal" id="ingredient-modal" role="dialog" aria-modal="true" aria-label="Choose ingredients">
       <div class="selector-panel">
         <div class="selector-head"><h2>Choose ingredients</h2><button class="icon-button" data-close-selector aria-label="Close">×</button></div>
-        <div class="category-tabs">${["Meat","Fish","Dairy","Veg","Starch"].map((x,i)=>`<button class="category-tab ${i===0?"active":""}" data-category="${x.toLowerCase()}">${x}</button>`).join("")}</div>
+        <div class="category-tabs">${categories.map(({id,label},i)=>`<button class="category-tab ${i===0?"active":""}" data-category="${escapeHtml(id)}">${escapeHtml(label)}</button>`).join("")}</div>
         <div class="ingredient-options"></div>
       </div>
     </div>`;
   }
 
   function openSelector(selectedIds=[],multiple=true,onChange=()=>{}) {
-    document.getElementById("modal-root").innerHTML=ingredientSelector(onChange);
+    const catalog=new Map(Inventory.ingredients.map(item=>[item.id,item]));
+    for(const item of Inventory.getPantry().items) if(!catalog.has(item.id)) catalog.set(item.id,item);
+    const choices=[...catalog.values()].sort((a,b)=>a.name.localeCompare(b.name));
+    const categories=Inventory.categories.filter(category=>choices.some(item=>item.category===category.id));
+    document.getElementById("modal-root").innerHTML=ingredientSelector(categories);
     const modal=document.getElementById("ingredient-modal");
     const options=modal.querySelector(".ingredient-options");
     let chosen=new Set(selectedIds);
-    function render(category="meat") {
-      options.innerHTML=Inventory.ingredients.filter(i=>i.category===category).map(i=>`
-        <button type="button" class="ingredient-option ${chosen.has(i.id)?"selected":""}" data-id="${i.id}" data-name="${escapeHtml(i.name)}">${escapeHtml(i.name)}</button>`).join("");
+    function render(category=categories[0]?.id) {
+      options.innerHTML=choices.filter(i=>i.category===category).map(i=>`
+        <button type="button" class="ingredient-option ${chosen.has(i.id)?"selected":""}" data-id="${escapeHtml(i.id)}" data-name="${escapeHtml(i.name)}">${escapeHtml(i.name)}</button>`).join("");
     }
     render();
     modal.querySelectorAll(".category-tab").forEach(tab=>tab.addEventListener("click",()=> {
@@ -146,7 +151,7 @@ const Forms = (() => {
       const input=event.target;
       if(input.matches(".ingredient-name") && input.value.trim().toUpperCase()==="ING") {
         openSelector([],true,ids=>{
-          const names=Inventory.ingredients.filter(i=>ids.includes(i.id)).map(i=>i.name);
+          const names=ids.map(id=>ingredientName([],id));
           input.value=names.join(", ");
           updateDraftState();
         });

@@ -17,7 +17,8 @@ Represents an individual recipe document stored as a JSON file in Google Drive.
 ### LocalPantry
 Stored in browser LocalStorage to track user-specific inventory.
 - **user_id** (string, required) — Unique device key.
-- **owned_ingredients** (array, required) — List of ingredient IDs currently in stock.
+- **items** (array, required) — Pantry entries with an ingredient ID, name, category, unit, and optional quantity. A blank quantity means on hand with no tracked amount, and zero means out of stock. Empty items stay in the pantry until explicitly deleted. Changes save immediately in the browser.
+- **owned_ingredients** (array, retained for compatibility) — List of in-stock IDs derived from `items`. Older pantries with only this list are loaded as items without tracked quantities.
 - **cooked_history** (array, required) — List of recipe IDs cooked by the user.
 
 ## Relations
