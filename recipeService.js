@@ -80,7 +80,8 @@ const RecipeService = (() => {
   }
   async function saveToDrive(recipe) {
     await ensureGapi();
-    rootFolderId ||= await findOrCreateFolder("Le CoookBoook");
+    rootFolderId=window.LECOOOKBOOOK_CONFIG?.googleDriveFolderId||"";
+    if(!rootFolderId) throw new Error("Google Drive folder is not configured.");
     const recipesFolderId=await findOrCreateFolder("recipes",rootFolderId);
     const folderId=await findOrCreateFolder(recipe.id,recipesFolderId);
     const driveRecipe={...recipe,image_paths:[...(recipe.image_paths||[])]};
@@ -111,7 +112,8 @@ const RecipeService = (() => {
   }
   async function listFromDrive() {
     await ensureGapi();
-    rootFolderId ||= await findOrCreateFolder("Le CoookBoook");
+    rootFolderId=window.LECOOOKBOOOK_CONFIG?.googleDriveFolderId||"";
+    if(!rootFolderId) throw new Error("Google Drive folder is not configured.");
     const recipesFolderId=await findOrCreateFolder("recipes",rootFolderId);
     const folders=await gapi.client.drive.files.list({q:`'${recipesFolderId}' in parents and mimeType='application/vnd.google-apps.folder' and trashed=false`,fields:"files(id,name)"});
     const recipes=[];
@@ -126,7 +128,8 @@ const RecipeService = (() => {
   }
   async function deleteFromDrive(id) {
     await ensureGapi();
-    if(!rootFolderId) rootFolderId=await findOrCreateFolder("Le CoookBoook");
+    rootFolderId=window.LECOOOKBOOOK_CONFIG?.googleDriveFolderId||"";
+    if(!rootFolderId) throw new Error("Google Drive folder is not configured.");
     const recipesFolderId=await findOrCreateFolder("recipes",rootFolderId);
     const found=await gapi.client.drive.files.list({q:`name='${id}' and '${recipesFolderId}' in parents and mimeType='application/vnd.google-apps.folder' and trashed=false`,fields:"files(id)"});
     for(const file of found.result.files||[]) await gapi.client.drive.files.update({fileId:file.id,resource:{trashed:true}});

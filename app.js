@@ -109,7 +109,7 @@ const App = (() => {
     bindShell();Forms.bindEditor(recipe);
   }
   function renderPantry() {
-    app.innerHTML=shell(`<main class="main"><div class="pantry-head"><div><p class="eyebrow">Inventory</p><h1>My Ingredients</h1></div><button class="button button-primary" id="save-pantry">Save Pantry</button></div><div class="card inventory-card"><div class="category-tabs" id="pantry-tabs">${["Meat","Fish","Dairy","Veg","Starch"].map((x,i)=>`<button class="category-tab ${i===0?"active":""}" data-category="${x.toLower()}">${x}</button>`).join("")}</div><div id="inventory-list"></div></div></main>`);
+    app.innerHTML=shell(`<main class="main"><div class="pantry-head"><div><p class="eyebrow">Inventory</p><h1>My Ingredients</h1></div><button class="button button-primary" id="save-pantry">Save Pantry</button></div><div class="card inventory-card"><div class="category-tabs" id="pantry-tabs">${["Meat","Fish","Dairy","Veg","Starch"].map((x,i)=>`<button class="category-tab ${i===0?"active":""}" data-category="${x.toLowerCase()}">${x}</button>`).join("")}</div><div id="inventory-list"></div></main>`);
     bindShell();
     const pantry=Inventory.getPantry();
     function renderCategory(category) {
@@ -134,7 +134,9 @@ const App = (() => {
   }
   function renderSettings() {
     const settings=Inventory.getSettings();
-    app.innerHTML=shell(`<main class="main"><div class="settings-head"><div><p class="eyebrow">Preferences</p><h1>Settings</h1></div><button class="button button-primary" id="save-settings">Save Settings</button></div><div class="settings-grid"><div class="card settings-card"><h2>Origin colors</h2><div id="origin-colors">${Object.entries(settings.originColors).map(([name,color])=>`<div class="origin-row"><input class="input origin-name" value="${Forms.escapeHtml(name)}" aria-label="Origin name"><input type="color" class="origin-color" value="${color}" aria-label="${Forms.escapeHtml(name)} color"></div>`).join("")}</div><button class="button button-ghost" id="add-origin">＋ Add origin</button></div><div class="card settings-card"><h2>Appearance</h2><div class="field"><label for="theme">Color mode</label><select id="theme" class="input"><option value="system" ${settings.theme==="system"?"selected":""}>System</option><option value="light" ${settings.theme==="light"?"selected":""}>Light</option><option value="dark" ${settings.theme==="dark"?"selected":""}>Dark</option></select></div><h2>Google Drive</h2><p class="small">${accessToken?"Connected and ready to sync.":"Demo mode uses this browser's LocalStorage. Connect Drive to enable shared JSON storage."}</p></div></div></main>`);
+    const configuredFolder=window.LECOOOKBOOOK_CONFIG?.googleDriveFolderId||"";
+    const configuredClient=window.LECOOOKBOOOK_CONFIG?.googleOAuthClientId||"";
+    app.innerHTML=shell(`<main class="main"><div class="settings-head"><div><p class="eyebrow">Preferences</p><h1>Settings</h1></div><button class="button button-primary" id="save-settings">Save Settings</button></div><div class="settings-grid"><div class="card settings-card"><h2>Origin colors</h2><div id="origin-colors">${Object.entries(settings.originColors).map(([name,color])=>`<div class="origin-row"><input class="input origin-name" value="${Forms.escapeHtml(name)}" aria-label="Origin name"><input type="color" class="origin-color" value="${color}" aria-label="${Forms.escapeHtml(name)} color"></div>`).join("")}</div><button class="button button-ghost" id="add-origin">＋ Add origin</button></div><div class="card settings-card"><h2>Appearance</h2><div class="field"><label for="theme">Color mode</label><select id="theme" class="input"><option value="system" ${settings.theme==="system"?"selected":""}>System</option><option value="light" ${settings.theme==="light"?"selected":""}>Light</option><option value="dark" ${settings.theme==="dark"?"selected":""}>Dark</option></select></div><h2>Google Drive</h2><p class="small">${configuredFolder?"Folder configured: "+Forms.escapeHtml(configuredFolder):"No Google Drive folder configured."}</p><p class="small">${configuredClient?(accessToken?"Connected and ready to sync.":"OAuth client configured."):"OAuth Web Client ID is not configured in config.js."}</p></div></div></main>`);
     bindShell();
     document.getElementById("add-origin").addEventListener("click",()=>document.getElementById("origin-colors").insertAdjacentHTML("beforeend",`<div class="origin-row"><input class="input origin-name" value="" placeholder="Country"><input type="color" class="origin-color" value="#F59E0B"></div>`));
     document.getElementById("save-settings").addEventListener("click",()=>{
@@ -153,10 +155,12 @@ const App = (() => {
     try { await RecipeService.save(recipe);await refreshRecipes(false);toast("Recipe saved");location.hash=`#/recipe/${encodeURIComponent(recipe.id)}`; } catch(e){toast("Failed to save recipe.");}
   }
   async function connectDrive() {
-    let clientId=localStorage.getItem("lecoookboook.googleClientId");
-    if(!clientId)clientId=prompt("Enter your Google OAuth 2.0 Web Client ID:");
-    if(!clientId){toast("Google Client ID is required for Drive access.");return;}
-    localStorage.setItem("lecoookboook.googleClientId",clientId);
+    const clientId=window.LECOOOKBOOOK_CONFIG?.googleOAuthClientId;
+    if(!clientId){
+      toast("Configure googleOAuthClientId in config.js.");
+      location.hash="#/settings";
+      return;
+    }
     if(!window.google?.accounts?.oauth2){toast("Google Identity Services is still loading.");return;}
     const tokenClient=google.accounts.oauth2.initTokenClient({client_id:clientId,scope:"https://www.googleapis.com/auth/drive.file",callback:async response=>{
       if(response.error){toast("Google authentication failed.");return;}
