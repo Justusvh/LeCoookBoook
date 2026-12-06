@@ -215,7 +215,7 @@ const App = (() => {
     const meta=[stage,names,heat,step.duration ? `${step.duration} min` : ""].filter(Boolean).join(" · ");
     return `<div class="step-item"><div class="step-number">${index+1}</div><div><strong>${Forms.escapeHtml(step.action)}</strong><p class="step-meta">${Forms.escapeHtml(meta)}</p></div></div>`;
   }
-  function detailIngredient(ingredient,index,system,scale,{status,item}) {
+  function detailIngredient(ingredient,system,scale,{status,item}) {
     const name=Forms.escapeHtml(ingredient.name);
     const prep=ingredient.prep ? `<small class="ingredient-prep">${Forms.escapeHtml(ingredient.prep)}</small>` : "";
     const stockLabel=item?"Out of stock":"Missing from pantry";
@@ -228,30 +228,8 @@ const App = (() => {
           <strong class="ingredient-amount">${Forms.escapeHtml(RecipeUnits.formatQuantity(ingredient.quantity,system,scale))}</strong>
           ${onHand}
         </div>
-        <button type="button" class="icon-button ingredient-stock-add" data-ingredient-stock-add="${index}"
-          aria-label="Add ${name} to pantry" title="Add to pantry" aria-expanded="false"><span aria-hidden="true">+</span></button>
       </div>
     </div>`;
-  }
-  function detailStockForm(ingredient,index,scale) {
-    const {item}=Inventory.pantryStatus(ingredient);
-    const {quantity,unit}=Inventory.recipeStockDefaults(ingredient,item,scale);
-    const dimension=item?.quantity>0 ? RecipeUnits.convertibleAmount(1,item.unit)?.dimension : null;
-    const units=PantryView.unitOptions(unit, option=>!dimension || RecipeUnits.convertibleAmount(1,option)?.dimension===dimension);
-    return `<form class="ingredient-stock-form" id="recipe-stock-form-${index}" data-ingredient-stock-form="${index}"
-      aria-label="Add ${Forms.escapeHtml(ingredient.name)} to pantry">
-      <label>Amount to add
-        <input class="input" name="amount" type="number" min="0" step="any" inputmode="decimal" value="${quantity??""}"
-          aria-describedby="recipe-stock-hint-${index}">
-      </label>
-      <label>Unit<select class="input" name="unit">${units}</select></label>
-      <p class="ingredient-stock-hint" id="recipe-stock-hint-${index}">Leave blank to mark on hand.</p>
-      <div class="ingredient-stock-form-actions">
-        <button type="button" class="button button-ghost" data-ingredient-stock-cancel>Cancel</button>
-        <button type="submit" class="button button-primary">Add to pantry</button>
-      </div>
-      <p class="ingredient-stock-error" role="alert" hidden></p>
-    </form>`;
   }
   function ingredientRows(recipe,system,scale) {
     const pantry=Inventory.getPantry();
@@ -259,7 +237,7 @@ const App = (() => {
     const missing=rows.filter(row=>row.stock.status==="missing").length;
     const short=rows.filter(row=>row.stock.status==="short").length;
     const summary=[missing?`${missing} missing from pantry`:"",short?`${short} short on amount`:""].filter(Boolean).join(" · ");
-    return {summary,html:rows.map(({ingredient,stock},index)=>detailIngredient(ingredient,index,system,scale,stock)).join("")};
+    return {summary,html:rows.map(({ingredient,stock})=>detailIngredient(ingredient,system,scale,stock)).join("")};
   }
   function unitSwapLabel(alternate,system) {
     if(system!=="original") return "Show original units";
@@ -343,61 +321,6 @@ const App = (() => {
     resetServings?.addEventListener("click",()=>{
       saveServings(null);
       servingInput.focus();
-    });
-    bindRecipeStock(recipe,ingredientList,updateAmounts);
-  }
-  function bindRecipeStock(recipe,list,refresh) {
-    function closeForm(restoreFocus=false) {
-      const current=list.querySelector('[data-ingredient-stock-add][aria-expanded="true"]');
-      if(!current) return;
-      current.closest(".ingredient-row").querySelector(".ingredient-stock-form").remove();
-      current.setAttribute("aria-expanded","false");
-      current.removeAttribute("aria-controls");
-      if(restoreFocus) current.focus();
-    }
-    list.addEventListener("click",event=>{
-      const add=event.target.closest("[data-ingredient-stock-add]");
-      if(event.target.closest("[data-ingredient-stock-cancel]") || add?.getAttribute("aria-expanded")==="true") {
-        closeForm(true);
-        return;
-      }
-      if(!add) return;
-      closeForm();
-      const index=Number(add.dataset.ingredientStockAdd);
-      const row=add.closest(".ingredient-row");
-      row.insertAdjacentHTML("beforeend",detailStockForm(recipe.ingredients[index],index,RecipeUnits.servingScale(recipe)));
-      const form=row.querySelector(".ingredient-stock-form");
-      add.setAttribute("aria-expanded","true");
-      add.setAttribute("aria-controls",form.id);
-      form.elements.amount.focus();
-      form.elements.amount.select();
-    });
-    list.addEventListener("keydown",event=>{
-      if(event.key==="Escape" && event.target.closest('.ingredient-stock-form,[data-ingredient-stock-add][aria-expanded="true"]')) {
-        event.preventDefault();
-        closeForm(true);
-      }
-    });
-    list.addEventListener("submit",event=>{
-      const form=event.target;
-      if(!form.matches(".ingredient-stock-form")) return;
-      event.preventDefault();
-      const index=Number(form.dataset.ingredientStockForm);
-      const {amount,unit}=form.elements;
-      let item;
-      try { item=Inventory.addRecipeStock(recipe.ingredients[index],amount.value,unit.value); }
-      catch(error) {
-        const status=form.querySelector(".ingredient-stock-error");
-        status.hidden=false;
-        status.textContent=["QuotaExceededError","SecurityError"].includes(error.name)
-          ? "Could not save your pantry in this browser." : error.message;
-        return;
-      }
-      refresh();
-      list.querySelector(`[data-ingredient-stock-add="${index}"]`).focus({preventScroll:true});
-      toast(item.quantity>0
-        ? `${RecipeUnits.pantryQuantityLabel(item.quantity,item.unit)} of ${item.name} in your pantry.`
-        : `${item.name} is on hand.`);
     });
   }
   function recipeRatingValue(recipe) {

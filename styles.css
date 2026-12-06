@@ -122,22 +122,8 @@ textarea { min-height:96px; padding:12px; resize:vertical; }
 .ingredient-row:last-child { border:0; }
 .ingredient-stock-marker { display:inline-block; width:7px; height:7px; margin-inline-start:8px; border-radius:50%; background:var(--danger); vertical-align:middle; }
 .ingredient-description,.ingredient-quantities { min-width:0; padding-block-start:9px; overflow-wrap:anywhere; }
-.ingredient-details { display:grid; grid-template-columns:minmax(0,1fr) 44px; align-items:start; min-width:0; gap:8px; }
+.ingredient-details { display:block; min-width:0; }
 .ingredient-quantities { text-align:end; }
-.ingredient-stock-add { width:44px; height:44px; min-height:44px; padding:0; color:var(--text-primary); font-size:22px; font-weight:600; line-height:1; }
-.recipe-detail-page .ingredient-details .ingredient-stock-add:is(:hover,[aria-expanded="true"]) { border-color:var(--primary); }
-.ingredient-stock-form { grid-column:1 / -1; display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); align-items:end; gap:8px; min-width:0; padding:12px; border:1px solid var(--border); border-radius:8px; background:var(--bg); --primary-foreground:#1C1917; }
-.ingredient-stock-form > label { display:grid; gap:4px; min-width:0; color:var(--text-secondary); font-size:13px; font-weight:600; }
-.ingredient-stock-form .input { min-width:0; min-height:44px; font-size:16px; }
-.ingredient-stock-form-actions { grid-column:1 / -1; display:flex; flex-wrap:wrap; justify-content:flex-end; gap:8px; }
-.ingredient-stock-form-actions .button { min-height:44px; padding-inline:10px; font-size:13px; }
-.ingredient-stock-form-actions .button-primary { color:var(--primary-foreground); }
-.ingredient-stock-hint,.ingredient-stock-error { grid-column:1 / -1; margin:0; color:var(--text-secondary); font-size:13px; overflow-wrap:anywhere; }
-.ingredient-stock-error { color:var(--danger); }
-@container (min-width:400px) {
-  .ingredient-stock-form { grid-template-columns:minmax(0,1fr) minmax(0,1fr) max-content; }
-  .ingredient-stock-form-actions { grid-column:3; grid-row:1; }
-}
 .ingredient-on-hand { display:block; margin-top:4px; color:var(--text-secondary); font-size:13px; overflow-wrap:anywhere; }
 .ingredient-row .ingredient-prep { display:block; margin-top:4px; color:var(--text-secondary); font-weight:400; overflow-wrap:anywhere; }
 .steps-card > h2 { margin-bottom:8px; }
