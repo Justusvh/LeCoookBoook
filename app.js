@@ -625,9 +625,10 @@ const App = (() => {
       toast("Google Drive sign-in didn’t complete. Try again.");
     };
     try {
+      const driveScope=window.LECOOOKBOOOK_CONFIG?.googleDriveScope||"https://www.googleapis.com/auth/drive";
       const tokenClient=google.accounts.oauth2.initTokenClient({
         client_id:clientId,
-        scope:"https://www.googleapis.com/auth/drive.file",
+        scope:driveScope,
         error_callback:signInFailed,
         callback:async response=>{
           if(response.error||!response.access_token){signInFailed();return;}
