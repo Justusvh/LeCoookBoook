@@ -31,7 +31,11 @@ const App = (() => {
     document.documentElement.dataset.theme=dark?"dark":"light";
   }
   function applyBackgroundImage(source) {
-    document.documentElement.style.setProperty("--app-bg-image",source?`url("${source}")`:"none");
+    if(source) {
+      document.documentElement.style.setProperty("--app-bg-image",`url("${source}")`);
+      return;
+    }
+    document.documentElement.style.removeProperty("--app-bg-image");
   }
   function bindGlobal() {
     window.addEventListener("hashchange",route);

@@ -1,5 +1,5 @@
 :root {
-  --app-bg-image:none;
+  --app-bg-image:url("backgrounds/default.png");
   --bg:#FAFAF9; --surface:#FFFFFF; --surface-raised:#F5F5F4;
   --text-primary:#1C1917; --text-secondary:#57534E; --text-muted:#A8A29E;
   --border:#E7E5E4; --primary:#F59E0B; --primary-hover:#D97706;

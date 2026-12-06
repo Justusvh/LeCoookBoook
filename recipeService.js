@@ -365,7 +365,6 @@ const RecipeService = (() => {
     });
     if(!response.ok) return "";
     const blob=await response.blob();
-    if(!blob.type.startsWith("image/") || blob.type==="image/svg+xml") return "";
     const objectURL=URL.createObjectURL(blob);
     if(token!==sessionToken) {
       URL.revokeObjectURL(objectURL);
