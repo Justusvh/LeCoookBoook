@@ -140,7 +140,6 @@ const App = (() => {
   function renderDashboard() {
     const originColors=Inventory.originColors(recipes);
     const originNames=originOptions(originColors);
-    const pantry=Inventory.getPantry();
     const selectedOrigin=Inventory.originKey(filter.origin);
     const activeFilters=Object.entries(filter).filter(([key,value])=>key!=="search"&&value).length;
     const filtered=recipes.filter(r=>{
@@ -175,7 +174,7 @@ const App = (() => {
           ${filterSelect("pots","Pot count",["0","1","2","3"])}
         </div>
       </div>
-      ${filtered.length?`<div class="recipe-grid ${layout==="list"?"list":""}" id="recipe-grid">${filtered.map(recipe=>card(recipe,Inventory.originName(recipe.origin,originNames),originColors,pantry)).join("")}</div>`:`<div class="empty-state"><div class="empty-icon">🥣</div><h2>No recipes found. Add your first recipe to get started.</h2><button class="button button-primary" id="empty-add">Add Recipe</button></div>`}</main>`);
+      ${filtered.length?`<div class="recipe-grid ${layout==="list"?"list":""}" id="recipe-grid">${filtered.map(recipe=>card(recipe,Inventory.originName(recipe.origin,originNames),originColors)).join("")}</div>`:`<div class="empty-state"><div class="empty-icon">🥣</div><h2>No recipes found. Add your first recipe to get started.</h2><button class="button button-primary" id="empty-add">Add Recipe</button></div>`}</main>`);
     bindShell();
     document.getElementById("add-recipe")?.addEventListener("click",()=>location.hash="#/add");
     document.getElementById("empty-add")?.addEventListener("click",()=>location.hash="#/add");
@@ -204,9 +203,8 @@ const App = (() => {
     if(source) return `<img src="${Forms.escapeHtml(source)}" alt="${Forms.escapeHtml(recipe.title)}" referrerpolicy="no-referrer">`;
     return `<span class="${fallbackClass}">${Forms.escapeHtml(recipe.imageEmoji||"🍽️")}</span>`;
   }
-  function card(r, origin, originColors, pantry) {
-    const missing=(r.ingredients||[]).filter(ingredient=>Inventory.pantryStatus(ingredient,pantry).status==="missing").length;
-    return `<article class="card recipe-card" data-id="${Forms.escapeHtml(r.id)}"><div class="origin-strip" style="background:${Forms.escapeHtml(originColors[origin]||"#F59E0B")}"></div><div class="card-image">${recipeArtwork(r,"card-placeholder")}</div><div class="card-body"><div class="card-title-row"><h3>${Forms.escapeHtml(r.title)}</h3><span class="rating">★ ${r.rating}</span></div><div class="card-meta"><span>${r.cook_time} min</span><span>${Forms.escapeHtml(r.meat_type)}</span>${missing?`<span style="color:var(--danger)">${missing} missing</span>`:""}</div></div></article>`;
+  function card(r, origin, originColors) {
+    return `<article class="card recipe-card" data-id="${Forms.escapeHtml(r.id)}"><div class="origin-strip" style="background:${Forms.escapeHtml(originColors[origin]||"#F59E0B")}"></div><div class="card-image">${recipeArtwork(r,"card-placeholder")}</div><div class="card-body"><div class="card-title-row"><h3>${Forms.escapeHtml(r.title)}</h3><span class="rating">★ ${r.rating}</span></div><div class="card-meta"><span>${r.cook_time} min</span><span>${Forms.escapeHtml(r.meat_type)}</span></div></div></article>`;
   }
   function detailStep(step, index, ingredients) {
     const names=(step.ingredient_ids||[]).map(id=>Forms.ingredientName(ingredients,id)).join(", ");
