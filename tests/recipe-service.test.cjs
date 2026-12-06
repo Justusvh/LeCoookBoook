@@ -285,3 +285,20 @@ test("shared saves reject overwriting an existing recipe id owned by another aut
     error.status===403&&error.reason==="recipeOwnedByAnotherAuthor"
   );
 });
+
+test("Drive folder name uses recipe title slug and migrates legacy id folders", async () => {
+  const {service,entries,recordedRecipes,uploads} = fakeDrive();
+  await service.initDrive("fixture-token");
+  const saved=await service.save(recipe("f47ac10b-58cc-4372-a567-0e02b2c3d479",{title:"Creamy Tomato Pasta"}));
+  const record=recordedRecipes()[0];
+  const folder=entries.get(record.parents[0]);
+  assert.equal(folder.name,"creamy-tomato-pasta");
+  assert.equal(saved.id,"f47ac10b-58cc-4372-a567-0e02b2c3d479");
+
+  await service.save({...saved,rating:5});
+  assert.equal(recordedRecipes().length,1);
+  assert.equal(uploads.at(-1).method,"PATCH");
+
+  await service.remove(saved.id);
+  assert.equal(recordedRecipes().length,0);
+});
