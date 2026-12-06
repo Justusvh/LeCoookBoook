@@ -1,21 +1,37 @@
 const CookMode = (() => {
-  let wakeLock=null, timer=null, remaining=0, state=null;
-  function nameIds(ids) { return (ids||[]).map(id=>Inventory.ingredients.find(i=>i.id===id)?.name||id).join(", "); }
-  async function open(recipe) {
-    state={recipe,index:0};
+  const stages = new Map([["prep","Prep"],["cook","Cook"],["finish","Finish"]]);
+  let timer=null, remaining=0, state=null;
+  function open(recipe,onExit) {
+    const session={recipe,index:0,onExit,wakeLock:null,fullscreen:false};
+    state=session;
     remaining=recipe.steps[0]?.duration*60||0;
-    if(document.documentElement.requestFullscreen) {
-      try { await document.documentElement.requestFullscreen(); } catch {}
-    }
-    await requestWakeLock();
     render();
+    enterFullscreen(session);
+    requestWakeLock(session);
   }
-  async function requestWakeLock() {
-    try { if("wakeLock" in navigator) wakeLock=await navigator.wakeLock.request("screen"); } catch {}
+  async function enterFullscreen(session) {
+    if(document.fullscreenElement||navigator.userActivation?.isActive===false) return;
+    if(!document.documentElement.requestFullscreen) return;
+    try {
+      await document.documentElement.requestFullscreen();
+      if(state===session) session.fullscreen=true;
+      else if(!state) await document.exitFullscreen();
+    } catch {}
   }
-  async function releaseWakeLock() {
-    try { await wakeLock?.release(); } catch {}
-    wakeLock=null;
+  async function requestWakeLock(session) {
+    if(!navigator.wakeLock||session.wakeLock) return;
+    const request=navigator.wakeLock.request("screen");
+    session.wakeLock=request;
+    const clearRequest=()=>{if(session.wakeLock===request) session.wakeLock=null;};
+    try {
+      const lock=await request;
+      lock.addEventListener("release",clearRequest,{once:true});
+    } catch { clearRequest(); }
+  }
+  async function releaseWakeLock(session) {
+    const request=session.wakeLock;
+    session.wakeLock=null;
+    try { const lock=await request; await lock?.release(); } catch {}
   }
   function format(seconds) {
     const m=Math.floor(seconds/60), s=seconds%60;
@@ -24,6 +40,11 @@ const CookMode = (() => {
   function render() {
     const r=state.recipe, step=r.steps[state.index];
     if(!step) { finish(); return; }
+    const ingredients=(step.ingredient_ids||[]).map(id=>Forms.ingredientName(r.ingredients,id));
+    const stage=stages.get(step.stage);
+    const action=step.action||"Cook";
+    const title=stage?action:`${action} ${ingredients.join(", ")||"your ingredients"}`;
+    const heat=step.heat==="none"?"No heat":`${step.heat||"medium"} heat`;
     document.getElementById("app").insertAdjacentHTML("beforeend",`
       <div class="cooking-overlay" id="cooking-overlay" role="dialog" aria-modal="true" aria-label="Cooking mode">
         <header class="cooking-header"><button class="icon-button" id="cook-close" aria-label="Exit cooking mode">←</button>
@@ -31,8 +52,8 @@ const CookMode = (() => {
           <button class="icon-button" id="screen-toggle" aria-label="Toggle screen awake">☀</button>
         </header>
         <div class="cooking-body" aria-live="polite">
-          <section class="step-card"><p class="eyebrow">${step.action||"Cook"} · ${step.heat||"medium"} heat</p><h2>${Forms.escapeHtml(step.action)} ${nameIds(step.ingredient_ids)?Forms.escapeHtml(nameIds(step.ingredient_ids)):"your ingredients"}</h2>
-            <div class="step-ingredients">${(step.ingredient_ids||[]).map(id=>`<span class="tag">${Forms.escapeHtml(Inventory.ingredients.find(i=>i.id===id)?.name||id)}</span>`).join("")}</div>
+          <section class="step-card"><p class="eyebrow">${Forms.escapeHtml(stage||action)} · ${Forms.escapeHtml(heat)}</p><h2>${Forms.escapeHtml(title)}</h2>
+            <div class="step-ingredients">${ingredients.map(name=>`<span class="tag">${Forms.escapeHtml(name)}</span>`).join("")}</div>
           </section>
           <section class="timer-zone"><div class="timer-circle" id="timer-text">${format(remaining)}</div><div class="timer-controls"><button id="timer-start" aria-label="Start timer">▶</button><button id="timer-stop" aria-label="Stop timer">Ⅱ</button><button id="timer-reset" aria-label="Reset timer">↺</button></div></section>
         </div>
@@ -46,8 +67,11 @@ const CookMode = (() => {
     render();
   }
   function bind() {
-    document.getElementById("cook-close").addEventListener("click",close);
-    document.getElementById("screen-toggle").addEventListener("click",async()=>wakeLock?releaseWakeLock():requestWakeLock());
+    document.getElementById("cook-close").addEventListener("click",leave);
+    document.getElementById("screen-toggle").addEventListener("click",()=>{
+      if(state.wakeLock) releaseWakeLock(state);
+      else requestWakeLock(state);
+    });
     document.getElementById("cook-back").addEventListener("click",()=>{
       if(state.index===0)return;
       stopTimer();state.index--;remaining=(state.recipe.steps[state.index].duration||0)*60;updateOverlay();
@@ -70,13 +94,26 @@ const CookMode = (() => {
     },1000);
   }
   function stopTimer(){ if(timer){clearInterval(timer);timer=null;} }
-  function close() { stopTimer(); releaseWakeLock(); document.getElementById("cooking-overlay")?.remove(); if(document.fullscreenElement)document.exitFullscreen?.().catch(()=>{}); }
+  function close() {
+    if(!state) return;
+    const session=state;
+    state=null;
+    stopTimer();
+    releaseWakeLock(session);
+    document.getElementById("cooking-overlay")?.remove();
+    if(session.fullscreen&&document.fullscreenElement) document.exitFullscreen().catch(()=>{});
+  }
+  function leave() {
+    const onExit=state.onExit;
+    close();
+    onExit();
+  }
   function finish() {
     const pantry=Inventory.getPantry();
     if(!pantry.cooked_history.includes(state.recipe.id)) pantry.cooked_history.push(state.recipe.id);
     Inventory.savePantry(pantry);
-    close();
+    leave();
     App.toast("Recipe marked as cooked!");
   }
-  return {open};
+  return {open,close};
 })();

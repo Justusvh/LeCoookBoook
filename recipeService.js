@@ -40,11 +40,11 @@ const RecipeService = (() => {
     return getCache();
   }
   async function save(recipe) {
-    const recipes=getCache();
+    if(token && gapi?.client) await saveToDrive(recipe);
+    const recipes=[...getCache()];
     const index=recipes.findIndex(r=>r.id===recipe.id);
     if(index>=0) recipes[index]=recipe; else recipes.unshift(recipe);
     setCache(recipes);
-    if(token && gapi?.client) await saveToDrive(recipe);
     return recipe;
   }
   async function remove(id) {
@@ -108,7 +108,8 @@ const RecipeService = (() => {
     const path=existing.result.files?.length
       ?`https://www.googleapis.com/upload/drive/v3/files/${existing.result.files[0].id}?uploadType=multipart`
       :`https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart`;
-    await fetch(path,{method,headers:{Authorization:`Bearer ${token}`},body:form});
+    const response=await fetch(path,{method,headers:{Authorization:`Bearer ${token}`},body:form});
+    if(!response.ok) throw new Error(`Could not save recipe to Google Drive (${response.status}).`);
   }
   async function listFromDrive() {
     await ensureGapi();

@@ -120,6 +120,37 @@ textarea { min-height:96px; padding:12px; resize:vertical; }
 .inventory-row input { width:22px; height:22px; accent-color:var(--accent); }
 .settings-grid { display:grid; grid-template-columns:1fr 1fr; gap:24px; }
 .settings-card { padding:24px; }
+.import-page > p { color:var(--text-secondary); max-width:65ch; }
+.import-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:24px; align-items:start; }
+.import-card { padding:24px; }
+.import-card-head { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:12px; margin-bottom:12px; }
+.import-card-head h2 { margin:0; }
+.import-copy-button { min-height:44px; padding:0 14px; font-size:14px; }
+.import-card > p { color:var(--text-secondary); }
+.import-prompt-details summary { width:fit-content; min-height:44px; padding:12px 0; cursor:pointer; font-size:14px; font-weight:600; }
+.import-prompt-details:not([open]) .hide-prompt-label,
+.import-prompt-details[open] .show-prompt-label { display:none; }
+.import-prompt,.import-json {
+  border:1px solid var(--border);
+  border-radius:var(--radius-md);
+  padding:12px;
+  font:14px/1.6 ui-monospace,Consolas,monospace;
+}
+.import-prompt {
+  background:var(--bg);
+  margin:0;
+  max-height:320px;
+  overflow:auto;
+  overflow-wrap:anywhere;
+  white-space:pre-wrap;
+}
+.import-json { min-height:240px; }
+.import-actions { display:flex; flex-wrap:wrap; align-items:center; gap:12px; }
+.import-actions input[type=file] { max-width:100%; }
+.import-status { margin:12px 0 0; overflow-wrap:anywhere; }
+.import-status:empty { margin:0; }
+.import-status.error { color:#B91C1C; }
+:root[data-theme="dark"] .import-status.error { color:#FCA5A5; }
 .origin-row { display:grid; grid-template-columns:1fr 60px; gap:12px; align-items:center; margin-bottom:12px; }
 .origin-row input[type=color] { height:48px; width:60px; padding:4px; border:1px solid var(--border); border-radius:8px; }
 .cooking-overlay { position:fixed; inset:0; z-index:200; background:var(--bg); display:flex; flex-direction:column; }
@@ -128,8 +159,8 @@ textarea { min-height:96px; padding:12px; resize:vertical; }
 .progress-track { height:8px; border-radius:999px; background:var(--border); overflow:hidden; }
 .progress-bar { height:100%; background:var(--primary); transition:.3s; }
 .progress-text { font-size:14px; color:var(--text-secondary); margin-bottom:4px; }
-.cooking-body { flex:1; display:grid; grid-template-columns:minmax(0,1fr) 220px; align-items:center; max-width:900px; width:100%; margin:auto; padding:24px; }
-.step-card h2 { font-size:32px; line-height:1.35; margin-bottom:16px; }
+.cooking-body { flex:1; min-height:0; overflow-y:auto; display:grid; grid-template-columns:minmax(0,1fr) 220px; align-items:center; max-width:900px; width:100%; margin:auto; padding:24px; }
+.step-card h2 { font-size:32px; line-height:1.35; margin-bottom:16px; overflow-wrap:anywhere; }
 .step-ingredients { display:flex; flex-wrap:wrap; gap:8px; }
 .timer-zone { display:grid; justify-items:center; gap:16px; }
 .timer-circle { width:128px; height:128px; border:8px solid var(--border); border-top-color:var(--primary); border-radius:50%; display:grid; place-items:center; font-size:28px; font-weight:800; }
@@ -226,7 +257,8 @@ textarea { min-height:96px; padding:12px; resize:vertical; }
   .detail-layout { grid-template-columns:1fr; }
   .gallery,.gallery img { height:260px; min-height:260px; }
   .form-grid,.settings-grid { grid-template-columns:1fr; }
-  .editor-card { padding:16px; }
+  .import-grid { grid-template-columns:minmax(0,1fr); }
+  .editor-card,.import-card { padding:16px; }
   .ingredient-manager { grid-template-columns:1fr 44px; }
   .ingredient-manager .quantity-field { grid-column:1; }
   .step-row { grid-template-columns:1fr 44px; }
@@ -234,7 +266,7 @@ textarea { min-height:96px; padding:12px; resize:vertical; }
   .step-row .remove-button { grid-column:2; grid-row:1; }
   .cooking-header { padding:0 8px; }
   .progress-wrap { margin:0 8px; }
-  .cooking-body { grid-template-columns:1fr; align-content:center; gap:24px; }
+  .cooking-body { grid-template-columns:minmax(0,1fr); align-content:safe center; gap:24px; }
   .step-card h2 { font-size:24px; }
   .timer-circle { width:128px; height:128px; }
   .cooking-footer { padding:12px 8px; }
