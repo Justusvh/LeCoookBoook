@@ -18,7 +18,7 @@ Serve this folder with a static HTTP server on port 8000, then open `http://loca
 
 ## Deploy to GitHub Pages
 
-This repository includes a GitHub Actions workflow at `.github/workflows/deploy-pages.yml` that deploys the site on every push to `main`.
+This repository includes a GitHub Actions workflow at `.github/workflows/static.yml` that deploys the site on every push to `main`.
 
 ### 1) Push this project to GitHub
 
