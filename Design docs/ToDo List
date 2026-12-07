@@ -14,6 +14,8 @@ Make sure the "Edit button" is only visible to the author.
 
 For each cooking step, if it requires ingredeince, write the quantity of the ingredient on the side of the window as a list. instead of listing them underneath
 
+Give each card a border so it stands out from the background
+
 ########################## Recipe Card updates ####################
 
 lets add catergories to each card - 

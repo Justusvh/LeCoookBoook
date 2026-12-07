@@ -69,6 +69,8 @@ If you want one shared family folder, share that folder with each family member 
 
 Select **Connect Drive** in the app before saving to the shared collection. A connected save writes `recipes/<recipe-name-slug>/<recipe-name-slug>.json` inside the configured folder (for example `creamy-tomato-pasta/creamy-tomato-pasta.json`). Renaming a recipe updates both the folder name and JSON filename on Drive. A save that says **on this device** stays in that browser. To share it, connect to Drive, open the recipe, and save it again.
 
+After the first successful connection, the browser remembers the short-lived Google access token on that device and restores Drive automatically when the app is reopened. The app silently renews the token before it expires while Google still has an authorized sign-in for the browser. Because browser OAuth does not provide a permanent refresh token, a new connection may still be required if the Google authorization is revoked, the browser sign-in changes, or its site data is cleared.
+
 The app ships with a tiled default background at `backgrounds/default.png`. If the root Drive folder also contains `backgrounds/default.png`, that Drive image overrides the built-in one while Drive is connected.
 
 Google Drive edit access and permission for the OAuth app are separate. The configured shared-folder workflow uses Google's full `drive` scope because the app needs access to a folder and files that it did not create. The account must still be shared on the folder with edit access. In Google Auth Platform's **Data Access** page, ensure the Google Drive scope is declared for the OAuth consent screen.

@@ -9,6 +9,7 @@ const source = readFileSync(path.join(__dirname, "..", "recipeService.js"), "utf
 const appSource = readFileSync(path.join(__dirname, "..", "app.js"), "utf8");
 const configSource = readFileSync(path.join(__dirname, "..", "config.js"), "utf8");
 const htmlSource = readFileSync(path.join(__dirname, "..", "index.html"), "utf8");
+const oauthCacheSource = readFileSync(path.join(__dirname, "..", "driveOAuthCache.js"), "utf8");
 const folderType = "application/vnd.google-apps.folder";
 const rootId = "family-root";
 const cacheKey = "lecoookboook.recipes.v1";
@@ -150,6 +151,39 @@ test("shared Drive storage requests the full Drive scope", () => {
   assert.match(htmlSource,/config\.js\?v=/);
   assert.match(htmlSource,/app\.js\?v=/);
   assert.match(htmlSource,/recipeService\.js\?v=/);
+});
+
+test("Drive OAuth cache stores expiry and only restores sufficiently fresh tokens", () => {
+  const storage = new Map();
+  const context = vm.createContext({
+    localStorage:{
+      getItem:key=>storage.get(key)??null,
+      setItem:(key,value)=>storage.set(key,value),
+      removeItem:key=>storage.delete(key)
+    }
+  });
+  vm.runInContext(oauthCacheSource + "\nglobalThis.testCache = DriveOAuthCache;",context);
+  const cache=context.testCache;
+
+  assert.equal(cache.save({access_token:"cached-token",expires_in:3600},1000),true);
+  const token=cache.load();
+  assert.equal(token.access_token,"cached-token");
+  assert.equal(token.expires_at,3601000);
+  assert.equal(cache.usable(token,1000),true);
+  assert.equal(cache.usable(token,3541001),false);
+  assert.equal(cache.save(token,1000),true);
+  assert.equal(cache.load().expires_at,3601000,"Restoring a cached token must not extend its expiry");
+  cache.clear();
+  assert.equal(cache.load(),null);
+});
+
+test("app restores and silently renews remembered Drive OAuth sessions", () => {
+  assert.match(htmlSource,/driveOAuthCache\.js\?v=/);
+  assert.match(appSource,/restoreDriveConnection\(\)/);
+  assert.match(appSource,/DriveOAuthCache\.usable/);
+  assert.match(appSource,/requestDriveAccess\(false\)/);
+  assert.match(appSource,/requestAccessToken\(\s*interactive\?{prompt:"consent"}:{prompt:""}\s*\)/);
+  assert.match(appSource,/expires_in:Number\(fragment\.get\("expires_in"\)\)\|\|3600/);
 });
 
 test("Drive operations use authenticated REST requests directly", () => {

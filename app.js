@@ -5,9 +5,10 @@ const App = (() => {
   const pendingRatings=new Set();
   const DRIVE_OAUTH_STATE_KEY="lecoookboook.drive-oauth-state.v1";
   const DRIVE_OAUTH_RETURN_KEY="lecoookboook.drive-oauth-return.v1";
+  const DRIVE_REFRESH_SAFETY_WINDOW=60000;
   const discardMessage="You have unsaved recipe changes. Leave without saving?";
   const countries=["India","France","Italy","Japan","Mexico","Spain","Thailand","United States"];
-  let filtersExpanded=false;
+  let filtersExpanded=false, driveRefreshTimer=null;
 
   function originOptions(colors) {
     const options = new Map(countries.map(name => [Inventory.originKey(name), name]));
@@ -24,6 +25,7 @@ const App = (() => {
     route();
     if(redirected?.error) toast(redirected.error);
     else if(redirected?.access_token) await completeDriveConnection(redirected);
+    else await restoreDriveConnection();
   }
   function applyTheme() {
     const theme=Inventory.getSettings().theme||"system";
@@ -673,7 +675,10 @@ const App = (() => {
       return {error:"Google Drive sign-in could not be verified. Try again."};
     }
     if(fragment.has("error")) return {error:"Google Drive sign-in did not complete. Try again."};
-    return {access_token:fragment.get("access_token")};
+    return {
+      access_token:fragment.get("access_token"),
+      expires_in:Number(fragment.get("expires_in"))||3600
+    };
   }
   function redirectDriveAuthorization(clientId,scope) {
     const redirectUri=window.LECOOOKBOOOK_CONFIG?.googleOAuthRedirectUri;
@@ -693,18 +698,29 @@ const App = (() => {
     location.assign(`https://accounts.google.com/o/oauth2/v2/auth?${params}`);
     return true;
   }
-  async function completeDriveConnection(response) {
+  function scheduleDriveRefresh(response) {
+    clearTimeout(driveRefreshTimer);
+    const cached=DriveOAuthCache.load();
+    const delay=cached?.expires_at ? cached.expires_at-Date.now()-DRIVE_REFRESH_SAFETY_WINDOW : Number(response?.expires_in||0)*1000-DRIVE_REFRESH_SAFETY_WINDOW;
+    if(delay<=0) return;
+    driveRefreshTimer=setTimeout(()=>requestDriveAccess(false),delay);
+  }
+  async function completeDriveConnection(response,{silent=false}={}) {
     try {
       recipes=await RecipeService.initDrive(response.access_token);
       driveConnected=true;
+      if(!DriveOAuthCache.save(response)&&!silent) toast("Connected, but this browser could not remember the Drive session.");
+      scheduleDriveRefresh(response);
       applyBackgroundImage(await RecipeService.loadAppBackgroundImage());
-      toast("Connected to Google Drive");
+      if(!silent) toast("Connected to Google Drive");
       return true;
     } catch(error) {
+      clearTimeout(driveRefreshTimer);
+      DriveOAuthCache.clear();
       RecipeService.disconnectDrive();
       driveConnected=false;
       applyBackgroundImage("");
-      toast(`Could not connect to Google Drive. ${driveErrorMessage(error)}`);
+      if(!silent) toast(`Could not connect to Google Drive. ${driveErrorMessage(error)}`);
       return false;
     } finally {
       connectingDrive=false;
@@ -712,9 +728,32 @@ const App = (() => {
       route();
     }
   }
+  async function googleIdentityReady(timeout=5000) {
+    const deadline=Date.now()+timeout;
+    while(!window.google?.accounts?.oauth2 && Date.now()<deadline) {
+      await new Promise(resolve=>setTimeout(resolve,50));
+    }
+    return Boolean(window.google?.accounts?.oauth2);
+  }
+  async function restoreDriveConnection() {
+    const cached=DriveOAuthCache.load();
+    if(!cached) return;
+    if(DriveOAuthCache.usable(cached)) {
+      await completeDriveConnection(cached,{silent:true});
+      return;
+    }
+    if(await googleIdentityReady()) requestDriveAccess(false);
+  }
   function connectDrive() {
+    requestDriveAccess(true);
+  }
+  function requestDriveAccess(interactive) {
     if(connectingDrive) return;
-    if(pendingRatings.size) { toast("Wait for the rating to save, then connect to Google Drive."); return; }
+    if(pendingRatings.size) {
+      if(interactive) toast("Wait for the rating to save, then connect to Google Drive.");
+      else setTimeout(()=>requestDriveAccess(false),5000);
+      return;
+    }
     if(location.protocol!=="http:"&&location.protocol!=="https:") {
       toast("Google Drive sign-in requires an http(s) app URL. Open the hosted app URL (for example GitHub Pages) instead of file://.");
       return;
@@ -725,7 +764,10 @@ const App = (() => {
       navigate("#/settings");
       return;
     }
-    if(!window.google?.accounts?.oauth2){toast("Google sign-in is still loading. Try again.");return;}
+    if(!window.google?.accounts?.oauth2){
+      if(interactive) toast("Google sign-in is still loading. Try again.");
+      return;
+    }
     connectingDrive=true;
     updateDriveButton();
     const finishConnection=()=>{
@@ -734,7 +776,14 @@ const App = (() => {
     };
     const signInFailed=()=>{
       finishConnection();
-      toast("Google Drive sign-in didn’t complete. Try again.");
+      DriveOAuthCache.clear();
+      if(interactive) toast("Google Drive sign-in didn’t complete. Try again.");
+      else {
+        RecipeService.disconnectDrive();
+        driveConnected=false;
+        applyBackgroundImage("");
+        route();
+      }
     };
     const driveScope=window.LECOOOKBOOOK_CONFIG?.googleDriveScope||"https://www.googleapis.com/auth/drive";
     try {
@@ -742,15 +791,15 @@ const App = (() => {
         client_id:clientId,
         scope:`${driveScope} openid email profile`,
         error_callback:error=>{
-          if(error?.type==="popup_failed_to_open"&&redirectDriveAuthorization(clientId,driveScope)) return;
+          if(interactive&&error?.type==="popup_failed_to_open"&&redirectDriveAuthorization(clientId,driveScope)) return;
           signInFailed();
         },
         callback:async response=>{
           if(response.error||!response.access_token){signInFailed();return;}
-          await completeDriveConnection(response);
+          await completeDriveConnection(response,{silent:!interactive});
         }
       });
-      tokenClient.requestAccessToken({prompt:"consent"});
+      tokenClient.requestAccessToken(interactive?{prompt:"consent"}:{prompt:""});
     } catch { signInFailed(); }
   }
   function toast(message) {
