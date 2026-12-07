@@ -2,7 +2,9 @@ const RecipeImport = (() => {
   const stages = ["prep", "cook", "finish"];
   const heatLevels = ["none", "low", "medium", "high"];
   const example = {
+    schema_version: 2,
     title: "Lemon Chickpeas with Rice",
+    category: "Dinner",
     origin: "Mediterranean",
     cook_time: 30,
     servings: 2,
@@ -24,18 +26,29 @@ const RecipeImport = (() => {
       {stage: "finish", action: "Fluff the cooked rice, spoon the chickpeas over it, and finish with lemon juice.", ingredient_ids: ["rice", "chickpeas", "lemon"], heat: "none", duration: 0}
     ]
   };
-  const prompt = `Convert the recipe I provide into one JSON object for Le CoookBoook. I may provide recipe website links, text, photos, screenshots, or a mix of these. Read all the material and combine it with any changes I request. If a key ingredient, amount, or instruction is unreadable or missing, ask me to clarify before generating the JSON. When you have the details, return only valid JSON with double quotes, no Markdown fences or comments.
+  function getPrompt() {
+    const categories=CookbookSettings.categories();
+    const maxPots=CookbookSettings.get().maxPotCount;
+    const category=categories.includes("Dinner")?"Dinner":categories.find(name=>name!=="Uncategorized")||"Uncategorized";
+    const sample=maxPots>=example.pot_count ? {...example,category} : {
+      ...example,category,title:"Lemon Chickpea Salad",cook_time:10,pot_count:0,
+      ingredients:example.ingredients.filter(ingredient=>!["Rice","Water"].includes(ingredient.name)),
+      steps:[{stage:"finish",action:"Combine the chickpeas, onion, oil, and lemon juice and serve.",ingredient_ids:["chickpeas","onion","olive-oil","lemon"],heat:"none",duration:0}]
+    };
+    return `Convert the recipe I provide into one JSON object for Le CoookBoook. I may provide recipe website links, text, photos, screenshots, or a mix of these. Read all the material and combine it with any changes I request. If a key ingredient, amount, or instruction is unreadable or missing, ask me to clarify before generating the JSON. When you have the details, return only valid JSON with double quotes, no Markdown fences or comments.
 
 For website links: Open the provided recipe page if you can. Use the recipe card for the ingredient quantities, servings, and method. Use relevant notes for timing, preparation, or substitutions, and ignore ads, comments, and unrelated recipes. If you cannot open the link or the full card is missing, ask me to paste the ingredient list and method or attach screenshots. Do not invent missing details from the URL or page title.
 
 Fields
+- schema_version: 2.
 - title: a nonempty string for the recipe name.
+- category: exactly one of ${categories.map(name=>JSON.stringify(name)).join(", ")}. Choose the best fit, or "Uncategorized" when it is unclear.
 - origin: one full country name in English, with standard capitalization (for example "United States", "United Kingdom", or "South Korea"). Use "United States" for USA, US, and United States of America. Do not use abbreviations, country codes, nationality adjectives, or alternate spellings. If the recipe is attributed to a broader region, use its standard English name (for example "Mediterranean"). Use "Unspecified" if the origin is unknown.
 - cook_time: total elapsed minutes as a positive integer, including prep and resting. Account for work done in parallel.
 - servings: optional positive whole number. Use the number of people the amounts in the source recipe serve. Omit it if the source doesn't say how many people it serves.
 - rating: integer from 1 to 5. Use 3 if no rating is supplied.
 - meat_type: one of ${Forms.meatTypes.join(", ")}.
-- pot_count: integer 0 or greater. Count the pots and pans needed, including those for sides.
+- pot_count: integer from 0 to ${maxPots}. Count the pots and pans needed, including those for sides. If the recipe needs more than ${maxPots}, ask the user to raise the cookbook's maximum pot count before importing. Do not understate the count.
 - imageEmoji: optional string containing one emoji. Leave out id and image_paths. The app creates an ID and lets the user attach photos before saving.
 - ingredients: a nonempty array of objects with name (a nonempty string), quantity (a string with units, or "to taste"), and optional prep (free text such as "Finely chop", "Rinse and drain", or "Bring to room temperature"). Keep the name as the plain ingredient, e.g. "Onion", and put its preparation in prep. Omit prep if it can be used as is. Include sides, oil, water, and garnishes when used. List an ingredient once with its total quantity. Its step ID is its lowercase name with runs of characters outside a-z and 0-9 replaced by hyphens, with hyphens removed from the ends. If that ID is empty or would duplicate another one, add a unique explicit id to the ingredient using lowercase letters, digits, and single separating hyphens.
 - steps: an array in execution order, or [] if the prep checklist covers the entire recipe. Each step has stage ("prep", "cook", or "finish"), action (one clear, complete instruction), ingredient_ids (an array of matching ingredient IDs, or [] if none), heat ("none", "low", "medium", or "high"), and duration (whole minutes, or 0 if no timer is needed).
@@ -46,10 +59,11 @@ How to order the steps
 3. Finish: Only assemble, garnish, and serve once all components are ready. Never introduce a side dish that still needs to cook here. Skip any stage with no work.
 
 Example:
-${JSON.stringify(example, null, 2)}
+${JSON.stringify(sample, null, 2)}
 
 Recipe to convert:
 [Add a recipe website URL, paste the recipe text, and/or attach photos or screenshots.]`;
+  }
 
   function requiredText(value, field) {
     if (typeof value !== "string" || !value.trim()) {
@@ -78,14 +92,21 @@ Recipe to convert:
     if (!data || typeof data !== "object" || Array.isArray(data)) {
       throw new Error("Import one recipe at a time as a JSON object.");
     }
+    if(data.schema_version!==undefined && data.schema_version!==1 && data.schema_version!==2) {
+      throw new Error("Unsupported schema_version. Import a recipe using schema version 1 or 2.");
+    }
 
     const title = requiredText(data.title, "title");
+    const category = data.category===undefined ? "Uncategorized" : CookbookSettings.categoryName(requiredText(data.category,"category"));
+    if(!CookbookSettings.categories().includes(category)) {
+      throw new Error(`category must be one of ${CookbookSettings.categories().join(", ")}. Add other categories in cookbook settings first.`);
+    }
     const origin = Inventory.originName(requiredText(data.origin, "origin"));
     if (!origin) throw new Error("origin must name a country or region, or be Unspecified.");
     const cook_time = integer(data.cook_time, "cook_time", 1);
     const servings = data.servings === undefined ? undefined : integer(data.servings, "servings", 1);
     const rating = integer(data.rating, "rating", 1, 5);
-    const pot_count = integer(data.pot_count, "pot_count", 0);
+    const pot_count = integer(data.pot_count, "pot_count", 0, CookbookSettings.get().maxPotCount);
     if (!Forms.meatTypes.includes(data.meat_type)) {
       throw new Error(`meat_type must be one of ${Forms.meatTypes.join(", ")}.`);
     }
@@ -141,13 +162,14 @@ Recipe to convert:
       throw new Error("imageEmoji must be a string.");
     }
     return {
-      id: Forms.recipeId(title), title, origin, cook_time, rating, meat_type: data.meat_type, pot_count,
+      schema_version: 2, id: Forms.recipeId(title), title, category, origin, cook_time, rating, meat_type: data.meat_type, pot_count,
       ...(servings !== undefined ? {servings} : {}),
       ingredients, steps, image_paths: [], imageEmoji: data.imageEmoji?.trim() || ""
     };
   }
 
   function render() {
+    const prompt=getPrompt();
     return `<div class="card import-flow">
         <ol class="import-progress" role="list" aria-label="Import progress">
           <li aria-current="step">Copy prompt</li>
@@ -192,6 +214,7 @@ Recipe to convert:
   }
 
   function bind(save, toast, onDraftStateChange) {
+    let prompt=getPrompt();
     const copy = document.getElementById("copy-recipe-prompt");
     const paste = document.getElementById("paste-recipe-output");
     const copyStep = document.getElementById("recipe-import-copy");
@@ -246,6 +269,8 @@ Recipe to convert:
 
     copy.addEventListener("click", async () => {
       copy.disabled = true;
+      prompt=getPrompt();
+      promptPreview.textContent=prompt;
       try {
         await navigator.clipboard.writeText(prompt);
         if (!copy.isConnected) return;
@@ -340,5 +365,5 @@ Recipe to convert:
     return () => Boolean(json.value.trim() || file.files.length || photos.isBusy() || photos.hasPendingURL() || photos.snapshot().length);
   }
 
-  return {render, bind};
+  return {render, bind, parse, getPrompt};
 })();

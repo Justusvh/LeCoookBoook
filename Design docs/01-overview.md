@@ -4,7 +4,7 @@ Le CoookBoook is a web-based recipe management application designed for families
 
 ## User Journeys
 
-1. Creating a Recipe: User clicks Add Recipe, enters details, adds modular steps using the input assistant, uploads images, and saves. The app creates a dedicated folder in Google Drive containing the JSON and binary image files.
+1. Creating a Recipe: User clicks Add Recipe, chooses a category, enters details, adds modular steps using the input assistant, uploads images, and saves. The app creates a dedicated recipe folder inside its category folder in Google Drive, containing the JSON and binary image files.
 
 2. Planning Shopping: User opens Shopping list and selects recipes and servings. The combined checklist recalculates and saves locally whenever a selection or serving count changes. The user checks off items while shopping and can copy or print the list.
 
@@ -12,7 +12,7 @@ Le CoookBoook is a web-based recipe management application designed for families
 
 ## Scope
 
-In Scope: Google Drive file-based CRUD, recipe card grid/list views, recipe creator with modular step builder, recipe-generated shopping lists, cooking mode with timers and wake-lock, and theme configuration.
+In Scope: Google Drive file-based CRUD, shared cookbook configuration, category-grouped recipe grid/list views and filtering, recipe creator with modular step builder, recipe-generated shopping lists, cooking mode with timers and wake-lock, and personal theme/unit preferences.
 
 Out of Scope: Social networking features, automated grocery ordering, nutritional analysis, and collaborative editing with conflict resolution (manual reloads required for shared state).
 
@@ -26,16 +26,18 @@ Out of Scope: Social networking features, automated grocery ordering, nutritiona
 
 ## Screen List
 
-- Dashboard: Grid/List view of recipes with filtering and search functionality.
+- Dashboard: Grid/List view grouped by category, with category filtering and search functionality. Recipes without categories appear under Uncategorized.
 - Recipe Detail: Full view of ingredients, steps, and images for a specific recipe.
 - Recipe Editor: Form interface to create or update a JSON recipe card.
 - Cooking Mode: Full-screen interface displaying individual steps, timers, and progress indicators.
 - Shopping List: Recipe selection, servings, combined ingredient checklist, copy, and print.
-- Settings: Theme, per-browser default units (Recipe default, Metric, or Imperial), and global color configuration for recipe origins.
+- Settings: Shared Cookbook categories, origin colors, and maximum pot count, separated from personal theme, default servings, and default units (Recipe default, Metric, or Imperial).
 
 ## Success Criteria
 
 - Ability to perform a full CRUD cycle on a recipe stored in a Google Drive folder.
+- Category changes survive save/reload and move the existing Drive folder only when its author saves. Legacy flat layouts remain readable alongside categorized recipes, preserving recipe IDs and photos.
+- Shared cookbook settings load from cookbook-settings.json; browser preferences stay personal. Connected settings saves detect conflicting remote changes.
 - Cooking mode correctly bundles steps and provides functioning timers.
 - Shopping lists scale selected recipes and combine compatible amounts without losing descriptive quantities. They follow the saved default units, using metric when Recipe default is selected. A saved Metric / Imperial switch changes the list display, copy, and print without changing shared recipe data.
 - Interface remains fully functional when offline after initial load, provided user has cached assets.

@@ -1,15 +1,15 @@
 ## Route Map
-- /: Dashboard showing all recipes and filtering controls.
+- /: Dashboard showing recipes grouped by category and filtering controls.
 - /recipe/:id: View, edit, or delete a specific recipe.
 - /add: Create a new recipe via form input.
 - /cook/:id: Interactive cooking mode interface.
 - #/shopping-list: Automatically build a shopping checklist from selected recipes and servings.
-- /settings: Theme, per-browser default units, and global country-to-color configuration.
+- /settings: Shared Cookbook categories/origin colors/pot limit and personal appearance, default servings, and default units.
 
 ### Dashboard
-- Header: Logo, SearchBar, FilterBar (Time, Rating, Origin, Meat, PotCount), LayoutToggle (Grid/List).
-- Main: RecipeGrid containing RecipeCard instances.
-- RecipeCard: Displays recipe image, title, rating, and origin color strip. Reads from local Drive-sync cache.
+- Header: Logo, SearchBar, FilterBar (Category, Time, Rating, Origin, Meat, PotCount), LayoutToggle (Grid/List).
+- Main: Category sections with headings and horizontal separators, each containing a RecipeGrid. Empty categories are hidden. Existing custom recipe categories remain visible even if removed from the configured choices.
+- RecipeCard: Displays recipe image, title, category, rating, and origin color strip. Reads from local Drive-sync cache.
 
 ### RecipeDetail
 - Header: EditButton, DeleteButton, BackButton.
@@ -17,7 +17,7 @@
 
 ### AddRecipe
 - Header: Title "New Recipe", SaveButton.
-- Form: InputRecipeName, InputOrigin, InputImages, IngredientListManager, StepBuilder.
+- Form: InputRecipeName, InputCategory, InputOrigin, InputImages, IngredientListManager, StepBuilder. Category choices and new-recipe pot limits come from shared cookbook settings; existing custom categories and higher legacy pot counts remain editable.
 - StepBuilder: Input fields for Action (Cook/Add), IngredientSelector (popups), Method (Fry/Simmer/Boil), HeatLevel (High/Med/Low), Duration (Minutes).
 
 ### CookingMode
@@ -32,6 +32,8 @@
 - Persistence: Automatically save selected recipes, calculated quantities, checked items, and the selected unit system in this browser. Switching units updates the checklist, source quantities, copy, and print without changing recipe data or checked items.
 
 ### Settings
+- Cookbook: Editable category list, origin colors, and maximum pot count, stored in the shared Drive root when connected and on this device otherwise.
+- Your preferences: Theme, default servings, and default units, stored only in this browser.
 - Default units: Recipe default, Metric, or Imperial, saved for this browser. Recipe default is the initial preference and shows recipe measurements as written; Metric and Imperial convert recipe ingredients and cooking prep.
 - A changed default clears temporary recipe swaps and resets the shopping-list units to the new preference, with metric as the fallback for Recipe default. Recipes, serving counts, and checked shopping items are preserved.
 
@@ -43,5 +45,6 @@
 - TimerWidget: Controls for duration tracking in cooking mode.
 
 ## Data Management
-- Source of Truth: Google Drive folder structure /recipes/[recipeId]/recipe.json and /recipes/[recipeId]/[images].
-- Local State: Shopping list, cooking history, and user settings in separate browser localStorage records.
+- Source of Truth: Root cookbook-settings.json plus category folders under /recipes/, containing each recipe folder and its JSON/photos. Readers support root-level legacy recipe folders, flat /recipes/ folders, and categorized folders concurrently.
+- Migration: Normalize legacy recipe data in memory. Move or rename a folder only on an explicit authorized recipe save; retain recipe IDs, author data, photo attachments, and unknown fields.
+- Local State: Shared settings cache scoped to the configured Drive folder; shopping list, cooking history, and personal preferences in separate browser localStorage records.

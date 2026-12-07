@@ -134,7 +134,8 @@ const Inventory = (() => {
   }
   function originColors(recipes = []) {
     const colors = new Map();
-    for (const [name, color] of Object.entries(getSettings().originColors ?? {})) {
+    const configured = typeof CookbookSettings !== "undefined" ? CookbookSettings.get().originColors : getSettings().originColors;
+    for (const [name, color] of Object.entries(configured ?? {})) {
       const label = originName(name, [...colors.keys()]);
       if (label && (!colors.has(label) || cleanOrigin(name) === label)) colors.set(label, color);
     }
@@ -145,6 +146,7 @@ const Inventory = (() => {
     return Object.fromEntries(colors);
   }
   function registerOrigin(value) {
+    if(typeof CookbookSettings !== "undefined") return CookbookSettings.registerOrigin(value);
     const settings = getSettings();
     const colors = originColors();
     const label = originName(value, Object.keys(colors));

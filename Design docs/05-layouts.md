@@ -9,6 +9,7 @@
 - Grid: 4 columns (desktop), 3 columns (tablet), 1 column (mobile).
 - Grid Gap: 24px.
 - Card dimensions: Min-height 300px, responsive width to container.
+- Category groups: A small heading and horizontal separator above each nonempty group, retaining the selected grid/list layout within every group.
 
 ### RecipeDetail Layout
 - Header: 48px high, back arrow left, action icons right.
@@ -27,6 +28,12 @@
 - Single column form container with 600px max-width.
 - Form padding: 32px.
 - Input spacing: 24px vertical between form fields.
+- Category selector sits with recipe metadata and follows the shared cookbook category order.
+
+### Settings Layout
+- Shared Cookbook controls and Your preferences occupy separate cards, with a clear indication of Drive-shared versus device-only saving.
+- Cookbook includes a category list, maximum pot count, and origin colors. Personal preferences include appearance, default servings, and default units.
+- Categories use individual name rows with a remove icon and an Add category button, matching the origin controls. Add and remove actions take effect when Save Settings is pressed; duplicate, empty, invalid, and reserved names receive field validation.
 
 ### CookingMode Layout
 - Full screen fixed overlay.

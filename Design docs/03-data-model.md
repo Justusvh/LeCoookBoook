@@ -2,17 +2,28 @@
 
 ### RecipeCard
 Represents an individual recipe document stored as a JSON file in Google Drive.
-- **id** (string, required) — UUID for the recipe folder.
+- **schema_version** (number) — Current recipe schema version 2. Read legacy recipes without a version or category; preserve newer schema versions and unknown metadata when normalizing stored recipes.
+- **id** (string, required) — Stable recipe identifier, independent of title or category folder location.
 - **title** (string, required) — The name of the recipe.
+- **category** (string) — A shared configured category, with Uncategorized as the fallback for older recipes. Existing unconfigured labels remain readable and editable. Imported categories must match configured choices or Uncategorized.
 - **origin** (string, required) — Country of origin for color-coding.
 - **cook_time** (number, required) — Total time in minutes.
 - **servings** (number, optional) — Original number of people the ingredient amounts serve. User adjustments change displayed amounts without changing the saved recipe.
 - **rating** (number, required) — 1 to 5 integer.
 - **meat_type** (string, required) — e.g., Poultry, Beef, Vegan, Vegetarian.
-- **pot_count** (number, required) — Number of pots/pans required.
+- **pot_count** (number, required) — Number of pots/pans required. New recipes and imports use the shared maximum; older recipes retain higher saved values when edited.
 - **ingredients** (array, required) — List of objects with a plain ingredient name, quantity, optional ID, and optional free-text `prep` note. Cooking Mode uses the amounts and prep notes to build the opening checklist. Shopping lists match ingredient names and compatible quantity dimensions.
 - **steps** (array, required) — Ordered actions with ingredient IDs, heat, duration in minutes, and an optional `stage` of `prep`, `cook`, or `finish`. Set duration to 0 for steps without a timer. Use an empty array when the prep checklist covers the entire recipe.
 - **image_paths** (array, required) — List of attached image filenames or image URLs. Device-only recipes can store pasted or uploaded photos inline until saved to Drive.
+
+### SharedCookbookSettings
+Stored in cookbook-settings.json in the configured Drive root, with a browser cache scoped to that folder.
+- **schema_version** — 1. Reject malformed or unsupported future settings versions before a write.
+- **categories** — Ordered list of names. Defaults: Dinner, Breakfast, Starter, Dessert, Drink, Sauce, Bread. Uncategorized is a reserved fallback added to UI choices; legacy custom recipe labels are retained.
+- **originColors** — Canonical country/region names mapped to six-digit hex colors. Registering a new origin assigns and saves a random palette color without changing existing colors.
+- **maxPotCount** — Whole number from 1 to 100; default 3. Governs new editor/import values and dashboard filter choices.
+- Unknown shared fields are preserved. Personal theme, default servings, default units, and recipe serving overrides are excluded from shared settings.
+- Connected writes re-read remote settings and check changes against the loaded baseline to avoid silently replacing another editor's changes. Write failures are reported before the UI claims success.
 
 ### LocalShoppingList
 Stored in browser localStorage, separately from shared recipes and settings.
@@ -34,13 +45,15 @@ A separate localStorage record stores the unique recipe IDs cooked on this devic
 - RecipeCard is the source of truth for shared recipes. Shopping lists and cooking history are specific to the browser instance. Deleting a recipe removes its ID from local cooking history; saved shopping snapshots retain the information needed for the planned shop.
 
 ## Permissions
-- Read/Write for all authenticated users with Google Drive access. No role-based restrictions.
+- Cookbook settings require Drive edit access when connected. Authored recipe edits, moves, and deletion remain restricted to the author; legacy unowned recipes retain existing compatibility behavior.
 
 ## Example Record (RecipeCard)
 ```json
 {
+  "schema_version": 2,
   "id": "recipe-123",
   "title": "Chicken Curry",
+  "category": "Dinner",
   "origin": "India",
   "cook_time": 45,
   "rating": 5,
@@ -55,7 +68,9 @@ A separate localStorage record stores the unique recipe IDs cooked on this devic
 ## Seed Data
 - A master list of ingredients should be generated on the first run, including categories: Meat, Fish, Dairy, Veg, Starch.
 - Default origin colors: India: #FF9933, France: #0055A4, Italy: #009246.
+- Shared category defaults: Dinner, Breakfast, Starter, Dessert, Drink, Sauce, Bread; Uncategorized fallback for missing categories.
 
 ## Uniqueness Constraints
 - Each RecipeCard ID must be unique within the Google Drive root folder.
+- Category names match case-insensitively and cannot contain slashes or control characters. Folder relocation must retain stable recipe and attachment IDs.
 - Each ingredient name within the master ingredient table must be unique.

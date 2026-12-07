@@ -1,6 +1,7 @@
 const RecipeService = (() => {
   const CACHE_KEY = "lecoookboook.recipes.v1";
   const LOCAL_RECIPES_KEY = "lecoookboook.local-recipes.v1";
+  const SETTINGS_FILE = "cookbook-settings.json";
   const FOLDER_TYPE = "application/vnd.google-apps.folder";
   const photoExtensions = {
     "image/webp":"webp", "image/jpeg":"jpg", "image/png":"png", "image/gif":"gif", "image/avif":"avif"
@@ -8,6 +9,7 @@ const RecipeService = (() => {
   let token = null;
   let rootFolderId = null;
   let currentAuthor = null;
+  let settingsFileId = null, settingsBaseline = null;
   const imageURLs = new Map();
   let backgroundImageURL = "";
 
@@ -55,7 +57,7 @@ const RecipeService = (() => {
       return Array.isArray(cached)?cached:null;
     } catch { return null; }
   }
-  function getCache() { return readCache()||seed; }
+  function getCache() { return (readCache()||seed).map(recipe=>CookbookSettings.normalizeRecipe(recipe)); }
   function setCache(recipes) { localStorage.setItem(CACHE_KEY,JSON.stringify(recipes)); }
   function localRecipeState() {
     try {
@@ -72,13 +74,13 @@ const RecipeService = (() => {
     const state=localRecipeState();
     if(!state.reconciled) {
       const sharedIds=new Set(shared.map(recipe=>recipe.id));
-      const defaultSeeds=new Set(seed.map(recipe=>JSON.stringify(recipe)));
+      const defaultSeeds=new Set(seed.map(recipe=>JSON.stringify(CookbookSettings.normalizeRecipe(recipe))));
       for(const recipe of readCache()||[]) {
-        if(!sharedIds.has(recipe.id)&&!defaultSeeds.has(JSON.stringify(recipe))) state.ids.add(recipe.id);
+        if(!sharedIds.has(recipe.id)&&!defaultSeeds.has(JSON.stringify(CookbookSettings.normalizeRecipe(recipe)))) state.ids.add(recipe.id);
       }
       state.reconciled=true;
     }
-    const local=(readCache()||[]).filter(recipe=>state.ids.has(recipe.id));
+    const local=(readCache()||[]).filter(recipe=>state.ids.has(recipe.id)).map(recipe=>CookbookSettings.normalizeRecipe(recipe));
     const recipes=[...local,...shared.filter(recipe=>!state.ids.has(recipe.id))];
     setCache(recipes);
     saveLocalRecipeState(state);
@@ -88,8 +90,9 @@ const RecipeService = (() => {
     const shared=Boolean(token);
     const recipes=[...getCache()];
     const existing=recipes.find(item=>item.id===recipe.id);
-    const owned=shared ? withRecipeAuthor(existing ? {...recipe,author:recipe.author||existing.author} : recipe) : recipe;
-    if(shared) await saveToDrive(owned);
+    const normalized=CookbookSettings.normalizeRecipe({...existing,...recipe});
+    let owned=shared ? withRecipeAuthor(existing ? {...normalized,author:recipe.author||existing.author} : normalized) : normalized;
+    if(shared) owned=await saveToDrive(owned);
     const index=recipes.findIndex(r=>r.id===owned.id);
     if(index>=0) recipes[index]=owned; else recipes.unshift(owned);
     setCache(recipes);
@@ -119,6 +122,7 @@ const RecipeService = (() => {
       if(!folder.capabilities?.canAddChildren) throw new Error("Your Google account needs edit access to the shared recipe folder.");
       rootFolderId=folderId;
       await loadDriveAuthor();
+      await loadCookbookSettings();
       return await list();
     } catch(error) {
       disconnectDrive();
@@ -129,6 +133,8 @@ const RecipeService = (() => {
     token=null;
     rootFolderId=null;
     currentAuthor=null;
+    settingsFileId=null;
+    settingsBaseline=null;
     for (const id of imageURLs.keys()) releaseRecipeImages(id);
     releaseBackgroundImage();
   }
@@ -149,6 +155,52 @@ const RecipeService = (() => {
   }
   function queryValue(value) {
     return String(value).replace(/\\/g,"\\\\").replace(/'/g,"\\'");
+  }
+  function getCookbookSettings() { return CookbookSettings.get(); }
+  async function loadCookbookSettings() {
+    settingsFileId=await findDriveFileId(SETTINGS_FILE,rootFolderId);
+    let settings;
+    if(settingsFileId) settings=CookbookSettings.normalize(await driveJson(`files/${encodeURIComponent(settingsFileId)}?alt=media&supportsAllDrives=true`),{strict:true});
+    else {
+      // A new shared collection starts from defaults, never from an unrelated
+      // browser's cached or unfinished settings edits.
+      settings=CookbookSettings.normalize({});
+      const saved=await uploadDriveFile({name:SETTINGS_FILE,mimeType:"application/json",parents:[rootFolderId]},new Blob([JSON.stringify(settings,null,2)],{type:"application/json"}));
+      settingsFileId=saved.id;
+    }
+    CookbookSettings.set(settings);
+    settingsBaseline=JSON.parse(JSON.stringify(settings));
+    return getCookbookSettings();
+  }
+  function settingsConflict() {
+    const error=new Error("The shared cookbook settings changed in Google Drive. Reconnect Drive and review the latest settings before saving again.");
+    error.reason="cookbookSettingsConflict";
+    error.status=409;
+    return error;
+  }
+  async function saveCookbookSettings(draft) {
+    const proposed=CookbookSettings.normalize(draft,{strict:true});
+    if(!token) { CookbookSettings.set(proposed); return getCookbookSettings(); }
+    if(!settingsFileId||!settingsBaseline) await loadCookbookSettings();
+    const remote=CookbookSettings.normalize(await driveJson(`files/${encodeURIComponent(settingsFileId)}?alt=media&supportsAllDrives=true`),{strict:true});
+    const same=(first,second)=>JSON.stringify(first)===JSON.stringify(second);
+    const merged={...remote,originColors:{...remote.originColors}};
+    for(const key of ["categories","maxPotCount"]) {
+      if(same(proposed[key],settingsBaseline[key])) continue;
+      if(!same(remote[key],settingsBaseline[key])&&!same(remote[key],proposed[key])) throw settingsConflict();
+      merged[key]=proposed[key];
+    }
+    for(const name of new Set([...Object.keys(settingsBaseline.originColors),...Object.keys(proposed.originColors)])) {
+      const before=settingsBaseline.originColors[name],after=proposed.originColors[name];
+      if(before===after) continue;
+      if(remote.originColors[name]!==before&&remote.originColors[name]!==after) throw settingsConflict();
+      if(after===undefined) delete merged.originColors[name]; else merged.originColors[name]=after;
+    }
+    const normalized=CookbookSettings.normalize(merged,{strict:true});
+    await uploadDriveFile({name:SETTINGS_FILE,mimeType:"application/json"},new Blob([JSON.stringify(normalized,null,2)],{type:"application/json"}),settingsFileId);
+    CookbookSettings.set(normalized);
+    settingsBaseline=JSON.parse(JSON.stringify(normalized));
+    return getCookbookSettings();
   }
   function recipeStorageName(recipe={}) {
     const source=recipe.title || recipe.id || "recipe";
@@ -174,7 +226,7 @@ const RecipeService = (() => {
   }
   function listFolders(parentId,name) {
     const nameFilter=name===undefined ? "" : ` and name='${queryValue(name)}'`;
-    return listFiles(`mimeType='${FOLDER_TYPE}' and '${queryValue(parentId)}' in parents and trashed=false${nameFilter}`,"id,name");
+    return listFiles(`mimeType='${FOLDER_TYPE}' and '${queryValue(parentId)}' in parents and trashed=false${nameFilter}`,"id,name,appProperties");
   }
   async function findOrCreateFolder(name,parentId) {
     const [existing]=await listFolders(parentId,name);
@@ -184,42 +236,39 @@ const RecipeService = (() => {
     });
     return created.id;
   }
-  async function resolveRecipeFolder(recipe, recipesFolderId) {
-    const targetName=recipeStorageName(recipe);
-    const [namedFolder]=await listFolders(recipesFolderId,targetName);
-    if(namedFolder) {
-      const namedRecipeFile=await findRecipeFile(namedFolder.id,recipe.id);
-      if(namedRecipeFile) return namedFolder.id;
-    }
-
-    const [legacyFolder]=await listFolders(recipesFolderId,recipe.id);
-    if(legacyFolder) {
-      if(legacyFolder.name!==targetName) {
-        await driveJson(`files/${encodeURIComponent(legacyFolder.id)}?supportsAllDrives=true`,{
-          method:"PATCH",body:{name:targetName}
-        });
+  async function createFolder(name,parentId,appProperties) {
+    return (await driveJson("files?supportsAllDrives=true&fields=id",{
+      method:"POST",body:{name,mimeType:FOLDER_TYPE,parents:[parentId],...(appProperties?{appProperties}:{})}
+    })).id;
+  }
+  async function categoryFolder(recipe,recipesFolderId,locations) {
+    const category=CookbookSettings.categoryName(recipe.category);
+    const name=recipeStorageName({title:category});
+    const digest=await crypto.subtle.digest("SHA-256",await new Blob([category]).arrayBuffer());
+    const suffix=Array.from(new Uint8Array(digest).slice(0,8),byte=>byte.toString(16).padStart(2,"0")).join("");
+    let collision=false;
+    for(const candidate of [name,`${name}-${suffix}`]) {
+      for(const folder of await listFolders(recipesFolderId,candidate)) {
+        // An old recipe called Dinner is a recipe folder, not a category.
+        if((await recipeFilesInFolder(folder.id)).length) continue;
+        const marker=folder.appProperties?.cookbookCategory;
+        const nested=locations.filter(location=>location.ancestorIds.includes(folder.id));
+        if((marker&&marker!==category)||(!marker&&nested.some(location=>CookbookSettings.categoryName(location.file.recipe.category)!==category))) {
+          collision=true;
+          continue;
+        }
+        if(!marker) await driveJson(`files/${encodeURIComponent(folder.id)}?supportsAllDrives=true`,{method:"PATCH",body:{appProperties:{...folder.appProperties,cookbookCategory:category}}});
+        return folder.id;
       }
-      return legacyFolder.id;
     }
-
-    for(const folder of await listFolders(recipesFolderId)) {
-      const recipeFile=await findRecipeFile(folder.id,recipe.id);
-      if(!recipeFile) continue;
-      if(folder.name!==targetName) {
-        await driveJson(`files/${encodeURIComponent(folder.id)}?supportsAllDrives=true`,{
-          method:"PATCH",body:{name:targetName}
-        });
-      }
-      return folder.id;
-    }
-    return findOrCreateFolder(targetName,recipesFolderId);
+    return createFolder(collision?`${name}-${suffix}`:name,recipesFolderId,{cookbookCategory:category});
   }
   async function findDriveFileId(name, folderId) {
     const [file]=await listFiles(`name='${queryValue(name)}' and '${queryValue(folderId)}' in parents and trashed=false`,"id");
     return file?.id;
   }
-  async function findRecipeFile(folderId, recipeId) {
-    const files=await listFiles(`'${queryValue(folderId)}' in parents and trashed=false`,"id,name,mimeType");
+  async function recipeFilesInFolder(folderId,files) {
+    files=files||await listFiles(`'${queryValue(folderId)}' in parents and trashed=false`,"id,name,mimeType");
     const jsonFiles=files.filter(file=>
       file.mimeType==="application/json" || /\.json$/i.test(file.name||"")
     );
@@ -228,11 +277,27 @@ const RecipeService = (() => {
       if(b.name==="recipe.json") return 1;
       return String(a.name||"").localeCompare(String(b.name||""));
     });
+    const recipes=[];
     for(const file of prioritized) {
       const recipe=await driveJson(`files/${encodeURIComponent(file.id)}?alt=media&supportsAllDrives=true`);
-      if(recipeId===undefined || recipe.id===recipeId) return {id:file.id,name:file.name,recipe};
+      if(typeof recipe?.id==="string"&&typeof recipe?.title==="string") recipes.push({id:file.id,name:file.name,recipe});
     }
-    return null;
+    return recipes;
+  }
+  async function recipeLocations() {
+    const locations=[],visited=new Set();
+    async function visit(folder,parentId,ancestors=[]) {
+      if(visited.has(folder.id)) return;
+      visited.add(folder.id);
+      const files=await listFiles(`'${queryValue(folder.id)}' in parents and trashed=false`,"id,name,mimeType");
+      const ancestorIds=[...ancestors,folder.id];
+      for(const file of await recipeFilesInFolder(folder.id,files)) locations.push({folder,parentId,file,ancestorIds});
+      for(const child of files.filter(file=>file.mimeType===FOLDER_TYPE)) await visit(child,folder.id,ancestorIds);
+    }
+    for(const folder of await listFolders(rootFolderId)) {
+      if(folder.name!=="backgrounds") await visit(folder,rootFolderId);
+    }
+    return locations;
   }
   async function uploadDriveFile(metadata, media, fileId) {
     const metadataPart=new Blob([JSON.stringify(metadata)],{type:"application/json; charset=UTF-8"});
@@ -257,6 +322,7 @@ const RecipeService = (() => {
       error.reason=reason;
       throw error;
     }
+    return await response.json();
   }
   async function driveJson(path,{method="GET",body}={}) {
     const response=await fetch(`https://www.googleapis.com/drive/v3/${path}`,{
@@ -308,8 +374,24 @@ const RecipeService = (() => {
     return Boolean(currentAuthor&&recipe.author===currentAuthor);
   }
   async function saveToDrive(recipe) {
+    const locations=await recipeLocations();
+    const existing=locations.find(location=>location.file.recipe.id===recipe.id);
+    // Validate the actual shared document too, even when the browser cache has
+    // stale author data or the caller omits its author field.
+    if(existing) recipe=withRecipeAuthor({...existing.file.recipe,...recipe,author:existing.file.recipe.author||recipe.author});
+    recipe=CookbookSettings.normalizeRecipe(recipe);
+    const settings=CookbookSettings.withOrigin(settingsBaseline||CookbookSettings.normalize({}),recipe.origin);
+    if(JSON.stringify(settings.originColors)!==JSON.stringify(settingsBaseline?.originColors)) await saveCookbookSettings(settings);
     const recipesFolderId=await findOrCreateFolder("recipes",rootFolderId);
-    const folderId=await resolveRecipeFolder(recipe,recipesFolderId);
+    const categoryFolderId=await categoryFolder(recipe,recipesFolderId,locations);
+    let folderId=existing?.folder.id;
+    if(!folderId) {
+      const name=recipeStorageName(recipe);
+      for(const folder of await listFolders(categoryFolderId,name)) {
+        if(!(await recipeFilesInFolder(folder.id)).length) { folderId=folder.id; break; }
+      }
+      folderId=folderId||await createFolder(name,categoryFolderId);
+    }
     const driveRecipe={...recipe,image_paths:[...(recipe.image_paths||[])]};
     for(let i=0;i<(recipe.image_paths||[]).length;i++){
       const image=recipe.image_paths[i];
@@ -322,10 +404,28 @@ const RecipeService = (() => {
       if(!fileId) await uploadDriveFile({name:filename,mimeType:blob.type||"image/webp",parents:[folderId]},blob);
       driveRecipe.image_paths[i]=filename;
     }
-    const fileId=(await findRecipeFile(folderId,recipe.id))?.id;
+    const fileId=existing?.file.id;
     const filename=recipeStorageFileName(recipe);
     const blob=new Blob([JSON.stringify(driveRecipe,null,2)],{type:"application/json"});
     await uploadDriveFile({name:filename,mimeType:"application/json",parents:fileId?undefined:[folderId]},blob,fileId);
+    // The recipe and its photographs remain reachable at their old location
+    // until the new JSON has been safely uploaded. Move the same folder last.
+    const sharedLegacyFolder=existing&&locations.some(location=>location.file.recipe.id!==recipe.id&&location.ancestorIds.includes(existing.folder.id));
+    if(existing&&!sharedLegacyFolder&&(existing.parentId!==categoryFolderId||existing.folder.name!==recipeStorageName(recipe))) {
+      const params=new URLSearchParams({supportsAllDrives:"true"});
+      if(existing.parentId!==categoryFolderId) {
+        params.set("addParents",categoryFolderId);
+        params.set("removeParents",existing.parentId);
+      }
+      try {
+        await driveJson(`files/${encodeURIComponent(folderId)}?${params}`,{method:"PATCH",body:{name:recipeStorageName(recipe)}});
+      } catch(error) {
+        error.recipeSaved=true;
+        error.message=`The recipe JSON was saved, but its folder could not be moved or renamed. It is still available at its previous location. Save again to finish organizing it. ${error.message}`;
+        throw error;
+      }
+    }
+    return driveRecipe;
   }
   async function loadRecipeImages(recipe, folderId) {
     const names=(recipe.image_paths||[]).filter(path=>
@@ -374,20 +474,13 @@ const RecipeService = (() => {
     return backgroundImageURL;
   }
   async function listFromDrive() {
-    const [recipesFolder]=await listFolders(rootFolderId,"recipes");
-    let recipeFolders=[];
-    if(recipesFolder) {
-      recipeFolders=await listFolders(recipesFolder.id);
-    } else {
-      const rootFolders=await listFolders(rootFolderId);
-      recipeFolders=rootFolders.filter(folder=>folder.name!=="backgrounds");
-    }
     const recipes=[];
     const photos=[];
-    for(const folder of recipeFolders) {
-      const recipeFile=await findRecipeFile(folder.id);
-      if(!recipeFile) continue;
-      const recipe=recipeFile.recipe;
+    const seen=new Set();
+    for(const {folder,file} of await recipeLocations()) {
+      const recipe=CookbookSettings.normalizeRecipe(file.recipe);
+      if(seen.has(recipe.id)) continue;
+      seen.add(recipe.id);
       recipes.push(recipe);
       photos.push(loadRecipeImages(recipe,folder.id));
     }
@@ -395,12 +488,9 @@ const RecipeService = (() => {
     return recipes;
   }
   async function deleteFromDrive(id) {
-    const [recipesFolder]=await listFolders(rootFolderId,"recipes");
-    if(!recipesFolder) return;
-    const folders=await listFolders(recipesFolder.id);
-    for(const folder of folders) {
-      const recipeFile=await findRecipeFile(folder.id,id);
-      if(!recipeFile) continue;
+    const locations=(await recipeLocations()).filter(location=>location.file.recipe.id===id);
+    // Authorize every matching document before deleting any copy.
+    for(const {file:recipeFile} of locations) {
       const recipe=recipeFile.recipe;
       if(recipe.author && recipe.author!==currentAuthor) {
         const error=new Error("Only the author of this recipe can delete it.");
@@ -408,7 +498,14 @@ const RecipeService = (() => {
         error.reason="recipeOwnedByAnotherAuthor";
         throw error;
       }
-      const folderFiles=await listFiles(`'${queryValue(folder.id)}' in parents and trashed=false`,"id");
+    }
+    for(const {folder,file:recipeFile} of locations) {
+      const otherRecipes=(await recipeFilesInFolder(folder.id)).filter(file=>file.id!==recipeFile.id&&file.recipe.id!==id);
+      const folderFiles=await listFiles(`'${queryValue(folder.id)}' in parents and trashed=false`,"id,mimeType");
+      if(otherRecipes.length||folderFiles.some(file=>file.mimeType===FOLDER_TYPE)) {
+        await driveJson(`files/${encodeURIComponent(recipeFile.id)}?supportsAllDrives=true`,{method:"PATCH",body:{trashed:true}});
+        continue;
+      }
       for(const file of folderFiles) {
         await driveJson(`files/${encodeURIComponent(file.id)}?supportsAllDrives=true`,{
           method:"PATCH",body:{trashed:true}
@@ -421,6 +518,7 @@ const RecipeService = (() => {
   }
   return {
     list,save,remove,initDrive,disconnectDrive,getCache,imageSource,
-    isRecipeAuthor,getAuthor:()=>currentAuthor,loadAppBackgroundImage,appBackgroundImageSource
+    isRecipeAuthor,getAuthor:()=>currentAuthor,loadAppBackgroundImage,appBackgroundImageSource,
+    getCookbookSettings,saveCookbookSettings
   };
 })();
