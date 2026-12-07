@@ -117,6 +117,20 @@ test("legacy imports gain schema version 3 and a category without trusting suppl
   assert.equal(result.steps[0].stage,"cook");
 });
 
+test("the prompt uses cuisine and imports accept both cuisine and the legacy origin key",()=>{
+  const {api,parse}=importer();
+  const prompt=api.getPrompt();
+  assert.match(prompt,/- cuisine: the full English name/);
+  const example=JSON.parse(/Example:\s*\n\x60{3}json\n([\s\S]*?)\n\x60{3}/.exec(prompt)[1]);
+  assert.equal(example.cuisine,"Mediterranean");
+  assert.equal(parse(example).origin,"Mediterranean");
+  assert.equal(parse(recipe()).origin,"France");
+  assert.equal(parse(recipe({cuisine:"US"})).origin,"United States");
+  for(const cuisine of [null,7," "]) {
+    assert.throws(()=>parse(recipe({cuisine})),/cuisine must be a nonempty string/);
+  }
+});
+
 test("version 1, 2 and 3 imports accept configured categories with their canonical labels",()=>{
   const {parse}=importer({categories:["Dinner","Picnic"]});
   for(const schema_version of [1,2,3]) {
@@ -128,19 +142,21 @@ test("version 1, 2 and 3 imports accept configured categories with their canonic
 
 test("unsupported categories and schema versions fail with actionable errors",()=>{
   const {parse}=importer();
-  assert.throws(()=>parse(recipe({category:"Brunch"})),/category must be one of.*Add other categories in cookbook settings first/);
+  assert.throws(()=>parse(recipe({category:"Brunch"})),/category must be one of.*Ask the cookbook owner to add a new category in Settings/);
   for(const schema_version of [0,4,"3",null]) {
     assert.throws(()=>parse(recipe({schema_version,category:"Dinner"})),/Unsupported schema_version/);
   }
   assert.throws(()=>parse(recipe({category:7})),/category must be a nonempty string/);
 });
 
-test("import uses the current shared pot limit rather than clamping a recipe",()=>{
-  const {parse,settings}=importer({maxPotCount:2});
-  assert.equal(parse(recipe({pot_count:2})).pot_count,2);
-  assert.throws(()=>parse(recipe({pot_count:3})),/pot_count must be a whole number from 0 to 2/);
-  settings.set({...settings.get(),maxPotCount:5});
-  assert.equal(parse(recipe({pot_count:5})).pot_count,5);
+test("import accepts whole pot counts without a cookbook limit",()=>{
+  const {parse}=importer({maxPotCount:2});
+  for(const pot_count of [0,5,105,Number.MAX_SAFE_INTEGER]) {
+    assert.equal(parse(recipe({pot_count})).pot_count,pot_count);
+  }
+  for(const pot_count of [-1,1.5,"3",Number.MAX_SAFE_INTEGER+1]) {
+    assert.throws(()=>parse(recipe({pot_count})),/pot_count must be a whole number 0 or greater/);
+  }
 });
 
 test("the copied prompt and its valid example reflect changed cookbook settings",()=>{
@@ -149,11 +165,12 @@ test("the copied prompt and its valid example reflect changed cookbook settings"
   const prompt=api.getPrompt();
   assert.match(prompt,/- schema_version: 3\./);
   assert.match(prompt,/- category: exactly one of "Picnic", "Uncategorized"/);
-  assert.match(prompt,/- pot_count: integer from 0 to 1/);
+  assert.match(prompt,/- pot_count: a nonnegative whole number/);
+  assert.doesNotMatch(prompt,/maximum pot count/);
   const example=JSON.parse(/Example:\s*\n\x60{3}json\n([\s\S]*?)\n\x60{3}/.exec(prompt)[1]);
   assert.equal(example.category,"Picnic");
-  assert.equal(example.pot_count,0);
-  assert.equal(parse(example).title,"Lemon Chickpea Salad");
+  assert.equal(example.pot_count,2);
+  assert.equal(parse(example).title,"Lemon Chickpeas with Rice");
   assert.equal(example.ingredients.find(ingredient=>ingredient.name==="Olive oil").quantity,"1 tbsp");
 });
 
@@ -189,20 +206,17 @@ test("the prompt preserves practical spoon measures for solids and liquids",()=>
   assert.match(prompt,/Do not invent spoon equivalents when the source supplies only a weight or metric volume/);
 });
 
-test("the prompt examples keep counts, metric package sizes and practical spoon measures",()=>{
-  const {api,settings,parse}=importer();
-  for(const maxPotCount of [1,3]) {
-    settings.set({...settings.get(),maxPotCount});
-    const prompt=api.getPrompt();
-    assert.match(prompt,/Preserve useful counts such as eggs, onions, cloves, cans, and pinches/);
-    assert.match(prompt,/keep "to taste"/);
-    assert.match(prompt,/"1 can \(400 g\)" or "1 bottle \(500 mL\)"/);
-    const example=JSON.parse(/Example:\s*\n\x60{3}json\n([\s\S]*?)\n\x60{3}/.exec(prompt)[1]);
-    assert.doesNotThrow(()=>parse(example));
-    assert.equal(example.ingredients.find(ingredient=>ingredient.name==="Chickpeas").quantity,"1 can (400 g)");
-    assert.equal(example.ingredients.find(ingredient=>ingredient.name==="Olive oil").quantity,"1 tbsp");
-    for(const ingredient of example.ingredients) assert.doesNotMatch(ingredient.quantity,/\b(?:cups?|oz|lb)\b/i);
-  }
+test("the prompt example keeps counts, metric package sizes and practical spoon measures",()=>{
+  const {api,parse}=importer();
+  const prompt=api.getPrompt();
+  assert.match(prompt,/Preserve useful counts such as eggs, onions, cloves, cans, and pinches/);
+  assert.match(prompt,/keep "to taste"/);
+  assert.match(prompt,/"1 can \(400 g\)" or "1 bottle \(500 mL\)"/);
+  const example=JSON.parse(/Example:\s*\n\x60{3}json\n([\s\S]*?)\n\x60{3}/.exec(prompt)[1]);
+  assert.doesNotThrow(()=>parse(example));
+  assert.equal(example.ingredients.find(ingredient=>ingredient.name==="Chickpeas").quantity,"1 can (400 g)");
+  assert.equal(example.ingredients.find(ingredient=>ingredient.name==="Olive oil").quantity,"1 tbsp");
+  for(const ingredient of example.ingredients) assert.doesNotMatch(ingredient.quantity,/\b(?:cups?|oz|lb)\b/i);
 });
 
 test("source cup, spoon and weight quantities remain importable without invented conversions",()=>{

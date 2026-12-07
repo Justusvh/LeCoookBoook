@@ -6,12 +6,12 @@ Represents an individual recipe document stored as a JSON file in Google Drive.
 - **id** (string, required) — Stable recipe identifier, independent of title or category folder location.
 - **title** (string, required) — The name of the recipe.
 - **category** (string) — A shared configured category, with Uncategorized as the fallback for older recipes. Existing unconfigured labels remain readable and editable. Imported categories must match configured choices or Uncategorized.
-- **origin** (string, required) — Country of origin for color-coding.
+- **origin** (string, required) stores the recipe's cuisine for color coding. The import prompt uses `cuisine`, and the importer also accepts the legacy `origin` key.
 - **cook_time** (number, required) — Total time in minutes.
 - **servings** (number, optional) — Original number of people the ingredient amounts serve. User adjustments change displayed amounts without changing the saved recipe.
 - **rating** (number, required) — Last saved integer from 1 to 5. Viewers select five stars filled from the left on recipe details. Connected shared recipes use a dedicated rating-only update against the latest remote JSON; disconnected and device-only recipes save locally. Ratings preserve author and all other fields. Browser controls show progress, roll back failures, and support arrow keys/Home/End.
 - **meat_type** (string, required) — e.g., Poultry, Beef, Vegan, Vegetarian. Keep and display the saved single classification. Retain both dietary search terms for Vegan recipes; selecting the Vegetarian filter also selects Vegan by default, with independently adjustable checkboxes.
-- **pot_count** (number, required) — Number of pots/pans required. New recipes and imports use the shared maximum; older recipes retain higher saved values when edited.
+- **pot_count** (number, required) holds the number of pots and pans required. The editor and importer accept nonnegative whole numbers. Saved counts determine which inclusive thresholds the dashboard can offer.
 - **advance_prep** (boolean, optional) — Only true enables the card's clock indicator and the advance-prep notice on recipe details and the opening cooking screen. Missing legacy values mean off; section titles do not imply this flag.
 - **advance_prep_note** (string, optional) — Source timing and task, e.g. “Marinate overnight.” A nonblank imported note requires advance_prep true. The editor clears the saved note when it is emptied or the toggle is turned off.
 - **ingredients** (array, required) — List of objects with a plain ingredient name, quantity, optional ID, and optional free-text `prep` note. Cooking Mode includes only ingredients with nonblank prep notes in the opening checklist. Per-step ingredient lists resolve explicit or name-derived IDs and display recipe amounts using the selected servings and units; they do not infer split quantities. Shopping lists match ingredient names and compatible quantity dimensions.
@@ -24,10 +24,9 @@ Represents an individual recipe document stored as a JSON file in Google Drive.
 Stored in cookbook-settings.json in the configured Drive root, with a browser cache scoped to that folder.
 - **schema_version** — 1. Reject malformed or unsupported future settings versions before a write.
 - **categories** — Ordered list of names. Defaults: Dinner, Breakfast, Starter, Dessert, Drink, Sauce, Bread. Uncategorized is a reserved fallback added to UI choices; legacy custom recipe labels are retained.
-- **originColors** — Canonical country/region names mapped to six-digit hex colors. Registering a new origin assigns and saves a random palette color without changing existing colors.
-- **maxPotCount** — Whole number from 1 to 100; default 3. Governs new editor/import values and dashboard filter choices.
+- **originColors** maps canonical cuisine names to six-digit hex colors. Registering a new cuisine assigns and saves a random palette color without changing existing colors.
 - Unknown shared fields are preserved. Personal theme, background selection/appearance, default servings, default units, and recipe serving overrides are excluded from shared settings.
-- Connected writes re-read remote settings and check changes against the loaded baseline to avoid silently replacing another editor's changes. Write failures are reported before the UI claims success.
+- Manual changes to shared categories and cuisine colors require a connection as the configured Drive folder owner. Connected writes re-read remote settings and check changes against the loaded baseline. The UI reports conflicts and write failures.
 
 ### IngredientCatalog
 Bundled shared ingredient definitions used by ingredient selection, recipe display, and shopping-list conversion.
@@ -58,7 +57,7 @@ A separate localStorage record stores the unique recipe IDs cooked on this devic
 - RecipeCard is the source of truth for shared recipes. Shopping lists and cooking history are specific to the browser instance. Deleting a recipe removes its ID from local cooking history; saved shopping snapshots retain the information needed for the planned shop.
 
 ## Permissions
-- Cookbook settings require Drive edit access when connected. Authored recipe edits, moves, and deletion remain restricted to the author; legacy unowned recipes retain existing compatibility behavior. A dedicated rating-only operation is available to any connected cookbook viewer with Drive write access; it does not authorize other recipe changes.
+- The signed-in owner of the configured Drive folder is the cookbook administrator. The administrator can edit, move, or delete recipes by other authors, subject to Drive permissions. Contributors can edit, move, or delete their own recipes. Legacy recipes without an author retain their existing compatibility behavior. Viewers with Drive write access can save ratings through a dedicated operation.
 
 ## Example Record (RecipeCard)
 ```json
@@ -81,7 +80,7 @@ A separate localStorage record stores the unique recipe IDs cooked on this devic
 
 ## Seed Data
 - A master list of ingredients should be generated on the first run, including categories: Meat, Fish, Dairy, Veg, Starch.
-- Default origin colors: India: #FF9933, France: #0055A4, Italy: #009246.
+- The default cuisine colors are `#FF9933` for India, `#0055A4` for France, and `#009246` for Italy.
 - Shared category defaults: Dinner, Breakfast, Starter, Dessert, Drink, Sauce, Bread; Uncategorized fallback for missing categories.
 
 ## Uniqueness Constraints

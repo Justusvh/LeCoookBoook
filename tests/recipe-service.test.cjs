@@ -521,6 +521,88 @@ test("shared recipe JSON includes a stable author and only that author can modif
   );
 });
 
+test("the configured Drive folder owner can edit and delete recipes by another author while preserving attribution",async()=>{
+  const {service,entries,faults}=fakeDrive();
+  entries.get(rootId).ownedByMe=true;
+  addFolder(entries,"member-folder","member");
+  addFolder(entries,"keep-folder","keep");
+  const author="another@example.com";
+  const file=addRecipe(entries,"member-json","member-folder",recipe("member",{author}));
+  const keep=addRecipe(entries,"keep-json","keep-folder",recipe("keep",{author}));
+  const original=(await service.initDrive("fixture-token")).find(item=>item.id==="member");
+
+  assert.equal(service.canManageCookbook(),true);
+  assert.equal(service.isRecipeAuthor(original),false);
+  assert.equal(service.canModifyRecipe(original),true);
+  faults.upload=recipeFileName(original);
+  await assert.rejects(service.save({...original,cook_time:20}),error=>error.status===403&&error.reason==="insufficientFilePermissions");
+  assert.equal(JSON.parse(file.bytes).cook_time,original.cook_time);
+  faults.upload=null;
+  const saved=await service.save({...original,author:"fixture@example.com",cook_time:20});
+  assert.equal(saved.author,author);
+  assert.equal(JSON.parse(file.bytes).author,author);
+  assert.equal(JSON.parse(file.bytes).cook_time,20);
+  await assert.rejects(service.save(recipe("forged",{author})),error=>error.reason==="recipeOwnedByAnotherAuthor");
+  await service.remove(original.id);
+  assert.equal(file.trashed,true);
+  assert.notEqual(keep.trashed,true);
+});
+
+test("losing ownership or changing Drive sessions clears administrator privileges",async()=>{
+  const {service,entries,faults}=fakeDrive();
+  const folder=entries.get(rootId);
+  folder.ownedByMe=true;
+  addFolder(entries,"member-folder","member");
+  const file=addRecipe(entries,"member-json","member-folder",recipe("member",{author:"another@example.com"}));
+  const [subject]=await service.initDrive("fixture-token");
+  assert.equal(service.canManageCookbook(),true);
+
+  folder.ownedByMe=false;
+  await assert.rejects(service.remove(subject.id),error=>error.reason==="recipeOwnedByAnotherAuthor");
+  assert.equal(service.canManageCookbook(),false);
+  assert.notEqual(file.trashed,true);
+
+  folder.ownedByMe=true;
+  await service.initDrive("fixture-token");
+  assert.equal(service.canManageCookbook(),true);
+  delete folder.ownedByMe;
+  await service.initDrive("fixture-token");
+  assert.equal(service.canManageCookbook(),false);
+  assert.equal(service.canModifyRecipe(subject),false);
+
+  folder.ownedByMe=true;
+  await service.initDrive("fixture-token");
+  faults.root=new Error("Connection failed");
+  await assert.rejects(service.initDrive("fixture-token"),/Connection failed/);
+  assert.equal(service.canManageCookbook(),false);
+  await assert.rejects(service.saveCookbookSettings(service.getCookbookSettings()),error=>error.reason==="cookbookOwnerRequired");
+});
+
+test("a former Drive session cannot continue an elevated edit after a reconnect",async()=>{
+  const {service,entries,faults}=fakeDrive();
+  const folder=entries.get(rootId);
+  folder.ownedByMe=true;
+  addFolder(entries,"member-folder","member");
+  const file=addRecipe(entries,"member-json","member-folder",recipe("member",{author:"another@example.com"}));
+  const [subject]=await service.initDrive("fixture-token");
+  const started=deferred(),release=deferred();
+  faults.beforeRequest=async endpoint=>{
+    if(endpoint.searchParams.get("fields")==="ownedByMe") {
+      started.resolve();
+      await release.promise;
+    }
+  };
+  const pending=service.save({...subject,cook_time:20});
+  await started.promise;
+  // The pending folder check returns true even though a different Drive session
+  // now owns the service state.
+  try { await service.initDrive("fixture-token"); }
+  finally { release.resolve(); }
+  await assert.rejects(pending,error=>error.reason==="driveSessionChanged");
+  assert.equal(service.canManageCookbook(),true);
+  assert.equal(JSON.parse(file.bytes).cook_time,subject.cook_time);
+});
+
 test("local ratings preserve the recipe and author, persist, and track the device-only copy",async()=>{
   const {service,storage,uploads}=fakeDrive();
   const original=recipe("local-rated",{author:"another@example.com",advance_prep:true,advance_prep_note:"Rest overnight.",extension:{version:9}});
@@ -740,7 +822,7 @@ test("connecting creates clean shared settings rather than publishing a stale de
   assert.deepEqual(file.parents,[rootId]);
   const shared=JSON.parse(file.bytes);
   assert.equal(shared.schema_version,1);
-  assert.equal(shared.maxPotCount,3);
+  assert.equal(shared.maxPotCount,undefined);
   assert.ok(shared.categories.includes("Dinner"));
   assert.ok(!shared.categories.includes("Stale device category"));
   assert.equal(shared.originColors.Atlantis,undefined);
@@ -758,13 +840,14 @@ test("shared settings load before recipes and replace cached categories without 
   assert.equal(recipes[0].category,"Supper");
   assert.equal(recipes[0].schema_version,3);
   assert.equal(recipes[0].extension.keep,true);
-  assert.equal(service.getCookbookSettings().maxPotCount,5);
+  assert.equal(service.getCookbookSettings().maxPotCount,undefined);
   assert.equal(service.getCookbookSettings().extension.version,7);
   assert.equal(uploads.length,0);
 });
 
 test("settings saves merge nonconflicting remote edits and preserve unknown fields",async()=>{
   const {service,entries}=fakeDrive();
+  entries.get(rootId).ownedByMe=true;
   await service.initDrive("fixture-token");
   const draft=service.getCookbookSettings();
   const file=settingsFile(entries),remote=JSON.parse(file.bytes);
@@ -772,12 +855,11 @@ test("settings saves merge nonconflicting remote edits and preserve unknown fiel
   remote.originColors.Japan="#123456";
   remote.extension={keep:"latest"};
   file.bytes=JSON.stringify(remote);
-  draft.maxPotCount=5;
   draft.originColors.Spain="#ABCDEF";
   draft.theme="dark";
   const saved=await service.saveCookbookSettings(draft);
   const published=JSON.parse(file.bytes);
-  assert.equal(published.maxPotCount,5);
+  assert.equal(published.maxPotCount,undefined);
   assert.ok(published.categories.includes("Lunch"));
   assert.equal(published.originColors.Japan,"#123456");
   assert.equal(published.originColors.Spain,"#ABCDEF");
@@ -788,16 +870,44 @@ test("settings saves merge nonconflicting remote edits and preserve unknown fiel
 
 test("conflicting shared settings changes reject without overwriting remote or cached values",async()=>{
   const {service,entries,uploads}=fakeDrive();
+  entries.get(rootId).ownedByMe=true;
   await service.initDrive("fixture-token");
   const draft=service.getCookbookSettings(),file=settingsFile(entries),remote=JSON.parse(file.bytes);
-  remote.maxPotCount=8;
+  remote.categories.push("Remote category");
   file.bytes=JSON.stringify(remote);
-  draft.maxPotCount=6;
+  draft.categories.push("Different category");
   const before=uploads.length;
   await assert.rejects(service.saveCookbookSettings(draft),error=>error.status===409&&error.reason==="cookbookSettingsConflict");
   assert.equal(uploads.length,before);
-  assert.equal(JSON.parse(file.bytes).maxPotCount,8);
-  assert.equal(service.getCookbookSettings().maxPotCount,3);
+  assert.ok(JSON.parse(file.bytes).categories.includes("Remote category"));
+  assert.ok(!service.getCookbookSettings().categories.includes("Different category"));
+});
+
+test("nonowners cannot edit shared categories or colors, but recipe saves can register a new cuisine",async()=>{
+  const {service,entries,uploads}=fakeDrive();
+  const draft=service.getCookbookSettings();
+  draft.categories.push("Lunch");
+  draft.originColors.Italy="#123456";
+  await assert.rejects(service.saveCookbookSettings(draft),error=>error.reason==="cookbookOwnerRequired");
+  await service.initDrive("fixture-token");
+  assert.equal(service.canManageCookbook(),false);
+  const file=settingsFile(entries),before=file.bytes,count=uploads.length;
+  await assert.rejects(service.saveCookbookSettings(draft),error=>error.status===403&&error.reason==="cookbookOwnerRequired");
+  assert.equal(file.bytes,before);
+  assert.equal(uploads.length,count);
+
+  const remote=JSON.parse(file.bytes);
+  remote.categories.push("Brunch");
+  remote.originColors.Japan="#123456";
+  file.bytes=JSON.stringify(remote);
+  await service.save(recipe("sushi",{origin:"Japan"}));
+  assert.equal(file.bytes,JSON.stringify(remote));
+  await service.save(recipe("tacos",{origin:"Mexico"}));
+  const resulting=JSON.parse(file.bytes);
+  assert.deepEqual(resulting.categories,remote.categories);
+  assert.equal(resulting.originColors.Italy,remote.originColors.Italy);
+  assert.equal(resulting.originColors.Japan,remote.originColors.Japan);
+  assert.match(resulting.originColors.Mexico,/^#[\dA-F]{6}$/);
 });
 
 test("a background recipe save preserves a rating saved to a different recipe while it uploads",async()=>{
@@ -825,6 +935,7 @@ test("a background recipe save preserves a rating saved to a different recipe wh
 
 test("failed shared settings upload leaves both the previous cache and remote JSON intact",async()=>{
   const {service,entries,faults}=fakeDrive();
+  entries.get(rootId).ownedByMe=true;
   await service.initDrive("fixture-token");
   const file=settingsFile(entries),before=file.bytes,draft=service.getCookbookSettings();
   draft.categories.push("Lunch");
@@ -848,7 +959,7 @@ test("new recipe origins publish colors without sending unrelated cached setting
   await service.save(recipe("sushi",{origin:"Japan",category:"Dinner"}));
   const shared=JSON.parse(file.bytes);
   assert.match(shared.originColors.Japan,/^#[\dA-F]{6}$/);
-  assert.equal(shared.maxPotCount,6);
+  assert.equal(shared.maxPotCount,undefined);
   assert.ok(!shared.categories.includes("Unfinished local edit"));
   assert.equal(shared.extension.keep,true);
 });
@@ -971,6 +1082,7 @@ test("nested and legacy documents enforce their remote author even with a forged
 
 test("custom categories with colliding slugs retain distinct folder identities",async()=>{
   const {service,entries,recordedRecipes}=fakeDrive();
+  entries.get(rootId).ownedByMe=true;
   await service.initDrive("fixture-token");
   const settings=service.getCookbookSettings();
   settings.categories.push("Café","Caf?","日本","한국");

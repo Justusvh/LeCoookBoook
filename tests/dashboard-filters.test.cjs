@@ -40,7 +40,6 @@ function dashboard(recipes = samples()) {
   const api = runInNewContext(`${dependencies}\n${instrumented}\nApp;`,{
     document,window:{addEventListener(){}},location:{hash:"#/"},Intl,
     localStorage:{getItem:key=>storage.get(key)??null,setItem:(key,value)=>storage.set(key,value)},
-    RecipeService:{getCookbookSettings:()=>({maxPotCount:3})},
     RecipePhotos:{cover:()=>""}
   });
   api.setRecipes(recipes);
@@ -163,14 +162,14 @@ test("vegan-only selections stay specific while vegetarian search finds both cla
   assert.deepEqual(page.ids(),["vegan-dinner","vegan-sauce"]);
 });
 
-test("multiple origins match normalized aliases and combine with other groups",() => {
+test("multiple cuisines match normalized aliases and combine with other groups",() => {
   const page = dashboard();
-  page.select("origin","United States");
-  page.select("origin","Italy");
+  page.select("cuisine","United States");
+  page.select("cuisine","Italy");
   assert.deepEqual(page.ids(),["beef-dinner","vegan-sauce","vegetarian-dinner"]);
   page.select("category","Dinner");
   assert.deepEqual(page.ids(),["beef-dinner","vegetarian-dinner"]);
-  page.select("origin","United States",false);
+  page.select("cuisine","United States",false);
   assert.deepEqual(page.ids(),["vegetarian-dinner"]);
 });
 
@@ -200,11 +199,23 @@ test("new numeric selections replace earlier inclusive maximum and minimum thres
 test("dropdown summaries name inactive filters and describe selected thresholds",() => {
   const page = dashboard();
   const summaries=()=>[...page.render().matchAll(/class="filter-summary-text">([^<]*)</g)].map(match=>match[1]);
-  assert.deepEqual(summaries(),["Category (any)","Time (any)","Rating (any)","Origin (any)","Meat (any)","Pot count (any)"]);
+  assert.deepEqual(summaries(),["Category (any)","Time (any)","Rating (any)","Cuisine (any)","Meat (any)","Pot count (any)"]);
   page.select("time",30);
   page.select("rating",4);
   page.select("pots",1);
-  assert.deepEqual(summaries(),["Category (any)","Time (Up to 30 minutes)","Rating (At or above 4 stars)","Origin (any)","Meat (any)","Pot count (Up to 1 pot)"]);
+  assert.deepEqual(summaries(),["Category (any)","Time (Up to 30 minutes)","Rating (At or above 4 stars)","Cuisine (any)","Meat (any)","Pot count (Up to 1 pot)"]);
+});
+
+test("pot filters use recorded counts and skip unknown values",() => {
+  const page=dashboard([
+    recipe("cold soup",{pot_count:0}),recipe("stew",{pot_count:"4"}),
+    recipe("big batch",{pot_count:125}),recipe("legacy recipe",{pot_count:null})
+  ]);
+  assert.deepEqual(page.options("pots").map(option=>option.value),["0","4","125"]);
+  page.select("pots",4);
+  assert.deepEqual(page.ids(),["cold soup","stew"]);
+  page.select("pots",125);
+  assert.deepEqual(page.ids(),["big batch","cold soup","stew"]);
 });
 
 test("available options follow both the search and the other active filter groups",() => {
@@ -214,7 +225,7 @@ test("available options follow both the search and the other active filter group
   page.select("category","Dinner");
   page.api.getFilter().search="vegetarian";
   assert.deepEqual(page.ids(),["vegan-dinner","vegetarian-dinner"]);
-  assert.deepEqual(values("origin"),["France","Italy"]);
+  assert.deepEqual(values("cuisine"),["France","Italy"]);
   assert.deepEqual(values("category"),["Dinner","Sauce"]);
   assert.deepEqual(values("time"),["30","45","60"]);
   assert.deepEqual(values("rating"),["3","4"]);
@@ -225,25 +236,25 @@ test("available options follow both the search and the other active filter group
 
 test("a search that excludes a selected option keeps it available to clear",() => {
   const page = dashboard();
-  page.select("origin","Italy");
+  page.select("cuisine","Italy");
   page.api.getFilter().search="vegan-sauce";
   assert.deepEqual(page.ids(),[]);
-  assert.deepEqual(page.options("origin"),[
+  assert.deepEqual(page.options("cuisine"),[
     {value:"Italy",type:"checkbox",checked:true},
     {value:"United States",type:"checkbox",checked:false}
   ]);
   assert.deepEqual(page.options("category"),[]);
   assert.match(page.render(),/No recipes match your search and filters/);
-  page.select("origin","Italy",false);
+  page.select("cuisine","Italy",false);
   assert.deepEqual(page.ids(),["vegan-sauce"]);
-  assert.deepEqual(page.options("origin").map(option=>option.value),["United States"]);
+  assert.deepEqual(page.options("cuisine").map(option=>option.value),["United States"]);
 });
 
 test("the clear filters control resets all selections while retaining the search",() => {
   const page = dashboard();
   page.select("category","Sauce");
   page.select("meat","Vegetarian");
-  page.select("origin","United States");
+  page.select("cuisine","United States");
   page.select("time",15);
   page.select("rating",5);
   page.select("pots",0);
@@ -251,7 +262,7 @@ test("the clear filters control resets all selections while retaining the search
   assert.deepEqual(page.ids(),["vegan-sauce"]);
   page.click("clear-filters");
   assert.equal(page.api.getFilter().search,"vegetarian");
-  for(const key of ["category","meat","origin","time","rating","pots"]) {
+  for(const key of ["category","meat","cuisine","time","rating","pots"]) {
     assert.deepEqual(plain(page.api.getFilter()[key]),[]);
   }
   assert.deepEqual(page.ids(),["vegan-dinner","vegan-sauce","vegetarian-dinner"]);

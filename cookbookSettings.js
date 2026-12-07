@@ -37,19 +37,19 @@ const CookbookSettings = (() => {
     return typeof value === "string" ? value.normalize("NFKC").trim().replace(/\s+/g," ") : "";
   }
   function cleanOrigins(values) {
-    if(!object(values)) throw new TypeError("Origin colors must be an object of names and hex colors.");
+    if(!object(values)) throw new TypeError("Cuisine colors must be an object of names and hex colors.");
     const colors = new Map();
     for(const [name,color] of Object.entries(values)) {
       const label = cleanOrigin(name,[...colors.keys()]);
       if(!label || typeof color !== "string" || !/^#[\da-f]{6}$/i.test(color)) {
-        throw new TypeError("Each origin needs a name and a six-digit hex color.");
+        throw new TypeError("Each cuisine needs a name and a six-digit hex color.");
       }
       colors.set(label,color.toUpperCase());
     }
     return Object.fromEntries(colors);
   }
   function baseDefaults() {
-    return {schema_version:1,categories:[...DEFAULT_CATEGORIES],originColors:{...DEFAULT_ORIGINS},maxPotCount:3};
+    return {schema_version:1,categories:[...DEFAULT_CATEGORIES],originColors:{...DEFAULT_ORIGINS}};
   }
   function defaults() {
     const settings = baseDefaults();
@@ -76,9 +76,7 @@ const CookbookSettings = (() => {
     const result = {...clone(value),schema_version:1};
     result.categories = value.categories === undefined ? fallback.categories : cleanCategories(value.categories);
     result.originColors = value.originColors === undefined ? fallback.originColors : cleanOrigins(value.originColors);
-    const maxPotCount = value.maxPotCount === undefined ? fallback.maxPotCount : value.maxPotCount;
-    if(!Number.isInteger(maxPotCount) || maxPotCount < 1 || maxPotCount > 100) throw new TypeError("Maximum pot count must be a whole number from 1 to 100.");
-    result.maxPotCount = maxPotCount;
+    delete result.maxPotCount;
     PERSONAL_KEYS.forEach(key => { delete result[key]; });
     return result;
   }

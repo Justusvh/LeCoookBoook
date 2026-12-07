@@ -30,7 +30,7 @@ test("shared defaults seed legacy origin colors without publishing personal pref
   const value = settings.get();
   assert.deepEqual(plain(value.categories),["Dinner","Breakfast","Starter","Dessert","Drink","Sauce","Bread"]);
   assert.equal(value.schema_version,1);
-  assert.equal(value.maxPotCount,3);
+  assert.equal(value.maxPotCount,undefined);
   assert.equal(value.originColors["United States"],"#123456");
   assert.equal(value.theme,undefined);
   assert.equal(value.defaultServings,undefined);
@@ -50,7 +50,7 @@ test("shared defaults seed legacy origin colors without publishing personal pref
 test("settings are cached independently by shared Drive folder and returned snapshots are isolated",() => {
   const {settings,window,storage} = cookbook();
   const firstKey = settings.cacheKey();
-  settings.set({...settings.get(),categories:["Lunch"],maxPotCount:5});
+  settings.set({...settings.get(),categories:["Lunch"]});
   const snapshot = settings.get();
   snapshot.categories.push("Changed outside the store");
   snapshot.originColors.Italy = "#000000";
@@ -58,11 +58,11 @@ test("settings are cached independently by shared Drive folder and returned snap
   assert.equal(settings.get().originColors.Italy,"#009246");
   window.LECOOOKBOOOK_CONFIG.googleDriveFolderId = "family-b";
   assert.notEqual(settings.cacheKey(),firstKey);
-  assert.equal(settings.get().maxPotCount,3);
-  settings.set({...settings.get(),maxPotCount:8});
+  assert.ok(settings.get().categories.includes("Dinner"));
+  settings.set({...settings.get(),categories:["Supper"]});
   window.LECOOOKBOOOK_CONFIG.googleDriveFolderId = "family-a";
-  assert.equal(settings.get().maxPotCount,5);
-  assert.equal(cookbook({storage,folder:"family-b"}).settings.get().maxPotCount,8);
+  assert.deepEqual(plain(settings.get().categories),["Lunch"]);
+  assert.deepEqual(plain(cookbook({storage,folder:"family-b"}).settings.get().categories),["Supper"]);
 });
 
 test("normalization validates shared data, preserves unknown globals, and excludes personal fields",() => {
@@ -71,6 +71,7 @@ test("normalization validates shared data, preserves unknown globals, and exclud
   assert.deepEqual(plain(normalized.categories),["dinner","Lunch"]);
   assert.deepEqual(plain(normalized.originColors),{"United States":"#ABCDEF"});
   assert.deepEqual(plain(normalized.futureSetting),{enabled:true});
+  assert.equal(normalized.maxPotCount,undefined);
   assert.equal(normalized.theme,undefined);
   assert.equal(normalized.recipeServingCounts,undefined);
   assert.equal(normalized.backgroundSaturation,undefined);
@@ -80,10 +81,20 @@ test("normalization validates shared data, preserves unknown globals, and exclud
   for(const categories of [["A/B"],["A\\B"],["A／B"],["A＼B"],["A\nB"],[""],["a".repeat(81)],"Dinner"]) {
     assert.throws(() => settings.normalize({categories}),/Category|categories/);
   }
-  for(const maxPotCount of [0,-1,1.5,101,"3",null]) assert.throws(() => settings.normalize({maxPotCount}),/pot count/);
   assert.throws(() => settings.normalize({originColors:{Italy:"red"}}),/hex color/);
   assert.throws(() => settings.normalize({schema_version:2}),/not supported/);
   assert.throws(() => settings.normalize(null),/JSON object/);
+});
+
+test("cached cookbook settings retain categories and colors when an obsolete pot limit is malformed",() => {
+  const {settings,storage} = cookbook();
+  storage.set(settings.cacheKey(),JSON.stringify({schema_version:1,categories:["Lunch"],originColors:{France:"#112233"},maxPotCount:"invalid"}));
+  const cached=settings.get();
+  assert.deepEqual(plain(cached.categories),["Lunch"]);
+  assert.deepEqual(plain(cached.originColors),{France:"#112233"});
+  assert.equal(Object.hasOwn(cached,"maxPotCount"),false);
+  settings.set(cached);
+  assert.equal(Object.hasOwn(JSON.parse(storage.get(settings.cacheKey())),"maxPotCount"),false);
 });
 
 test("category lists retain old custom labels and give uncategorized recipes an explicit fallback",() => {
@@ -150,16 +161,16 @@ test("new origin colors are assigned once and transport candidates do not mutate
 
 test("failed writes and unsupported cached versions do not replace saved user data",() => {
   const {settings,control,storage} = cookbook();
-  settings.set({...settings.get(),maxPotCount:5});
+  settings.set({...settings.get(),categories:["Lunch"]});
   const before = storage.get(settings.cacheKey());
   control.failWrite = true;
-  assert.throws(() => settings.set({...settings.get(),maxPotCount:8}),/Quota exceeded/);
-  assert.equal(settings.get().maxPotCount,5);
+  assert.throws(() => settings.set({...settings.get(),categories:["Supper"]}),/Quota exceeded/);
+  assert.deepEqual(plain(settings.get().categories),["Lunch"]);
   assert.equal(storage.get(settings.cacheKey()),before);
-  const future = JSON.stringify({schema_version:9,categories:["Future"],maxPotCount:8});
+  const future = JSON.stringify({schema_version:9,categories:["Future"]});
   storage.set(settings.cacheKey(),future);
   const loaded = cookbook({storage}).settings;
-  assert.equal(loaded.get().maxPotCount,3);
+  assert.ok(loaded.get().categories.includes("Dinner"));
   assert.equal(storage.get(loaded.cacheKey()),future);
   assert.throws(() => loaded.replace(JSON.parse(future)),/not supported/);
   assert.equal(storage.get(loaded.cacheKey()),future);

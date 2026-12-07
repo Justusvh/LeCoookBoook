@@ -198,6 +198,15 @@ test("legacy category values remain selectable and survive an ordinary edit",asy
   assert.equal(saved[0].schema_version,3);
 });
 
+test("the Cuisine field displays and updates a saved recipe's cuisine",async()=>{
+  const original=recipe({origin:"India"});
+  const {api,fields,form,saved}=editor(original);
+  assert.match(api.renderEditor(original,["India","France"]),/<label for="origin">Cuisine<\/label><input id="origin"[^>]+value="India"/);
+  fields.origin.value="France";
+  await form.fire("submit");
+  assert.equal(saved[0].origin,"France");
+});
+
 test("section grouping keeps adjacent runs and original row indices without reordering or mutating",()=>{
   const {api}=editor(recipe());
   const items=[
@@ -453,18 +462,25 @@ test("step instructions render in a multiline field and save their line breaks",
   assert.deepEqual(saved[0].steps,[{...original.steps[0],action:"Heat the pan.\n\nStir for 4 minutes."}]);
 });
 
-test("an unchanged legacy pot count above the maximum saves, while a new excessive count does not",async()=>{
+test("the editor accepts legacy and new whole pot counts without a cookbook limit",async()=>{
   const {api,fields,form,saved}=editor(recipe({pot_count:6}),{maxPotCount:3});
-  assert.match(api.renderEditor(recipe({pot_count:6})),/id="pot-count"[^>]*max="6"[^>]*value="6"/);
+  const input=api.renderEditor(recipe({pot_count:6})).match(/<input id="pot-count"[^>]*>/)[0];
+  assert.match(input,/min="0" step="1"[^>]*value="6"/);
+  assert.doesNotMatch(input,/\bmax=/);
   await form.fire("submit");
   assert.equal(saved[0].pot_count,6);
-  fields["pot-count"].value="5";
+  fields["pot-count"].value="105";
   await form.fire("submit");
-  assert.equal(saved.length,1);
-  assert.match(fields["pot-count"].validationMessage,/0 to 3.*existing count of 6/);
-  fields["pot-count"].value="3";
+  assert.equal(saved[1].pot_count,105);
+  for(const invalid of ["-1","1.5",String(Number.MAX_SAFE_INTEGER+1)]) {
+    fields["pot-count"].value=invalid;
+    await form.fire("submit");
+    assert.equal(saved.length,2);
+    assert.match(fields["pot-count"].validationMessage,/whole number.*0 or greater/);
+  }
+  fields["pot-count"].value="0";
   await form.fire("submit");
-  assert.equal(saved[1].pot_count,3);
+  assert.equal(saved[2].pot_count,0);
 });
 
 test("new rows do not inherit removed metadata and clearing servings removes the old override",async()=>{
@@ -478,9 +494,11 @@ test("new rows do not inherit removed metadata and clearing servings removes the
   assert.deepEqual(saved[0].ingredients,[{name:"Pasta",quantity:"200 g"}]);
 });
 
-test("the shared pot limit is used by a newly opened editor",()=>{
+test("a new recipe defaults to one pot even if cookbook settings used to define a limit",()=>{
   const {api}=editor(recipe(),{maxPotCount:7});
-  assert.match(api.renderEditor(),/id="pot-count"[^>]*max="7"[^>]*value="1"/);
+  const input=api.renderEditor().match(/<input id="pot-count"[^>]*>/)[0];
+  assert.match(input,/\bvalue="1"/);
+  assert.doesNotMatch(input,/\bmax=/);
 });
 
 test("recipe editors omit rating controls while ordinary edits preserve the existing rating",async()=>{

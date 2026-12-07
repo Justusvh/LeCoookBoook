@@ -4,23 +4,23 @@
 - /add: Create a new recipe via form input.
 - /cook/:id: Interactive cooking mode interface.
 - #/shopping-list: Automatically build a shopping checklist from selected recipes and servings.
-- /settings: Shared Cookbook categories/origin colors/pot limit and personal appearance, default servings, and default units.
+- /settings provides personal appearance, default servings, and default units. The connected Drive folder owner can also edit shared categories and cuisine colors.
 
 ### Dashboard
-- Header: Logo, SearchBar, FilterBar (Category, Time, Rating, Origin, Meat, PotCount), LayoutToggle (Grid/List).
-- Filters: Checkbox dropdowns allow multiple selections, matching any selected option within each group and every active group. Time and pot count use Up to limits; ratings use minimum stars.
+- The header contains the logo, search, Category, Time, Rating, Cuisine, Meat, and Pot count filters, and the grid or list toggle.
+- Category, Cuisine, and Meat allow multiple selections. Recipes match any selected choice within each of those filters and every active filter. Time and pot count each use one inclusive maximum, and rating uses one inclusive minimum. Pot count thresholds come from saved recipe counts.
 - Main: Category sections with headings and horizontal separators, each containing a RecipeGrid. Empty categories are hidden. Existing custom recipe categories remain visible even if removed from the configured choices.
-- RecipeCard: Displays recipe image, title, category, rating, and origin color strip. Reads from local Drive-sync cache.
+- RecipeCard displays a recipe image, title, category, rating, and cuisine color strip from the local Drive-sync cache.
 - Dietary labels: Recipes display only their saved classification, so Vegan recipes show only Vegan. Selecting Vegetarian also selects Vegan by default; either checkbox remains independently adjustable. Vegan alone matches only Vegan recipes, and vegetarian search includes both classifications.
 
 ### RecipeDetail
-- Header: Transparent toolbar for Recipes/Back and author Edit controls. Individual button surfaces remain for legibility; there is no shared background box.
-- Content: RecipeHeader (Title, Tags, OriginColor), IngredientsList (amounts scale with selected servings and follow default units, with a temporary per-recipe swap), AddToShoppingListButton, StepsView (bundled by ingredient), GalleryView.
+- The transparent toolbar contains Recipes/Back and shows Edit to the recipe author or the configured Drive folder owner. Individual buttons retain their own background for legibility.
+- The recipe header shows the title, tags, and cuisine color. The detail also includes the ingredients list, Add to shopping list, the steps, and the gallery. Amounts scale with selected servings and follow default units, with a temporary per-recipe swap.
 - AddToShoppingListButton: First add stays on the recipe and shows Added ✓. A subsequent click opens the list when its saved recipe snapshot and servings still match; a changed recipe or serving count is added or updated first.
 
 ### AddRecipe
 - Header: Title "New Recipe", SaveButton.
-- Form: InputRecipeName, InputCategory, InputOrigin, InputImages, IngredientListManager, StepBuilder. Category choices and new-recipe pot limits come from shared cookbook settings; existing custom categories and higher legacy pot counts remain editable.
+- The form includes recipe name, category, cuisine, images, ingredients, and steps. Category choices come from shared cookbook settings, and existing custom categories remain editable. Pot and pan counts accept nonnegative whole numbers.
 - StepBuilder: Input fields for Action (Cook/Add), IngredientSelector (popups), Method (Fry/Simmer/Boil), HeatLevel (High/Med/Low), Duration (Minutes).
 
 ### CookingMode
@@ -36,7 +36,7 @@
 - Persistence: Automatically save selected recipes, calculated quantities, checked items, and the selected unit system in this browser. Switching units updates the checklist, source quantities, copy, and print without changing recipe data or checked items.
 
 ### Settings
-- Cookbook: Editable category list, origin colors, and maximum pot count, stored in the shared Drive root when connected and on this device otherwise.
+- Cookbook settings for categories and cuisine colors appear only for the connected owner of the configured Drive folder. Changes save to the shared Drive root.
 - Your preferences: Theme, background selection/appearance, default servings, and default units, stored only in this browser. Background offers a visual radio picker for Default, Christmas, and Easter, plus live-preview Visibility/Saturation sliders and Reset.
 - Default units: Recipe default, Metric, or Imperial, saved for this browser. Recipe default is the initial preference and shows recipe measurements as written; Metric and Imperial convert recipe ingredients and cooking prep.
 - A changed default clears temporary recipe swaps and resets the shopping-list units to the new preference, with metric as the fallback for Recipe default. Recipes, serving counts, and checked shopping items are preserved.

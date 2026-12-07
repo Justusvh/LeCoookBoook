@@ -31,13 +31,13 @@ Out of Scope: Social networking features, automated grocery ordering, nutritiona
 - Recipe Editor: Form interface to create or update a JSON recipe card.
 - Cooking Mode: Full-screen interface displaying individual steps, timers, and progress indicators.
 - Shopping List: Recipe selection, servings, combined ingredient checklist, copy, and print.
-- Settings: Shared Cookbook categories, origin colors, and maximum pot count, separated from personal theme, background selection/appearance, default servings, and default units (Recipe default, Metric, or Imperial).
+- Settings includes personal theme, background appearance, default servings, and default units. The connected Drive folder owner also sees shared categories and cuisine colors.
 
 ## Success Criteria
 
 - Ability to perform a full CRUD cycle on a recipe stored in a Google Drive folder.
-- Category changes survive save/reload and move the existing Drive folder only when its author saves. Legacy flat layouts remain readable alongside categorized recipes, preserving recipe IDs and photos.
-- Shared cookbook settings load from cookbook-settings.json; browser preferences stay personal. Connected settings saves detect conflicting remote changes.
+- Category changes survive save and reload. An explicit save by the recipe author or the configured Drive folder owner moves the existing recipe folder. Legacy flat layouts remain readable alongside categorized recipes, preserving recipe IDs and photos.
+- Shared cookbook settings load from `cookbook-settings.json`. Only the configured Drive folder owner can change shared categories and cuisine colors in Settings. Shared saves detect conflicting remote changes, and browser preferences stay personal.
 - Cooking mode correctly bundles steps and provides functioning timers.
 - Shopping lists scale selected recipes and combine compatible amounts without losing descriptive quantities. They follow the saved default units, using metric when Recipe default is selected. A saved Metric / Imperial switch changes the list display, copy, and print without changing shared recipe data.
 - All six dashboard filters allow multiple selections, matching any selected option within each filter and every active filter group. Selecting Vegetarian also selects Vegan by default; either checkbox can then be adjusted independently. Recipes display only their saved classification, so Vegan recipes show only Vegan while retaining vegetarian search matches.

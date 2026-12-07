@@ -32,7 +32,7 @@ function saveWorkflow({shared=false,records=[],save=async recipe=>recipe,approve
     RecipeService:{
       async save(recipe) { writes.push(recipe); return await save(recipe); },
       async list() { reads++; return records; },
-      isRecipeAuthor:()=>true
+      canModifyRecipe:()=>true
     }
   });
   api.configure(shared,records);

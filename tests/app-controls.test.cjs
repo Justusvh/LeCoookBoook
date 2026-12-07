@@ -68,7 +68,7 @@ function controls(options={}) {
     document,location,Error,setTimeout:()=>0,window:{addEventListener(){}},
     Forms:{escapeHtml:value=>String(value).replaceAll("&","&amp;").replaceAll('"',"&quot;").replaceAll("<","&lt;")},
     RecipeService:{
-      isRecipeAuthor:()=>false,
+      canModifyRecipe:()=>false,
       async rate(id,rating) {writes.push({id,rating});return options.rate?await options.rate(id,rating):{...initial.find(item=>item.id===id),rating};}
     },
     DevRefresh:{async refresh(settings){refreshes.push(settings);return options.refresh?await options.refresh(settings):"https://cook.example/?_dev_reload=new#/settings";}}

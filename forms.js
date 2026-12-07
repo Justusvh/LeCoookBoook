@@ -138,21 +138,19 @@ function recipeId(value="") {
     };
   }
   function renderEditor(recipe=null, originNames=[]) {
-    const maxPots=CookbookSettings.get().maxPotCount;
-    const r=recipe||{title:"",origin:"",cook_time:30,rating:3,meat_type:"Vegetarian",pot_count:Math.min(1,maxPots),ingredients:[{name:"",quantity:""}],steps:[{action:"Cook",ingredient_ids:[],heat:"medium",duration:10,method:""}],image_paths:[],imageEmoji:""};
+    const r=recipe||{title:"",origin:"",cook_time:30,rating:3,meat_type:"Vegetarian",pot_count:1,ingredients:[{name:"",quantity:""}],steps:[{action:"Cook",ingredient_ids:[],heat:"medium",duration:10,method:""}],image_paths:[],imageEmoji:""};
     const origin=Inventory.originName(r.origin,originNames);
     const category=CookbookSettings.categoryName(r.category);
-    const editableMax=Number.isSafeInteger(r.pot_count)?Math.max(maxPots,r.pot_count):maxPots;
     return `<p class="recipe-save-status" id="recipe-save-status" role="status" aria-live="polite" aria-atomic="true" hidden></p>
       <form class="card editor-card" id="recipe-form">
         <div class="field"><label for="title">Recipe name</label><input id="title" class="input" value="${escapeHtml(r.title)}" required placeholder="Grandma's soup"></div>
         <div class="form-grid">
-          <div class="field"><label for="origin">Country / origin</label><input id="origin" class="input" value="${escapeHtml(origin)}" list="origin-list" required><datalist id="origin-list">${originNames.map(name=>`<option value="${escapeHtml(name)}"></option>`).join("")}</datalist></div>
+          <div class="field"><label for="origin">Cuisine</label><input id="origin" class="input" value="${escapeHtml(origin)}" list="origin-list" required><datalist id="origin-list">${originNames.map(name=>`<option value="${escapeHtml(name)}"></option>`).join("")}</datalist></div>
           <div class="field"><label for="category">Category</label><select id="category" class="input">${CookbookSettings.categories([r]).map(name=>`<option value="${escapeHtml(name)}" ${name===category?"selected":""}>${escapeHtml(name)}</option>`).join("")}</select></div>
           <div class="field"><label for="meat-type">Meat type</label><select id="meat-type" class="input">${meatTypes.map(v=>`<option ${v===r.meat_type?"selected":""}>${v}</option>`).join("")}</select></div>
           <div class="field"><label for="cook-time">Cook time (minutes)</label><input id="cook-time" type="number" min="1" class="input" value="${r.cook_time}" required></div>
           <div class="field"><label for="servings">Servings (optional)</label><input id="servings" type="number" min="1" max="${Number.MAX_SAFE_INTEGER}" step="1" class="input" value="${escapeHtml(r.servings??"")}" placeholder="e.g. 4"></div>
-          <div class="field"><label for="pot-count">Pot / pan count</label><input id="pot-count" type="number" min="0" max="${editableMax}" step="1" class="input" value="${escapeHtml(r.pot_count)}" required></div>
+          <div class="field"><label for="pot-count">Pot / pan count</label><input id="pot-count" type="number" min="0" step="1" class="input" value="${escapeHtml(r.pot_count)}" required></div>
           <div class="field"><label for="choose-emoji">Card emoji</label><input id="emoji" type="hidden" value="${escapeHtml(r.imageEmoji||"")}"><button type="button" class="button button-ghost emoji-picker-trigger" id="choose-emoji" aria-haspopup="dialog" aria-label="${escapeHtml(r.imageEmoji?`Choose emoji. Current: ${r.imageEmoji}`:"Choose emoji. Using default.")}"><span data-emoji-preview aria-hidden="true">${escapeHtml(r.imageEmoji||"🍽️")}</span><span>Choose emoji</span></button></div>
         </div>
         <div class="advance-prep-settings">
@@ -243,11 +241,9 @@ function recipeId(value="") {
     advancePrep.addEventListener("change",()=>{advancePrepNote.disabled=!advancePrep.checked;});
     const potInput=form.querySelector("#pot-count");
     function validatePotCount() {
-      const max=CookbookSettings.get().maxPotCount;
       const value=Number(potInput.value);
-      const retained=Number.isSafeInteger(recipe?.pot_count)&&value===recipe.pot_count;
-      potInput.setCustomValidity(potInput.value!==""&&(!Number.isSafeInteger(value)||value<0||value>max&&!retained)
-        ? `Choose a whole number from 0 to ${max} pots or pans${recipe?.pot_count>max?`, or keep the existing count of ${recipe.pot_count}`:""}.` : "");
+      potInput.setCustomValidity(potInput.value!==""&&(!Number.isSafeInteger(value)||value<0)
+        ? "Enter a whole number of pots or pans, 0 or greater." : "");
     }
     potInput.addEventListener("input",validatePotCount);
     validatePotCount();

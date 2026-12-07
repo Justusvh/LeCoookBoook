@@ -6,14 +6,14 @@
 
 ### Dashboard Layout
 - FilterBar: Horizontal row at top, 16px gap between filters.
-- Filter dropdowns: Checkboxes support multiple selections with clear-selection actions. Match any selected option within each filter and every active filter group. Time and pot count show Up to limits; ratings show minimum stars.
+- Category, Cuisine, and Meat filters support multiple selections. Time and pot count each show one inclusive maximum, and rating shows one inclusive minimum. Pot count thresholds reflect saved recipe counts.
 - Grid: 4 columns (desktop), 3 columns (tablet), 1 column (mobile).
 - Grid Gap: 24px.
 - Card dimensions: Min-height 300px, responsive width to container.
 - Category groups: A small heading and horizontal separator above each nonempty group, retaining the selected grid/list layout within every group.
 
 ### RecipeDetail Layout
-- Header: Transparent toolbar with back arrow/Recipes left and author Edit action right. Individual button surfaces retain contrast without a shared background box.
+- The transparent toolbar has a back arrow or Recipes on the left and Edit on the right for the recipe author or configured Drive folder owner. Individual buttons retain their own backgrounds for contrast.
 - Rating: Five compact adjacent star buttons on recipe details, filled from the left through the selected rating. All viewers can rate, with keyboard selection, one tab stop, and disabled controls while a save is pending. The recipe header wraps to fit narrow screens.
 - Layout: 2 column layout on desktop (50/50), 1 column stack on tablet/mobile.
 - Left column: Image gallery and basic info.
@@ -37,9 +37,9 @@
 
 ### Settings Layout
 - Shared Cookbook controls and Your preferences occupy separate cards, with a clear indication of Drive-shared versus device-only saving.
-- Cookbook includes a category list, maximum pot count, and origin colors. Personal preferences include appearance, default servings, and default units.
+- The Cookbook section shows the category list and cuisine colors to the connected Drive folder owner. Personal preferences include appearance, default servings, and default units.
 - Background sits under Your preferences with a visual radio grid for Default, Christmas, and Easter, followed by Visibility (0–100%) and Saturation (0–150%) sliders, current percentage labels, and Reset. Image and appearance choices preview immediately; Save Settings stores them only in this browser. The grid wraps to fit mobile widths and keeps labels visible.
-- Categories use individual name rows with a remove icon and an Add category button, matching the origin controls. Add and remove actions take effect when Save Settings is pressed; duplicate, empty, invalid, and reserved names receive field validation.
+- Categories use individual name rows with a remove icon and an Add category button, matching the cuisine controls. Add and remove actions take effect when Save Settings is pressed; duplicate, empty, invalid, and reserved names receive field validation.
 - Developer appears under personal preferences with Dev: Refresh app, progress, and a retryable error. Refresh reloads current app files while preserving all saved browser data and Google authorization.
 
 ### CookingMode Layout

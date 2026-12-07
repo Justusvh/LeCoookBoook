@@ -1,6 +1,6 @@
 const App = (() => {
   const app=document.getElementById("app");
-  let recipes=[], layout="grid", driveConnected=false, connectingDrive=false, filter={search:"",category:[],time:[],rating:[],origin:[],meat:[],pots:[]};
+  let recipes=[], layout="grid", driveConnected=false, connectingDrive=false, filter={search:"",category:[],time:[],rating:[],cuisine:[],meat:[],pots:[]};
   let draftCheck=null, renderedHash=null, routeIndex=0, cookActionObserver=null;
   const pendingRatings=new Set();
   let pendingRecipeChange=null;
@@ -16,7 +16,7 @@ const App = (() => {
   let filtersExpanded=false, driveRefreshTimer=null, savingSettings=false, refreshingApp=false;
   let displayedBackgroundFile="";
 
-  function originOptions(colors) {
+  function cuisineOptions(colors) {
     const options = new Map(countries.map(name => [Inventory.originKey(name), name]));
     Object.keys(colors).forEach(name => options.set(Inventory.originKey(name), name));
     return [...options.values()].sort((a,b) => a.localeCompare(b));
@@ -155,7 +155,7 @@ const App = (() => {
   }
   function isActive(path) { const hash=location.hash||"#/"; const current=hash.slice(1).split("/")[1]||""; return path==="/"?current==="":path===`/${current}`; }
   function canModifyRecipe(recipe) {
-    return Boolean(recipe && RecipeService.isRecipeAuthor(recipe));
+    return Boolean(recipe && RecipeService.canModifyRecipe(recipe));
   }
   function recipeNameKey(name) {
     return String(name||"").trim().toLowerCase();
@@ -210,7 +210,7 @@ const App = (() => {
           renderDetail(id);
         } else if(canModifyRecipe(recipe)) renderEditor(recipe);
         else {
-          toast("Only the author of a recipe can modify or delete it.");
+          toast("Only the recipe author or cookbook owner can modify or delete it.");
           renderDetail(id);
         }
       }
@@ -221,29 +221,33 @@ const App = (() => {
     else if(hash==="/help")renderHelp();
     else renderDashboard();
   }
+  function recipePotCount(recipe) {
+    const value=recipe.pot_count;
+    const count=typeof value==="string"&&/^\d+$/.test(value.trim())?Number(value):value;
+    return Number.isSafeInteger(count)&&count>=0?count:null;
+  }
   function renderDashboard() {
-    const cookbook=RecipeService.getCookbookSettings();
     const categories=CookbookSettings.categories(recipes);
-    const potCounts=[...new Set([...Array.from({length:cookbook.maxPotCount+1},(_,index)=>index),...recipes.map(recipe=>recipe.pot_count).filter(value=>Number.isSafeInteger(value)&&value>=0)])].sort((a,b)=>a-b);
+    const potCounts=[...new Set(recipes.map(recipePotCount).filter(value=>value!==null))].sort((a,b)=>a-b);
     filter.category=[...new Set(filter.category.map(value=>CookbookSettings.categoryName(value)).filter(value=>categories.includes(value)))];
     filter.pots=filter.pots.filter(value=>potCounts.includes(Number(value)));
-    const originColors=Inventory.originColors(recipes);
-    const originNames=originOptions(originColors);
+    const cuisineColors=Inventory.originColors(recipes);
+    const cuisineNames=cuisineOptions(cuisineColors);
     const filterGroups={
       category:{label:"Category",options:categories,matches:(item,value)=>item.category===value},
       time:{label:"Time",options:timeOptions,matches:({recipe},value)=>recipe.cook_time<=Number(value)},
       rating:{label:"Rating",options:["3","4","5"],matches:({recipe},value)=>recipe.rating>=Number(value)},
-      origin:{label:"Origin",options:originNames,matches:(item,value)=>item.originKey===Inventory.originKey(value)},
+      cuisine:{label:"Cuisine",options:cuisineNames,matches:(item,value)=>item.cuisineKey===Inventory.originKey(value)},
       meat:{label:"Meat",options:Forms.meatTypes,matches:({recipe},value)=>recipe.meat_type===value},
-      pots:{label:"Pot count",options:potCounts.map(String),matches:({recipe},value)=>recipe.pot_count<=Number(value)}
+      pots:{label:"Pot count",options:potCounts.map(String),matches:({potCount},value)=>potCount!==null&&potCount<=Number(value)}
     };
     const activeFilters=Object.keys(filterGroups).filter(key=>filter[key].length);
     const query=filter.search.toLowerCase();
     const searchMatches=recipes.map(recipe=>{
-      const origin=Inventory.originName(recipe.origin,originNames);
-      return {recipe,origin,originKey:Inventory.originKey(origin),category:CookbookSettings.categoryName(recipe.category)};
-    }).filter(({recipe,origin,category})=>!query||
-      `${recipe.title} ${recipe.origin} ${origin} ${dietaryLabels(recipe.meat_type).join(" ")} ${category}`.toLowerCase().includes(query)
+      const cuisine=Inventory.originName(recipe.origin,cuisineNames);
+      return {recipe,cuisine,cuisineKey:Inventory.originKey(cuisine),potCount:recipePotCount(recipe),category:CookbookSettings.categoryName(recipe.category)};
+    }).filter(({recipe,cuisine,category})=>!query||
+      `${recipe.title} ${recipe.origin} ${cuisine} ${dietaryLabels(recipe.meat_type).join(" ")} ${category}`.toLowerCase().includes(query)
     ).map(item=>({
       ...item,
       excludedBy:activeFilters.filter(key=>!filter[key].some(value=>filterGroups[key].matches(item,value)))
@@ -275,7 +279,7 @@ const App = (() => {
           ${filterMenus}
         </div>
       </div>
-      ${filtered.length?`<div class="recipe-groups">${groups.map((group,index)=>`<section class="recipe-category-group" aria-labelledby="recipe-category-${index}"><h2 class="recipe-category-heading" id="recipe-category-${index}">${Forms.escapeHtml(group.category)}</h2><div class="recipe-grid ${layout==="list"?"list":""}" id="${index?`recipe-grid-${index}`:"recipe-grid"}">${group.items.map(({recipe,origin})=>card(recipe,origin,originColors)).join("")}</div></section>`).join("")}</div>`:`<div class="empty-state"><div class="empty-icon" aria-hidden="true">🥣</div><h2>${recipes.length?"No recipes match your search and filters.":"Add your first recipe to get started."}</h2><button class="button button-primary" id="empty-add">Add Recipe</button></div>`}</main>`);
+      ${filtered.length?`<div class="recipe-groups">${groups.map((group,index)=>`<section class="recipe-category-group" aria-labelledby="recipe-category-${index}"><h2 class="recipe-category-heading" id="recipe-category-${index}">${Forms.escapeHtml(group.category)}</h2><div class="recipe-grid ${layout==="list"?"list":""}" id="${index?`recipe-grid-${index}`:"recipe-grid"}">${group.items.map(({recipe,cuisine})=>card(recipe,cuisine,cuisineColors)).join("")}</div></section>`).join("")}</div>`:`<div class="empty-state"><div class="empty-icon" aria-hidden="true">🥣</div><h2>${recipes.length?"No recipes match your search and filters.":"Add your first recipe to get started."}</h2><button class="button button-primary" id="empty-add">Add Recipe</button></div>`}</main>`);
     bindShell();
     document.getElementById("add-recipe")?.addEventListener("click",()=>location.hash="#/add");
     document.getElementById("empty-add")?.addEventListener("click",()=>location.hash="#/add");
@@ -363,10 +367,10 @@ const App = (() => {
     const note=typeof recipe.advance_prep_note==="string"?recipe.advance_prep_note.trim():"";
     return `<div class="advance-prep-notice" role="note"><strong><span aria-hidden="true">◷</span> Advance prep required</strong><p>${Forms.escapeHtml(note||"Some steps need to be done hours or a day before cooking. Check the step sections before starting.")}</p></div>`;
   }
-  function card(r, origin, originColors) {
+  function card(r, cuisine, cuisineColors) {
     const note=typeof r.advance_prep_note==="string"?r.advance_prep_note.trim():"";
     const badge=r.advance_prep===true?`<span class="advance-prep-badge" title="${Forms.escapeHtml(note||"Prepare some steps hours or a day before cooking.")}"><span aria-hidden="true">◷</span> Advance prep</span>`:"";
-    return `<article class="card recipe-card" data-id="${Forms.escapeHtml(r.id)}"><div class="origin-strip" style="background:${Forms.escapeHtml(originColors[origin]||"#F59E0B")}"></div><div class="card-image">${recipeArtwork(r,"card-placeholder")}${badge}</div><div class="card-body"><div class="card-title-row"><h3>${Forms.escapeHtml(r.title)}</h3><span class="rating">★ ${r.rating}</span></div><p class="recipe-category-label">${Forms.escapeHtml(CookbookSettings.categoryName(r.category))}</p><div class="card-meta"><span>${r.cook_time} min</span><span class="card-diets">${Forms.escapeHtml(r.meat_type)}</span></div></div></article>`;
+    return `<article class="card recipe-card" data-id="${Forms.escapeHtml(r.id)}"><div class="cuisine-strip" style="background:${Forms.escapeHtml(cuisineColors[cuisine]||"#F59E0B")}"></div><div class="card-image">${recipeArtwork(r,"card-placeholder")}${badge}</div><div class="card-body"><div class="card-title-row"><h3>${Forms.escapeHtml(r.title)}</h3><span class="rating">★ ${r.rating}</span></div><p class="recipe-category-label">${Forms.escapeHtml(CookbookSettings.categoryName(r.category))}</p><div class="card-meta"><span>${r.cook_time} min</span><span class="card-diets">${Forms.escapeHtml(r.meat_type)}</span></div></div></article>`;
   }
   function detailStep(step, index, ingredients) {
     const names=(step.ingredient_ids||[]).map(id=>Forms.ingredientName(ingredients,id)).join(", ");
@@ -573,8 +577,9 @@ const App = (() => {
     const r=recipes.find(x=>x.id===id);
     if(!r){renderDashboard();return;}
     const canModify=canModifyRecipe(r);
-    const originColors=Inventory.originColors(recipes);
-    const origin=Inventory.originName(r.origin,Object.keys(originColors));
+    const cuisineColors=Inventory.originColors(recipes);
+    const cuisine=Inventory.originName(r.origin,Object.keys(cuisineColors));
+    const potCount=recipePotCount(r);
     const photo=RecipePhotos.cover(r);
     const hasSteps=r.steps?.length>0;
     app.innerHTML=shell(`<main class="main recipe-detail-page">
@@ -594,9 +599,9 @@ const App = (() => {
             <div class="recipe-facts">
               <span class="tag">${Forms.escapeHtml(CookbookSettings.categoryName(r.category))}</span>
               <span class="tag">${Forms.escapeHtml(r.cook_time)} min</span>
-              <span class="tag" style="border-left:4px solid ${Forms.escapeHtml(originColors[origin]||"#F59E0B")}">${Forms.escapeHtml(origin)}</span>
+              <span class="tag" style="border-left:4px solid ${Forms.escapeHtml(cuisineColors[cuisine]||"#F59E0B")}">${Forms.escapeHtml(cuisine)}</span>
               <span class="tag">${Forms.escapeHtml(r.meat_type)}</span>
-              <span class="tag">${Forms.escapeHtml(r.pot_count)} ${r.pot_count===1?"pot":"pots"}</span>
+              ${potCount===null?"":`<span class="tag">${potCount} ${potCount===1?"pot":"pots"}</span>`}
               ${renderRecipeRating(r)}
             </div>
             ${advancePrepNotice(r)}
@@ -641,7 +646,7 @@ const App = (() => {
     }
   }
   function renderEditor(recipe) {
-    const originNames=originOptions(Inventory.originColors(recipes));
+    const cuisineNames=cuisineOptions(Inventory.originColors(recipes));
     app.innerHTML=shell(`<main class="main recipe-editor-page">
       <header class="recipe-editor-header">
         <div class="recipe-editor-heading">
@@ -654,7 +659,7 @@ const App = (() => {
         </div>
         ${Forms.renderEditorActions()}
       </header>
-      ${Forms.renderEditor(recipe,originNames)}
+      ${Forms.renderEditor(recipe,cuisineNames)}
     </main>`);
     bindShell();
     const form=document.getElementById("recipe-form");
@@ -672,7 +677,7 @@ const App = (() => {
     const saveButton=editor.querySelector("[data-save-recipe]");
     button.addEventListener("click",async()=>{
       if(!canModifyRecipe(recipe)) {
-        toast("Only the author of a recipe can delete it.");
+        toast("Only the recipe author or cookbook owner can delete it.");
         return;
       }
       if(editor.inert || saveButton.disabled) return;
@@ -708,14 +713,14 @@ const App = (() => {
     });
   }
   function renderAddRecipe(initialTab) {
-    const originNames=originOptions(Inventory.originColors(recipes));
+    const cuisineNames=cuisineOptions(Inventory.originColors(recipes));
     app.innerHTML=shell(`<main class="main recipe-editor-page add-recipe-page">
       <header class="recipe-editor-header"><h1>Add Recipe</h1>${Forms.renderEditorActions()}</header>
       <div class="add-recipe-tabs" role="tablist" aria-label="Ways to add a recipe">
         <button type="button" class="add-recipe-tab" id="recipe-manual-tab" role="tab" aria-controls="recipe-manual-panel">Enter manually</button>
         <button type="button" class="add-recipe-tab" id="recipe-import-tab" role="tab" aria-controls="recipe-import-panel">Import</button>
       </div>
-      <div id="recipe-manual-panel" role="tabpanel" aria-labelledby="recipe-manual-tab">${Forms.renderEditor(null,originNames)}</div>
+      <div id="recipe-manual-panel" role="tabpanel" aria-labelledby="recipe-manual-tab">${Forms.renderEditor(null,cuisineNames)}</div>
       <div id="recipe-import-panel" role="tabpanel" aria-labelledby="recipe-import-tab">${RecipeImport.render()}</div>
     </main>`);
     bindShell();
@@ -781,7 +786,7 @@ const App = (() => {
         <h2 id="help-manual">Add a recipe manually</h2>
         <ol>
           <li>On Home, select <strong>Add Recipe</strong> and choose <strong>Enter manually</strong>.</li>
-          <li>Enter the recipe name, country or cuisine, category, meat type, cook time, and pot or pan count. Add the original number of servings if you want to scale quantities later. For work that needs to happen ahead of time, select <strong>Requires advance prep</strong> and optionally add a timing note.</li>
+          <li>Enter the recipe name, cuisine, category, meat type, cook time, and pot or pan count. Add the original number of servings if you want to scale quantities later. For work that needs to happen ahead of time, select <strong>Requires advance prep</strong> and optionally add a timing note.</li>
           <li>Enter each ingredient with its quantity and unit, such as <em>200 g</em>. Use <strong>Add ingredient</strong> for more rows. Add a prep note such as <em>finely chopped</em> to show it in the opening cooking checklist. Give adjacent ingredients the same optional section title to group them.</li>
           <li>Write the instructions for each step in order and use <strong>Add step</strong> for more rows. Use <strong>Choose ingredients</strong> to link the ingredients used in that step, then set the heat and timer as needed. Use optional section titles such as <em>Day before</em> or <em>Cooking</em> to group steps.</li>
           <li>In <strong>Photos</strong>, you can choose image files, paste an image, or add an image URL. Select <strong>Save Recipe</strong> to save and open the recipe.</li>
@@ -809,6 +814,82 @@ const App = (() => {
       </button>
     </div>`;
   }
+  function cuisineColorRow(name="",color="#F59E0B") {
+    return `<div class="cuisine-color-row">
+      <input class="input cuisine-name" value="${Forms.escapeHtml(name)}" placeholder="Cuisine" aria-label="Cuisine name">
+      <input type="color" class="cuisine-color" value="${Forms.escapeHtml(color)}" aria-label="${Forms.escapeHtml(name?`${name} color`:"Cuisine color")}">
+    </div>`;
+  }
+  function renderCookbookSettings(cookbook) {
+    return `<section class="card settings-card" id="cookbook-settings" aria-labelledby="cookbook-settings-heading">
+      <h2 id="cookbook-settings-heading">Cookbook</h2>
+      <p class="settings-scope">Shared with everyone using this cookbook.</p>
+      <fieldset class="cookbook-categories-field"><legend>Categories</legend>
+        <div id="cookbook-categories">${cookbook.categories.map(categorySettingRow).join("")}</div>
+        <button type="button" class="button button-ghost" id="add-category">＋ Add category</button>
+      </fieldset>
+      <h3>Cuisine colors</h3>
+      <div id="cuisine-colors">${Object.entries(cookbook.originColors).map(([name,color])=>cuisineColorRow(name,color)).join("")}</div>
+      <button type="button" class="button button-ghost" id="add-cuisine">＋ Add cuisine</button>
+    </section>`;
+  }
+  function bindCookbookSettings(cookbook,markEdited) {
+    const categoryList=document.getElementById("cookbook-categories");
+    const addCategory=document.getElementById("add-category");
+    const categoryInputs=()=>[...categoryList.querySelectorAll(".cookbook-category-name")];
+    addCategory.addEventListener("click",()=>{
+      markEdited();
+      categoryList.insertAdjacentHTML("beforeend",categorySettingRow());
+      categoryList.lastElementChild.querySelector("input").focus();
+    });
+    categoryList.addEventListener("input",event=>{
+      categoryInputs().forEach(input=>input.setCustomValidity(""));
+      if(event.target.matches(".cookbook-category-name")) {
+        const name=event.target.value.trim();
+        event.target.closest(".cookbook-category-row").querySelector("[data-remove-category]").setAttribute("aria-label",name?`Remove ${name} category option`:"Remove category option");
+      }
+    });
+    categoryList.addEventListener("click",event=>{
+      const remove=event.target.closest("[data-remove-category]");
+      if(!remove) return;
+      markEdited();
+      const row=remove.closest(".cookbook-category-row");
+      const next=row.nextElementSibling?.querySelector("input")||row.previousElementSibling?.querySelector("input")||addCategory;
+      row.remove();
+      categoryInputs().forEach(input=>input.setCustomValidity(""));
+      next.focus();
+    });
+    const cuisineList=document.getElementById("cuisine-colors");
+    document.getElementById("add-cuisine").addEventListener("click",()=>{
+      markEdited();
+      cuisineList.insertAdjacentHTML("beforeend",cuisineColorRow());
+      cuisineList.lastElementChild.querySelector("input").focus();
+    });
+    return baseline=>{
+      const inputs=categoryInputs();
+      const seenCategories=new Set();
+      inputs.forEach(input=>input.setCustomValidity(""));
+      for(const input of inputs) {
+        try {
+          if(!input.value.trim()) throw new Error("Enter a category name or remove this row.");
+          const name=CookbookSettings.categoryName(input.value);
+          if(name==="Uncategorized") throw new Error("Uncategorized is included automatically. Choose another name.");
+          const key=name.normalize("NFKC").trim().replace(/\s+/g," ").toLocaleLowerCase("en");
+          if(seenCategories.has(key)) throw new Error("This category already exists. Choose another name.");
+          seenCategories.add(key);
+        } catch(error) { input.setCustomValidity(error.message); }
+        if(!input.reportValidity()) return null;
+      }
+      const editedCuisines=new Map();
+      const knownCuisines=cuisineOptions(cookbook.originColors);
+      cuisineList.querySelectorAll(".cuisine-color-row").forEach(row=>{
+        const name=Inventory.originName(row.querySelector(".cuisine-name").value,knownCuisines);
+        const key=Inventory.originKey(name);
+        if(key&&!editedCuisines.has(key)) editedCuisines.set(key,[name,row.querySelector(".cuisine-color").value]);
+      });
+      return CookbookSettings.normalize({...baseline,categories:inputs.map(input=>input.value),originColors:Object.fromEntries(editedCuisines.values())});
+    };
+  }
   let pendingSettingsDraft=null;
   function personalSettingsDraft(settings) {
     return {
@@ -827,26 +908,15 @@ const App = (() => {
     let personalBaseline=personalSettingsDraft(savedSettings);
     const settings={...savedSettings,...openedSubmission?.personal};
     const background=backgroundAppearance(settings);
-    let cookbookBaseline=CookbookSettings.normalize({...RecipeService.getCookbookSettings(),originColors:Inventory.originColors(recipes)});
-    const cookbook=openedSubmission?.cookbook||cookbookBaseline;
-    const originColors=cookbook.originColors;
+    const showCookbook=driveConnected&&RecipeService.canManageCookbook();
+    let cookbookBaseline=showCookbook?CookbookSettings.normalize({...RecipeService.getCookbookSettings(),originColors:Inventory.originColors(recipes)}):null;
+    const cookbook=showCookbook?(openedSubmission?.cookbook||cookbookBaseline):null;
     const configuredFolder=window.LECOOOKBOOOK_CONFIG?.googleDriveFolderId||"";
     const configuredClient=window.LECOOOKBOOOK_CONFIG?.googleOAuthClientId||"";
     app.innerHTML=shell(`<main class="main settings-page">
       <div class="settings-head"><h1 class="page-title-art"><img src="assets/settings.png" alt="Settings"></h1><button class="button button-primary" id="save-settings" ${savingSettings?'disabled aria-busy="true"':""}>${savingSettings?"Saving…":"Save Settings"}</button></div>
       <div class="settings-grid" id="settings-fields">
-        <section class="card settings-card" aria-labelledby="cookbook-settings-heading">
-          <h2 id="cookbook-settings-heading">Cookbook</h2>
-          <p class="settings-scope">${driveConnected?"Shared with everyone using this cookbook.":"Saved on this device. Connect Drive to share cookbook settings."}</p>
-          <fieldset class="cookbook-categories-field"><legend>Categories</legend>
-            <div id="cookbook-categories">${cookbook.categories.map(categorySettingRow).join("")}</div>
-            <button type="button" class="button button-ghost" id="add-category">＋ Add category</button>
-          </fieldset>
-          <div class="field"><label for="max-pot-count">Maximum pots / pans</label><input class="input" id="max-pot-count" type="number" min="1" max="100" step="1" value="${cookbook.maxPotCount}" required></div>
-          <h3>Origin colors</h3>
-          <div id="origin-colors">${Object.entries(originColors).map(([name,color])=>`<div class="origin-row"><input class="input origin-name" value="${Forms.escapeHtml(name)}" aria-label="Origin name"><input type="color" class="origin-color" value="${Forms.escapeHtml(color)}" aria-label="${Forms.escapeHtml(name)} color"></div>`).join("")}</div>
-          <button class="button button-ghost" id="add-origin">＋ Add origin</button>
-        </section>
+        ${cookbook?renderCookbookSettings(cookbook):""}
         <section class="card settings-card" aria-labelledby="personal-settings-heading">
           <h2 id="personal-settings-heading">Your preferences</h2>
           <div class="field"><label for="theme">Color mode</label><select id="theme" class="input">${[["system","System"],["light","Light"],["dark","Dark"]].map(([value,label])=>`<option value="${value}" ${settings.theme===value?"selected":""}>${label}</option>`).join("")}</select></div>
@@ -885,6 +955,7 @@ const App = (() => {
     const markEdited=()=>{fields.dataset.edited="true";};
     fields.addEventListener("input",markEdited);
     fields.addEventListener("change",markEdited);
+    const readCookbookDraft=cookbook?bindCookbookSettings(cookbook,markEdited):null;
     const backgroundDraft={backgroundFile:normalizeBackgroundFile(settings.backgroundFile),backgroundSaturation:backgroundPercent(settings.backgroundSaturation,150),backgroundOpacity:backgroundPercent(settings.backgroundOpacity,100)};
     const cookingColors={...settings.cookingTextColors};
     const colorInputs=Object.entries(cookingColorProperties).map(([key,property])=>({key,property,input:document.getElementById(`cook-color-${key}`)}));
@@ -933,35 +1004,6 @@ const App = (() => {
       showCookingColorValues();
     });
     showCookingColorValues();
-    const categoryList=document.getElementById("cookbook-categories");
-    const addCategory=document.getElementById("add-category");
-    const categoryInputs=()=>[...categoryList.querySelectorAll(".cookbook-category-name")];
-    addCategory.addEventListener("click",()=>{
-      markEdited();
-      categoryList.insertAdjacentHTML("beforeend",categorySettingRow());
-      categoryList.lastElementChild.querySelector("input").focus();
-    });
-    categoryList.addEventListener("input",event=>{
-      categoryInputs().forEach(input=>input.setCustomValidity(""));
-      if(event.target.matches(".cookbook-category-name")) {
-        const name=event.target.value.trim();
-        event.target.closest(".cookbook-category-row").querySelector("[data-remove-category]").setAttribute("aria-label",name?`Remove ${name} category option`:"Remove category option");
-      }
-    });
-    categoryList.addEventListener("click",event=>{
-      const remove=event.target.closest("[data-remove-category]");
-      if(!remove) return;
-      markEdited();
-      const row=remove.closest(".cookbook-category-row");
-      const next=row.nextElementSibling?.querySelector("input")||row.previousElementSibling?.querySelector("input")||addCategory;
-      row.remove();
-      categoryInputs().forEach(input=>input.setCustomValidity(""));
-      next.focus();
-    });
-    document.getElementById("add-origin").addEventListener("click",()=>{
-      markEdited();
-      document.getElementById("origin-colors").insertAdjacentHTML("beforeend",`<div class="origin-row"><input class="input origin-name" value="" placeholder="Country" aria-label="Origin name"><input type="color" class="origin-color" value="#F59E0B" aria-label="Origin color"></div>`);
-    });
     document.getElementById("save-settings").addEventListener("click",async event=>{
       const button=event.currentTarget;
       if(button.disabled||savingSettings) return;
@@ -973,52 +1015,30 @@ const App = (() => {
         openedSubmission=null;
       }
       const servingInput=document.getElementById("default-target-servings");
-      const potInput=document.getElementById("max-pot-count");
-      if(!servingInput.reportValidity()||!potInput.reportValidity()) return;
+      if(!servingInput.reportValidity()) return;
       if(servingInput.value&&!RecipeUnits.servingCount(servingInput.value)) { toast("Enter a whole number above zero for default servings."); return; }
-      const inputs=categoryInputs();
-      const seenCategories=new Set();
-      inputs.forEach(input=>input.setCustomValidity(""));
-      for(const input of inputs) {
-        try {
-          if(!input.value.trim()) throw new Error("Enter a category name or remove this row.");
-          const name=CookbookSettings.categoryName(input.value);
-          if(name==="Uncategorized") throw new Error("Uncategorized is included automatically. Choose another name.");
-          const key=name.normalize("NFKC").trim().replace(/\s+/g," ").toLocaleLowerCase("en");
-          if(seenCategories.has(key)) throw new Error("This category already exists. Choose another name.");
-          seenCategories.add(key);
-        } catch(error) { input.setCustomValidity(error.message); }
-        if(!input.reportValidity()) return;
-      }
       const personal={...backgroundDraft,cookingTextColors:{...cookingColors},theme:themeInput.value,defaultUnitSystem:document.getElementById("default-unit-system").value,defaultServings:RecipeUnits.servingCount(servingInput.value)};
-      const editedOrigins=new Map();
-      const knownOrigins=originOptions(originColors);
-      document.querySelectorAll(".origin-row").forEach(row=>{
-        const name=Inventory.originName(row.querySelector(".origin-name").value,knownOrigins);
-        const key=Inventory.originKey(name);
-        if(key&&!editedOrigins.has(key)) editedOrigins.set(key,[name,row.querySelector(".origin-color").value]);
-      });
-      let cookbookDraft;
-      try {
-        cookbookDraft=CookbookSettings.normalize({...cookbookBaseline,categories:inputs.map(input=>input.value),maxPotCount:Number(potInput.value),originColors:Object.fromEntries(editedOrigins.values())},{strict:true});
-      } catch(error) { toast(error.message); return; }
       const same=(first,second)=>JSON.stringify(first)===JSON.stringify(second);
-      const shared=RecipeService.getCookbookSettings();
+      const shared=readCookbookDraft&&RecipeService.canManageCookbook()?RecipeService.getCookbookSettings():null;
+      let cookbookDraft=null;
       let cookbookChanged=false;
-      for(const key of ["categories","maxPotCount"]) {
-        if(same(cookbookDraft[key],cookbookBaseline[key])) continue;
-        shared[key]=cookbookDraft[key];
-        cookbookChanged=true;
-      }
-      for(const name of new Set([...Object.keys(cookbookDraft.originColors),...Object.keys(cookbookBaseline.originColors)])) {
-        const color=cookbookDraft.originColors[name];
-        if(color===cookbookBaseline.originColors[name]) continue;
-        if(color===undefined) delete shared.originColors[name];
-        else shared.originColors[name]=color;
-        cookbookChanged=true;
+      if(shared) {
+        try { cookbookDraft=readCookbookDraft(cookbookBaseline); }
+        catch(error) { toast(error.message); return; }
+        if(!cookbookDraft) return;
+        if(!same(cookbookDraft.categories,cookbookBaseline.categories)) {
+          shared.categories=cookbookDraft.categories;
+          cookbookChanged=true;
+        }
+        for(const name of new Set([...Object.keys(cookbookDraft.originColors),...Object.keys(cookbookBaseline.originColors)])) {
+          const color=cookbookDraft.originColors[name];
+          if(color===cookbookBaseline.originColors[name]) continue;
+          if(color===undefined) delete shared.originColors[name];
+          else shared.originColors[name]=color;
+          cookbookChanged=true;
+        }
       }
       const personalChanges=Object.entries(personal).filter(([key,value])=>!same(value,personalBaseline[key]));
-      const connected=driveConnected;
       const submission={cookbook:cookbookDraft,personal,cookbookSaved:false,personalSaved:false};
       pendingSettingsDraft=submission;
       delete fields.dataset.edited;
@@ -1043,10 +1063,11 @@ const App = (() => {
         if(previousUnitSystem!==RecipeUnits.defaultSystem(updated)) {
           try { ShoppingList.resetUnitsToDefault(); } catch { unitsSaved=false; }
         }
-        const message=unitsSaved?(cookbookChanged?(connected?"Cookbook settings saved to Google Drive. Preferences saved on this device.":"Settings saved on this device."):"Preferences saved on this device."):"Settings saved; could not save the shopping-list unit change.";
+        const message=unitsSaved?(cookbookChanged?"Cookbook settings saved to Google Drive. Preferences saved on this device.":"Preferences saved on this device."):"Settings saved. Could not save the shopping-list unit change.";
         const newerEdits=location.hash==="#/settings"&&document.getElementById("settings-fields")?.dataset.edited;
         toast(newerEdits?`${message} Newer edits are still unsaved.`:message);
       } catch(error) {
+        if(error?.reason==="cookbookOwnerRequired") document.getElementById("cookbook-settings")?.setAttribute("hidden","");
         toast(!cookbookChanged?"Could not save your preferences in this browser.":submission.cookbookSaved?"Cookbook settings saved, but personal preferences could not be saved in this browser.":`Could not save cookbook settings. ${driveErrorMessage(error)}`);
       } finally {
         pendingSettingsDraft=null;
@@ -1122,11 +1143,11 @@ const App = (() => {
     CookMode.open(r,leaveCooking);
   }
   async function persistRecipe(recipe) {
-    const names=originOptions(Inventory.originColors(recipes));
-    const origin=Inventory.originName(recipe.origin,names)||"Unspecified";
-    const saved=await RecipeService.save({...recipe,origin});
-    try { Inventory.registerOrigin(origin); }
-    catch(error) { console.warn("Could not save the color for this origin.",error); }
+    const names=cuisineOptions(Inventory.originColors(recipes));
+    const cuisine=Inventory.originName(recipe.origin,names)||"Unspecified";
+    const saved=await RecipeService.save({...recipe,origin:cuisine});
+    try { Inventory.registerOrigin(cuisine); }
+    catch(error) { console.warn("Could not save the color for this cuisine.",error); }
     return saved;
   }
   function rememberSavedRecipe(saved) {
@@ -1197,7 +1218,8 @@ const App = (() => {
     const reason=error?.reason??error?.result?.error?.errors?.[0]?.reason;
     if(reason==="driveRequestTimeout") return "Google Drive did not respond in time. Check your connection and whether the recipe was saved before trying again.";
     if(status===401) return "Your Google Drive session expired. Connect Drive again and retry.";
-    if(reason==="recipeOwnedByAnotherAuthor") return "Only the author of this recipe can save changes. Sign in with the author's Google account.";
+    if(reason==="recipeOwnedByAnotherAuthor") return "Sign in as the recipe author or cookbook owner to save changes.";
+    if(reason==="cookbookOwnerRequired") return "Sign in as the owner of the configured Google Drive folder.";
     if(reason==="appNotAuthorizedToFile") return "This app hasn’t been granted access to the shared recipe folder.";
     if(reason==="storageQuotaExceeded") return "Google Drive is out of storage. Free up space and try again.";
     if(status===429||reason==="rateLimitExceeded"||reason==="userRateLimitExceeded") return "Google Drive is busy. Wait a moment and try again.";
@@ -1249,6 +1271,8 @@ const App = (() => {
     driveRefreshTimer=setTimeout(()=>requestDriveAccess(false),delay);
   }
   function refreshViewAfterDriveConnection() {
+    const cookbookPanel=document.getElementById("cookbook-settings");
+    if(cookbookPanel) cookbookPanel.hidden=!RecipeService.canManageCookbook();
     const settingsEdited=document.getElementById("settings-fields")?.dataset?.edited==="true";
     if(location.hash===renderedHash&&(settingsEdited||draftCheck?.())) return;
     route();

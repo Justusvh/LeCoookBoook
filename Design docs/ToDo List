@@ -1,12 +1,8 @@
-########## General Updates ##############
-
-Admin stuff -
-Allow the owner of the google drive file to have admin privilages on all recipes.
-Make some options in the settings only visible to the admin: Categories, Origin Colors (change "origin" globably to "cuisine").
-Remove the "max pots/pans" limit entirely, it doesn't need that.
-
 ########### Completed Updates ###################
 
+[x] Let the configured Google Drive folder owner edit and delete shared recipes while preserving author attribution.
+[x] Show shared category and cuisine color settings only to the cookbook owner. Use Cuisine throughout the app and continue accepting older recipe files.
+[x] Remove the cookbook pot-count cap and use recorded recipe counts as filter options.
 [x] Save recipes, imports, and Settings in the background. Keep navigation and inputs available, save the submitted values, and preserve edits made while the save is running.
 [x] Center the cooking step and anchor the timer at the upper right and the ingredients at the lower left on roomy screens. Stack the panels on smaller screens.
 [x] Play a cooking timer alarm at zero and silence it when stopped, when changing steps, or when exiting cooking mode.

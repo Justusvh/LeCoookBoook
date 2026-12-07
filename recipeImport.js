@@ -5,7 +5,7 @@ const RecipeImport = (() => {
     schema_version: 3,
     title: "Lemon Chickpeas with Rice",
     category: "Dinner",
-    origin: "Mediterranean",
+    cuisine: "Mediterranean",
     cook_time: 30,
     servings: 2,
     rating: 4,
@@ -30,13 +30,8 @@ const RecipeImport = (() => {
   function getPrompt() {
     const fence = "```";
     const categories=CookbookSettings.categories();
-    const maxPots=CookbookSettings.get().maxPotCount;
     const category=categories.includes("Dinner")?"Dinner":categories.find(name=>name!=="Uncategorized")||"Uncategorized";
-    const sample=maxPots>=example.pot_count ? {...example,category} : {
-      ...example,category,title:"Lemon Chickpea Salad",cook_time:10,pot_count:0,
-      ingredients:example.ingredients.filter(ingredient=>!["Rice","Water"].includes(ingredient.name)),
-      steps:[{section:"Assembly",stage:"finish",action:"Combine the chickpeas, onion, oil, and lemon juice and serve.",ingredient_ids:["chickpeas","onion","olive-oil","lemon"],heat:"none",duration:0}]
-    };
+    const sample={...example,category};
     return `Convert the recipe I provide into one JSON object for Le CoookBoook. I may provide recipe website links, text, photos, screenshots, or a mix of these. Read all the material and combine it with any changes I request. If a key ingredient, amount, or instruction is unreadable or missing, ask me to clarify before generating the JSON. When you have the details, return exactly one fenced code block labeled json containing a valid JSON object with double quotes. The user will use the code block's Copy button to import it. Do not wrap the object in quotation marks, serialize it as a JSON string, or add Markdown escaping or HTML entities. Use normal JSON escapes inside string values when needed. Do not add commentary, comments, or any text outside the code block.
 
 For website links: Open the provided recipe page if you can. Use the recipe card for the ingredient quantities, servings, and method. Use relevant notes for timing, preparation, or substitutions, and ignore ads, comments, and unrelated recipes. If you cannot open the link or the full card is missing, ask me to paste the ingredient list and method or attach screenshots. Do not invent missing details from the URL or page title.
@@ -45,12 +40,12 @@ Fields
 - schema_version: 3.
 - title: a nonempty string for the recipe name.
 - category: exactly one of ${categories.map(name=>JSON.stringify(name)).join(", ")}. Choose the best fit, or "Uncategorized" when it is unclear.
-- origin: one full country name in English, with standard capitalization (for example "United States", "United Kingdom", or "South Korea"). Use "United States" for USA, US, and United States of America. Do not use abbreviations, country codes, nationality adjectives, or alternate spellings. If the recipe is attributed to a broader region, use its standard English name (for example "Mediterranean"). Use "Unspecified" if the origin is unknown.
+- cuisine: the full English name of the country or region whose cuisine the recipe represents, such as "United States", "South Korea", or "Mediterranean". Use standard capitalization and country names, including "United States" for USA, US, and United States of America. Use "Unspecified" if the cuisine is unknown.
 - cook_time: total elapsed minutes as a positive integer, including prep and resting. Account for work done in parallel.
 - servings: optional positive whole number. Use the number of people the amounts in the source recipe serve. Omit it if the source doesn't say how many people it serves.
 - rating: integer from 1 to 5. Use 3 if no rating is supplied.
 - meat_type: one of ${Forms.meatTypes.join(", ")}.
-- pot_count: integer from 0 to ${maxPots}. Count the pots and pans needed, including those for sides. If the recipe needs more than ${maxPots}, ask the user to raise the cookbook's maximum pot count before importing. Do not understate the count.
+- pot_count: a nonnegative whole number. Count the pots and pans needed, including those for sides. Use 0 if no pots or pans are needed.
 - imageEmoji: optional string containing one emoji. Leave out id and image_paths. The app creates an ID and lets the user attach photos before saving.
 - advance_prep: a boolean. Set true only when the source requires work several hours or a day before cooking, such as an overnight marinade or dough rest. Otherwise use false. A section title alone does not imply advance prep.
 - advance_prep_note: optional string describing the source's required lead time and task, for example "Marinate overnight" or "Chill at least 4 hours before cooking". Include a nonblank note only with advance_prep true. Do not invent a waiting time or convert a required advance task into an optional suggestion.
@@ -178,14 +173,14 @@ Recipe to convert:
     const title = requiredText(data.title, "title");
     const category = data.category===undefined ? "Uncategorized" : CookbookSettings.categoryName(requiredText(data.category,"category"));
     if(!CookbookSettings.categories().includes(category)) {
-      throw new Error(`category must be one of ${CookbookSettings.categories().join(", ")}. Add other categories in cookbook settings first.`);
+      throw new Error(`category must be one of ${CookbookSettings.categories().join(", ")}. Ask the cookbook owner to add a new category in Settings.`);
     }
-    const origin = Inventory.originName(requiredText(data.origin, "origin"));
-    if (!origin) throw new Error("origin must name a country or region, or be Unspecified.");
+    const origin = Inventory.originName(requiredText(Object.hasOwn(data,"cuisine") ? data.cuisine : data.origin, "cuisine"));
+    if (!origin) throw new Error("cuisine must name a country or region, or be Unspecified.");
     const cook_time = integer(data.cook_time, "cook_time", 1);
     const servings = data.servings === undefined ? undefined : integer(data.servings, "servings", 1);
     const rating = integer(data.rating, "rating", 1, 5);
-    const pot_count = integer(data.pot_count, "pot_count", 0, CookbookSettings.get().maxPotCount);
+    const pot_count = integer(data.pot_count, "pot_count", 0);
     if(data.advance_prep!==undefined && typeof data.advance_prep!=="boolean") {
       throw new Error("advance_prep must be a boolean when provided.");
     }

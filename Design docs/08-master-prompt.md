@@ -46,13 +46,13 @@ Out of Scope: Social networking features, automated grocery ordering, nutritiona
 - Recipe Editor: Form interface to create or update a JSON recipe card.
 - Cooking Mode: Full-screen interface displaying individual steps, timers, and progress indicators.
 - Shopping List: Recipe selection, servings, combined ingredient checklist, copy, and print.
-- Settings: Shared Cookbook categories, origin colors, and maximum pot count, separated from personal theme, background selection/appearance, default servings, and default units (Recipe default, Metric, or Imperial).
+- Settings includes personal theme, background appearance, default servings, and default units. The connected Drive folder owner also sees shared categories and cuisine colors.
 
 ## Success Criteria
 
 - Ability to perform a full CRUD cycle on a recipe stored in a Google Drive folder.
-- Category changes survive save/reload and move the existing Drive folder only when its author saves. Legacy flat layouts remain readable alongside categorized recipes, preserving recipe IDs and photos.
-- Shared cookbook settings load from cookbook-settings.json; browser preferences stay personal. Connected settings saves detect conflicting remote changes.
+- Category changes survive save and reload. An explicit save by the recipe author or the configured Drive folder owner moves the existing recipe folder. Legacy flat layouts remain readable alongside categorized recipes, preserving recipe IDs and photos.
+- Shared cookbook settings load from `cookbook-settings.json`. Only the configured Drive folder owner can change shared categories and cuisine colors in Settings. Shared saves detect conflicting remote changes, and browser preferences stay personal.
 - Cooking mode correctly bundles steps and provides functioning timers.
 - Shopping lists scale selected recipes and combine compatible amounts without losing descriptive quantities. They follow the saved default units, using metric when Recipe default is selected. A saved Metric / Imperial switch changes the list display, copy, and print without changing shared recipe data.
 - All six dashboard filters allow multiple selections, matching any selected option within each filter and every active filter group. Selecting Vegetarian also selects Vegan by default; either checkbox can then be adjusted independently. Recipes display only their saved classification, so Vegan recipes show only Vegan while retaining vegetarian search matches.
@@ -70,23 +70,23 @@ Out of Scope: Social networking features, automated grocery ordering, nutritiona
 - /add: Create a new recipe via form input.
 - /cook/:id: Interactive cooking mode interface.
 - #/shopping-list: Automatically build a shopping checklist from selected recipes and servings.
-- /settings: Shared Cookbook categories/origin colors/pot limit and personal appearance, default servings, and default units.
+- /settings provides personal appearance, default servings, and default units. The connected Drive folder owner can also edit shared categories and cuisine colors.
 
 ### Dashboard
-- Header: Logo, SearchBar, FilterBar (Category, Time, Rating, Origin, Meat, PotCount), LayoutToggle (Grid/List).
-- Filters: Checkbox dropdowns allow multiple selections, matching any selected option within each group and every active group. Time and pot count use Up to limits; ratings use minimum stars.
+- The header contains the logo, search, Category, Time, Rating, Cuisine, Meat, and Pot count filters, and the grid or list toggle.
+- Category, Cuisine, and Meat allow multiple selections. Recipes match any selected choice within each of those filters and every active filter. Time and pot count each use one inclusive maximum, and rating uses one inclusive minimum. Pot count thresholds come from saved recipe counts.
 - Main: Category sections with headings and horizontal separators, each containing a RecipeGrid. Empty categories are hidden. Existing custom recipe categories remain visible even if removed from the configured choices.
-- RecipeCard: Displays recipe image, title, category, rating, and origin color strip. Reads from local Drive-sync cache.
+- RecipeCard displays a recipe image, title, category, rating, and cuisine color strip from the local Drive-sync cache.
 - Dietary labels: Recipes display only their saved classification, so Vegan recipes show only Vegan. Selecting Vegetarian also selects Vegan by default; either checkbox remains independently adjustable. Vegan alone matches only Vegan recipes, and vegetarian search includes both classifications.
 
 ### RecipeDetail
-- Header: Transparent toolbar for Recipes/Back and author Edit controls. Individual button surfaces remain for legibility; there is no shared background box.
-- Content: RecipeHeader (Title, Tags, OriginColor), IngredientsList (amounts scale with selected servings and follow default units, with a temporary per-recipe swap), AddToShoppingListButton, StepsView (bundled by ingredient), GalleryView.
+- The transparent toolbar contains Recipes/Back and shows Edit to the recipe author or the configured Drive folder owner. Individual buttons retain their own background for legibility.
+- The recipe header shows the title, tags, and cuisine color. The detail also includes the ingredients list, Add to shopping list, the steps, and the gallery. Amounts scale with selected servings and follow default units, with a temporary per-recipe swap.
 - AddToShoppingListButton: First add stays on the recipe and shows Added ✓. A subsequent click opens the list when its saved recipe snapshot and servings still match; a changed recipe or serving count is added or updated first.
 
 ### AddRecipe
 - Header: Title "New Recipe", SaveButton.
-- Form: InputRecipeName, InputCategory, InputOrigin, InputImages, IngredientListManager, StepBuilder. Category choices and new-recipe pot limits come from shared cookbook settings; existing custom categories and higher legacy pot counts remain editable.
+- The form includes recipe name, category, cuisine, images, ingredients, and steps. Category choices come from shared cookbook settings, and existing custom categories remain editable. Pot and pan counts accept nonnegative whole numbers.
 - StepBuilder: Input fields for Action (Cook/Add), IngredientSelector (popups), Method (Fry/Simmer/Boil), HeatLevel (High/Med/Low), Duration (Minutes).
 
 ### CookingMode
@@ -102,7 +102,7 @@ Out of Scope: Social networking features, automated grocery ordering, nutritiona
 - Persistence: Automatically save selected recipes, calculated quantities, checked items, and the selected unit system in this browser. Switching units updates the checklist, source quantities, copy, and print without changing recipe data or checked items.
 
 ### Settings
-- Cookbook: Editable category list, origin colors, and maximum pot count, stored in the shared Drive root when connected and on this device otherwise.
+- Cookbook settings for categories and cuisine colors appear only for the connected owner of the configured Drive folder. Changes save to the shared Drive root.
 - Your preferences: Theme, background selection/appearance, default servings, and default units, stored only in this browser. Background offers a visual radio picker for Default, Christmas, and Easter, plus live-preview Visibility/Saturation sliders and Reset.
 - Default units: Recipe default, Metric, or Imperial, saved for this browser. Recipe default is the initial preference and shows recipe measurements as written; Metric and Imperial convert recipe ingredients and cooking prep while retaining source tsp/tbsp at every serving scale.
 - A changed default clears temporary recipe swaps and resets the shopping-list units to the new preference, with metric as the fallback for Recipe default. Recipes, serving counts, and checked shopping items are preserved.
@@ -131,12 +131,12 @@ Represents an individual recipe document stored as a JSON file in Google Drive.
 - **id** (string, required) — Stable recipe identifier, independent of title or category folder location.
 - **title** (string, required) — The name of the recipe.
 - **category** (string) — A shared configured category, with Uncategorized as the fallback for older recipes. Existing unconfigured labels remain readable and editable. Imported categories must match configured choices or Uncategorized.
-- **origin** (string, required) — Country of origin for color-coding.
+- **origin** (string, required) stores the recipe's cuisine for color coding. The import prompt uses `cuisine`, and the importer also accepts the legacy `origin` key.
 - **cook_time** (number, required) — Total time in minutes.
 - **servings** (number, optional) — Original number of people the ingredient amounts serve. User adjustments change displayed amounts without changing the saved recipe.
 - **rating** (number, required) — Last saved integer from 1 to 5. Viewers select five stars filled from the left on recipe details. Connected shared recipes use a dedicated rating-only update against the latest remote JSON; disconnected and device-only recipes save locally. Ratings preserve author and all other fields. Browser controls show progress, roll back failures, and support arrow keys/Home/End.
 - **meat_type** (string, required) — e.g., Poultry, Beef, Vegan, Vegetarian. Keep and display the saved single classification. Retain both dietary search terms for Vegan recipes; selecting the Vegetarian filter also selects Vegan by default, with independently adjustable checkboxes.
-- **pot_count** (number, required) — Number of pots/pans required. New recipes and imports use the shared maximum; older recipes retain higher saved values when edited.
+- **pot_count** (number, required) holds the number of pots and pans required. The editor and importer accept nonnegative whole numbers. Saved counts determine which inclusive thresholds the dashboard can offer.
 - **advance_prep** (boolean, optional) — Only true enables the card's clock indicator and the advance-prep notice on recipe details and the opening cooking screen. Missing legacy values mean off; section titles do not imply this flag.
 - **advance_prep_note** (string, optional) — Source timing and task, e.g. “Marinate overnight.” A nonblank imported note requires advance_prep true. The editor clears the saved note when it is emptied or the toggle is turned off.
 - **ingredients** (array, required) — List of objects with a plain ingredient name, quantity, optional ID, and optional free-text `prep` note. Cooking Mode includes only ingredients with nonblank prep notes in the opening checklist. Per-step ingredient lists resolve explicit or name-derived IDs and display recipe amounts using the selected servings and units; they do not infer split quantities. Shopping lists match ingredient names and compatible quantity dimensions.
@@ -149,10 +149,9 @@ Represents an individual recipe document stored as a JSON file in Google Drive.
 Stored in cookbook-settings.json in the configured Drive root, with a browser cache scoped to that folder.
 - **schema_version** — 1. Reject malformed or unsupported future settings versions before a write.
 - **categories** — Ordered list of names. Defaults: Dinner, Breakfast, Starter, Dessert, Drink, Sauce, Bread. Uncategorized is a reserved fallback added to UI choices; legacy custom recipe labels are retained.
-- **originColors** — Canonical country/region names mapped to six-digit hex colors. Registering a new origin assigns and saves a random palette color without changing existing colors.
-- **maxPotCount** — Whole number from 1 to 100; default 3. Governs new editor/import values and dashboard filter choices.
+- **originColors** maps canonical cuisine names to six-digit hex colors. Registering a new cuisine assigns and saves a random palette color without changing existing colors.
 - Unknown shared fields are preserved. Personal theme, background selection/appearance, default servings, default units, and recipe serving overrides are excluded from shared settings.
-- Connected writes re-read remote settings and check changes against the loaded baseline to avoid silently replacing another editor's changes. Write failures are reported before the UI claims success.
+- Manual changes to shared categories and cuisine colors require a connection as the configured Drive folder owner. Connected writes re-read remote settings and check changes against the loaded baseline. The UI reports conflicts and write failures.
 
 ### IngredientCatalog
 Bundled shared ingredient definitions used by ingredient selection, recipe display, and shopping-list conversion.
@@ -183,7 +182,7 @@ A separate localStorage record stores the unique recipe IDs cooked on this devic
 - RecipeCard is the source of truth for shared recipes. Shopping lists and cooking history are specific to the browser instance. Deleting a recipe removes its ID from local cooking history; saved shopping snapshots retain the information needed for the planned shop.
 
 ## Permissions
-- Cookbook settings require Drive edit access when connected. Authored recipe edits, moves, and deletion remain restricted to the author; legacy unowned recipes retain existing compatibility behavior. A dedicated rating-only operation is available to any connected cookbook viewer with Drive write access; it does not authorize other recipe changes.
+- The signed-in owner of the configured Drive folder is the cookbook administrator. The administrator can edit, move, or delete recipes by other authors, subject to Drive permissions. Contributors can edit, move, or delete their own recipes. Legacy recipes without an author retain their existing compatibility behavior. Viewers with Drive write access can save ratings through a dedicated operation.
 
 ## Example Record (RecipeCard)
 ```json
@@ -206,7 +205,7 @@ A separate localStorage record stores the unique recipe IDs cooked on this devic
 
 ## Seed Data
 - A master list of ingredients should be generated on the first run, including categories: Meat, Fish, Dairy, Veg, Starch.
-- Default origin colors: India: #FF9933, France: #0055A4, Italy: #009246.
+- The default cuisine colors are `#FF9933` for India, `#0055A4` for France, and `#009246` for Italy.
 - Shared category defaults: Dinner, Breakfast, Starter, Dessert, Drink, Sauce, Bread; Uncategorized fallback for missing categories.
 
 ## Uniqueness Constraints
@@ -285,14 +284,14 @@ Le CoookBoook is playful, organized, and approachable, using a vibrant palette a
 
 ### Dashboard Layout
 - FilterBar: Horizontal row at top, 16px gap between filters.
-- Filter dropdowns: Checkboxes support multiple selections with clear-selection actions. Match any selected option within each filter and every active filter group. Time and pot count show Up to limits; ratings show minimum stars.
+- Category, Cuisine, and Meat filters support multiple selections. Time and pot count each show one inclusive maximum, and rating shows one inclusive minimum. Pot count thresholds reflect saved recipe counts.
 - Grid: 4 columns (desktop), 3 columns (tablet), 1 column (mobile).
 - Grid Gap: 24px.
 - Card dimensions: Min-height 300px, responsive width to container.
 - Category groups: A small heading and horizontal separator above each nonempty group, retaining the selected grid/list layout within every group.
 
 ### RecipeDetail Layout
-- Header: Transparent toolbar with back arrow/Recipes left and author Edit action right. Individual button surfaces retain contrast without a shared background box.
+- The transparent toolbar has a back arrow or Recipes on the left and Edit on the right for the recipe author or configured Drive folder owner. Individual buttons retain their own backgrounds for contrast.
 - Rating: Five compact adjacent star buttons on recipe details, filled from the left through the selected rating. All viewers can rate, with keyboard selection, one tab stop, and disabled controls while a save is pending. The recipe header wraps to fit narrow screens.
 - Layout: 2 column layout on desktop (50/50), 1 column stack on tablet/mobile.
 - Left column: Image gallery and basic info.
@@ -316,9 +315,9 @@ Le CoookBoook is playful, organized, and approachable, using a vibrant palette a
 
 ### Settings Layout
 - Shared Cookbook controls and Your preferences occupy separate cards, with a clear indication of Drive-shared versus device-only saving.
-- Cookbook includes a category list, maximum pot count, and origin colors. Personal preferences include appearance, default servings, and default units.
+- The Cookbook section shows the category list and cuisine colors to the connected Drive folder owner. Personal preferences include appearance, default servings, and default units.
 - Background sits under Your preferences with a visual radio grid for Default, Christmas, and Easter, followed by Visibility (0–100%) and Saturation (0–150%) sliders, current percentage labels, and Reset. Image and appearance choices preview immediately; Save Settings stores them only in this browser. The grid wraps to fit mobile widths and keeps labels visible.
-- Categories use individual name rows with a remove icon and an Add category button, matching the origin controls. Add and remove actions take effect when Save Settings is pressed; duplicate, empty, invalid, and reserved names receive field validation.
+- Categories use individual name rows with a remove icon and an Add category button, matching the cuisine controls. Add and remove actions take effect when Save Settings is pressed; duplicate, empty, invalid, and reserved names receive field validation.
 - Developer appears under personal preferences with Dev: Refresh app, progress, and a retryable error. Refresh reloads current app files while preserving all saved browser data and Google authorization.
 
 ### CookingMode Layout
@@ -341,19 +340,19 @@ Le CoookBoook is playful, organized, and approachable, using a vibrant palette a
 # 6. Interactions & states
 
 ## Interaction Flows
-1. Adding a Recipe: User opens Add Recipe, chooses a category, and enters the title, origin, time, and ingredients. Card emoji opens a locally bundled full picker with search, category navigation, skin-tone choices, and Use default. Selecting an emoji updates the editor preview; closing or pressing Escape returns focus to the trigger. Navigation closes the picker so delayed selections cannot change a different recipe. Ratings are managed on the recipe detail page; the editor preserves an existing rating. The import prompt includes schema version 3, shared categories, and the configured pot limit. It preserves source tsp/tbsp for solids and liquids, including in prep notes and instructions, and prefers source metric amounts for larger measurements. Larger solid volumes convert to mass only with reliable ingredient-specific equivalents; known liquids use metric volumes. Unknown equivalents retain the original cup or spoon measurement without invented density or unnecessary clarification. The prompt does not invent spoon equivalents from source weights. Legacy imports without a category use Uncategorized. Step inputs use "ING" to open ingredient selection.
+1. Adding a Recipe: User opens Add Recipe, chooses a category, and enters the title, cuisine, time, and ingredients. Card emoji opens a locally bundled full picker with search, category navigation, skin-tone choices, and Use default. Selecting an emoji updates the editor preview; closing or pressing Escape returns focus to the trigger. Navigation closes the picker so delayed selections cannot change a different recipe. Ratings are managed on the recipe detail page; the editor preserves an existing rating. The import prompt uses schema version 3, shared categories, and the `cuisine` field. Imports also accept legacy `origin` values. Enter a nonnegative whole number for the pot and pan count. It preserves source tsp/tbsp for solids and liquids, including in prep notes and instructions, and prefers source metric amounts for larger measurements. Larger solid volumes convert to mass only with reliable ingredient-specific equivalents; known liquids use metric volumes. Unknown equivalents retain the original cup or spoon measurement without invented density or unnecessary clarification. The prompt does not invent spoon equivalents from source weights. Legacy imports without a category use Uncategorized. Step inputs use "ING" to open ingredient selection.
 2. Cooking Mode: The user selects a recipe, starts cooking, and works through a checklist of ingredients with prep notes, followed by the cooking steps. Back from the checklist returns to the recipe without recording completion. Each task has a separate panel; an adjacent ingredient list shows recipe quantities scaled to the current servings and units, and stacks below on mobile. Timed steps have a large timer panel with start/pause and minute adjustments. Screen awake shows the actual browser lock state, with hover help and an explicit unavailable state if unsupported. Finish saves the recipe in cooking history and returns directly to the recipe, including when cooking was opened via a direct link.
 3. Shopping List: Users select one or more recipes and set servings. The combined ingredient checklist recalculates and saves immediately whenever a selection or serving count changes. They can also add a recipe directly from its detail page using its current servings. The first click confirms Added ✓ and stays on the recipe. Clicking Added ✓ opens the list if the recipe snapshot and servings already match; changing either makes the next click add or update those amounts first. Revisited recipes recognize an existing matching addition. Compatible quantities combine; descriptive amounts, ranges, package sizes, and incompatible measures keep their meaning. Users check off items, copy or print the list, or clear the plan. Selections and checked items save in the browser.
 4. Shopping Units: The list follows Settings default units, using metric for Recipe default, retaining small dry spoon amounts. The top-right Metric / Imperial switch immediately changes the checklist, source amounts, copy, and print; its setting persists in this browser. Counts and unknown text remain unchanged, and recognized weights inside package descriptions convert. Switching units preserves checked items and the original shared recipes.
 5. Default Units: Users choose Recipe default, Metric, or Imperial in Settings. Recipe default is the initial preference and shows original recipe measurements; explicit Metric or Imperial applies to recipe ingredients and cooking prep. A manual recipe swap or shopping-list switch can override the default. Changing the global default clears temporary recipe swaps and resets list units to the new preference, using metric for Recipe default, while preserving recipes, servings, and checked items.
-6. Cookbook Settings: Users edit categories, origin colors, and the pot limit separately from personal preferences. Connected saves check the latest Drive file against their loaded baseline; conflicting changes are reported instead of silently overwritten. New origins receive a saved random color.
-7. Category Changes: The dashboard groups recipes and offers a category filter. On an explicit author save, a changed category moves the existing recipe folder and keeps recipe/photo IDs. Connecting or browsing reads legacy and categorized layouts without moving data.
+6. The connected Drive folder owner edits categories and cuisine colors in Cookbook Settings. Personal preferences stay in this browser. Shared saves check the latest Drive file against the loaded baseline and report conflicts. Newly used cuisines receive a saved random color.
+7. Category Changes: The dashboard groups recipes and offers a category filter. When the recipe author or Drive folder owner saves a category change, the existing recipe folder moves and keeps its recipe and photo IDs. Connecting or browsing reads legacy and categorized layouts without moving data.
 8. Dietary Filtering: Selecting Vegetarian also checks Vegan by default. Each checkbox can then be adjusted independently, so Vegetarian alone matches Vegetarian recipes and Vegan alone matches Vegan recipes. Cards and detail pages display only the saved classification, so Vegan recipes show only Vegan, with the original meat_type stored unchanged. Vegetarian search still includes Vegan recipes.
-9. Dashboard Filters: All six dropdowns allow multiple selections. Match any selected option within a group and every active group; empty groups impose no restriction. Time and pot count retain upper limits, while ratings retain minimum-star limits.
+9. Category, Cuisine, and Meat allow multiple selections. Match any selected choice within one of those groups and every active filter. Time and pot count use one inclusive maximum, and rating uses one inclusive minimum. Pot count choices reflect saved recipe counts.
 10. Ingredient-Aware Conversion: Recipe ingredients and cooking prep retain source tsp/tbsp in every unit mode. Larger measures use exact catalogue weight references for known solids and volume for known liquids; a US cup of plain/all-purpose flour can display approximately 120 g while a cup of stock displays approximately 237 mL. Shopping totals made entirely from dry spoons retain spoons below ¼ US cup (4 tbsp), then use weight when a reliable reference exists; explicit weight contributions keep combined totals in weight units. Dry or unknown ingredients lacking a reference retain volume measures. Original recipes remain unchanged and available through the unit controls.
 11. Background Appearance: In Settings → Your preferences → Background, users choose Default, Christmas, or Easter from a visual radio grid. Visibility (0–100%) fades the image into the theme background and Saturation (0–150%) adjusts color, with 0% grayscale and 100% original color. Image, slider, and theme changes preview immediately. Leaving Settings without saving restores the saved selection and appearance. Reset previews the configured background (currently Default), 100% visibility, and theme-default saturation (88% light, 82% dark); Save Settings persists the choice or reset only in this browser. App and cooking backgrounds use the selected built-in image or its matching Drive override without changing image files or shared settings.
 12. Recipe Sections and Advance Prep: Type a section title on ingredient or step rows, reusing suggestions to group adjacent rows. Preserve row order and global step numbers when displaying sections; show the current step's section in cooking mode and group only ingredients with prep notes in its checklist. Requires advance prep enables a clock badge and a notice with optional source timing. Clearing the note or disabling the flag removes the stored note. Schema 3 JSON supports these fields and distinct component ingredient amounts; legacy imports remain supported. Section names alone never enable advance prep.
-13. Viewer Ratings: Select a star to set the recipe's last saved rating, filling all stars to its left. Viewers can also use arrow keys, Home, and End. Show the selected value immediately and disable duplicate saves while pending; restore the previous value on failure. Connected rating-only saves preserve remote authorship and metadata, and general recipe edits/deletion remain author-only. Returning to the dashboard shows the updated rating.
+13. Viewer Ratings: Select a star to set the recipe's last saved rating, filling all stars to its left. Viewers can also use arrow keys, Home, and End. Show the selected value immediately and disable duplicate saves while pending; restore the previous value on failure. Connected rating-only saves preserve remote authorship and metadata. The recipe author and the Drive folder owner can edit or delete authored recipes. Returning to the dashboard shows the updated rating.
 14. Developer Refresh: From Settings, Dev: Refresh app downloads fresh HTML and current local scripts/styles, refreshes loaded local assets, clears only app-scoped CacheStorage requests, and reloads the current query/route with a fresh cache key. It never clears localStorage, sessionStorage, Google authorization, preferences, recipes, shopping lists, or history. Keep the page open and show a retryable error if required files cannot be refreshed. Block refresh during a pending save or Drive connection; suppress automatic navigation if the user has left the page during the refresh.
 
 ## Screen States
@@ -364,8 +363,8 @@ Le CoookBoook is playful, organized, and approachable, using a vibrant palette a
 - Success: Category groups of recipe cards, honoring category and other filters.
 
 ### Cookbook Settings
-- Offline: Save cookbook configuration on this device, with shared settings cached separately for each configured Drive folder.
-- Connected: Save cookbook configuration to the shared root JSON and personal preferences only in this browser.
+- Offline, use cached cookbook configuration and save personal preferences on this device. The shared cache is scoped to the configured Drive folder.
+- The connected Drive folder owner can save categories and cuisine colors to the shared root JSON. Personal preferences save in this browser for every user.
 - Error: Show invalid configuration, unsupported schema, remote conflicts, and write failures without claiming the save succeeded.
 
 ### Cooking Modal
@@ -401,15 +400,15 @@ Le CoookBoook is playful, organized, and approachable, using a vibrant palette a
 - Criteria: Save a recipe JSON to Drive; load and display it in the grid.
 
 ## Phase 3: Cooking Mode & Shopping Lists
-- File: inventory.js (Ingredient lookup, settings, origin helpers, and local cooking history).
+- File: inventory.js (Ingredient lookup, settings, cuisine helpers, and local cooking history).
 - File: shoppingList.js (Recipe selection, serving scaling, combined checklist, saved Metric / Imperial display, persistence, copy, and print).
 - File: cookMode.js (Fullscreen logic, screen-awake status, prep-only checklist, step ingredient amounts, large timer, and state machine).
 - Criteria: "Cook" activates fullscreen and Finish saves history and returns directly. Shopping list automatically recalculates and saves compatible amounts whenever selected recipes or servings change, and keeps checked items across reloads when their amounts are unchanged.
 
 ## Phase 4: Shared Cookbook Structure & Categories
-- File: cookbookSettings.js (Versioned shared settings, folder-scoped browser cache, category normalization, and origin color registration).
-- Files: forms.js and recipeImport.js (Category selection and recipe imports, with shared pot limits and preserved existing metadata).
-- Files: recipeService.js and app.js (Shared settings transport, safe explicit-save category relocation, mixed legacy/nested reads, grouped dashboard, category filter, and separated shared/personal Settings).
+- File: cookbookSettings.js (Versioned shared settings, folder-scoped browser cache, category normalization, and cuisine color registration).
+- Files: forms.js and recipeImport.js (Category selection, nonnegative whole-number pot counts, and recipe imports that accept `cuisine` or legacy `origin`).
+- Files: recipeService.js and app.js (Owner-only shared settings, authorized category relocation, legacy and nested reads, the grouped dashboard, category filtering, and personal Settings).
 - Criteria: A category change survives save/reload while keeping recipe IDs and photos. Reading older layouts does not move them. Connected settings saves detect conflicting remote changes and do not include personal preferences.
 
 ## Phase 5: Recipe Sections & Advance Prep
@@ -418,7 +417,7 @@ Le CoookBoook is playful, organized, and approachable, using a vibrant palette a
 - Criteria: Sections and advance timing survive save, reload, and category moves with IDs, photos, authors, ratings, and unknown metadata preserved. Clearing titles/notes or disabling the flag persists. Shopping totals combine compatible amounts across sections. Older recipes retain their layout, without enabling advance prep implicitly.
 
 ## Phase 6: Viewer Ratings & Developer Refresh
-- Files: recipeService.js and app.js (Five-star viewer ratings, a rating-only Drive operation, pending/error feedback, keyboard controls, session guards, and preserved author restrictions).
+- Files: recipeService.js and app.js (Five-star viewer ratings, a rating-only Drive operation, pending and error feedback, keyboard controls, and session guards).
 - File: devRefresh.js (Fresh app HTML and assets, app-scoped cache cleanup, current-route reload, and preserved browser data/OAuth).
 - Criteria: A non-author viewer can save a rating without changing the author or recipe content. Failed rating writes restore the previous stars. Dev refresh loads the latest version and preserves Drive sign-in and all saved user data; failures can be retried on the current page.
 - Remaining design extension: Step-specific quantity allocation. The current todo list is complete.
@@ -438,8 +437,8 @@ Le CoookBoook is playful, organized, and approachable, using a vibrant palette a
 10. Confirm dark/light modes are handled via CSS variables if system toggle exists.
 11. Change a recipe category, reload, and confirm the editor, card, category grouping, and filter agree. Verify imports follow shared category choices and preserve legacy Uncategorized recipes.
 12. Load flat legacy and nested categorized recipes together. Save one authorized recipe to change its category, and verify only that folder moves while its ID and photos remain intact.
-13. Connect two clients to shared settings, change categories/colors/pot limits, and check remote conflict handling. Confirm theme, servings, and units stay personal, caches are isolated by configured folder, and invalid or future shared schemas do not overwrite saved data.
-14. Check that the Recipes/Edit toolbar has no shared background box, selecting Vegetarian also checks Vegan, and either checkbox can then be adjusted independently. Verify Vegan alone shows only Vegan recipes, cards and detail pages show only the saved classification, and the saved meat_type is unchanged. Check multiple selections within each filter, combinations across filters, clear-selection actions, and the existing time/rating/pot limits.
+13. Connect as the configured Drive folder owner. Verify that the owner can edit, move, or delete another author's recipe, and that saving preserves authorship. Confirm that contributors can change their own recipes but only the owner sees the shared category and cuisine color controls. Check conflicting category or color saves from two owner sessions, personal preferences, folder-scoped caches, and unsupported shared schemas.
+14. Check that the Recipes/Edit toolbar has no shared background box, selecting Vegetarian also checks Vegan, and either checkbox can then be adjusted independently. Verify Vegan alone shows only Vegan recipes, cards and detail pages show only the saved classification, and the saved meat_type is unchanged. Check multiple selections for Category, Cuisine, and Meat, single thresholds for Time, Rating, and Pot count, and clear-selection actions. Save or import a recipe with a larger pot and pan count, then verify the new count appears as a dashboard threshold.
 15. Add a recipe to the shopping list and verify the first click stays on the recipe with Added ✓, the next matching click opens the list, and changed servings update the addition first.
 16. Compare recognized flour cups with stock cups in recipe ingredients, cooking prep, and shopping totals: metric results should use approximate mass for known flour and volume for stock. Verify unknown densities remain volumes, original values remain available, and import guidance prefers source metric amounts.
 17. Preview each background choice and slider extremes in both themes, then leave Settings without saving and verify the saved selection returns. Save, reload, and confirm the personal choice persists; Reset should return the configured image and theme-default sliders. Check matching Drive overrides, cooking mode, mobile layout, and heading contrast, including Easter's transparent background.
