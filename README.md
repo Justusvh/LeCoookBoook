@@ -22,7 +22,7 @@ The ingredient catalogue keeps each ingredient's preferred measure and optional 
 
 In **Settings → Default units**, choose **Recipe default**, **Metric**, or **Imperial**. The initial **Recipe default** keeps recipe measurements as written; Metric and Imperial apply conversions to recipe ingredients and cooking prep. The preference saves in this browser. You can still swap units on an individual recipe or change the shopping-list switch. Changing Default units resets these overrides to the new default, while preserving recipe data, serving counts, and checked shopping items.
 
-**Finish** in cooking mode marks the recipe as cooked and returns to the recipe. Cooking history remains saved on this device.
+In cooking mode, click the timer to start or pause it. Use **−1 min** and **+1 min** below it to adjust the remaining time, including while the timer runs. **Finish** marks the recipe as cooked and returns to the recipe. Cooking history remains saved on this device.
 
 ## Local preview
 

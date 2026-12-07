@@ -80,7 +80,10 @@ const CookMode = (() => {
         </header>
         <div class="cooking-body${timed?"":" without-timer"}${prep?" prep-step":""}">
           ${prep?prepChecklist():instruction(state.steps[state.index-1])}
-          ${timed?`<section class="timer-zone"><div class="timer-circle" id="timer-text">${format(remaining)}</div><div class="timer-controls"><button id="timer-start" aria-label="Start timer">▶</button><button id="timer-stop" aria-label="Stop timer">Ⅱ</button><button id="timer-reset" aria-label="Reset timer">↺</button></div></section>`:""}
+          ${timed?`<section class="timer-zone" aria-label="Cooking timer">
+            <button type="button" class="timer-circle" id="timer-toggle" aria-label="Start timer" aria-describedby="timer-text" aria-pressed="false"><span id="timer-text">${format(remaining)}</span><span class="timer-action" id="timer-action">Start</span></button>
+            <div class="timer-controls"><button type="button" id="timer-minus" aria-label="Subtract one minute">−1 min</button><button type="button" id="timer-plus" aria-label="Add one minute">+1 min</button></div>
+          </section>`:""}
         </div>
         <footer class="cooking-footer"><button class="button button-ghost" id="cook-back" ${prep?"disabled":""}>← Back</button><button class="button button-primary" id="cook-next">${state.index===state.steps.length?"Finish":"Next →"}</button></footer>
       </div>`);
@@ -113,24 +116,40 @@ const CookMode = (() => {
       if(item.checked) state.prepared.add(index);
       else state.prepared.delete(index);
     });
-    document.getElementById("timer-start")?.addEventListener("click",startTimer);
-    document.getElementById("timer-stop")?.addEventListener("click",stopTimer);
-    document.getElementById("timer-reset")?.addEventListener("click",()=>{
-      stopTimer();
-      remaining=stepDuration();
-      document.getElementById("timer-text").textContent=format(remaining);
+    document.getElementById("timer-toggle")?.addEventListener("click",()=>{
+      if(timer) stopTimer();
+      else startTimer();
     });
+    document.getElementById("timer-minus")?.addEventListener("click",()=>adjustTimer(-60));
+    document.getElementById("timer-plus")?.addEventListener("click",()=>adjustTimer(60));
+  }
+  function updateTimer() {
+    const toggle=document.getElementById("timer-toggle");
+    if(!toggle) return;
+    document.getElementById("timer-text").textContent=format(remaining);
+    document.getElementById("timer-action").textContent=timer?"Pause":"Start";
+    toggle.setAttribute("aria-label",timer?"Pause timer":"Start timer");
+    toggle.setAttribute("aria-pressed",String(Boolean(timer)));
+  }
+  function adjustTimer(seconds) {
+    remaining=Math.max(0,remaining+seconds);
+    if(remaining===0) stopTimer();
+    else updateTimer();
   }
   function startTimer() {
     if(timer)return;
     if(remaining<=0)remaining=stepDuration();
     timer=setInterval(()=>{
       if(remaining>0)remaining--;
-      document.getElementById("timer-text").textContent=format(remaining);
       if(remaining===0)stopTimer();
+      else updateTimer();
     },1000);
+    updateTimer();
   }
-  function stopTimer(){ if(timer){clearInterval(timer);timer=null;} }
+  function stopTimer(){
+    if(timer){clearInterval(timer);timer=null;}
+    updateTimer();
+  }
   function close() {
     if(!state) return;
     const session=state;
