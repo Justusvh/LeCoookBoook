@@ -5,13 +5,13 @@ const {test} = require("node:test");
 const {runInNewContext} = require("node:vm");
 
 const source=readFileSync(join(__dirname,"..","recipeUnits.js"),"utf8");
+const inventorySource=readFileSync(join(__dirname,"..","inventory.js"),"utf8");
 
 function unitsWithSettings(initial={}) {
   let settings=initial;
-  const Inventory={
-    getSettings:()=>settings,
-    saveSettings:value=>{ settings=value; }
-  };
+  const Inventory=runInNewContext(inventorySource+"\nInventory;",{localStorage:{getItem:()=>null}});
+  Inventory.getSettings=()=>settings;
+  Inventory.saveSettings=value=>{ settings=value; };
   return runInNewContext(source+"\nRecipeUnits;",{Inventory});
 }
 
@@ -277,9 +277,9 @@ test("ingredient-aware metric quantities use flour weights while stock stays liq
   assert.equal(units.formatRecipeQuantity("1 cup","metric",1,"Flour"),"120 g");
   assert.equal(units.formatShoppingQuantity("1 cup","metric",1,{name:"Plain Flour"}),"120 g");
   assert.equal(units.formatRecipeQuantity("1 cup","metric",1,{name:"Chicken stock"}),"237 mL");
-  assert.equal(units.formatShoppingQuantity("1 tbsp","metric",1,"All-purpose flour"),"7.5 g");
-  assert.equal(units.formatShoppingQuantity("1 tsp","metric",1,"Baking powder"),"4 g");
-  assert.equal(units.formatShoppingQuantity("1/2 tsp","metric",1,"Baking soda"),"3 g");
+  assert.equal(units.formatShoppingQuantity("1 tbsp","metric",1,"All-purpose flour"),"1 tbsp");
+  assert.equal(units.formatShoppingQuantity("1 tsp","metric",1,"Baking powder"),"1 tsp");
+  assert.equal(units.formatShoppingQuantity("1/2 tsp","metric",1,"Baking soda"),"0.5 tsp");
 });
 
 test("different flour types use their own exact-name references without generic flour matching",()=>{
@@ -288,7 +288,7 @@ test("different flour types use their own exact-name references without generic 
   assert.equal(units.formatShoppingQuantity("1 cup","metric",1,"Almond flour"),"96 g");
   assert.equal(units.formatShoppingQuantity("1 cup","metric",1,"  ALL-PURPOSE   FLOUR  "),"120 g");
   for(const name of ["Millet flour","Whole wheat flour","Gluten-free flour","Flour blend","Sifted flour","Almond meal","Flourless cake mix"]) {
-    assert.equal(units.formatShoppingQuantity("1 cup","metric",1,name),"237 mL");
+    assert.equal(units.formatShoppingQuantity("1 cup","metric",1,name),"1 cup");
   }
 });
 
@@ -350,4 +350,62 @@ test("ingredientAmount combines exact ingredient-aware measures without changing
     assert.equal(units.formatShoppingQuantity("1/3 cup","imperial",7,"Flour"),"9.88 oz");
     assert.equal(units.formatShoppingAmount(flour.amount*7,"mass"),"280 g");
   }
+});
+
+test("recipe spoons stay practical in every system for dry, liquid and unknown ingredients",()=>{
+  const units=unitsWithSettings();
+  for(const system of ["original","metric","imperial"]) {
+    for(const name of ["Black pepper","Baking powder","Flour","Olive oil","Custom seasoning"]) {
+      assert.equal(units.formatRecipeQuantity("½ tsp",system,1,{name}),"½ tsp");
+      assert.equal(units.formatRecipeQuantity("1 tbsp",system,2,{name}),"2 tbsp");
+      assert.equal(units.formatRecipeQuantity("1–2 teaspoons",system,0.5,{name}),"0.5–1 tsp");
+      assert.equal(units.formatRecipeQuantity("1 tablespoon",system,10,{name}),"10 tbsp");
+    }
+  }
+  assert.equal(units.formatRecipeQuantity("4 g","metric",1,"Baking powder"),"4 g");
+  assert.equal(units.formatRecipeQuantity("4 g","imperial",1,"Baking powder"),"0.141 oz");
+  assert.equal(units.formatRecipeQuantity("5 mL","metric",1,"Olive oil"),"5 mL");
+});
+
+test("recipe package contents preserve spoons independently of package count and shopping display",()=>{
+  const units=unitsWithSettings();
+  for(const system of ["metric","imperial"]) {
+    assert.equal(units.formatRecipeQuantity("1 jar (1 tsp)",system,2,"Olive oil"),"2 jars (1 tsp each)");
+    assert.equal(units.formatRecipeQuantity("2 packets (½ tsp each)",system,0.5,"Baking powder"),"1 packet (½ tsp)");
+  }
+  assert.equal(units.formatShoppingQuantity("1 bottle (1 tsp)","metric",2,"Olive oil"),"2 bottles (4.93 mL each)");
+});
+
+test("shopping converts large known dry spoon amounts only after the combined threshold",()=>{
+  const units=unitsWithSettings();
+  for(const system of ["metric","imperial"]) {
+    assert.equal(units.formatShoppingQuantity("1 tsp",system,1,"Baking powder"),"1 tsp");
+    assert.equal(units.formatShoppingQuantity("1–2 tbsp",system,1,"Flour"),"1–2 tbsp");
+    assert.equal(units.formatShoppingQuantity("4 tbsp",system,1,"Black pepper"),"4 tbsp");
+    assert.equal(units.formatRecipeQuantity("1 tbsp",system,4,"Flour"),"4 tbsp");
+  }
+  assert.equal(units.formatShoppingQuantity("1 tbsp","metric",4,"Flour"),"30 g");
+  assert.equal(units.formatShoppingQuantity("12 tsp","metric",1,"Baking powder"),"48 g");
+  assert.equal(units.formatShoppingQuantity("4 tbsp","imperial",1,"Flour"),"1.06 oz");
+  assert.equal(units.formatShoppingQuantity("1 tbsp","metric",1,"Olive oil"),"14.8 mL");
+});
+
+test("dry and unknown volumes retain source units without assuming a density",()=>{
+  const units=unitsWithSettings();
+  for(const name of ["Black pepper","Ground black pepper","Black peppercorns","Millet flour","Homemade seasoning"]) {
+    assert.equal(units.formatRecipeQuantity("1 cup","metric",1,name),"1 cup");
+    assert.equal(units.formatShoppingQuantity("½ cup","imperial",2,name),"1 cup");
+    assert.equal(units.formatShoppingQuantity("1 tsp","metric",2,name),"2 tsp");
+    assert.equal(units.ingredientAmount("1 tsp",name).dimension,"volume");
+  }
+  assert.equal(units.ingredientAmount("1 teaspoon","Baking powder").unit,"tsp");
+  assert.equal(units.ingredientAmount("4 grams","Baking powder").unit,"g");
+  assert.equal(units.formatRecipeQuantity("1 cup","metric",1,"Vegetable broth"),"237 mL");
+});
+
+test("preserved cup labels use displayed totals despite floating point accumulation",()=>{
+  const units=unitsWithSettings();
+  let total=units.parseAmount("½ cup").amount;
+  for(let index=0;index<24;index++) total+=units.parseAmount("1 tsp").amount;
+  assert.equal(units.formatShoppingAmount(total,"volume","metric",{ingredient:"Black pepper",sourceUnits:["cup","tsp"]}),"1 cup");
 });

@@ -30,6 +30,10 @@ const Inventory = (() => {
   ];
   const ingredientNames = new Map();
   const canTomatoNames = new Set(["tomato","tomatoes","chopped-tomatoes","diced-tomatoes","crushed-tomatoes"]);
+  // Approximate ingredient weights use US recipe measures from:
+  // https://www.kingarthurbaking.com/learn/ingredient-weight-chart
+  // Keep each reference with its exact ingredient identity and aliases. A
+  // preferred unit describes how to measure an ingredient, not its density.
   const ingredients = [
     ["meat","Chicken","Poultry","g"],
     ["meat","Chicken Thighs","Poultry","each",["Chicken Thigh","Boneless Chicken Thighs","Boneless Skinless Chicken Thighs"]],
@@ -50,18 +54,39 @@ const Inventory = (() => {
     ["veg","Lemon","Fruit","each",["Lemons"]],["veg","Lime","Fruit","each",["Limes"]],
     ["veg","Apple","Fruit","each",["Apples"]],["veg","Mushrooms","Vegetable","g",["Mushroom"]],
     ["starch","Rice","Starch","g"],["starch","Pasta","Starch","g"],["starch","Bread","Starch","slice"],
-    ["starch","Flour","Starch","g",["All Purpose Flour","Plain Flour"]],["starch","Sugar","Baking","g",["Granulated Sugar"]],
+    ["starch","Flour","Starch","g",["All Purpose Flour","Plain Flour","Unbleached All Purpose Flour"],{grams:120,unit:"cup"}],
+    ["starch","Bread Flour","Starch","g",[],{grams:120,unit:"cup"}],
+    ["starch","Almond Flour","Starch","g",["Blanched Almond Flour"],{grams:96,unit:"cup"}],
+    ["starch","Sugar","Baking","g",["Granulated Sugar","White Sugar","Granulated White Sugar","White Granulated Sugar"],{grams:198,unit:"cup"}],
+    ["starch","Unsweetened Cocoa","Baking","g",["Unsweetened Cocoa Powder","Cocoa Unsweetened","Cocoa Powder Unsweetened"],{grams:84,unit:"cup"}],
+    ["starch","Cornstarch","Baking","g",["Corn Starch"],{grams:112,unit:"cup"}],
+    ["starch","Baking Powder","Baking","g",[],{grams:4,unit:"tsp"}],
+    ["starch","Baking Soda","Baking","g",["Bicarbonate of Soda","Sodium Bicarbonate"],{grams:6,unit:"tsp"}],
     ["other","Olive Oil","Oil","ml"],["other","Vegetable Oil","Oil","ml"],
+    ["other","Water","Liquid","ml"],["other","Vinegar","Condiment","ml"],
+    ["other","Chicken Stock","Stock","ml",["Chicken Broth"]],
+    ["other","Vegetable Stock","Stock","ml",["Vegetable Broth","Veg Stock","Veg Broth"]],
+    ["other","Beef Stock","Stock","ml",["Beef Broth"]],
     ["other","Soy Sauce","Condiment","ml"],["other","Salt","Seasoning","g"],
-    ["other","Black Pepper","Seasoning","g"],["other","Chickpeas","Legumes","g",["Chickpea","Garbanzo Beans"]],
+    ["other","Black Pepper","Seasoning","g"],
+    ["other","Ground Black Pepper","Seasoning","g",["Black Pepper Ground"]],
+    ["other","Black Peppercorns","Seasoning","g",["Whole Black Peppercorns"]],
+    ["other","Paprika","Seasoning","g"],["other","Ground Cumin","Seasoning","g",["Cumin Powder"]],
+    ["other","Ground Cinnamon","Seasoning","g",["Cinnamon Powder"]],
+    ["other","Ground Turmeric","Seasoning","g",["Turmeric Powder"]],
+    ["other","Chilli Powder","Seasoning","g",["Chili Powder"]],
+    ["other","Dried Oregano","Seasoning","g"],["other","Dried Basil","Seasoning","g"],
+    ["other","Chickpeas","Legumes","g",["Chickpea","Garbanzo Beans"]],
     ["other","Canned Tomatoes","Canned","can",[
       "Tinned Tomatoes","Can of Tomatoes","Tin of Tomatoes",
       "Canned Chopped Tomatoes","Tinned Chopped Tomatoes","Chopped Canned Tomatoes","Chopped Tinned Tomatoes",
       "Chopped Tomatoes (Canned)","Chopped Tomatoes (Tinned)","Can of Chopped Tomatoes","Tin of Chopped Tomatoes",
       "Canned Diced Tomatoes","Tinned Diced Tomatoes","Canned Crushed Tomatoes","Tinned Crushed Tomatoes"
     ]]
-  ].map(([category,name,group,unit,aliases=[]])=>{
-    const item={id:ingredientId(name),name,category,group,unit};
+  ].map(([category,name,group,unit,aliases=[],weightReference])=>{
+    const measurement=unit==="g"?"mass":unit==="ml"?"volume":"count";
+    const item={id:ingredientId(name),name,category,group,unit,measurement};
+    if(weightReference) item.weightReference=weightReference;
     for (const alias of [name,...aliases]) ingredientNames.set(ingredientId(alias),item);
     return item;
   });
@@ -74,7 +99,7 @@ const Inventory = (() => {
     const id=ingredientId(name);
     const info=ingredientNames.get(id);
     if(unit==="can" && (canTomatoNames.has(id) || info?.id==="tomato")) return ingredientNames.get("canned-tomatoes");
-    return info||{id,name,category:"other",group:"Other",unit:"each"};
+    return info||{id,name,category:"other",group:"Other",unit:"each",measurement:"unknown"};
   }
   function getCookedHistory() {
     try {

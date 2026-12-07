@@ -38,6 +38,64 @@ test("combines spoon measures without losing fractions and preserves incompatibl
   assert.equal(rows.filter(row => row.name === "Garlic").length,3);
 });
 
+test("dry spoon amounts combine as spoons while liquids retain shopping volumes",() => {
+  const list = shopping();
+  const recipes = [
+    recipe("sauce",[["Black Pepper","1 tbsp"],["Baking powder","1 tsp"],["Olive Oil","1 tbsp"]]),
+    recipe("stew",[["Black Pepper","1 1/2 tsp"],["Baking powder","1/2 tsp"],["Olive Oil","1 1/2 tsp"]])
+  ];
+  const rows = list.generate(recipes,[{id:"sauce",servings:2},{id:"stew",servings:2}]);
+  assert.equal(rows.find(row => row.name === "Black Pepper").quantity,"1.5 tbsp");
+  assert.equal(rows.find(row => /baking powder/i.test(row.name)).quantity,"1.5 tsp");
+  assert.equal(rows.find(row => row.name === "Olive Oil").quantity,"22.2 mL");
+  assert.equal(rows.find(row => row.name === "Black Pepper").sources[1].quantity,"1.5 tsp");
+  assert.equal(rows.find(row => /baking powder/i.test(row.name)).sources[0].quantity,"1 tsp");
+});
+
+test("unknown and dry ingredients without weight references keep volume units at any size",() => {
+  const list = shopping();
+  const recipes = [recipe("mix",[["Mystery seasoning","1 tsp"],["Mystery seasoning","1 tsp"],["Black Pepper","1 tbsp"],["Millet flour","1 cup"]])];
+  const rows = list.generate(recipes,[{id:"mix",servings:8}]);
+  assert.equal(rows.find(row => row.name === "Mystery seasoning").quantity,"2.67 tbsp");
+  assert.equal(rows.find(row => row.name === "Black Pepper").quantity,"4 tbsp");
+  assert.equal(rows.find(row => row.name === "Millet flour").quantity,"4 cups");
+  assert.ok(rows.every(row => !/mL|\bg\b/.test(row.quantity)));
+});
+
+test("spoon totals use weight at a quarter cup only with a known ingredient reference",() => {
+  const list = shopping();
+  const recipes = [recipe("first",[["Baking powder","2 tbsp"]]),recipe("second",[["Baking powder","2 tbsp"]])];
+  const small = list.generate(recipes,[{id:"first",servings:2}]);
+  assert.equal(small[0].quantity,"2 tbsp");
+  const combined = list.generate(recipes,[{id:"first",servings:2},{id:"second",servings:2}]);
+  assert.equal(combined[0].quantity,"48 g");
+  assert.ok(combined[0].sources.every(source => source.quantity === "2 tbsp"));
+  const scaled = list.generate(recipes,[{id:"first",servings:4}],"imperial");
+  assert.equal(scaled[0].quantity,"1.69 oz");
+});
+
+test("explicit mass stays mass when combined with reliable spoon equivalents",() => {
+  const list = shopping();
+  const recipes = [recipe("mix",[["Baking powder","1 tsp"],["Baking powder","2 g"],["Black Pepper","1 tsp"],["Black Pepper","2 g"]])];
+  const rows = list.generate(recipes,[{id:"mix",servings:2}]);
+  assert.equal(rows.find(row => /baking powder/i.test(row.name)).quantity,"6 g");
+  const pepper = rows.filter(row => row.name === "Black Pepper");
+  assert.equal(pepper.length,2);
+  assert.deepEqual(Array.from(pepper,row => row.quantity).sort(),["1 tsp","2 g"]);
+});
+
+test("dry spoon ranges scale and retain their structure in source amounts and copied lists",() => {
+  const list = shopping();
+  list.setRecipe(recipe("sauce",[["Black Pepper","1/2–1 tsp"],["Baking soda","1/2 tsp"]]),4);
+  const rows = list.getState().items;
+  const pepper = rows.find(row => row.name === "Black Pepper");
+  assert.equal(pepper.quantity,"1–2 tsp");
+  assert.equal(pepper.sources[0].quantity,"1–2 tsp");
+  assert.equal(rows.find(row => /baking soda/i.test(row.name)).quantity,"1 tsp");
+  assert.match(list.listText(),/Black Pepper — 1–2 tsp/);
+  assert.doesNotMatch(list.listText(),/mL/);
+});
+
 test("preserves ranges, package sizes and descriptive amounts instead of summing lower bounds",() => {
   const list = shopping();
   const recipes = [recipe("soup",[["Salt","to taste"],["Carrot","2–3"],["Canned Tomatoes","1 can (400 g)"],["Canned Tomatoes","1 can (800 g)"],["Milk","1,000 ml"]])];
@@ -94,10 +152,10 @@ test("ingredient-aware shopping totals combine flour cups with grams and keep st
   assert.equal(rows.length,2);
   assert.equal(rows.find(row=>row.name === "Flour").quantity,"240 g");
   assert.equal(rows.find(row=>row.name === "Flour").sources[0].quantity,"120 g");
-  assert.equal(rows.find(row=>row.name === "Vegetable stock").quantity,"487 mL");
+  assert.equal(rows.find(row=>row.name === "Vegetable Stock").quantity,"487 mL");
   const imperial = list.generate(recipes,[{id:"pie",servings:2},{id:"sauce",servings:2}],"imperial");
   assert.equal(imperial.find(row=>row.name === "Flour").quantity,"8.47 oz");
-  assert.equal(imperial.find(row=>row.name === "Vegetable stock").quantity,"17.1 fl oz");
+  assert.equal(imperial.find(row=>row.name === "Vegetable Stock").quantity,"17.1 fl oz");
 });
 
 test("saved flour lists migrate from volume to mass before checkboxes are used",() => {
@@ -207,6 +265,49 @@ test("upgrading a saved spoon amount to metric keeps its checkmark",() => {
   assert.equal(list.getState().items[0].quantity,"22.2 mL");
   assert.equal(list.getState().items[0].checked,true);
   assert.equal(list.getState().unitSystem,"metric");
+});
+
+test("old millilitre and gram displays migrate to dry spoons without losing checkmarks",() => {
+  const storage = new Map();
+  const sauce = recipe("sauce",[["Black Pepper","1 tsp"],["Baking powder","1 tsp"]]);
+  shopping({storage}).setRecipe(sauce,2);
+  const saved = JSON.parse(storage.get(KEY));
+  saved.generated = JSON.stringify({version:3,selections:saved.selections});
+  for(const item of saved.items) {
+    item.quantity = item.name === "Black Pepper" ? "4.93 mL" : "4 g";
+    item.checked = true;
+  }
+  storage.set(KEY,JSON.stringify(saved));
+  const list = shopping({storage});
+  const html = list.render([sauce]);
+  assert.ok(list.getState().items.every(item => item.quantity === "1 tsp" && item.checked));
+  assert.ok(JSON.parse(storage.get(KEY)).items.every(item => item.quantity === "1 tsp" && item.checked));
+  assert.doesNotMatch(html,/4\.93 mL|4 g/);
+  assert.equal(JSON.parse(list.getState().generated).version,4);
+  list.setRecipe(sauce,4);
+  assert.ok(list.getState().items.every(item => item.quantity === "2 tsp" && !item.checked));
+});
+
+test("dry spoon displays persist across reloads, unit switches, copying and printing",() => {
+  const storage = new Map();
+  const sauce = recipe("sauce",[["Black Pepper","1/2 tsp"],["Baking powder","1 tbsp"]]);
+  shopping({storage}).setRecipe(sauce,2);
+  const saved = JSON.parse(storage.get(KEY));
+  saved.items.forEach(item => { item.checked = true; });
+  storage.set(KEY,JSON.stringify(saved));
+  const list = shopping({storage});
+  for(const system of ["imperial","metric","imperial","metric"]) {
+    list.setUnitSystem(system);
+    assert.match(list.listText(),/\[x\] Black Pepper — 0.5 tsp/);
+    assert.match(list.listText(),/\[x\] Baking [Pp]owder — 1 tbsp/);
+    const html = list.render([sauce]);
+    assert.match(html,/0\.5 tsp/);
+    assert.match(html,/1 tbsp/);
+    assert.doesNotMatch(html,/mL|fl oz|0\.423 oz/);
+  }
+  const restored = shopping({storage});
+  assert.match(restored.listText(),/\[x\] Black Pepper — 0.5 tsp/);
+  assert.equal(restored.getState().selections[0].ingredients[0].quantity,"1/2 tsp");
 });
 
 test("global unit defaults reset list display while manual switches and checked items are preserved",() => {

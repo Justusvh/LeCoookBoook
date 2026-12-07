@@ -33,27 +33,15 @@ const RecipeUnits = (() => {
   const amountPattern = `(?:\\d+\\s+\\d+\\s*/\\s*\\d+|(?:\\d+\\s*)?[${vulgar}]|\\d+\\s*/\\s*\\d+|\\d+(?:[.,]\\d+)?|[.,]\\d+)`;
   const quantityPattern = new RegExp(`^(${amountPattern})(?:\\s*(?:[-–—]|to)\\s*(${amountPattern}))?(?:\\s*([a-z][a-z.\\s]*))?$`,"i");
   const numbers = new Intl.NumberFormat("en",{useGrouping:false,maximumSignificantDigits:3});
-  // Ingredient-specific approximate weights from King Arthur Baking:
-  // https://www.kingarthurbaking.com/learn/ingredient-weight-chart
-  // Reference volumes are US recipe measures. Match complete ingredient names
-  // so an unrecognized flour, sugar or seasoning never inherits another density.
-  const ingredientWeights = [
-    {grams:120,unit:"cup",names:["flour","all purpose flour","plain flour","unbleached all purpose flour"]},
-    {grams:120,unit:"cup",names:["bread flour"]},
-    {grams:96,unit:"cup",names:["almond flour","blanched almond flour"]},
-    {grams:198,unit:"cup",names:["sugar","granulated sugar","white sugar","granulated white sugar","white granulated sugar"]},
-    {grams:84,unit:"cup",names:["unsweetened cocoa","unsweetened cocoa powder","cocoa unsweetened","cocoa powder unsweetened"]},
-    {grams:112,unit:"cup",names:["cornstarch","corn starch"]},
-    {grams:4,unit:"tsp",names:["baking powder"]},
-    {grams:6,unit:"tsp",names:["baking soda","bicarbonate of soda","sodium bicarbonate"]}
-  ];
-  const ingredientWeightNames = new Map(ingredientWeights.flatMap(reference=>reference.names.map(name=>[name,reference])));
+  const spoonUnits = new Set(["tsp","tbsp"]);
+  const smallSpoonVolume = units.get("cup").factor/4;
 
-  function ingredientWeight(ingredient) {
+  function ingredientInfo(ingredient) {
     const name=typeof ingredient==="string"?ingredient:ingredient?.name;
-    if(typeof name!=="string") return null;
-    const key=name.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu," ").trim().replace(/\s+/g," ");
-    return ingredientWeightNames.get(key)||null;
+    return typeof name==="string"&&name.trim()?Inventory.ingredientInfo(name):null;
+  }
+  function ingredientWeight(ingredient) {
+    return ingredientInfo(ingredient)?.weightReference||null;
   }
   function ingredientMeasure(amount,dimension,ingredient) {
     const reference=dimension==="volume"?ingredientWeight(ingredient):null;
@@ -189,7 +177,8 @@ const RecipeUnits = (() => {
     // Ranges and package descriptions have no single exact amount to combine.
     if(!match||match[2]) return null;
     const parsed=parseAmount(text,defaultUnit);
-    return parsed?ingredientMeasure(parsed.amount,parsed.dimension,ingredient):null;
+    const measured=parsed?ingredientMeasure(parsed.amount,parsed.dimension,ingredient):null;
+    return measured?{...measured,unit:aliases.get(unitName(match[3]||""))||null}:null;
   }
   function quantityLabel(quantity,unit) {
     const name=unitName(unit);
@@ -236,7 +225,7 @@ const RecipeUnits = (() => {
 
   function formatRecipeQuantity(quantity,system,scale=1,ingredient) {
     return system==="metric"||system==="imperial"
-      ? formatShoppingQuantity(quantity,system,scale,ingredient) : formatQuantity(quantity,system,scale);
+      ? formatIngredientQuantity(quantity,system,scale,ingredient,true) : formatQuantity(quantity,system,scale);
   }
 
   function shoppingDisplayUnit(dimension,system,value) {
@@ -254,13 +243,45 @@ const RecipeUnits = (() => {
     }
     return null;
   }
-  function shoppingMeasuredLabel(amounts,dimension,system) {
-    const target=shoppingDisplayUnit(dimension,system,amounts.at(-1));
-    return target ? `${amounts.map(amount=>numbers.format(amount/target.factor)).join("–")} ${target.label}` : "";
+  function shoppingMeasuredLabel(amounts,dimension,system,options={}) {
+    const {ingredient,sourceUnits=[]}=options;
+    const info=ingredientInfo(ingredient);
+    const reference=info?.weightReference;
+    const spoonsOnly=sourceUnits.length>0&&sourceUnits.every(unit=>spoonUnits.has(unit));
+    let displayed=amounts;
+    let target;
+    // Keep small dry spoon totals readable. Convert back from the unrounded
+    // normalized mass only when every contributing amount was a spoon measure.
+    if(dimension==="mass"&&reference&&spoonsOnly) {
+      const volumes=amounts.map(amount=>amount/reference.grams*units.get(reference.unit).factor);
+      if(volumes.at(-1)<smallSpoonVolume) {
+        displayed=volumes;
+        target=spoonDisplayUnit(volumes.at(-1));
+      }
+    }
+    if(dimension==="volume"&&info&&info.measurement!=="volume") {
+      if(spoonsOnly) target=spoonDisplayUnit(amounts.at(-1));
+      else {
+        // Unknown density never turns a dry cup into grams or millilitres.
+        // Retain a source volume unit while still adding compatible measures.
+        const unit=sourceUnits.find(unit=>unit==="cup")||sourceUnits.find(unit=>units.get(unit)?.kind==="volume");
+        if(unit) {
+          const factor=units.get(unit).factor;
+          const plural=numbers.format(amounts.at(-1)/factor)!=="1";
+          target={factor,label:unit==="cup"&&plural?"cups":({ml:"mL",l:"L"}[unit]||unit)};
+        }
+      }
+    }
+    target=target||shoppingDisplayUnit(dimension,system,amounts.at(-1));
+    return target ? `${displayed.map(amount=>numbers.format(amount/target.factor)).join("–")} ${target.label}` : "";
   }
-  function formatShoppingAmount(baseAmount,dimension,system="metric") {
+  function spoonDisplayUnit(volume) {
+    const unit=volume>=units.get("tbsp").factor?"tbsp":"tsp";
+    return {factor:units.get(unit).factor,label:unit};
+  }
+  function formatShoppingAmount(baseAmount,dimension,system="metric",options={}) {
     if(typeof baseAmount!=="number"||!Number.isFinite(baseAmount)||baseAmount<0) return "";
-    const measured=shoppingMeasuredLabel([baseAmount],dimension,system);
+    const measured=shoppingMeasuredLabel([baseAmount],dimension,system,options);
     if(measured) return measured;
     if(typeof dimension==="string"&&dimension.startsWith("count:")) {
       const unit=dimension==="count:piece"?"each":dimension.slice("count:".length);
@@ -269,6 +290,9 @@ const RecipeUnits = (() => {
     return "";
   }
   function formatShoppingQuantity(quantity,system="metric",scale=1,ingredient) {
+    return formatIngredientQuantity(quantity,system,scale,ingredient);
+  }
+  function formatIngredientQuantity(quantity,system,scale,ingredient,preserveSpoons=false) {
     if(system==="original") return formatQuantity(quantity,"original",scale);
     if(typeof quantity!=="string"&&typeof quantity!=="number") return quantity;
     const text=String(quantity).trim().replaceAll("⁄","/");
@@ -288,16 +312,19 @@ const RecipeUnits = (() => {
     const amounts=(last?[first,last]:[first]).map(value=>readAmount(value)*ratio);
     if(amounts.some(value=>!Number.isFinite(value)||value<0)||amounts[0]>amounts.at(-1)) return quantity;
     if(definition) {
+      // Cooking amounts keep their original spoons even when a scaled shopping
+      // total would use weight. Package contents follow the same recipe rule.
+      if(preserveSpoons&&spoonUnits.has(aliases.get(name))) return formatQuantity(quantity,"original",ratio);
       const measures=amounts.map(value=>ingredientMeasure(value*definition.factor,definition.kind,ingredient));
       if(measures.some(value=>!value||!Number.isFinite(value.amount))) return quantity;
-      return shoppingMeasuredLabel(measures.map(value=>value.amount),measures[0].dimension,system);
+      return shoppingMeasuredLabel(measures.map(value=>value.amount),measures[0].dimension,system,{ingredient,sourceUnits:[aliases.get(name)]});
     }
     const plural=amounts.at(-1)!==1;
     const label=count?.[Number(plural)]||(genericCount&&name!=="each"?(plural?"pieces":"piece"):name);
     let sizeNote="";
     if(packageAmount) {
       const rawSize=packageAmount[2].trim().replace(/\s+each$/i,"");
-      const size=formatShoppingQuantity(rawSize,system,1,ingredient);
+      const size=formatIngredientQuantity(rawSize,system,1,ingredient,preserveSpoons);
       sizeNote=` (${size}${plural?" each":""})`;
     }
     return `${amounts.map(value=>numbers.format(value)).join("–")}${label?` ${label}`:""}${sizeNote}`;

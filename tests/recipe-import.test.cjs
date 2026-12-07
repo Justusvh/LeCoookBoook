@@ -152,7 +152,7 @@ test("the copied prompt and its valid example reflect changed cookbook settings"
   assert.equal(example.category,"Picnic");
   assert.equal(example.pot_count,0);
   assert.equal(parse(example).title,"Lemon Chickpea Salad");
-  assert.equal(example.ingredients.find(ingredient=>ingredient.name==="Olive oil").quantity,"15 mL");
+  assert.equal(example.ingredients.find(ingredient=>ingredient.name==="Olive oil").quantity,"1 tbsp");
 });
 
 test("the prompt requests an easily copied JSON code block without encoded wrapping",()=>{
@@ -169,17 +169,25 @@ test("the prompt requests an easily copied JSON code block without encoded wrapp
 test("the prompt distinguishes solid mass from liquid volume and prioritizes source metric amounts",()=>{
   const prompt=importer().api.getPrompt();
   assert.match(prompt,/measured solids in g or kg.*liquids in mL or L/);
-  assert.match(prompt,/Prefer metric weights or volumes supplied by the source recipe/);
+  assert.match(prompt,/Prefer metric weights or volumes supplied by the source recipe for larger measurements/);
   assert.match(prompt,/ingredient-specific weight equivalent or density/);
   assert.match(prompt,/1 cup of plain\/all-purpose flour is approximately 120 g/);
   assert.match(prompt,/1 cup of stock is approximately 237 mL/);
   assert.match(prompt,/Never convert 1 cup of flour to 237 g or 237 mL/);
   assert.match(prompt,/do not assume every cup is 250 mL/);
-  assert.match(prompt,/ask for clarification or a source metric amount.*instead of inventing a conversion/);
-  assert.match(prompt,/same metric amounts in prep notes and step instructions/);
+  assert.match(prompt,/retain its original cup or spoon measurement instead of inventing a conversion or expressing a dry ingredient as mL/);
+  assert.match(prompt,/A missing conversion alone does not require clarification/);
+  assert.match(prompt,/same quantities in prep notes and step instructions.*including preserved tsp and tbsp/);
 });
 
-test("the prompt keeps counts and package sizes while both examples use metric measured amounts",()=>{
+test("the prompt preserves practical spoon measures for solids and liquids",()=>{
+  const prompt=importer().api.getPrompt();
+  assert.match(prompt,/Preserve source teaspoon and tablespoon amounts as tsp and tbsp for both solids and liquids/);
+  assert.match(prompt,/keep "1\/2 tsp black pepper" and "1 tbsp olive oil" rather than replacing them with grams or mL/);
+  assert.match(prompt,/Do not invent spoon equivalents when the source supplies only a weight or metric volume/);
+});
+
+test("the prompt examples keep counts, metric package sizes and practical spoon measures",()=>{
   const {api,settings,parse}=importer();
   for(const maxPotCount of [1,3]) {
     settings.set({...settings.get(),maxPotCount});
@@ -190,17 +198,23 @@ test("the prompt keeps counts and package sizes while both examples use metric m
     const example=JSON.parse(/Example:\s*\n\x60{3}json\n([\s\S]*?)\n\x60{3}/.exec(prompt)[1]);
     assert.doesNotThrow(()=>parse(example));
     assert.equal(example.ingredients.find(ingredient=>ingredient.name==="Chickpeas").quantity,"1 can (400 g)");
-    for(const ingredient of example.ingredients) assert.doesNotMatch(ingredient.quantity,/\b(?:cups?|tbsp|tsp|oz|lb)\b/i);
+    assert.equal(example.ingredients.find(ingredient=>ingredient.name==="Olive oil").quantity,"1 tbsp");
+    for(const ingredient of example.ingredients) assert.doesNotMatch(ingredient.quantity,/\b(?:cups?|oz|lb)\b/i);
   }
 });
 
-test("legacy cup quantities remain importable without inventing metric weights",()=>{
+test("source cup, spoon and weight quantities remain importable without invented conversions",()=>{
   const {parse}=importer();
   const result=parse(recipe({ingredients:[
-    {name:"Flour",quantity:"1 cup"},{name:"Stock",quantity:"1 cup"}
+    {name:"Flour",quantity:"1 cup"},{name:"Stock",quantity:"1 cup"},
+    {name:"Black pepper",quantity:"1/2 tsp"},{name:"Olive oil",quantity:"1 tbsp"},
+    {name:"Baking powder",quantity:"4 g"}
   ],steps:[]}));
   assert.equal(result.ingredients[0].quantity,"1 cup");
   assert.equal(result.ingredients[1].quantity,"1 cup");
+  assert.equal(result.ingredients[2].quantity,"1/2 tsp");
+  assert.equal(result.ingredients[3].quantity,"1 tbsp");
+  assert.equal(result.ingredients[4].quantity,"4 g");
 });
 
 test("category support retains ingredient-reference and stage-order validation",()=>{

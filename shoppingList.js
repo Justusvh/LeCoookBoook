@@ -41,7 +41,7 @@ const ShoppingList = (() => {
     readError = false;
   }
   function signature(selections) {
-    return JSON.stringify({version:3,selections});
+    return JSON.stringify({version:4,selections});
   }
   function currentPlan(recipes,selections) {
     const byId = new Map(recipes.map(recipe => [recipe.id,recipe]));
@@ -69,15 +69,18 @@ const ShoppingList = (() => {
         const dimension = parsed?.dimension === "count:tin" ? "count:can" : parsed?.dimension;
         const id = JSON.stringify([info.id || ingredient.name.toLowerCase(),safe ? dimension : "text",safe ? "" : [recipe.id,ingredientIndex,originalQuantity]]);
         const note = !safe && scale !== 1 ? `Check amount for ${recipe.servings} servings` : "";
-        if(!groups.has(id)) groups.set(id,{id,name:info.name || ingredient.name,amount:0,dimension:safe ? dimension : null,quantity,sources:[],warning:"",checked:false});
+        if(!groups.has(id)) groups.set(id,{id,name:info.name || ingredient.name,amount:0,dimension:safe ? dimension : null,quantity,sourceUnits:[],sources:[],warning:"",checked:false});
         const group = groups.get(id);
-        if(safe) group.amount += parsed.amount * scale;
+        if(safe) {
+          group.amount += parsed.amount * scale;
+          group.sourceUnits.push(parsed.unit);
+        }
         group.sources.push({title:recipe.title,quantity:quantity || "As needed",note});
         if(note) group.warning = "Check recipe amounts";
       }
     }
     return [...groups.values()].map(group => ({
-      id:group.id,name:group.name,quantity:group.dimension ? RecipeUnits.formatShoppingAmount(group.amount,group.dimension,unitSystem) : group.quantity || "As needed",
+      id:group.id,name:group.name,quantity:group.dimension ? RecipeUnits.formatShoppingAmount(group.amount,group.dimension,unitSystem,{ingredient:group.name,sourceUnits:group.sourceUnits}) : group.quantity || "As needed",
       sources:group.sources,warning:group.warning,checked:false
     })).sort((a,b) => a.name.localeCompare(b.name) || a.quantity.localeCompare(b.quantity));
   }
@@ -86,7 +89,13 @@ const ShoppingList = (() => {
     const checks = new Map(previous.map(item => [item.id,item]));
     const items = generate(recipes,plan).map(item => {
       const previous = checks.get(item.id);
-      const unchanged = previous?.quantity === item.quantity || RecipeUnits.formatShoppingQuantity(previous?.quantity,"metric") === item.quantity;
+      // Display rules may change while the underlying amount stays the same,
+      // for example a saved 4.93 mL of pepper now shown as 1 tsp. Compare the
+      // normalized measures at display precision before clearing a checkmark.
+      const before = previous && measure(previous.quantity,item.name);
+      const after = measure(item.quantity,item.name);
+      const unchanged = previous?.quantity === item.quantity || Boolean(before && after && before.dimension === after.dimension &&
+        RecipeUnits.formatShoppingAmount(before.amount,before.dimension,"metric") === RecipeUnits.formatShoppingAmount(after.amount,after.dimension,"metric"));
       return {...item,checked:previous?.checked === true && unchanged};
     });
     return {selections:plan,items,generated:signature(plan),unitSystem,defaultUnitSystem:RecipeUnits.defaultSystem()};
