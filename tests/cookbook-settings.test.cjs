@@ -1,0 +1,132 @@
+const assert = require("node:assert/strict");
+const {readFileSync} = require("node:fs");
+const {join} = require("node:path");
+const {test} = require("node:test");
+const {runInNewContext} = require("node:vm");
+
+const inventorySource = readFileSync(join(__dirname,"..","inventory.js"),"utf8");
+const settingsSource = readFileSync(join(__dirname,"..","cookbookSettings.js"),"utf8");
+const personalKey = "lecoookboook.settings.v1";
+const plain = value => JSON.parse(JSON.stringify(value));
+
+function cookbook({storage = new Map(),folder = "family-a"} = {}) {
+  const control = {failWrite:false,failRead:false};
+  const writes = [];
+  const window = {LECOOOKBOOOK_CONFIG:{googleDriveFolderId:folder}};
+  const localStorage = {
+    getItem:key => { if(control.failRead) throw Error("Denied"); return storage.get(key) ?? null; },
+    setItem:(key,value) => { if(control.failWrite) throw Error("Quota exceeded"); storage.set(key,value); writes.push(key); }
+  };
+  const math = Object.create(Math);
+  math.random = () => 0;
+  const api = runInNewContext(`${inventorySource}\n${settingsSource}\n({settings:CookbookSettings,inventory:Inventory});`,{localStorage,window,Intl,Math:math});
+  return {...api,storage,writes,control,window};
+}
+
+test("shared defaults seed legacy origin colors without publishing personal preferences",() => {
+  const storage = new Map([[personalKey,JSON.stringify({theme:"dark",defaultServings:6,defaultUnitSystem:"imperial",originColors:{USA:"#123456"}})]]);
+  const {settings,writes} = cookbook({storage});
+  const value = settings.get();
+  assert.deepEqual(plain(value.categories),["Dinner","Breakfast","Starter","Dessert","Drink","Sauce","Bread"]);
+  assert.equal(value.schema_version,1);
+  assert.equal(value.maxPotCount,3);
+  assert.equal(value.originColors["United States"],"#123456");
+  assert.equal(value.theme,undefined);
+  assert.equal(value.defaultServings,undefined);
+  assert.equal(value.defaultUnitSystem,undefined);
+  assert.deepEqual(writes,[]);
+  const remote = settings.normalize({schema_version:1});
+  assert.equal(remote.originColors["United States"],undefined,"legacy browser colors seed new settings only");
+});
+
+test("settings are cached independently by shared Drive folder and returned snapshots are isolated",() => {
+  const {settings,window,storage} = cookbook();
+  const firstKey = settings.cacheKey();
+  settings.set({...settings.get(),categories:["Lunch"],maxPotCount:5});
+  const snapshot = settings.get();
+  snapshot.categories.push("Changed outside the store");
+  snapshot.originColors.Italy = "#000000";
+  assert.deepEqual(plain(settings.get().categories),["Lunch"]);
+  assert.equal(settings.get().originColors.Italy,"#009246");
+  window.LECOOOKBOOOK_CONFIG.googleDriveFolderId = "family-b";
+  assert.notEqual(settings.cacheKey(),firstKey);
+  assert.equal(settings.get().maxPotCount,3);
+  settings.set({...settings.get(),maxPotCount:8});
+  window.LECOOOKBOOOK_CONFIG.googleDriveFolderId = "family-a";
+  assert.equal(settings.get().maxPotCount,5);
+  assert.equal(cookbook({storage,folder:"family-b"}).settings.get().maxPotCount,8);
+});
+
+test("normalization validates shared data, preserves unknown globals, and excludes personal fields",() => {
+  const {settings} = cookbook();
+  const normalized = settings.normalize({schema_version:1,categories:[" dinner ","DINNER","Lunch","uncategorized"],originColors:{USA:"#abcdef"},maxPotCount:5,futureSetting:{enabled:true},theme:"dark",recipeServingCounts:{pasta:8}});
+  assert.deepEqual(plain(normalized.categories),["dinner","Lunch"]);
+  assert.deepEqual(plain(normalized.originColors),{"United States":"#ABCDEF"});
+  assert.deepEqual(plain(normalized.futureSetting),{enabled:true});
+  assert.equal(normalized.theme,undefined);
+  assert.equal(normalized.recipeServingCounts,undefined);
+  for(const categories of [["A/B"],["A\\B"],["A／B"],["A＼B"],["A\nB"],[""],["a".repeat(81)],"Dinner"]) {
+    assert.throws(() => settings.normalize({categories}),/Category|categories/);
+  }
+  for(const maxPotCount of [0,-1,1.5,101,"3",null]) assert.throws(() => settings.normalize({maxPotCount}),/pot count/);
+  assert.throws(() => settings.normalize({originColors:{Italy:"red"}}),/hex color/);
+  assert.throws(() => settings.normalize({schema_version:2}),/not supported/);
+  assert.throws(() => settings.normalize(null),/JSON object/);
+});
+
+test("category lists retain old custom labels and give uncategorized recipes an explicit fallback",() => {
+  const {settings} = cookbook();
+  settings.set({...settings.get(),categories:["Dinner","Lunch"]});
+  assert.equal(settings.categoryName(" dinner "),"Dinner");
+  assert.equal(settings.categoryName(undefined),"Uncategorized");
+  assert.equal(settings.categoryName("   "),"Uncategorized");
+  assert.equal(settings.categoryName("Family favourites"),"Family favourites");
+  assert.deepEqual(plain(settings.categories([{category:"DINNER"},{category:"Family favourites"},{category:"family favourites"},{}])),["Dinner","Lunch","Family favourites","Uncategorized"]);
+});
+
+test("recipe normalization keeps IDs, photos, authors and future fields across legacy upgrades",() => {
+  const {settings} = cookbook();
+  const original = {id:"curry",title:"Curry",author:"alice",image_paths:["photo.webp"],ingredients:[{id:"onion",name:"Onion",quantity:"2",futureIngredientFlag:true}],steps:[{action:"Cook",ingredient_ids:["onion"]}],futureRecipeField:{source:"family"}};
+  const normalized = settings.normalizeRecipe(original);
+  assert.equal(normalized.schema_version,2);
+  assert.equal(normalized.category,"Uncategorized");
+  const {schema_version,category,...retained} = plain(normalized);
+  assert.deepEqual(retained,original);
+  normalized.ingredients[0].name = "Changed copy";
+  assert.equal(original.ingredients[0].name,"Onion");
+  assert.equal(original.category,undefined);
+  assert.equal(settings.normalizeRecipe({...original,schema_version:7,category:"dinner"}).schema_version,7);
+  assert.equal(settings.normalizeRecipe({...original,category:"dinner"}).category,"Dinner");
+});
+
+test("new origin colors are assigned once and transport candidates do not mutate saved settings",() => {
+  const {settings,inventory,storage} = cookbook();
+  const before = settings.get();
+  const candidate = settings.withOrigin(before,"japan");
+  assert.equal(candidate.originColors.Japan,"#0369A1");
+  assert.equal(settings.get().originColors.Japan,undefined);
+  assert.equal(storage.has(settings.cacheKey()),false);
+  assert.equal(inventory.registerOrigin("japan"),"Japan");
+  assert.equal(settings.get().originColors.Japan,"#0369A1");
+  assert.equal(inventory.registerOrigin("JP"),"Japan");
+  assert.equal(settings.get().originColors.Japan,"#0369A1");
+  assert.equal(inventory.originColors().Japan,"#0369A1");
+  assert.equal(settings.get().originColors.Italy,before.originColors.Italy);
+});
+
+test("failed writes and unsupported cached versions do not replace saved user data",() => {
+  const {settings,control,storage} = cookbook();
+  settings.set({...settings.get(),maxPotCount:5});
+  const before = storage.get(settings.cacheKey());
+  control.failWrite = true;
+  assert.throws(() => settings.set({...settings.get(),maxPotCount:8}),/Quota exceeded/);
+  assert.equal(settings.get().maxPotCount,5);
+  assert.equal(storage.get(settings.cacheKey()),before);
+  const future = JSON.stringify({schema_version:9,categories:["Future"],maxPotCount:8});
+  storage.set(settings.cacheKey(),future);
+  const loaded = cookbook({storage}).settings;
+  assert.equal(loaded.get().maxPotCount,3);
+  assert.equal(storage.get(loaded.cacheKey()),future);
+  assert.throws(() => loaded.replace(JSON.parse(future)),/not supported/);
+  assert.equal(storage.get(loaded.cacheKey()),future);
+});

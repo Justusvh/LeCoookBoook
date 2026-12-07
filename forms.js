@@ -8,7 +8,6 @@ function recipeId(value="") {
   function ingredientName(ingredients, id) {
     return ingredients?.find(item => (item.id ?? ingredientId(item.name)) === id)?.name
       ?? Inventory.ingredients.find(item => item.id === id)?.name
-      ?? Inventory.getPantry().items.find(item => item.id === id)?.name
       ?? id;
   }
   function escapeHtml(value="") { return String(value).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#039;"}[c])); }
@@ -25,7 +24,6 @@ function recipeId(value="") {
 
   function openSelector(selectedIds=[],multiple=true,onChange=()=>{}) {
     const catalog=new Map(Inventory.ingredients.map(item=>[item.id,item]));
-    for(const item of Inventory.getPantry().items) if(!catalog.has(item.id)) catalog.set(item.id,item);
     const choices=[...catalog.values()].sort((a,b)=>a.name.localeCompare(b.name));
     const categories=Inventory.categories.filter(category=>choices.some(item=>item.category===category.id));
     document.getElementById("modal-root").innerHTML=ingredientSelector(categories);
@@ -59,17 +57,21 @@ function recipeId(value="") {
     </div>`;
   }
   function renderEditor(recipe=null, originNames=[]) {
-    const r=recipe||{title:"",origin:"",cook_time:30,rating:3,meat_type:"Vegetarian",pot_count:1,ingredients:[{name:"",quantity:""}],steps:[{action:"Cook",ingredient_ids:[],heat:"medium",duration:10,method:""}],image_paths:[],imageEmoji:""};
+    const maxPots=CookbookSettings.get().maxPotCount;
+    const r=recipe||{title:"",origin:"",cook_time:30,rating:3,meat_type:"Vegetarian",pot_count:Math.min(1,maxPots),ingredients:[{name:"",quantity:""}],steps:[{action:"Cook",ingredient_ids:[],heat:"medium",duration:10,method:""}],image_paths:[],imageEmoji:""};
     const origin=Inventory.originName(r.origin,originNames);
+    const category=CookbookSettings.categoryName(r.category);
+    const editableMax=Number.isSafeInteger(r.pot_count)?Math.max(maxPots,r.pot_count):maxPots;
     return `<form class="card editor-card" id="recipe-form">
         <div class="field"><label for="title">Recipe name</label><input id="title" class="input" value="${escapeHtml(r.title)}" required placeholder="Grandma's soup"></div>
         <div class="form-grid">
           <div class="field"><label for="origin">Country / origin</label><input id="origin" class="input" value="${escapeHtml(origin)}" list="origin-list" required><datalist id="origin-list">${originNames.map(name=>`<option value="${escapeHtml(name)}"></option>`).join("")}</datalist></div>
+          <div class="field"><label for="category">Category</label><select id="category" class="input">${CookbookSettings.categories([r]).map(name=>`<option value="${escapeHtml(name)}" ${name===category?"selected":""}>${escapeHtml(name)}</option>`).join("")}</select></div>
           <div class="field"><label for="meat-type">Meat type</label><select id="meat-type" class="input">${meatTypes.map(v=>`<option ${v===r.meat_type?"selected":""}>${v}</option>`).join("")}</select></div>
           <div class="field"><label for="cook-time">Cook time (minutes)</label><input id="cook-time" type="number" min="1" class="input" value="${r.cook_time}" required></div>
           <div class="field"><label for="servings">Servings (optional)</label><input id="servings" type="number" min="1" max="${Number.MAX_SAFE_INTEGER}" step="1" class="input" value="${escapeHtml(r.servings??"")}" placeholder="e.g. 4"></div>
           <div class="field"><label for="rating">Rating</label><select id="rating" class="input">${[1,2,3,4,5].map(n=>`<option ${n===r.rating?"selected":""}>${n}</option>`).join("")}</select></div>
-          <div class="field"><label for="pot-count">Pot / pan count</label><input id="pot-count" type="number" min="0" class="input" value="${r.pot_count}" required></div>
+          <div class="field"><label for="pot-count">Pot / pan count</label><input id="pot-count" type="number" min="0" max="${editableMax}" step="1" class="input" value="${escapeHtml(r.pot_count)}" required></div>
           <div class="field"><label for="emoji">Card emoji</label><input id="emoji" class="input" maxlength="2" value="${escapeHtml(r.imageEmoji||"")}" placeholder="🍲"></div>
         </div>
         <div class="section-builder"><h2>Ingredients</h2><div id="ingredient-manager">${r.ingredients.map(i=>ingredientManagerRow(i)).join("")}</div><button type="button" class="button button-ghost" data-add-ingredient>＋ Add ingredient</button></div>
@@ -96,6 +98,18 @@ function recipeId(value="") {
     const saveButton=editor.querySelector("[data-save-recipe]");
     const ingredientManager=form.querySelector("#ingredient-manager");
     const stepBuilder=form.querySelector("#step-builder");
+    const ingredientSources=new WeakMap([...ingredientManager.querySelectorAll(".ingredient-manager")].map((row,index)=>[row,recipe?.ingredients?.[index]||{}]));
+    const stepSources=new WeakMap([...stepBuilder.querySelectorAll(".step-row")].map((row,index)=>[row,recipe?.steps?.[index]||{}]));
+    const potInput=form.querySelector("#pot-count");
+    function validatePotCount() {
+      const max=CookbookSettings.get().maxPotCount;
+      const value=Number(potInput.value);
+      const retained=Number.isSafeInteger(recipe?.pot_count)&&value===recipe.pot_count;
+      potInput.setCustomValidity(potInput.value!==""&&(!Number.isSafeInteger(value)||value<0||value>max&&!retained)
+        ? `Choose a whole number from 0 to ${max} pots or pans${recipe?.pot_count>max?`, or keep the existing count of ${recipe.pot_count}`:""}.` : "");
+    }
+    potInput.addEventListener("input",validatePotCount);
+    validatePotCount();
     let id=recipe?.id;
     let saving=false;
     const photos=RecipePhotos.bind(form,recipe,()=>{
@@ -106,20 +120,23 @@ function recipeId(value="") {
     function readDraft() {
       const field=key=>form.querySelector(`#${key}`).value;
       const ingredients=[...ingredientManager.querySelectorAll(".ingredient-manager")].map(row=>{
-        const ingredient={name:row.querySelector(".ingredient-name").value.trim(),quantity:row.querySelector(".ingredient-quantity").value.trim()};
+        const ingredient={...ingredientSources.get(row),name:row.querySelector(".ingredient-name").value.trim(),quantity:row.querySelector(".ingredient-quantity").value.trim()};
         const prep=row.querySelector(".ingredient-prep").value.trim();
         if(prep) ingredient.prep=prep;
+        else delete ingredient.prep;
         if(row.dataset.id) ingredient.id=row.dataset.id;
         return ingredient;
       });
       const steps=[...stepBuilder.querySelectorAll(".step-row")].map(row=>{
         const ids=(row.querySelector(".step-ingredients").dataset.ids||"").split(",").filter(Boolean);
-        const step={action:row.querySelector(".step-action").value.trim(),ingredient_ids:ids,heat:row.querySelector(".step-heat").value,duration:Number(row.querySelector(".step-duration").value)||0};
+        const step={...stepSources.get(row),action:row.querySelector(".step-action").value.trim(),ingredient_ids:ids,heat:row.querySelector(".step-heat").value,duration:Number(row.querySelector(".step-duration").value)||0};
         if(row.dataset.stage) step.stage=row.dataset.stage;
         return step;
       });
-      return {
+      const draft=CookbookSettings.normalizeRecipe({
+        ...recipe,
         title:field("title").trim(),
+        category:field("category"),
         origin:field("origin").trim(),
         cook_time:Number(field("cook-time")),
         ...(field("servings") ? {servings:Number(field("servings"))} : {}),
@@ -129,7 +146,9 @@ function recipeId(value="") {
         imageEmoji:field("emoji").trim(),
         ingredients,
         steps
-      };
+      });
+      if(!field("servings")) delete draft.servings;
+      return draft;
     }
 
     let savedDraft=JSON.stringify(readDraft());
@@ -189,6 +208,8 @@ function recipeId(value="") {
     form.addEventListener("submit",async event=>{
       event.preventDefault();
       if(saving||photos.isBusy()||!onSave)return;
+      validatePotCount();
+      if(!form.reportValidity()) return;
       if(photos.hasPendingURL() && !await photos.addPendingURL()) return;
       if(!form.isConnected)return;
       const draft=readDraft();

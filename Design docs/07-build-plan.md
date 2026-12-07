@@ -9,19 +9,35 @@
 - File: forms.js (Recipe form logic and Regex parsing for modular steps).
 - Criteria: Save a recipe JSON to Drive; load and display it in the grid.
 
-## Phase 3: Cooking Mode & Inventory
-- File: inventory.js (Manage LocalStorage ingredient stock).
+## Phase 3: Cooking Mode & Shopping Lists
+- File: inventory.js (Ingredient lookup, settings, origin helpers, and local cooking history).
+- File: shoppingList.js (Recipe selection, serving scaling, combined checklist, saved Metric / Imperial display, persistence, copy, and print).
 - File: cookMode.js (Fullscreen logic, timer, and state machine).
-- Criteria: "Cook" button activates fullscreen; missing ingredients are highlighted against Stock list.
+- Criteria: "Cook" activates fullscreen and Finish saves history and returns directly. Shopping list automatically recalculates and saves compatible amounts whenever selected recipes or servings change, and keeps checked items across reloads when their amounts are unchanged.
+
+## Phase 4: Shared Cookbook Structure & Categories
+- File: cookbookSettings.js (Versioned shared settings, folder-scoped browser cache, category normalization, and origin color registration).
+- Files: forms.js and recipeImport.js (Category selection and schema version 2 imports, with shared pot limits and preserved existing metadata).
+- Files: recipeService.js and app.js (Shared settings transport, safe explicit-save category relocation, mixed legacy/nested reads, grouped dashboard, category filter, and separated shared/personal Settings).
+- Criteria: A category change survives save/reload while keeping recipe IDs and photos. Reading older layouts does not move them. Connected settings saves detect conflicting remote changes and do not include personal preferences.
+- Next phase: Named ingredient and step sections, advance-prep timing, step-specific quantities, cooking usability, and viewer ratings remain open.
 
 ## QA Checklist
 1. Authenticate with Google Drive.
 2. Create a recipe with at least 3 steps and 2 shared ingredients.
 3. Verify shared ingredients are bundled in the UI.
-4. Change stock in Inventory and see recipe highlighting update.
+4. Select multiple recipes, adjust servings, and verify the shopping checklist updates automatically: compatible quantities combine while descriptive quantities remain intact. Check items and reload to verify persistence; copy and print the list.
+   Switch between metric and imperial, reload, and confirm the saved system applies to checklist amounts, source amounts, copy, and print. Check that repeated switching preserves quantities and checked items, and that original recipe data is unchanged.
+   Change Default units in Settings through Recipe default, Metric, and Imperial. Verify recipe ingredients and cooking prep follow it, list units reset to the new default (metric for Recipe default), temporary recipe swaps reset, and servings and checked items are preserved across the change and reload.
 5. Launch Cooking Mode and verify "Next/Back" navigation.
 6. Test timer start/stop/reset.
 7. Verify image upload works in the recipe card.
 8. Ensure all touch targets are at least 44px.
 9. Test empty state display.
 10. Confirm dark/light modes are handled via CSS variables if system toggle exists.
+11. Change a recipe category, reload, and confirm the editor, card, category grouping, and filter agree. Verify imports follow shared category choices and preserve legacy Uncategorized recipes.
+12. Load flat legacy and nested categorized recipes together. Save one authorized recipe to change its category, and verify only that folder moves while its ID and photos remain intact.
+13. Connect two clients to shared settings, change categories/colors/pot limits, and check remote conflict handling. Confirm theme, servings, and units stay personal, caches are isolated by configured folder, and invalid or future shared schemas do not overwrite saved data.
+14. Check that the Recipes/Edit toolbar has no shared background box, Vegetarian results include Vegan recipes, and the Vegan filter remains specific. Confirm the saved meat_type is unchanged.
+15. Add a recipe to the shopping list and verify the first click stays on the recipe with Added ✓, the next matching click opens the list, and changed servings update the addition first.
+16. Compare recognized flour cups with stock cups in recipe ingredients, cooking prep, and shopping totals: metric results should use approximate mass for known flour and volume for stock. Verify unknown densities remain volumes, original values remain available, and import guidance prefers source metric amounts.

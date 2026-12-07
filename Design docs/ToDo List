@@ -3,40 +3,17 @@
 The lock screen on toggle should have info when you highlight it and also have a visual "on" and "off" state.
 The rating should be saved on each recipe but the users should be able to rate the recipe not the recipe creator. Instead of a dropdown they should be 5 starts next to eachother and the user can just select the amount (auto filled from the left - if the user presses the right most start, it shoudl fill all of them).
 
-There should be a Json file in the google drive folder that governs all of our origins, colors, max pot count and any other global settings.
-Adding a new country/origin should automatically add it to that json and assign a random color.
-
 When you press "back" on the first part of teh cooking process it should back out to the recipe.
 
-The pictures used for the display cards should ucentered not using top down allignment.
-
-Make sure the "Edit button" is only visible to the author.
-
 For each cooking step, if it requires ingredeince, write the quantity of the ingredient on the side of the window as a list. instead of listing them underneath
-
-Give each card a border so it stands out from the background
 
 Add a Dev button that refreshes that wipes the cache for the page and reloads it to get the latest version. Dont wipe the google link!
 
 Put the cooking task into a box so its easier to read. Same with the timer.
 Make the timer much bigger.
 
-remove the background box both "Recipes and Edit" sit in
 
-########################## Recipe Card updates ####################
-
-lets add catergories to each card - 
-Dinner
-Breakfast
-Starter
-Dessert
-Drink
-Sauce
-Bread
-
-Each catergory should be seperated in the main view by a horizontal parting and a small heading
-add a filter by catergory dropdown in the filters.
-Save items in the google in subfolders where each recipe folder is in the folder of its catagory. Make sure to updated their position as you set the category of existing recipes
+########################## Next Recipe Structure Updates ####################
 
 For each ingredience list add "sections", let the user title each section, such as "marinage","Sauce","toppings" etc.
 
@@ -46,11 +23,25 @@ Any card that has a step to complete either a day or multiple hours before cooki
 
 In the prep state, dont show ingredience items that dont need prepping (you dont need to prep minced meat, but you do chopped vegetables etc.)
 
-Update the exiting import prompt and json to account all of the above.
+Update the import prompt and JSON as ingredient sections, step sections, and advance-prep metadata are added.
 
-############ Filter Updates ################
-The filter dont really work as intended yet, make them more logical - Time filter should show all items less than the selected time. Rating should show only items at and above the requested rating. Remove the "ingredient" filter and just have the "meat" one
+########### Completed Updates ###################
 
-########### Pantry Updates ###################
-
-Remove the pantry and all references to it entirely.
+[x] Remove the standalone ingredient listing and stock tracking. Keep ingredient amounts on each recipe.
+[x] Remove the ingredient filter; retain the meat filter.
+[x] Add recipe-generated shopping lists with automatic totals when recipe selections or servings change, a saved checklist, copy, and print.
+[x] Default shopping quantities to metric and add a saved Metric / Imperial switch for the checklist, source amounts, copy, and print.
+[x] Add per-browser Default units in Settings: Recipe default, Metric, or Imperial, applied across recipe ingredients, cooking prep, and the shopping list.
+[x] Finish cooking directly and preserve cooking history on this device.
+[x] Store shared categories, origin colors, and maximum pot count in root cookbook-settings.json; keep personal preferences separate and cache settings per configured Drive folder.
+[x] Assign and save a random palette color when a new origin is registered.
+[x] Add category selection to the recipe editor and schema version 2 import, with a legacy Uncategorized fallback and preserved recipe metadata.
+[x] Group dashboard recipes by category with headings/separators and add a category filter.
+[x] Move recipe folders into category folders only on explicit authorized saves; read flat, legacy, and categorized layouts together while preserving IDs and photos.
+[x] Filter time at or below the selected minutes and ratings at or above the selected stars.
+[x] Restrict authored-recipe Edit controls and mutations to the author.
+[x] Show borders on recipe cards and center their cover photos.
+[x] Remove the shared Recipes/Edit toolbar background while keeping individual button contrast.
+[x] Show Vegan recipes as both Vegan and Vegetarian; include both in Vegetarian results while keeping the Vegan filter specific and saved classifications unchanged.
+[x] Keep the first recipe-to-shopping-list addition on the recipe with Added ✓; a second matching click opens the list, and changed ingredients or servings update the addition first.
+[x] Use curated ingredient-specific mass equivalents for recognized solids and volume for liquids or unknown densities; update import guidance to prefer source metric amounts and preserve original recipe quantities.

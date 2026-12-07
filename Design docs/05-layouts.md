@@ -9,17 +9,31 @@
 - Grid: 4 columns (desktop), 3 columns (tablet), 1 column (mobile).
 - Grid Gap: 24px.
 - Card dimensions: Min-height 300px, responsive width to container.
+- Category groups: A small heading and horizontal separator above each nonempty group, retaining the selected grid/list layout within every group.
 
 ### RecipeDetail Layout
-- Header: 48px high, back arrow left, action icons right.
+- Header: Transparent toolbar with back arrow/Recipes left and author Edit action right. Individual button surfaces retain contrast without a shared background box.
 - Layout: 2 column layout on desktop (50/50), 1 column stack on tablet/mobile.
 - Left column: Image gallery and basic info.
-- Right column: Ingredients list (checkboxed) and Steps list.
+- Right column: Ingredients with serving controls and Add to shopping list action, followed by steps.
+
+### ShoppingList Layout
+- Desktop: Recipe selection and servings beside the ingredient checklist, which updates automatically as the selections change.
+- Header: A compact Metric / Imperial switch at the top right, initially following Settings default units with a metric fallback for Recipe default.
+- Tablet/mobile: Selection and checklist stack in one column, with controls wrapping to fit.
+- Checked items remain legible with a visible completed state.
+- Print view contains the list with recipe sources and quantities in the selected unit system, with navigation and selection controls hidden.
 
 ### AddRecipe Layout
 - Single column form container with 600px max-width.
 - Form padding: 32px.
 - Input spacing: 24px vertical between form fields.
+- Category selector sits with recipe metadata and follows the shared cookbook category order.
+
+### Settings Layout
+- Shared Cookbook controls and Your preferences occupy separate cards, with a clear indication of Drive-shared versus device-only saving.
+- Cookbook includes a category list, maximum pot count, and origin colors. Personal preferences include appearance, default servings, and default units.
+- Categories use individual name rows with a remove icon and an Add category button, matching the origin controls. Add and remove actions take effect when Save Settings is pressed; duplicate, empty, invalid, and reserved names receive field validation.
 
 ### CookingMode Layout
 - Full screen fixed overlay.

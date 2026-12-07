@@ -4,13 +4,29 @@ Static recipe app with optional Google Drive sync.
 
 Run the regression tests with `node --test` on Node.js 22 or newer. The Drive tests use a fake service and never access a Google account. GitHub Actions also runs the tests on pushes and pull requests.
 
-Pantry changes save automatically and are restored when you reopen the same site in the same browser profile. The pantry is personal and stays separate from the shared Google Drive collection. Empty items stay in the pantry for easy restocking, and the trash icon removes an item from the list. Use **+** beside a recipe ingredient to add the amount you bought to your pantry. Leave the amount blank to mark it on hand. Missing or short amounts are advisory and never hide recipes.
+Recipes are grouped by category on the dashboard and can be filtered by category. Choose a category in the editor or include it in imported recipe JSON. The starting categories are Dinner, Breakfast, Starter, Dessert, Drink, Sauce, and Bread; older recipes without a category appear under **Uncategorized**. Existing custom categories remain visible when reading older recipes.
 
-After cooking, review the ingredients used from your pantry. Change the suggested amounts or mark an ingredient out of stock if you finished it. The pantry changes only if you choose to apply the review. You can also finish the recipe without updating stock.
+The **Vegetarian** filter includes Vegan recipes, while **Vegan** shows only Vegan recipes. Vegan recipes display both labels without changing their saved classification.
+
+**Settings → Cookbook** controls categories, origin colors, and the maximum pot count (1–100). These settings share a root `cookbook-settings.json` file when Drive is connected. New origins receive a saved random palette color. The shared cache is scoped to the configured Drive folder, and connected saves check for conflicting remote changes before writing. Without Drive, cookbook changes save on this device. **Your preferences** keeps theme, default servings, and default units personal to this browser.
+
+Open **Shopping list** to select recipes and choose servings. The combined ingredient checklist recalculates and saves automatically whenever you change a selection or serving count. You can also use **Add to shopping list** on a recipe to use its currently selected servings. The first click confirms **Added ✓** and keeps you on the recipe. Clicking **Added ✓** again opens the list when that recipe and its servings are already included; changing the recipe or servings makes the next click update the addition. This state is also recognized when you revisit a recipe.
+
+Compatible quantities combine automatically. Shopping lists use your default units from Settings, falling back to metric for **Recipe default**: g/kg for weights and mL/L for volumes, including spoon measurements. Use the **Metric / Imperial** switch at the top right to change the checklist, source amounts, copied list, and printout. Your choice saves in this browser; switching units preserves checked items and leaves the shared recipes unchanged. Counts and unknown text such as "to taste" keep their meaning, and recognized weights inside package descriptions convert with the selected units. Check off items as you shop, copy the list, or print it. Your selections and checklist save in this browser, separately from the shared Google Drive recipe collection.
+
+Metric conversion uses ingredient-specific mass equivalents for a curated set of recognized baking ingredients, based on the [King Arthur Baking ingredient weight chart](https://www.kingarthurbaking.com/learn/ingredient-weight-chart). For example, a US cup of plain/all-purpose flour displays approximately 120 g; a cup of stock remains a volume and displays approximately 237 mL. Liquids and ingredients without a known weight equivalent stay in volume units. The import prompt prefers metric quantities supplied by the source and requests ingredient-specific conversion for solids. Display conversions preserve the saved recipe quantities and the original-units option.
+
+In **Settings → Default units**, choose **Recipe default**, **Metric**, or **Imperial**. The initial **Recipe default** keeps recipe measurements as written; Metric and Imperial apply conversions to recipe ingredients and cooking prep. The preference saves in this browser. You can still swap units on an individual recipe or change the shopping-list switch. Changing Default units resets these overrides to the new default, while preserving recipe data, serving counts, and checked shopping items.
+
+**Finish** in cooking mode marks the recipe as cooked and returns to the recipe. Cooking history remains saved on this device.
+
+## Local preview
+
+Serve this folder with a static HTTP server on port 8000, then open `http://localhost:8000`. The shopping utility is available directly at `http://localhost:8000/#/shopping-list`. In VS Code, open the preview URL using the integrated browser or Simple Browser to keep it in an editor tab.
 
 ## Deploy to GitHub Pages
 
-This repository includes a GitHub Actions workflow at `.github/workflows/deploy-pages.yml` that deploys the site on every push to `main`.
+This repository includes a GitHub Actions workflow at `.github/workflows/static.yml` that deploys the site on every push to `main`.
 
 ### 1) Push this project to GitHub
 
@@ -67,7 +83,7 @@ Edit [`config.js`](./config.js):
 
 If you want one shared family folder, share that folder with each family member account with edit access.
 
-Select **Connect Drive** in the app before saving to the shared collection. A connected save writes `recipes/<recipe-name-slug>/<recipe-name-slug>.json` inside the configured folder (for example `creamy-tomato-pasta/creamy-tomato-pasta.json`). Renaming a recipe updates both the folder name and JSON filename on Drive. A save that says **on this device** stays in that browser. To share it, connect to Drive, open the recipe, and save it again.
+Select **Connect Drive** in the app before saving to the shared collection. A connected save stores recipe JSON and photos under `recipes/<category-folder>/<recipe-folder>/`. Changing a category or recipe name moves or renames the existing folder when the author explicitly saves the recipe; recipe IDs and photos stay attached. Loading supports the older flat layouts and the category layout together, and browsing does not move existing folders. A save that says **on this device** stays in that browser. To share it, connect to Drive, open the recipe, and save it again.
 
 After the first successful connection, the browser remembers the short-lived Google access token on that device and restores Drive automatically when the app is reopened. The app silently renews the token before it expires while Google still has an authorized sign-in for the browser. Because browser OAuth does not provide a permanent refresh token, a new connection may still be required if the Google authorization is revoked, the browser sign-in changes, or its site data is cleared.
 

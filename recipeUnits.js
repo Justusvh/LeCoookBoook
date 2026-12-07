@@ -1,5 +1,6 @@
 const RecipeUnits = (() => {
-  const swappedRecipes = new Set();
+  const swappedRecipes = new Map();
+  let swapDefault = null;
   const units = new Map([
     ["ml", {kind:"volume", system:"metric", factor:1, aliases:["milliliter","milliliters","millilitre","millilitres"]}],
     ["cl", {kind:"volume", system:"metric", factor:10, aliases:["centiliter","centiliters","centilitre","centilitres"]}],
@@ -32,6 +33,34 @@ const RecipeUnits = (() => {
   const amountPattern = `(?:\\d+\\s+\\d+\\s*/\\s*\\d+|(?:\\d+\\s*)?[${vulgar}]|\\d+\\s*/\\s*\\d+|\\d+(?:[.,]\\d+)?|[.,]\\d+)`;
   const quantityPattern = new RegExp(`^(${amountPattern})(?:\\s*(?:[-–—]|to)\\s*(${amountPattern}))?(?:\\s*([a-z][a-z.\\s]*))?$`,"i");
   const numbers = new Intl.NumberFormat("en",{useGrouping:false,maximumSignificantDigits:3});
+  // Ingredient-specific approximate weights from King Arthur Baking:
+  // https://www.kingarthurbaking.com/learn/ingredient-weight-chart
+  // Reference volumes are US recipe measures. Match complete ingredient names
+  // so an unrecognized flour, sugar or seasoning never inherits another density.
+  const ingredientWeights = [
+    {grams:120,unit:"cup",names:["flour","all purpose flour","plain flour","unbleached all purpose flour"]},
+    {grams:120,unit:"cup",names:["bread flour"]},
+    {grams:96,unit:"cup",names:["almond flour","blanched almond flour"]},
+    {grams:198,unit:"cup",names:["sugar","granulated sugar","white sugar","granulated white sugar","white granulated sugar"]},
+    {grams:84,unit:"cup",names:["unsweetened cocoa","unsweetened cocoa powder","cocoa unsweetened","cocoa powder unsweetened"]},
+    {grams:112,unit:"cup",names:["cornstarch","corn starch"]},
+    {grams:4,unit:"tsp",names:["baking powder"]},
+    {grams:6,unit:"tsp",names:["baking soda","bicarbonate of soda","sodium bicarbonate"]}
+  ];
+  const ingredientWeightNames = new Map(ingredientWeights.flatMap(reference=>reference.names.map(name=>[name,reference])));
+
+  function ingredientWeight(ingredient) {
+    const name=typeof ingredient==="string"?ingredient:ingredient?.name;
+    if(typeof name!=="string") return null;
+    const key=name.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu," ").trim().replace(/\s+/g," ");
+    return ingredientWeightNames.get(key)||null;
+  }
+  function ingredientMeasure(amount,dimension,ingredient) {
+    const reference=dimension==="volume"?ingredientWeight(ingredient):null;
+    if(!reference) return {amount,dimension};
+    const mass=amount/units.get(reference.unit).factor*reference.grams;
+    return Number.isFinite(mass)?{amount:mass,dimension:"mass"}:null;
+  }
 
   function overrideValue(settings,key,id) {
     const overrides=settings[key];
@@ -50,8 +79,27 @@ const RecipeUnits = (() => {
     }
     return metric===us ? first : metric>us ? "metric" : "us";
   }
+  function defaultSystem(settings=Inventory.getSettings()) {
+    const preference=settings?.defaultUnitSystem;
+    const system=preference==="metric"||preference==="imperial"?preference:"original";
+    if(arguments.length===0&&swapDefault!==system) {
+      swappedRecipes.clear();
+      swapDefault=system;
+    }
+    return system;
+  }
   function recipeSystem(recipe) {
-    return (swappedRecipes.has(recipe.id)&&alternateSystem(recipe))||"original";
+    const preference=defaultSystem();
+    const temporary=swappedRecipes.get(recipe.id);
+    return temporary?.preference===preference?temporary.system:preference;
+  }
+  function recipeSwapTarget(recipe) {
+    const system=recipeSystem(recipe);
+    const preference=defaultSystem();
+    if(system!==preference) return preference;
+    if(preference!=="original") return "original";
+    const alternate=alternateSystem(recipe);
+    return alternate==="us"?"imperial":alternate;
   }
   function saveValue(id,key,value) {
     const settings=Inventory.getSettings();
@@ -60,8 +108,11 @@ const RecipeUnits = (() => {
     Inventory.saveSettings({...settings,[key]:Object.fromEntries(overrides)});
   }
   function swapSystem(recipe) {
-    if(swappedRecipes.has(recipe.id)) swappedRecipes.delete(recipe.id);
-    else if(alternateSystem(recipe)) swappedRecipes.add(recipe.id);
+    const target=recipeSwapTarget(recipe);
+    if(!target) return;
+    const preference=defaultSystem();
+    if(target===preference) swappedRecipes.delete(recipe.id);
+    else swappedRecipes.set(recipe.id,{preference,system:target});
   }
   function servingCount(value) {
     if(typeof value!=="string"&&typeof value!=="number") return null;
@@ -117,7 +168,7 @@ const RecipeUnits = (() => {
     const count=["each","count","pc","pcs"].includes(name)?"piece":counts.get(name)?.[0];
     return count ? {amount,dimension:`count:${count}`} : null;
   }
-  function pantryAmount(quantity,defaultUnit="each") {
+  function parseAmount(quantity,defaultUnit="each") {
     if(typeof quantity!=="string"&&typeof quantity!=="number") return null;
     const text=String(quantity).trim().replaceAll("⁄","/");
     const packageAmount=/^(.*?)\s*\(([^()]*)\)$/.exec(text);
@@ -131,13 +182,23 @@ const RecipeUnits = (() => {
     const preferred=convertibleAmount(1,defaultUnit);
     return convertibleAmount(amount,preferred?.dimension.startsWith("count:")?defaultUnit:"each");
   }
-  function pantryQuantityLabel(quantity,unit) {
+  function ingredientAmount(quantity,ingredient,defaultUnit="each") {
+    if(typeof quantity!=="string"&&typeof quantity!=="number") return null;
+    const text=String(quantity).trim().replaceAll("⁄","/");
+    const match=text.match(quantityPattern);
+    // Ranges and package descriptions have no single exact amount to combine.
+    if(!match||match[2]) return null;
+    const parsed=parseAmount(text,defaultUnit);
+    return parsed?ingredientMeasure(parsed.amount,parsed.dimension,ingredient):null;
+  }
+  function quantityLabel(quantity,unit) {
     const name=unitName(unit);
     const label=name==="each" ? "" : counts.get(name)?.[quantity===1?0:1] ??
       ({ml:"mL",l:"L"}[name]||unit);
     return `${numbers.format(quantity)}${label?` ${label}`:""}`;
   }
   function formatQuantity(quantity,system,scale=1) {
+    if(system==="imperial") return formatShoppingQuantity(quantity,system,scale);
     const scaled=Number.isFinite(scale)&&scale>0&&scale!==1;
     const conversion=system==="metric"||system==="us";
     if(!scaled&&!conversion) return quantity;
@@ -173,9 +234,78 @@ const RecipeUnits = (() => {
     return `${displayed.join("–")}${label?` ${label}`:""}${sizeNote}`;
   }
 
+  function formatRecipeQuantity(quantity,system,scale=1,ingredient) {
+    return system==="metric"||system==="imperial"
+      ? formatShoppingQuantity(quantity,system,scale,ingredient) : formatQuantity(quantity,system,scale);
+  }
+
+  function shoppingDisplayUnit(dimension,system,value) {
+    if(dimension==="mass") {
+      if(system==="imperial") return value>=units.get("lb").factor
+        ? {factor:units.get("lb").factor,label:"lb"} : {factor:units.get("oz").factor,label:"oz"};
+      return value>=1000 ? {factor:1000,label:"kg"} : {factor:1,label:"g"};
+    }
+    if(dimension==="volume") {
+      // These are UK imperial measures. Recipe input cups, spoons and fluid
+      // ounces continue to use the existing US recipe conversion factors.
+      if(system==="imperial") return value>=568.26125
+        ? {factor:568.26125,label:"pt"} : {factor:28.4130625,label:"fl oz"};
+      return value>=1000 ? {factor:1000,label:"L"} : {factor:1,label:"mL"};
+    }
+    return null;
+  }
+  function shoppingMeasuredLabel(amounts,dimension,system) {
+    const target=shoppingDisplayUnit(dimension,system,amounts.at(-1));
+    return target ? `${amounts.map(amount=>numbers.format(amount/target.factor)).join("–")} ${target.label}` : "";
+  }
+  function formatShoppingAmount(baseAmount,dimension,system="metric") {
+    if(typeof baseAmount!=="number"||!Number.isFinite(baseAmount)||baseAmount<0) return "";
+    const measured=shoppingMeasuredLabel([baseAmount],dimension,system);
+    if(measured) return measured;
+    if(typeof dimension==="string"&&dimension.startsWith("count:")) {
+      const unit=dimension==="count:piece"?"each":dimension.slice("count:".length);
+      return quantityLabel(baseAmount,unit);
+    }
+    return "";
+  }
+  function formatShoppingQuantity(quantity,system="metric",scale=1,ingredient) {
+    if(system==="original") return formatQuantity(quantity,"original",scale);
+    if(typeof quantity!=="string"&&typeof quantity!=="number") return quantity;
+    const text=String(quantity).trim().replaceAll("⁄","/");
+    const packageAmount=/^(.*?)\s*\(([^()]*)\)$/.exec(text);
+    const match=(packageAmount?.[1]??text).match(quantityPattern);
+    if(!match) return quantity;
+    const [,first,last,unitText=""]=match;
+    const name=unitName(unitText);
+    const definition=units.get(aliases.get(name));
+    const count=counts.get(name);
+    const genericCount=["each","count","pc","pcs"].includes(name);
+    if(name&&!definition&&!count&&!genericCount) return quantity;
+    if(packageAmount&&!packageNames.has(name)) return quantity;
+    const ratio=Number.isFinite(scale)&&scale>0?scale:1;
+    // Work from the original parsed numbers, retaining full precision until
+    // the final display. Toggling a shopping list never re-parses rounded text.
+    const amounts=(last?[first,last]:[first]).map(value=>readAmount(value)*ratio);
+    if(amounts.some(value=>!Number.isFinite(value)||value<0)||amounts[0]>amounts.at(-1)) return quantity;
+    if(definition) {
+      const measures=amounts.map(value=>ingredientMeasure(value*definition.factor,definition.kind,ingredient));
+      if(measures.some(value=>!value||!Number.isFinite(value.amount))) return quantity;
+      return shoppingMeasuredLabel(measures.map(value=>value.amount),measures[0].dimension,system);
+    }
+    const plural=amounts.at(-1)!==1;
+    const label=count?.[Number(plural)]||(genericCount&&name!=="each"?(plural?"pieces":"piece"):name);
+    let sizeNote="";
+    if(packageAmount) {
+      const rawSize=packageAmount[2].trim().replace(/\s+each$/i,"");
+      const size=formatShoppingQuantity(rawSize,system,1,ingredient);
+      sizeNote=` (${size}${plural?" each":""})`;
+    }
+    return `${amounts.map(value=>numbers.format(value)).join("–")}${label?` ${label}`:""}${sizeNote}`;
+  }
+
   return {
-    alternateSystem,recipeSystem,swapSystem,
-    servingCount,servingOverride,recipeServings,servingScale,saveServingOverride,formatQuantity,
-    convertibleAmount,pantryAmount,pantryQuantityLabel
+    alternateSystem,defaultSystem,recipeSystem,recipeSwapTarget,swapSystem,
+    servingCount,servingOverride,recipeServings,servingScale,saveServingOverride,formatQuantity,formatRecipeQuantity,
+    convertibleAmount,parseAmount,ingredientAmount,quantityLabel,formatShoppingQuantity,formatShoppingAmount
   };
 })();

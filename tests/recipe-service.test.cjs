@@ -10,6 +10,8 @@ const appSource = readFileSync(path.join(__dirname, "..", "app.js"), "utf8");
 const configSource = readFileSync(path.join(__dirname, "..", "config.js"), "utf8");
 const htmlSource = readFileSync(path.join(__dirname, "..", "index.html"), "utf8");
 const oauthCacheSource = readFileSync(path.join(__dirname, "..", "driveOAuthCache.js"), "utf8");
+const inventorySource = readFileSync(path.join(__dirname, "..", "inventory.js"), "utf8");
+const cookbookSettingsSource = readFileSync(path.join(__dirname, "..", "cookbookSettings.js"), "utf8");
 const folderType = "application/vnd.google-apps.folder";
 const rootId = "family-root";
 const cacheKey = "lecoookboook.recipes.v1";
@@ -50,7 +52,7 @@ function fakeDrive() {
   const entries = new Map([[rootId, {id:rootId, name:"Family", mimeType:folderType, capabilities:{canAddChildren:true}}]]);
   const uploads = [];
   let nextId = 0;
-  const faults = {root: null, list: null, upload: null};
+  const faults = {root: null, list: null, upload: null, move:null};
   function add(entry) {
     const file = {...entry, id: `drive-${++nextId}`};
     entries.set(file.id, file);
@@ -106,6 +108,12 @@ function fakeDrive() {
       }
       assert.equal(options.method,"PATCH");
       assert.ok(entries.has(id));
+      if(endpoint.searchParams.has("addParents")) {
+        if(faults.move) return new Response(JSON.stringify({error:{message:"Move failed"}}),{status:403});
+        const file=entries.get(id);
+        file.parents=(file.parents||[]).filter(parent=>!endpoint.searchParams.get("removeParents").split(",").includes(parent));
+        file.parents.push(endpoint.searchParams.get("addParents"));
+      }
       Object.assign(entries.get(id),resource);
       return new Response(JSON.stringify({id}));
     }
@@ -131,13 +139,13 @@ function fakeDrive() {
   const context = vm.createContext({
     window:{LECOOOKBOOOK_CONFIG:{googleDriveFolderId:rootId}},
     localStorage:{getItem:key=>storage.get(key)??null,setItem:(key,value)=>storage.set(key,value)},
-    fetch,Blob,URL,URLSearchParams,crypto:webcrypto,console
+    fetch,Blob,URL,URLSearchParams,crypto:webcrypto,console,Intl
   });
-  vm.runInContext(source + "\nglobalThis.testService = RecipeService;",context,{filename:"recipeService.js"});
+  vm.runInContext(`${inventorySource}\n${cookbookSettingsSource}\n${source}\nglobalThis.testService = RecipeService;`,context,{filename:"recipeService.js"});
   const recordedRecipes = () => [...entries.values()].filter(file=>
-    file.mimeType==="application/json" && String(file.name||"").endsWith(".json") && !file.trashed
+    file.mimeType==="application/json" && String(file.name||"").endsWith(".json") && file.name!=="cookbook-settings.json" && !file.trashed
   );
-  return {service:context.testService, entries, uploads, storage, faults, recordedRecipes};
+  return {service:context.testService, entries, uploads, storage, faults, recordedRecipes,context};
 }
 
 test("shared Drive storage requests the full Drive scope", () => {
@@ -197,20 +205,21 @@ test("connected saves send valid Drive multipart data and reload from the recipe
   const image = Buffer.from([0,255,13,10,128,45,54]);
   const withPhoto = recipe("recipe-one",{image_paths:[`data:image/webp;base64,${image.toString("base64")}`]});
   await service.initDrive("fixture-token");
-  assert.equal(entries.size,1,"Connecting should only read Drive");
+  assert.equal(entries.size,2,"Connecting creates shared cookbook settings without moving recipes");
   await service.save(withPhoto);
   await service.save(recipe("recipe-two"));
   const file = recordedRecipes().find(entry=>JSON.parse(entry.bytes).id==="recipe-one");
   assert.ok(file);
   assert.equal(file.name,recipeFileName(withPhoto));
   const parents = [entries.get(file.parents[0]),entries.get(entries.get(file.parents[0]).parents[0])];
-  assert.deepEqual(parents.map(parent=>parent.name),["recipe-one","recipes"]);
+  assert.deepEqual(parents.map(parent=>parent.name),["recipe-one","uncategorized"]);
+  assert.equal(entries.get(parents[1].parents[0]).name,"recipes");
   const storedRecipe = JSON.parse(file.bytes);
   assert.equal(storedRecipe.ingredients[0].prep,"Slice.");
   assert.match(storedRecipe.image_paths[0],/\.webp$/);
   const attachment = [...entries.values()].find(entry=>entry.name===storedRecipe.image_paths[0]);
   assert.ok(attachment.bytes.equals(image));
-  assert.deepEqual(uploads.map(upload=>upload.method),["POST","POST","POST"]);
+  assert.deepEqual(uploads.map(upload=>upload.method),["POST","POST","POST","POST"]);
   const refreshed = await service.list();
   assert.deepEqual(Array.from(refreshed,item=>item.id).sort(),["recipe-one","recipe-two"]);
   const preview = service.imageSource(withPhoto.id,storedRecipe.image_paths[0]);
@@ -289,9 +298,9 @@ test("connecting retains old and newly saved device recipes until they are expli
   await service.save(local);
   const connected = await service.initDrive("fixture-token");
   assert.deepEqual(Array.from(connected,item=>item.id),[local.id,prior.id]);
-  assert.equal(uploads.length,0);
-  await service.save(local);
   assert.equal(uploads.length,1);
+  await service.save(local);
+  assert.equal(uploads.length,2);
   assert.equal(JSON.parse(recordedRecipes()[0].bytes).id,local.id);
   const refreshed = await service.list();
   assert.deepEqual(Array.from(refreshed,item=>item.id),[prior.id,local.id]);
@@ -375,4 +384,262 @@ test("renaming a shared recipe also renames its Drive JSON file", async () => {
   assert.ok(renamed);
   assert.equal(renamed.id,previous.id);
   assert.equal(renamed.name,"new-title.json");
+});
+
+function addFolder(entries,id,name,parentId=rootId) {
+  const folder={id,name,mimeType:folderType,parents:[parentId]};
+  entries.set(id,folder);
+  return folder;
+}
+function addRecipe(entries,id,folderId,value,name="recipe.json") {
+  const file={id,name,mimeType:"application/json",parents:[folderId],bytes:JSON.stringify(value)};
+  entries.set(id,file);
+  return file;
+}
+function settingsFile(entries) {
+  return [...entries.values()].find(file=>file.name==="cookbook-settings.json"&&!file.trashed);
+}
+
+test("connecting creates clean shared settings rather than publishing a stale device cache",async()=>{
+  const {service,entries,storage,context}=fakeDrive();
+  vm.runInContext('CookbookSettings.set({...CookbookSettings.get(),categories:["Stale device category"],maxPotCount:9})',context);
+  storage.set("lecoookboook.settings.v1",JSON.stringify({theme:"dark",defaultServings:9,originColors:{Atlantis:"#123456"}}));
+  await service.initDrive("fixture-token");
+  const file=settingsFile(entries);
+  assert.deepEqual(file.parents,[rootId]);
+  const shared=JSON.parse(file.bytes);
+  assert.equal(shared.schema_version,1);
+  assert.equal(shared.maxPotCount,3);
+  assert.ok(shared.categories.includes("Dinner"));
+  assert.ok(!shared.categories.includes("Stale device category"));
+  assert.equal(shared.originColors.Atlantis,undefined);
+  assert.equal(shared.theme,undefined);
+  assert.equal(shared.defaultServings,undefined);
+});
+
+test("shared settings load before recipes and replace cached categories without dropping extension data",async()=>{
+  const {service,entries,uploads,context}=fakeDrive();
+  vm.runInContext('CookbookSettings.set({...CookbookSettings.get(),categories:["Old"]})',context);
+  entries.set("shared-settings",{id:"shared-settings",name:"cookbook-settings.json",mimeType:"application/json",parents:[rootId],bytes:JSON.stringify({schema_version:1,categories:["Supper"],originColors:{Japan:"#112233"},maxPotCount:5,extension:{version:7}})});
+  addFolder(entries,"legacy","old-recipe");
+  addRecipe(entries,"old-json","legacy",recipe("supper",{category:"supper",extension:{keep:true}}));
+  const recipes=await service.initDrive("fixture-token");
+  assert.equal(recipes[0].category,"Supper");
+  assert.equal(recipes[0].schema_version,2);
+  assert.equal(recipes[0].extension.keep,true);
+  assert.equal(service.getCookbookSettings().maxPotCount,5);
+  assert.equal(service.getCookbookSettings().extension.version,7);
+  assert.equal(uploads.length,0);
+});
+
+test("settings saves merge nonconflicting remote edits and preserve unknown fields",async()=>{
+  const {service,entries}=fakeDrive();
+  await service.initDrive("fixture-token");
+  const draft=service.getCookbookSettings();
+  const file=settingsFile(entries),remote=JSON.parse(file.bytes);
+  remote.categories.push("Lunch");
+  remote.originColors.Japan="#123456";
+  remote.extension={keep:"latest"};
+  file.bytes=JSON.stringify(remote);
+  draft.maxPotCount=5;
+  draft.originColors.Spain="#ABCDEF";
+  draft.theme="dark";
+  const saved=await service.saveCookbookSettings(draft);
+  const published=JSON.parse(file.bytes);
+  assert.equal(published.maxPotCount,5);
+  assert.ok(published.categories.includes("Lunch"));
+  assert.equal(published.originColors.Japan,"#123456");
+  assert.equal(published.originColors.Spain,"#ABCDEF");
+  assert.equal(published.extension.keep,"latest");
+  assert.equal(published.theme,undefined);
+  assert.equal(saved.extension.keep,"latest");
+});
+
+test("conflicting shared settings changes reject without overwriting remote or cached values",async()=>{
+  const {service,entries,uploads}=fakeDrive();
+  await service.initDrive("fixture-token");
+  const draft=service.getCookbookSettings(),file=settingsFile(entries),remote=JSON.parse(file.bytes);
+  remote.maxPotCount=8;
+  file.bytes=JSON.stringify(remote);
+  draft.maxPotCount=6;
+  const before=uploads.length;
+  await assert.rejects(service.saveCookbookSettings(draft),error=>error.status===409&&error.reason==="cookbookSettingsConflict");
+  assert.equal(uploads.length,before);
+  assert.equal(JSON.parse(file.bytes).maxPotCount,8);
+  assert.equal(service.getCookbookSettings().maxPotCount,3);
+});
+
+test("failed shared settings upload leaves both the previous cache and remote JSON intact",async()=>{
+  const {service,entries,faults}=fakeDrive();
+  await service.initDrive("fixture-token");
+  const file=settingsFile(entries),before=file.bytes,draft=service.getCookbookSettings();
+  draft.categories.push("Lunch");
+  faults.upload="cookbook-settings.json";
+  await assert.rejects(service.saveCookbookSettings(draft),error=>error.status===403);
+  assert.equal(file.bytes,before);
+  assert.ok(!service.getCookbookSettings().categories.includes("Lunch"));
+  faults.upload=null;
+  await service.saveCookbookSettings(draft);
+  assert.ok(service.getCookbookSettings().categories.includes("Lunch"));
+});
+
+test("new recipe origins publish colors without sending unrelated cached settings edits",async()=>{
+  const {service,entries,context}=fakeDrive();
+  await service.initDrive("fixture-token");
+  const file=settingsFile(entries),remote=JSON.parse(file.bytes);
+  remote.maxPotCount=6;
+  remote.extension={keep:true};
+  file.bytes=JSON.stringify(remote);
+  vm.runInContext('CookbookSettings.set({...CookbookSettings.get(),maxPotCount:9,categories:["Unfinished local edit"]})',context);
+  await service.save(recipe("sushi",{origin:"Japan",category:"Dinner"}));
+  const shared=JSON.parse(file.bytes);
+  assert.match(shared.originColors.Japan,/^#[\dA-F]{6}$/);
+  assert.equal(shared.maxPotCount,6);
+  assert.ok(!shared.categories.includes("Unfinished local edit"));
+  assert.equal(shared.extension.keep,true);
+});
+
+test("nested categories, flat recipes and legacy root folders remain visible together without moving on connect",async()=>{
+  const {service,entries,storage}=fakeDrive();
+  addFolder(entries,"recipes-root","recipes");
+  addFolder(entries,"dinner-category","dinner","recipes-root");
+  addFolder(entries,"nested-folder","stew","dinner-category");
+  addRecipe(entries,"nested-json","nested-folder",recipe("nested",{category:"Dinner"}));
+  addFolder(entries,"flat-folder","salad","recipes-root");
+  addRecipe(entries,"flat-json","flat-folder",recipe("flat"));
+  addFolder(entries,"legacy-root","bread");
+  addRecipe(entries,"legacy-json","legacy-root",recipe("legacy"));
+  storage.set(cacheKey,"[]");
+  const before=[...entries.values()].map(file=>[file.id,file.name,file.parents]);
+  const recipes=await service.initDrive("fixture-token");
+  assert.deepEqual(Array.from(recipes,item=>item.id).sort(),["flat","legacy","nested"]);
+  for(const [id,name,parents] of before) {
+    assert.equal(entries.get(id).name,name);
+    assert.deepEqual(entries.get(id).parents,parents);
+  }
+});
+
+test("changing category moves the same recipe folder with all photos only after a successful JSON save",async()=>{
+  const {service,entries,recordedRecipes}=fakeDrive();
+  await service.initDrive("fixture-token");
+  const saved=await service.save(recipe("move-me",{title:"Stew",category:"Dinner",image_paths:[`data:image/webp;base64,${Buffer.from([1,2,3]).toString("base64")}`],extension:{keep:true}}));
+  const file=recordedRecipes()[0],folder=entries.get(file.parents[0]),oldParent=folder.parents[0];
+  const photo=[...entries.values()].find(entry=>entry.name===saved.image_paths[0]);
+  await service.save({...saved,category:"Starter",title:"Stew for starters"});
+  assert.equal(recordedRecipes().length,1);
+  assert.equal(file.id,recordedRecipes()[0].id);
+  assert.equal(file.parents[0],folder.id);
+  assert.notEqual(folder.parents[0],oldParent);
+  assert.equal(entries.get(folder.parents[0]).name,"starter");
+  assert.equal(folder.name,"stew-for-starters");
+  assert.equal(file.name,"stew-for-starters.json");
+  assert.deepEqual(photo.parents,[folder.id]);
+  assert.deepEqual(Array.from(photo.bytes),[1,2,3]);
+  assert.equal(JSON.parse(file.bytes).extension.keep,true);
+  const reloaded=(await service.list()).find(item=>item.id===saved.id);
+  assert.equal(reloaded.category,"Starter");
+  assert.match(service.imageSource(saved.id,reloaded.image_paths[0]),/^blob:/);
+  service.disconnectDrive();
+});
+
+test("a failed legacy migration leaves its old folder name, parents, JSON and photos intact",async()=>{
+  const {service,entries,faults}=fakeDrive();
+  addFolder(entries,"old-folder","uuid-folder");
+  const original=recipe("old-id",{title:"Old Stew",author:"fixture@example.com",image_paths:["cover.webp"],futureField:{keep:true}});
+  const file=addRecipe(entries,"old-file","old-folder",original);
+  entries.set("old-photo",{id:"old-photo",name:"cover.webp",mimeType:"image/webp",parents:["old-folder"],bytes:Buffer.from([7,8])});
+  await service.initDrive("fixture-token");
+  faults.upload="renamed-stew.json";
+  await assert.rejects(service.save({...original,title:"Renamed Stew",category:"Dinner"}),error=>error.status===403);
+  assert.deepEqual(entries.get("old-folder").parents,[rootId]);
+  assert.equal(entries.get("old-folder").name,"uuid-folder");
+  assert.deepEqual(JSON.parse(file.bytes),original);
+  assert.deepEqual(Array.from(entries.get("old-photo").bytes),[7,8]);
+  assert.equal((await service.list()).find(item=>item.id==="old-id").title,"Old Stew");
+  faults.upload=null;
+  await service.save({...original,title:"Renamed Stew",category:"Dinner"});
+  assert.equal(file.id,"old-file");
+  assert.equal(entries.get(entries.get("old-folder").parents[0]).name,"dinner");
+  assert.equal(JSON.parse(file.bytes).futureField.keep,true);
+  service.disconnectDrive();
+});
+
+test("a failed folder move still leaves the newly saved recipe reachable at its old location",async()=>{
+  const {service,entries,faults}=fakeDrive();
+  addFolder(entries,"old-folder","old");
+  addRecipe(entries,"old-json","old-folder",recipe("old",{author:"fixture@example.com"}));
+  await service.initDrive("fixture-token");
+  faults.move=true;
+  await assert.rejects(service.save(recipe("old",{category:"Dinner",rating:5})),error=>error.status===403&&error.recipeSaved===true&&/JSON was saved/.test(error.message));
+  assert.deepEqual(entries.get("old-folder").parents,[rootId]);
+  const reloaded=(await service.list()).find(item=>item.id==="old");
+  assert.equal(reloaded.rating,5);
+  assert.equal(reloaded.category,"Dinner");
+  faults.move=null;
+  await service.save(reloaded);
+  assert.equal(entries.get(entries.get("old-folder").parents[0]).name,"dinner");
+});
+
+test("an old recipe named after a category is not mistaken for the category folder",async()=>{
+  const {service,entries,recordedRecipes}=fakeDrive();
+  addFolder(entries,"recipes-root","recipes");
+  addFolder(entries,"old-dinner","dinner","recipes-root");
+  addRecipe(entries,"dinner-json","old-dinner",recipe("dinner-recipe",{title:"Dinner"}));
+  await service.initDrive("fixture-token");
+  await service.save(recipe("new-stew",{category:"Dinner"}));
+  const file=recordedRecipes().find(file=>JSON.parse(file.bytes).id==="new-stew");
+  const parent=entries.get(entries.get(file.parents[0]).parents[0]);
+  assert.equal(parent.name,"dinner");
+  assert.notEqual(parent.id,"old-dinner");
+  assert.deepEqual(Array.from(await service.list(),item=>item.id).sort(),["dinner-recipe","new-stew"]);
+});
+
+test("nested and legacy documents enforce their remote author even with a forged browser cache",async()=>{
+  const {service,entries,storage}=fakeDrive();
+  addFolder(entries,"recipes-root","recipes");
+  addFolder(entries,"category","dinner","recipes-root");
+  addFolder(entries,"private-folder","private","category");
+  const file=addRecipe(entries,"private-json","private-folder",recipe("private",{category:"Dinner",author:"another@example.com"}));
+  addFolder(entries,"legacy-folder","legacy");
+  const legacy=addRecipe(entries,"legacy-json","legacy-folder",recipe("legacy",{author:"another@example.com"}));
+  await service.initDrive("fixture-token");
+  storage.set(cacheKey,JSON.stringify([recipe("private",{author:"fixture@example.com"})]));
+  await assert.rejects(service.save(recipe("private",{author:"fixture@example.com",rating:5})),error=>error.reason==="recipeOwnedByAnotherAuthor");
+  await assert.rejects(service.remove("private"),error=>error.reason==="recipeOwnedByAnotherAuthor");
+  await assert.rejects(service.remove("legacy"),error=>error.reason==="recipeOwnedByAnotherAuthor");
+  assert.equal(JSON.parse(file.bytes).rating,3);
+  assert.ok(!file.trashed);
+  assert.ok(!legacy.trashed);
+});
+
+test("custom categories with colliding slugs retain distinct folder identities",async()=>{
+  const {service,entries,recordedRecipes}=fakeDrive();
+  await service.initDrive("fixture-token");
+  const settings=service.getCookbookSettings();
+  settings.categories.push("Café","Caf?","日本","한국");
+  await service.saveCookbookSettings(settings);
+  for(const [index,category] of ["Café","Caf?","日本","한국"].entries()) await service.save(recipe(`custom-${index}`,{category}));
+  const parents=recordedRecipes().map(file=>entries.get(entries.get(file.parents[0]).parents[0]));
+  assert.equal(new Set(parents.map(parent=>parent.id)).size,4);
+  assert.equal(new Set(parents.map(parent=>parent.name)).size,4);
+  assert.deepEqual(parents.map(parent=>parent.appProperties.cookbookCategory),["Café","Caf?","日本","한국"]);
+  const reloaded=await service.list();
+  assert.deepEqual(Array.from(reloaded,item=>item.category).sort(),["Café","Caf?","日本","한국"].sort());
+});
+
+test("saving or deleting a mixed legacy folder never moves or hides another recipe inside it",async()=>{
+  const {service,entries}=fakeDrive();
+  addFolder(entries,"mixed-folder","old-mixed");
+  const old=addRecipe(entries,"mixed-json","mixed-folder",recipe("mixed",{author:"fixture@example.com"}));
+  addFolder(entries,"nested-legacy","child","mixed-folder");
+  const child=addRecipe(entries,"child-json","nested-legacy",recipe("child",{author:"another@example.com"}));
+  await service.initDrive("fixture-token");
+  await service.save(recipe("mixed",{category:"Dinner"}));
+  assert.deepEqual(entries.get("mixed-folder").parents,[rootId]);
+  assert.equal(entries.get("mixed-folder").name,"old-mixed");
+  await service.remove("mixed");
+  assert.equal(old.trashed,true);
+  assert.ok(!entries.get("mixed-folder").trashed);
+  assert.ok(!child.trashed);
+  assert.deepEqual(Array.from(await service.list(),item=>item.id),["child"]);
 });
