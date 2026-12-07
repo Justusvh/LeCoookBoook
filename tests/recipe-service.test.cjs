@@ -294,6 +294,22 @@ test("shared saves reject overwriting an existing recipe id owned by another aut
   );
 });
 
+test("listing loads legacy recipe folders directly under the shared root", async () => {
+  const {service,entries,storage} = fakeDrive();
+  const legacyFolder={id:"legacy-folder",name:"cream-pasta",mimeType:folderType,parents:[rootId]};
+  entries.set(legacyFolder.id,legacyFolder);
+  entries.set("legacy-json",{
+    id:"legacy-json",name:"cream-pasta.json",mimeType:"application/json",
+    parents:[legacyFolder.id],bytes:JSON.stringify(recipe("legacy-recipe",{title:"Cream Pasta"}))
+  });
+  storage.set(cacheKey,"[]");
+
+  const recipes=await service.initDrive("fixture-token");
+
+  assert.equal(recipes.length,1);
+  assert.equal(recipes[0].title,"Cream Pasta");
+});
+
 test("Drive folder name uses recipe title slug and migrates legacy id folders", async () => {
   const {service,entries,recordedRecipes,uploads} = fakeDrive();
   await service.initDrive("fixture-token");

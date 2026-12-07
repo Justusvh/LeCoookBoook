@@ -375,10 +375,16 @@ const RecipeService = (() => {
   }
   async function listFromDrive() {
     const [recipesFolder]=await listFolders(rootFolderId,"recipes");
-    if(!recipesFolder) return [];
+    let recipeFolders=[];
+    if(recipesFolder) {
+      recipeFolders=await listFolders(recipesFolder.id);
+    } else {
+      const rootFolders=await listFolders(rootFolderId);
+      recipeFolders=rootFolders.filter(folder=>folder.name!=="backgrounds");
+    }
     const recipes=[];
     const photos=[];
-    for(const folder of await listFolders(recipesFolder.id)) {
+    for(const folder of recipeFolders) {
       const recipeFile=await findRecipeFile(folder.id);
       if(!recipeFile) continue;
       const recipe=recipeFile.recipe;
