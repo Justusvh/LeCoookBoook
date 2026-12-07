@@ -49,7 +49,15 @@ function dashboard(recipes = samples()) {
     select(key,value,checked = true) { api.updateFilterSelection(key,String(value),checked); },
     click(id) { document.getElementById(id).fire("click"); },
     render() { api.renderDashboard(); return document.getElementById("app").innerHTML; },
-    ids() { return [...this.render().matchAll(/<article\b[^>]*\bdata-id="([^"]*)"/g)].map(match=>match[1]).sort(); }
+    ids() { return [...this.render().matchAll(/<article\b[^>]*\bdata-id="([^"]*)"/g)].map(match=>match[1]).sort(); },
+    options(key) {
+      const inputs=[...this.render().matchAll(new RegExp(`<input\\b[^>]*data-filter-option="${key}"[^>]*>`,"g"))];
+      return inputs.map(([input])=>({
+        value:input.match(/\bvalue="([^"]*)"/)[1],
+        type:input.match(/\btype="([^"]*)"/)[1],
+        checked:/\bchecked(?:\s|>)/.test(input)
+      }));
+    }
   };
 }
 
@@ -166,48 +174,69 @@ test("multiple origins match normalized aliases and combine with other groups",(
   assert.deepEqual(page.ids(),["vegetarian-dinner"]);
 });
 
-test("numeric selections preserve inclusive maximum and minimum comparisons",() => {
+test("new numeric selections replace earlier inclusive maximum and minimum thresholds",() => {
   const page = dashboard();
-  page.select("time",15);
   page.select("time",30);
   assert.deepEqual(page.ids(),["vegan-dinner","vegan-sauce","vegetarian-dinner"]);
+  page.select("time",15);
+  assert.deepEqual(page.ids(),["vegan-sauce"]);
+  page.select("time",30);
   page.select("rating",4);
   page.select("rating",5);
-  page.select("rating",4,false);
   assert.deepEqual(page.ids(),["vegan-sauce"]);
   page.select("rating",4);
-  page.select("pots",0);
   page.select("pots",1);
   assert.deepEqual(page.ids(),["vegan-dinner","vegan-sauce","vegetarian-dinner"]);
-  page.select("pots",1,false);
+  page.select("pots",0);
   assert.deepEqual(page.ids(),["vegan-sauce"]);
-  page.select("time",30,false);
-  assert.deepEqual(page.ids(),["vegan-sauce"]);
+  for(const [key,value] of [["time","30"],["rating","4"],["pots","0"]]) {
+    assert.deepEqual(plain(page.api.getFilter()[key]),[value]);
+    const options=page.options(key);
+    assert.ok(options.every(option=>option.type==="radio"));
+    assert.deepEqual(options.filter(option=>option.checked).map(option=>option.value),[value]);
+  }
 });
 
-test("selecting a time checks all lower limits and leaves individual deselection available",() => {
+test("dropdown summaries name inactive filters and describe selected thresholds",() => {
   const page = dashboard();
-  const selected = () => plain(page.api.getFilter().time).sort((a,b)=>Number(a)-Number(b));
-  const checkedOptions = () => Object.fromEntries([...page.render().matchAll(/<input\b[^>]*data-filter-option="time"[^>]*>/g)]
-    .map(([input])=>[input.match(/\bvalue="([^"]*)"/)[1],/\bchecked(?:\s|>)/.test(input)]));
+  const summaries=()=>[...page.render().matchAll(/class="filter-summary-text">([^<]*)</g)].map(match=>match[1]);
+  assert.deepEqual(summaries(),["Category (any)","Time (any)","Rating (any)","Origin (any)","Meat (any)","Pot count (any)"]);
+  page.select("time",30);
+  page.select("rating",4);
+  page.select("pots",1);
+  assert.deepEqual(summaries(),["Category (any)","Time (Up to 30 minutes)","Rating (At or above 4 stars)","Origin (any)","Meat (any)","Pot count (Up to 1 pot)"]);
+});
 
-  page.select("time",45);
-  assert.deepEqual(selected(),["15","30","45"]);
-  assert.deepEqual(checkedOptions(),{"15":true,"30":true,"45":true,"60":false});
+test("available options follow both the search and the other active filter groups",() => {
+  const page = dashboard();
+  const values=key=>page.options(key).map(option=>option.value);
+  assert.deepEqual(values("category"),["Dinner","Starter","Sauce"]);
+  page.select("category","Dinner");
+  page.api.getFilter().search="vegetarian";
+  assert.deepEqual(page.ids(),["vegan-dinner","vegetarian-dinner"]);
+  assert.deepEqual(values("origin"),["France","Italy"]);
+  assert.deepEqual(values("category"),["Dinner","Sauce"]);
+  assert.deepEqual(values("time"),["30","45","60"]);
+  assert.deepEqual(values("rating"),["3","4"]);
+  assert.deepEqual(values("pots"),["1","2","3"]);
+  assert.deepEqual(values("meat"),["Vegetarian","Vegan"]);
+  assert.ok(page.options("category").every(option=>option.type==="checkbox"));
+});
 
-  page.select("time",15,false);
-  assert.deepEqual(selected(),["30","45"]);
-  page.select("time",15);
-  assert.deepEqual(selected(),["15","30","45"]);
-  page.select("time",45,false);
-  assert.deepEqual(selected(),["15","30"]);
-  assert.deepEqual(checkedOptions(),{"15":true,"30":true,"45":false,"60":false});
-
-  page.select("time",15,false);
-  assert.deepEqual(selected(),["30"]);
-  page.select("time",60);
-  assert.deepEqual(selected(),["15","30","45","60"]);
-  assert.deepEqual(checkedOptions(),{"15":true,"30":true,"45":true,"60":true});
+test("a search that excludes a selected option keeps it available to clear",() => {
+  const page = dashboard();
+  page.select("origin","Italy");
+  page.api.getFilter().search="vegan-sauce";
+  assert.deepEqual(page.ids(),[]);
+  assert.deepEqual(page.options("origin"),[
+    {value:"Italy",type:"checkbox",checked:true},
+    {value:"United States",type:"checkbox",checked:false}
+  ]);
+  assert.deepEqual(page.options("category"),[]);
+  assert.match(page.render(),/No recipes match your search and filters/);
+  page.select("origin","Italy",false);
+  assert.deepEqual(page.ids(),["vegan-sauce"]);
+  assert.deepEqual(page.options("origin").map(option=>option.value),["United States"]);
 });
 
 test("the clear filters control resets all selections while retaining the search",() => {

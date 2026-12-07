@@ -9,6 +9,7 @@ const App = (() => {
   const discardMessage="You have unsaved recipe changes. Leave without saving?";
   const countries=["India","France","Italy","Japan","Mexico","Spain","Thailand","United States"];
   const timeOptions=["15","30","45","60"];
+  const thresholdFilters=new Set(["time","rating","pots"]);
   const backgrounds=[{file:"default.png",label:"Default"},{file:"christmas.png",label:"Christmas"},{file:"easter.png",label:"Easter"}];
   let filtersExpanded=false, driveRefreshTimer=null, savingSettings=false, refreshingApp=false;
   let displayedBackgroundFile="";
@@ -82,14 +83,14 @@ const App = (() => {
     document.addEventListener("keydown",e=>{
       if(e.key!=="Escape") return;
       document.querySelector(".selector-modal")?.remove();
-      document.querySelectorAll(".filter-multiselect[open]").forEach(menu=>{
+      document.querySelectorAll(".filter-select[open]").forEach(menu=>{
         menu.open=false;
         menu.querySelector("summary").focus();
       });
     });
     document.addEventListener("click",event=>{
       if(!event.target.isConnected) return;
-      document.querySelectorAll(".filter-multiselect[open]").forEach(menu=>{
+      document.querySelectorAll(".filter-select[open]").forEach(menu=>{
         if(!menu.contains(event.target)) menu.open=false;
       });
     });
@@ -129,9 +130,16 @@ const App = (() => {
     button.disabled=connectingDrive||savingSettings;
   }
   function shell(content) {
+    const helpActive=isActive("/help");
     return `<div class="app-shell"><header class="navbar"><div class="nav-inner"><button class="brand" data-nav="#/"><span class="brand-mark">🍲</span><span class="brand-name">Le CoookBoook</span></button>
       <button class="hamburger" id="menu-toggle" aria-label="Open navigation">☰</button>
-      <nav class="nav-links" id="nav-links"><button class="nav-link ${isActive("/")?"active":""}" data-nav="#/">Home</button><button class="nav-link ${isActive("/shopping-list")?"active":""}" data-nav="#/shopping-list">Shopping list</button><button class="nav-link ${isActive("/settings")?"active":""}" data-nav="#/settings">Settings</button><button class="button button-ghost auth-button" id="drive-auth" ${connectingDrive||savingSettings?"disabled":""}>${driveButtonLabel()}</button></nav></div></header>${content}</div>`;
+      <nav class="nav-links" id="nav-links">
+        <button class="nav-link ${isActive("/")?"active":""}" data-nav="#/">Home</button>
+        <button class="nav-link ${isActive("/shopping-list")?"active":""}" data-nav="#/shopping-list">Shopping list</button>
+        <button class="nav-link ${isActive("/settings")?"active":""}" data-nav="#/settings">Settings</button>
+        <button class="nav-link ${helpActive?"active":""}" data-nav="#/help"${helpActive?' aria-current="page"':""}>Help</button>
+        <button class="button button-ghost auth-button" id="drive-auth" ${connectingDrive||savingSettings?"disabled":""}>${driveButtonLabel()}</button>
+      </nav></div></header>${content}</div>`;
   }
   function bindShell() {
     document.querySelectorAll("[data-nav]").forEach(b=>b.addEventListener("click",()=>navigate(b.dataset.nav)));
@@ -198,6 +206,7 @@ const App = (() => {
     } else if(hash.startsWith("/cook/"))renderCook(decodeURIComponent(hash.split("/")[2]));
     else if(hash==="/shopping-list")renderShoppingList();
     else if(hash==="/settings")renderSettings();
+    else if(hash==="/help")renderHelp();
     else renderDashboard();
   }
   function renderDashboard() {
@@ -208,22 +217,34 @@ const App = (() => {
     filter.pots=filter.pots.filter(value=>potCounts.includes(Number(value)));
     const originColors=Inventory.originColors(recipes);
     const originNames=originOptions(originColors);
-    const selectedOrigins=new Set(filter.origin.map(value=>Inventory.originKey(value)));
-    const activeFilters=Object.entries(filter).filter(([key,value])=>key!=="search"&&value.length).length;
-    const filtered=recipes.filter(r=>{
-      const q=filter.search.toLowerCase();
-      const origin=Inventory.originName(r.origin,originNames);
-      const category=CookbookSettings.categoryName(r.category);
-      if(q&&!`${r.title} ${r.origin} ${origin} ${dietaryLabels(r.meat_type).join(" ")} ${category}`.toLowerCase().includes(q))return false;
-      if(filter.category.length&&!filter.category.includes(category))return false;
-      if(filter.time.length&&!filter.time.some(value=>r.cook_time<=Number(value)))return false;
-      if(filter.rating.length&&!filter.rating.some(value=>r.rating>=Number(value)))return false;
-      if(selectedOrigins.size&&!selectedOrigins.has(Inventory.originKey(origin)))return false;
-      if(filter.meat.length&&!filter.meat.includes(r.meat_type))return false;
-      if(filter.pots.length&&!filter.pots.some(value=>r.pot_count<=Number(value)))return false;
-      return true;
-    });
-    const groups=categories.map(category=>({category,recipes:filtered.filter(recipe=>CookbookSettings.categoryName(recipe.category)===category)})).filter(group=>group.recipes.length);
+    const filterGroups={
+      category:{label:"Category",options:categories,matches:(item,value)=>item.category===value},
+      time:{label:"Time",options:timeOptions,matches:({recipe},value)=>recipe.cook_time<=Number(value)},
+      rating:{label:"Rating",options:["3","4","5"],matches:({recipe},value)=>recipe.rating>=Number(value)},
+      origin:{label:"Origin",options:originNames,matches:(item,value)=>item.originKey===Inventory.originKey(value)},
+      meat:{label:"Meat",options:Forms.meatTypes,matches:({recipe},value)=>recipe.meat_type===value},
+      pots:{label:"Pot count",options:potCounts.map(String),matches:({recipe},value)=>recipe.pot_count<=Number(value)}
+    };
+    const activeFilters=Object.keys(filterGroups).filter(key=>filter[key].length);
+    const query=filter.search.toLowerCase();
+    const searchMatches=recipes.map(recipe=>{
+      const origin=Inventory.originName(recipe.origin,originNames);
+      return {recipe,origin,originKey:Inventory.originKey(origin),category:CookbookSettings.categoryName(recipe.category)};
+    }).filter(({recipe,origin,category})=>!query||
+      `${recipe.title} ${recipe.origin} ${origin} ${dietaryLabels(recipe.meat_type).join(" ")} ${category}`.toLowerCase().includes(query)
+    ).map(item=>({
+      ...item,
+      excludedBy:activeFilters.filter(key=>!filter[key].some(value=>filterGroups[key].matches(item,value)))
+    }));
+    const filtered=searchMatches.filter(item=>item.excludedBy.length===0);
+    const groups=categories.map(category=>({category,items:filtered.filter(item=>item.category===category)})).filter(group=>group.items.length);
+    const filterMenus=Object.entries(filterGroups).map(([key,{label,options,matches}])=>{
+      const compatible=searchMatches.filter(item=>item.excludedBy.every(group=>group===key));
+      const visible=[...new Set([...options,...filter[key]])].filter(value=>
+        filter[key].includes(value)||compatible.some(item=>matches(item,value))
+      );
+      return filterSelect(key,label,visible);
+    }).join("");
     app.innerHTML=shell(`<main class="main dashboard-page">
       <header class="dashboard-head">
         <h1 class="dashboard-title"><img src="assets/recipes-title.png" alt="Recipes"></h1>
@@ -233,21 +254,16 @@ const App = (() => {
         <div class="search-toolbar">
           <div class="search"><span class="search-icon" aria-hidden="true">⌕</span><input id="search" class="input" aria-label="Search recipes" placeholder="Search recipes…" value="${Forms.escapeHtml(filter.search)}"></div>
           <div class="filter-actions">
-            <button type="button" class="button button-ghost filter-toggle" id="toggle-filters" aria-controls="recipe-filters" aria-expanded="${filtersExpanded}">Filters${activeFilters ? ` (${activeFilters})` : ""}</button>
-            <button type="button" class="button button-ghost filter-reset" id="clear-filters" ${activeFilters?"":"disabled"}>Clear filters</button>
+            <button type="button" class="button button-ghost filter-toggle" id="toggle-filters" aria-controls="recipe-filters" aria-expanded="${filtersExpanded}">Filters${activeFilters.length ? ` (${activeFilters.length})` : ""}</button>
+            <button type="button" class="button button-ghost filter-reset" id="clear-filters" ${activeFilters.length?"":"disabled"}>Clear filters</button>
           </div>
           <div class="layout-toggle"><button id="grid-layout" class="${layout==="grid"?"active":""}" aria-label="Grid view">▦</button><button id="list-layout" class="${layout==="list"?"active":""}" aria-label="List view">☷</button></div>
         </div>
         <div class="filter-options" id="recipe-filters" role="group" aria-label="Recipe filters" ${filtersExpanded?"":"hidden"}>
-          ${filterSelect("category","Category",categories)}
-          ${filterSelect("time","Time",timeOptions,"minutes")}
-          ${filterSelect("rating","Rating",["3","4","5"],"stars")}
-          ${filterSelect("origin","Origin",originNames)}
-          ${filterSelect("meat","Meat",Forms.meatTypes)}
-          ${filterSelect("pots","Pot count",potCounts)}
+          ${filterMenus}
         </div>
       </div>
-      ${filtered.length?`<div class="recipe-groups">${groups.map((group,index)=>`<section class="recipe-category-group" aria-labelledby="recipe-category-${index}"><h2 class="recipe-category-heading" id="recipe-category-${index}">${Forms.escapeHtml(group.category)}</h2><div class="recipe-grid ${layout==="list"?"list":""}" id="${index?`recipe-grid-${index}`:"recipe-grid"}">${group.recipes.map(recipe=>card(recipe,Inventory.originName(recipe.origin,originNames),originColors)).join("")}</div></section>`).join("")}</div>`:`<div class="empty-state"><div class="empty-icon">🥣</div><h2>No recipes found. Add your first recipe to get started.</h2><button class="button button-primary" id="empty-add">Add Recipe</button></div>`}</main>`);
+      ${filtered.length?`<div class="recipe-groups">${groups.map((group,index)=>`<section class="recipe-category-group" aria-labelledby="recipe-category-${index}"><h2 class="recipe-category-heading" id="recipe-category-${index}">${Forms.escapeHtml(group.category)}</h2><div class="recipe-grid ${layout==="list"?"list":""}" id="${index?`recipe-grid-${index}`:"recipe-grid"}">${group.items.map(({recipe,origin})=>card(recipe,origin,originColors)).join("")}</div></section>`).join("")}</div>`:`<div class="empty-state"><div class="empty-icon" aria-hidden="true">🥣</div><h2>${recipes.length?"No recipes match your search and filters.":"Add your first recipe to get started."}</h2><button class="button button-primary" id="empty-add">Add Recipe</button></div>`}</main>`);
     bindShell();
     document.getElementById("add-recipe")?.addEventListener("click",()=>location.hash="#/add");
     document.getElementById("empty-add")?.addEventListener("click",()=>location.hash="#/add");
@@ -257,7 +273,7 @@ const App = (() => {
       filtersExpanded=!filtersExpanded;
       filterToggle.setAttribute("aria-expanded",String(filtersExpanded));
       document.getElementById("recipe-filters").hidden=!filtersExpanded;
-      if(!filtersExpanded) document.querySelectorAll(".filter-multiselect[open]").forEach(menu=>{menu.open=false;});
+      if(!filtersExpanded) document.querySelectorAll(".filter-select[open]").forEach(menu=>{menu.open=false;});
     });
     document.querySelectorAll("[data-filter-option]").forEach(input=>input.addEventListener("change",()=>{
       const key=input.dataset.filterOption;
@@ -267,7 +283,8 @@ const App = (() => {
       renderDashboard();
       const menu=document.querySelector(`[data-filter="${key}"]`);
       menu.open=true;
-      [...menu.querySelectorAll("[data-filter-option]")].find(option=>option.value===value)?.focus({preventScroll:true});
+      const changedOption=[...menu.querySelectorAll("[data-filter-option]")].find(option=>option.value===value);
+      (changedOption||menu.querySelector("summary")).focus({preventScroll:true});
       menu.querySelector(".filter-menu").scrollTop=scrollTop;
     }));
     document.querySelectorAll("[data-clear-filter]").forEach(button=>button.addEventListener("click",()=>{
@@ -288,25 +305,40 @@ const App = (() => {
     document.querySelectorAll(".recipe-card").forEach(c=>c.addEventListener("click",()=>location.hash=`#/recipe/${encodeURIComponent(c.dataset.id)}`));
   }
   function updateFilterSelection(key,value,checked) {
+    if(thresholdFilters.has(key)) {
+      filter[key]=checked?[value]:[];
+      return;
+    }
     const selected=new Set(filter[key]);
     if(checked) {
       selected.add(value);
-      if(key==="time") timeOptions.filter(option=>Number(option)<Number(value)).forEach(option=>selected.add(option));
       if(key==="meat"&&value==="Vegetarian") selected.add("Vegan");
     } else selected.delete(value);
-    filter[key]=key==="time"?[...selected].sort((a,b)=>Number(a)-Number(b)):[...selected];
+    filter[key]=[...selected];
   }
-  function filterOptionLabel(key,value,suffix="") {
+  function filterOptionLabel(key,value) {
     if(key==="time") return `Up to ${value} minutes`;
-    if(key==="rating") return `${value}+ stars`;
+    if(key==="rating") return `At or above ${value} stars`;
     if(key==="pots") return `Up to ${value} ${Number(value)===1?"pot":"pots"}`;
-    return `${value}${suffix?" "+suffix:""}`;
+    return value;
   }
-  function filterSelect(key,label,options,suffix="") {
+  function filterSelect(key,label,options) {
     const selected=filter[key];
-    const summary=selected.length===1?`${label}: ${filterOptionLabel(key,selected[0],suffix)}`:selected.length?`${label} (${selected.length})`:label;
-    const title=selected.length?`${label}: ${selected.map(value=>filterOptionLabel(key,value,suffix)).join(", ")}`:label;
-    return `<details class="filter-select filter-multiselect" data-filter="${key}"><summary class="input filter-summary" title="${Forms.escapeHtml(title)}"><span class="filter-summary-text">${Forms.escapeHtml(summary)}</span></summary><div class="filter-menu"><fieldset class="filter-choices"><legend class="sr-only">${Forms.escapeHtml(label)}</legend>${options.map(value=>`<label class="filter-choice"><input type="checkbox" data-filter-option="${key}" value="${Forms.escapeHtml(value)}" ${selected.includes(String(value))?"checked":""}><span>${Forms.escapeHtml(filterOptionLabel(key,value,suffix))}</span></label>`).join("")}</fieldset><button type="button" class="filter-clear" data-clear-filter="${key}" ${selected.length?"":"disabled"}>Clear selection</button></div></details>`;
+    const selectedLabels=selected.map(value=>filterOptionLabel(key,value));
+    const summary=`${label} (${selectedLabels.length>1?selectedLabels.length:selectedLabels[0]||"any"})`;
+    const title=selectedLabels.length>1?`${label} (${selectedLabels.join(", ")})`:summary;
+    const inputType=thresholdFilters.has(key)?"radio":"checkbox";
+    const choices=options.map(value=>`<label class="filter-choice">
+      <input type="${inputType}" name="filter-${key}" data-filter-option="${key}" value="${Forms.escapeHtml(value)}" ${selected.includes(value)?"checked":""}>
+      <span>${Forms.escapeHtml(filterOptionLabel(key,value))}</span>
+    </label>`).join("");
+    return `<details class="filter-select" data-filter="${key}">
+      <summary class="input filter-summary" title="${Forms.escapeHtml(title)}"><span class="filter-summary-text">${Forms.escapeHtml(summary)}</span></summary>
+      <div class="filter-menu">
+        ${choices?`<fieldset class="filter-choices"><legend class="sr-only">${Forms.escapeHtml(label)}</legend>${choices}</fieldset>`:`<p class="filter-empty">No matching options.</p>`}
+        <button type="button" class="filter-clear" data-clear-filter="${key}" ${selected.length?"":"disabled"}>Clear selection</button>
+      </div>
+    </details>`;
   }
   function recipeArtwork(recipe,fallbackClass) {
     const source=RecipePhotos.cover(recipe);
@@ -719,6 +751,38 @@ const App = (() => {
     bindShell();
     ShoppingList.bind(recipes,{toast});
   }
+  function renderHelp() {
+    app.innerHTML=shell(`<main class="main help-page">
+      <h1>Help</h1>
+      <section class="card help-card" aria-labelledby="help-overview">
+        <h2 id="help-overview">Using the cookbook</h2>
+        <p>Find a recipe on Home and open it to adjust servings, start cooking, or add its ingredients to your shopping list. Change your preferred units or default servings in Settings.</p>
+        <p>Choose <strong>Connect Drive</strong> before saving a recipe to share it with your cookbook. Recipes saved while disconnected stay in this browser.</p>
+      </section>
+      <section class="card help-card" aria-labelledby="help-manual">
+        <h2 id="help-manual">Add a recipe manually</h2>
+        <ol>
+          <li>On Home, select <strong>Add Recipe</strong> and choose <strong>Enter manually</strong>.</li>
+          <li>Enter the recipe name, country or cuisine, category, meat type, cook time, and pot or pan count. Add the original number of servings if you want to scale quantities later. For work that needs to happen ahead of time, select <strong>Requires advance prep</strong> and optionally add a timing note.</li>
+          <li>Enter each ingredient with its quantity and unit, such as <em>200 g</em>. Use <strong>Add ingredient</strong> for more rows. Add a prep note such as <em>finely chopped</em> to show it in the opening cooking checklist. Give adjacent ingredients the same optional section title to group them.</li>
+          <li>Write the instructions for each step in order and use <strong>Add step</strong> for more rows. Use <strong>Choose ingredients</strong> to link the ingredients used in that step, then set the heat and timer as needed. Use optional section titles such as <em>Day before</em> or <em>Cooking</em> to group steps.</li>
+          <li>In <strong>Photos</strong>, you can choose image files, paste an image, or add an image URL. Select <strong>Save Recipe</strong> to save and open the recipe.</li>
+        </ol>
+        <a class="button button-ghost" href="#/add">Enter a recipe manually</a>
+      </section>
+      <section class="card help-card" aria-labelledby="help-import">
+        <h2 id="help-import">Import a recipe with AI</h2>
+        <ol>
+          <li>On Home, select <strong>Add Recipe</strong>, open <strong>Import</strong>, and select <strong>Copy prompt</strong>. If clipboard access is unavailable, copy the selected text and choose <strong>I’ve copied the prompt</strong>.</li>
+          <li>Paste the prompt into your AI tool and include the source recipe as a website link, pasted text, or attached photos. Send it and copy the complete JSON from the reply.</li>
+          <li>Return to the cookbook and select <strong>Paste output</strong>. You can also choose <strong>Paste manually or upload a file</strong> to paste into the <strong>Recipe JSON</strong> box or select a <code>.json</code> file. If you already have JSON, select <strong>I already have JSON</strong> to go straight to this form.</li>
+          <li>Check the ingredient amounts, servings, and cooking times against your source. Add recipe photos in the import form if you want them on the saved recipe, then select <strong>Import recipe</strong>. If the importer flags a problem, correct the JSON or ask the AI tool for a corrected version and try again.</li>
+        </ol>
+        <a class="button button-ghost" href="#/add/import">Open recipe import</a>
+      </section>
+    </main>`);
+    bindShell();
+  }
   function categorySettingRow(name="") {
     return `<div class="cookbook-category-row">
       <input class="input cookbook-category-name" value="${Forms.escapeHtml(name)}" placeholder="Category name" aria-label="Category name" maxlength="80" required>
@@ -735,7 +799,7 @@ const App = (() => {
     const configuredFolder=window.LECOOOKBOOOK_CONFIG?.googleDriveFolderId||"";
     const configuredClient=window.LECOOOKBOOOK_CONFIG?.googleOAuthClientId||"";
     app.innerHTML=shell(`<main class="main settings-page">
-      <div class="settings-head"><h1>Settings</h1><button class="button button-primary" id="save-settings" ${savingSettings?"disabled":""}>${savingSettings?"Saving…":"Save Settings"}</button></div>
+      <div class="settings-head"><h1 class="page-title-art"><img src="assets/settings.png" alt="Settings"></h1><button class="button button-primary" id="save-settings" ${savingSettings?"disabled":""}>${savingSettings?"Saving…":"Save Settings"}</button></div>
       <div class="settings-grid" id="settings-fields" ${savingSettings?"inert":""}>
         <section class="card settings-card" aria-labelledby="cookbook-settings-heading">
           <h2 id="cookbook-settings-heading">Cookbook</h2>

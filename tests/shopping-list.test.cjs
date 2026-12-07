@@ -145,6 +145,21 @@ test("detail additions persist, replace servings without duplicating recipes, an
   assert.equal(restored.getState().items[0].quantity,"1 kg");
 });
 
+test("the recipe search starts empty and saved selections stay editable when their recipes are unavailable",() => {
+  const storage = new Map();
+  shopping({storage}).setRecipe(recipe("pasta",[["Pasta","250 g"]]),4);
+  const list = shopping({storage});
+  const html = list.render([recipe("pumpkin soup",[["Pumpkin","500 g"]])]);
+
+  assert.match(html,/id="shopping-search" type="search"/);
+  assert.match(html,/id="shopping-search-results"[^>]+ hidden><\/ul>/);
+  assert.doesNotMatch(html,/pumpkin soup/);
+  assert.match(html,/data-shopping-servings="pasta"[^>]+ value="4"/);
+  assert.match(html,/data-shopping-remove="pasta"/);
+  assert.doesNotMatch(html,/id="shopping-show-quantities"[^>]*\bchecked\b/);
+  assert.match(list.listText(),/Pasta — 500 g/);
+});
+
 test("ingredient-aware shopping totals combine flour cups with grams and keep stock as volume",() => {
   const list = shopping();
   const recipes = [recipe("pie",[["Flour","1 cup"],["Vegetable stock","1 cup"]]),recipe("sauce",[["Flour","120 g"],["Vegetable stock","250 ml"]])];

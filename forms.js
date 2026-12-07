@@ -168,7 +168,7 @@ function recipeId(value="") {
   }
   function ingredientManagerRow(i={name:"",quantity:""}) {
     return `<div class="ingredient-manager" data-id="${escapeHtml(i.id||"")}">
-      <label class="field"><span>Ingredient</span><input class="input ingredient-name" value="${escapeHtml(i.name)}" placeholder="Type or ING" required></label>
+      <label class="field"><span>Ingredient</span><input class="input ingredient-name" value="${escapeHtml(i.name)}" required></label>
       <label class="field"><span>Quantity</span><input class="input ingredient-quantity" value="${escapeHtml(i.quantity)}" placeholder="500 g"></label>
       <label class="field prep-field"><span>Prep note (optional)</span><input class="input ingredient-prep" value="${escapeHtml(i.prep??"")}" placeholder="e.g. finely chopped"></label>
       <label class="field section-field"><span>Section (optional)</span><input class="input ingredient-section" value="${escapeHtml(sectionName(i.section))}" list="recipe-section-titles" placeholder="e.g. Sauce"></label>
@@ -178,7 +178,21 @@ function recipeId(value="") {
   function stepRow(s={action:"Cook",ingredient_ids:[],heat:"medium",duration:10}, ingredients=[]) {
     const ids=s.ingredient_ids||[];
     const selected=ids.map(id=>stepIngredientLabel(ingredients,id)).join(", ");
-    return `<div class="step-row" data-stage="${escapeHtml(s.stage||"")}"><input class="input step-action" value="${escapeHtml(s.action||"")}" placeholder="Action (ING for ingredients)" required><button type="button" class="button button-ghost step-ingredients" data-ids="${escapeHtml(ids.join(","))}" title="Choose ingredients">${escapeHtml(selected||"Choose ING")}</button><select class="input step-heat"><option value="high" ${s.heat==="high"?"selected":""}>High</option><option value="medium" ${s.heat==="medium"?"selected":""}>Medium</option><option value="low" ${s.heat==="low"?"selected":""}>Low</option><option value="none" ${s.heat==="none"?"selected":""}>No heat</option></select><input class="input step-duration" type="number" min="0" value="${s.duration||0}" placeholder="Min"><label class="field section-field"><span>Section (optional)</span><input class="input step-section" value="${escapeHtml(sectionName(s.section))}" list="recipe-section-titles" placeholder="e.g. Day before"></label><button type="button" class="remove-button" data-remove-row aria-label="Remove">×</button></div>`;
+    return `<div class="step-row" data-stage="${escapeHtml(s.stage||"")}">
+      <label class="field step-instructions"><span>Instructions</span><textarea class="step-action" rows="5" required>${escapeHtml(s.action||"")}</textarea></label>
+      <div class="field"><span>Ingredients</span><button type="button" class="button button-ghost step-ingredients" data-ids="${escapeHtml(ids.join(","))}" title="Choose ingredients">${escapeHtml(selected||"Choose ingredients")}</button></div>
+      <div class="step-timing">
+        <label class="field"><span>Heat</span><select class="input step-heat">
+          <option value="high" ${s.heat==="high"?"selected":""}>High</option>
+          <option value="medium" ${s.heat==="medium"?"selected":""}>Medium</option>
+          <option value="low" ${s.heat==="low"?"selected":""}>Low</option>
+          <option value="none" ${s.heat==="none"?"selected":""}>No heat</option>
+        </select></label>
+        <label class="field"><span>Timer (minutes)</span><input class="input step-duration" type="number" min="0" value="${s.duration||0}"></label>
+      </div>
+      <label class="field section-field"><span>Section (optional)</span><input class="input step-section" value="${escapeHtml(sectionName(s.section))}" list="recipe-section-titles" placeholder="e.g. Day before"></label>
+      <button type="button" class="remove-button" data-remove-row aria-label="Remove step">×</button>
+    </div>`;
   }
   function bindEditor(recipe, {onCancel, onSave, onDraftStateChange} = {}) {
     const form=document.getElementById("recipe-form");
@@ -291,7 +305,7 @@ function recipeId(value="") {
       const steps=[...stepBuilder.querySelectorAll(".step-row")].map(row=>{
         const button=row.querySelector(".step-ingredients");
         const ids=(button.dataset.ids||"").split(",").filter(Boolean);
-        button.textContent=ids.map(id=>stepIngredientLabel(ingredients,id)).join(", ")||"Choose ING";
+        button.textContent=ids.map(id=>stepIngredientLabel(ingredients,id)).join(", ")||"Choose ingredients";
         const step={...stepSources.get(row),action:row.querySelector(".step-action").value.trim(),ingredient_ids:ids,heat:row.querySelector(".step-heat").value,duration:Number(row.querySelector(".step-duration").value)||0};
         if(row.dataset.stage) step.stage=row.dataset.stage;
         applySection(step,row,".step-section");
@@ -383,7 +397,7 @@ function recipeId(value="") {
           if(selected.has(ingredientKey)&&rows[index].isConnected) rows[index].dataset.id=ingredientKey;
         });
         button.dataset.ids=ids.join(",");
-        button.textContent=ids.map(id=>stepIngredientLabel(ingredients,id)).join(", ")||"Choose ING";
+        button.textContent=ids.map(id=>stepIngredientLabel(ingredients,id)).join(", ")||"Choose ingredients";
         updateDraftState();
       });
     });

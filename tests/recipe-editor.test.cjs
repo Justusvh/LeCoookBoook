@@ -441,6 +441,18 @@ test("ingredient-name ING continues to open the catalogue selector",async()=>{
   assert.equal(session.saved[0].ingredients[0].name,"Tomato");
 });
 
+test("step instructions render in a multiline field and save their line breaks",async()=>{
+  const original=recipe({steps:[{action:"Heat the pan.\nKeep it below <200°C>.",ingredient_ids:[],heat:"low",duration:4,section:"Cooking"}]});
+  const {api,steps,form,saved}=editor(original);
+  const html=api.renderEditor(original);
+  assert.doesNotMatch(html,/Type or ING|Action \(ING for ingredients\)/);
+  assert.match(html,/<textarea class="step-action" rows="5" required>Heat the pan\.\nKeep it below &lt;200°C&gt;\.<\/textarea>/);
+  assert.match(html,/<\/textarea>[\s\S]*class="button button-ghost step-ingredients"[^>]*>Choose ingredients<\/button>[\s\S]*class="input step-heat"[\s\S]*class="input step-duration"/);
+  steps[0].fields[".step-action"].value="Heat the pan.\n\nStir for 4 minutes.";
+  await form.fire("submit");
+  assert.deepEqual(saved[0].steps,[{...original.steps[0],action:"Heat the pan.\n\nStir for 4 minutes."}]);
+});
+
 test("an unchanged legacy pot count above the maximum saves, while a new excessive count does not",async()=>{
   const {api,fields,form,saved}=editor(recipe({pot_count:6}),{maxPotCount:3});
   assert.match(api.renderEditor(recipe({pot_count:6})),/id="pot-count"[^>]*max="6"[^>]*value="6"/);

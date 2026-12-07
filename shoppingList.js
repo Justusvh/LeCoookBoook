@@ -140,43 +140,52 @@ const ShoppingList = (() => {
       `${item.checked ? "[x]" : "[ ]"} ${item.name} — ${item.quantity}${item.warning ? ` (${item.sources.filter(source => source.note).map(source => source.note).join("; ")})` : ""}`
     )].join("\n");
   }
+  function sourceText(item) {
+    return item.sources.map(source => `${source.title}: ${source.quantity}${source.note ? ` (${source.note})` : ""}`).join(" · ");
+  }
+  function renderItems(items) {
+    return items.map((item,index) => `<li class="shopping-item">
+      <label class="shopping-item-label"><input type="checkbox" data-shopping-check="${index}" data-shopping-item-id="${escape(item.id)}" ${item.checked ? "checked" : ""}><span>
+        <strong>${escape(item.name)}</strong> <span class="shopping-item-quantity">${escape(item.quantity)}</span>
+        <small class="shopping-item-warning"${item.warning ? "" : " hidden"}>${escape(item.warning)}</small>
+        <small class="shopping-item-sources">${escape(sourceText(item))}</small>
+      </span></label>
+    </li>`).join("");
+  }
+  function progressText(items) {
+    return `${items.filter(item => item.checked).length} of ${items.length} picked up`;
+  }
   function render(recipes = []) {
     let state = getState(), syncError = false;
     try { state = sync(recipes); } catch { syncError = true; }
     const plan = currentPlan(recipes,state.selections);
-    const selected = new Map(plan.map(recipe => [recipe.id,recipe]));
-    const available = new Map(recipes.map(recipe => [recipe.id,recipe]));
-    for(const recipe of plan) if(!available.has(recipe.id)) available.set(recipe.id,recipe);
     const items = displayItems(state);
     const unitSystem = shoppingSystem(state);
-    const checked = items.filter(item => item.checked).length;
     return `<main class="main shopping-page" id="shopping-page">
-      <header class="shopping-heading"><h1>Shopping list</h1><p>Choose recipes and servings to combine what you need for your next shop.</p></header>
+      <header class="shopping-heading"><h1 class="page-title-art"><img src="assets/shopping-list.png" alt="Shopping list"></h1></header>
       ${readError ? `<p class="shopping-warning" role="status">Your saved list could not be read. Browser storage may be unavailable.</p>` : ""}
       <div class="shopping-layout">
         <section class="card shopping-recipes" aria-labelledby="shopping-recipes-heading">
-          <div class="shopping-toolbar"><h2 id="shopping-recipes-heading">Choose recipes</h2></div>
-          <div class="shopping-recipe-options">${[...available.values()].sort((a,b) => a.title.localeCompare(b.title)).map((recipe,index) => {
-            const selection = selected.get(recipe.id);
-            const base = RecipeUnits.servingCount(recipe.servings ?? recipe.baseServings);
-            const servings = selection?.servings || RecipeUnits.recipeServings(recipe);
-            return `<div class="shopping-recipe">
-              <label class="shopping-recipe-label"><input type="checkbox" id="shopping-select-${index}" data-shopping-recipe="${escape(recipe.id)}" ${selection ? "checked" : ""}><span>${escape(recipe.title)}</span></label>
-              ${base ? `<label class="shopping-recipe-controls" for="shopping-servings-${index}"><span>Servings</span><input class="input" id="shopping-servings-${index}" data-shopping-servings="${escape(recipe.id)}" type="number" min="1" max="1000000" step="1" value="${servings}" ${selection ? "" : "disabled"}></label>` : `<small class="shopping-recipe-controls">Original amounts</small>`}
-            </div>`;
-          }).join("") || `<p class="shopping-empty">Add a recipe to start your shopping list.</p>`}</div>
+          <h2 id="shopping-recipes-heading">Recipes</h2>
+          <label class="sr-only" for="shopping-search">Search recipes to add</label>
+          <input class="input" id="shopping-search" type="search" placeholder="Search recipes to add" autocomplete="off">
+          <p class="shopping-search-status" id="shopping-search-status" role="status"></p>
+          <ul class="shopping-search-results" id="shopping-search-results" aria-label="Recipe search results" role="list" hidden></ul>
+          ${plan.length ? `<ul class="shopping-selected" aria-label="Selected recipes" role="list">${plan.map(recipe => `<li class="shopping-recipe">
+            <strong>${escape(recipe.title)}</strong>
+            ${recipe.baseServings ? `<label class="shopping-recipe-controls">Servings<input class="input" data-shopping-servings="${escape(recipe.id)}" aria-label="Servings for ${escape(recipe.title)}" type="number" min="1" max="1000000" step="1" value="${recipe.servings}" required></label>` : `<small class="shopping-recipe-controls">Original amounts</small>`}
+            <button type="button" class="button button-ghost shopping-recipe-action" data-shopping-remove="${escape(recipe.id)}" aria-label="Remove ${escape(recipe.title)}">Remove</button>
+          </li>`).join("")}</ul>` : ""}
         </section>
         <section class="card shopping-list-card" aria-labelledby="shopping-list-heading">
           <div class="shopping-list-heading">
-            <div><h2 id="shopping-list-heading" tabindex="-1">Your list</h2><span class="shopping-progress" aria-live="polite">${checked} of ${items.length} picked up</span></div>
+            <div><h2 id="shopping-list-heading" tabindex="-1">Your list</h2><span class="shopping-progress" aria-live="polite">${progressText(items)}</span></div>
             <div class="shopping-unit-control"><span class="${unitSystem === "metric" ? "is-active" : ""}" aria-hidden="true">Metric</span><button type="button" class="shopping-unit-toggle" id="shopping-unit-toggle" role="switch" aria-label="Use imperial units" aria-checked="${unitSystem === "imperial"}"><span class="shopping-unit-track" aria-hidden="true"><span class="shopping-unit-thumb"></span></span></button><span class="${unitSystem === "imperial" ? "is-active" : ""}" aria-hidden="true">Imperial</span></div>
           </div>
           ${syncError ? `<p class="shopping-warning" role="alert">Could not update your shopping list. Check that browser storage is available.</p>` : ""}
-          <div class="shopping-actions"><button class="button button-ghost" type="button" id="shopping-copy" ${state.items.length ? "" : "disabled"}>Copy list</button><button class="button button-ghost" type="button" id="shopping-print" ${state.items.length ? "" : "disabled"}>Print</button><button class="button button-ghost" type="button" id="shopping-clear" ${state.items.length || plan.length ? "" : "disabled"}>Clear list</button></div>
-          <ul class="shopping-items" role="list">${items.map((item,index) => `<li class="shopping-item${item.checked ? " shopping-item-checked" : ""}">
-            <label class="shopping-item-label"><input type="checkbox" data-shopping-check="${index}" data-shopping-item-id="${escape(item.id)}" ${item.checked ? "checked" : ""}><span><strong>${escape(item.name)}</strong><span class="shopping-item-quantity">${escape(item.quantity)}</span>${item.warning ? `<small class="shopping-warning">${escape(item.warning)}</small>` : ""}<small class="shopping-item-sources">${item.sources.map(source => `${escape(source.title)}: ${escape(source.quantity)}${source.note ? ` (${escape(source.note)})` : ""}`).join(" · ")}</small></span></label>
-          </li>`).join("")}</ul>
-          ${items.length ? "" : `<div class="shopping-empty"><h3>Ready for your next shop</h3><p>Select recipes and adjust servings to build your list.</p></div>`}
+          <div class="shopping-actions"><button class="button button-ghost" type="button" id="shopping-copy" ${items.length ? "" : "disabled"}>Copy list</button><button class="button button-ghost" type="button" id="shopping-print" ${items.length ? "" : "disabled"}>Print</button><button class="button button-ghost" type="button" id="shopping-clear" ${items.length || plan.length ? "" : "disabled"}>Clear list</button><label class="shopping-quantity-control"><input type="checkbox" id="shopping-show-quantities">Show quantities</label></div>
+          <ul class="shopping-items" role="list">${renderItems(items)}</ul>
+          ${items.length ? "" : `<p class="shopping-empty">Search for a recipe to start your list.</p>`}
           <textarea class="input shopping-copy-fallback" id="shopping-copy-fallback" aria-label="Shopping list to copy" readonly hidden></textarea>
         </section>
       </div>
@@ -185,49 +194,113 @@ const ShoppingList = (() => {
   function bind(recipes = [],{toast = () => {},onChange = () => {}} = {}) {
     const page = document.getElementById("shopping-page");
     if(!page) return;
+    const search = page.querySelector("#shopping-search");
+    const searchResults = page.querySelector("#shopping-search-results");
+    const searchStatus = page.querySelector("#shopping-search-status");
+    const quantityToggle = page.querySelector("#shopping-show-quantities");
+    const selectedIds = new Set(getState().selections.map(recipe => recipe.id));
+    const available = [...new Map(recipes.map(recipe => [String(recipe.id),recipe])).values()]
+      .filter(recipe => !selectedIds.has(String(recipe.id)))
+      .sort((a,b) => a.title.localeCompare(b.title));
+    const checklist = page.querySelector(".shopping-items");
+    const progress = page.querySelector(".shopping-progress");
+
+    function updateSearch() {
+      const query = search.value.trim().toLocaleLowerCase();
+      const matches = query ? available.filter(recipe => recipe.title.toLocaleLowerCase().includes(query)) : [];
+      searchResults.innerHTML = matches.map(recipe => `<li class="shopping-recipe">
+        <strong>${escape(recipe.title)}</strong>
+        <button type="button" class="button button-ghost shopping-recipe-action" data-shopping-add="${escape(recipe.id)}" aria-label="Add ${escape(recipe.title)}">Add</button>
+      </li>`).join("");
+      searchResults.hidden = !matches.length;
+      searchStatus.textContent = query ? (matches.length ? `${matches.length} ${matches.length === 1 ? "match" : "matches"}` : "No available recipes match your search.") : "";
+    }
+
+    function refreshAmounts() {
+      const items = displayItems(getState());
+      if(checklist.children.length !== items.length) checklist.innerHTML = renderItems(items);
+      else items.forEach((item,index) => {
+        // A serving edit can commit when the user presses a checklist row.
+        // Keep its elements in place so the click can finish.
+        const row = checklist.children[index];
+        const check = row.querySelector("[data-shopping-check]");
+        const warning = row.querySelector(".shopping-item-warning");
+        check.dataset.shoppingItemId = item.id;
+        check.checked = item.checked;
+        row.querySelector("strong").textContent = item.name;
+        row.querySelector(".shopping-item-quantity").textContent = item.quantity;
+        row.querySelector(".shopping-item-sources").textContent = sourceText(item);
+        warning.textContent = item.warning;
+        warning.hidden = !item.warning;
+      });
+      progress.textContent = progressText(items);
+      onChange();
+    }
+
     function redraw(focus) {
+      const query = search.value;
+      const showQuantities = quantityToggle.checked;
       page.outerHTML = render(recipes);
+      document.getElementById("shopping-search").value = query;
+      document.getElementById("shopping-show-quantities").checked = showQuantities;
       bind(recipes,{toast,onChange});
       if(focus) document.querySelector(focus)?.focus();
       onChange();
     }
-    function update(action,focus) {
-      try { action(); redraw(focus); return true; }
-      catch { toast("Could not save your shopping list. Check that browser storage is available."); redraw(focus); return false; }
+    function update(action,finish) {
+      try { action(); }
+      catch {
+        toast("Could not save your shopping list. Check that browser storage is available.");
+        return false;
+      }
+      finish();
+      return true;
     }
-    page.querySelectorAll("[data-shopping-recipe]").forEach(input => input.addEventListener("change",() => {
+    search.addEventListener("input",updateSearch);
+    updateSearch();
+    searchResults.addEventListener("click",event => {
+      const button = event.target.closest("[data-shopping-add]");
+      if(!button) return;
+      const recipe = available.find(recipe => String(recipe.id) === button.dataset.shoppingAdd);
+      if(recipe && update(() => setRecipe(recipe),() => redraw("#shopping-search"))) toast(`Added ${recipe.title}`);
+    });
+    page.querySelectorAll("[data-shopping-remove]").forEach(button => button.addEventListener("click",() => {
       update(() => {
         const state = getState();
-        state.selections = state.selections.filter(recipe => recipe.id !== input.dataset.shoppingRecipe);
-        if(input.checked) {
-          const recipe = recipes.find(recipe => recipe.id === input.dataset.shoppingRecipe) || getState().selections.find(recipe => recipe.id === input.dataset.shoppingRecipe);
-          if(recipe) state.selections.push(snapshot(recipe,RecipeUnits.recipeServings(recipe)));
-        }
+        state.selections = state.selections.filter(recipe => recipe.id !== button.dataset.shoppingRemove);
         save(generatedState(recipes,state.selections,state.items,shoppingSystem(state)));
-      },`#${input.id}`);
+      },() => redraw("#shopping-search"));
     }));
     page.querySelectorAll("[data-shopping-servings]").forEach(input => input.addEventListener("change",() => {
-      if(!input.reportValidity() || !RecipeUnits.servingCount(input.value)) return;
-      update(() => {
-        const state = getState();
-        const recipe = state.selections.find(recipe => recipe.id === input.dataset.shoppingServings);
-        if(recipe) recipe.servings = RecipeUnits.servingCount(input.value);
-        save(generatedState(recipes,state.selections,state.items,shoppingSystem(state)));
-      },`#${input.id}`);
+      const servings = RecipeUnits.servingCount(input.value);
+      if(!input.reportValidity() || !servings) return;
+      const state = getState();
+      const recipe = state.selections.find(recipe => recipe.id === input.dataset.shoppingServings);
+      const previousServings = recipe.servings;
+      recipe.servings = servings;
+      if(!update(() => save(generatedState(recipes,state.selections,state.items,shoppingSystem(state))),refreshAmounts)) input.value = previousServings;
     }));
-    page.querySelectorAll("[data-shopping-check]").forEach(input => input.addEventListener("change",() => {
-      update(() => {
+    checklist.addEventListener("change",event => {
+      const input = event.target;
+      if(!input.matches("[data-shopping-check]")) return;
+      if(!update(() => {
         const state = getState();
         const item = state.items.find(item => item.id === input.dataset.shoppingItemId);
         if(item) item.checked = input.checked;
         save(state);
-      },`[data-shopping-check="${input.dataset.shoppingCheck}"]`);
-    }));
+      },() => {
+        progress.textContent = progressText(getState().items);
+        onChange();
+      })) input.checked = !input.checked;
+    });
     page.querySelector("#shopping-unit-toggle").addEventListener("click",() => {
-      update(() => setUnitSystem(shoppingSystem(getState()) === "metric" ? "imperial" : "metric"),"#shopping-unit-toggle");
+      update(() => setUnitSystem(shoppingSystem(getState()) === "metric" ? "imperial" : "metric"),() => redraw("#shopping-unit-toggle"));
     });
     page.querySelector("#shopping-clear").addEventListener("click",() => {
-      if(confirm("Clear your shopping list and selected recipes?")) update(() => save(blank(getState().unitSystem)),"#shopping-recipes-heading");
+      if(confirm("Clear your shopping list and selected recipes?")) update(() => save(blank(getState().unitSystem)),() => {
+        search.value = "";
+        redraw("#shopping-search");
+      });
     });
     page.querySelector("#shopping-copy").addEventListener("click",async () => {
       try {
