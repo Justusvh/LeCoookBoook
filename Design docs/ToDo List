@@ -1,4 +1,4 @@
-﻿########## General Updates ##############
+########## General Updates ##############
 
 The lock screen on toggle should have info when you highlight it and also have a visual "on" and "off" state.
 The rating should be saved on each recipe but the users should be able to rate the recipe not the recipe creator. Instead of a dropdown they should be 5 starts next to eachother and the user can just select the amount (auto filled from the left - if the user presses the right most start, it shoudl fill all of them).
@@ -13,6 +13,15 @@ The pictures used for the display cards should ucentered not using top down alli
 Make sure the "Edit button" is only visible to the author.
 
 For each cooking step, if it requires ingredeince, write the quantity of the ingredient on the side of the window as a list. instead of listing them underneath
+
+Give each card a border so it stands out from the background
+
+Add a Dev button that refreshes that wipes the cache for the page and reloads it to get the latest version. Dont wipe the google link!
+
+Put the cooking task into a box so its easier to read. Same with the timer.
+Make the timer much bigger.
+
+remove the background box both "Recipes and Edit" sit in
 
 ########################## Recipe Card updates ####################
 
