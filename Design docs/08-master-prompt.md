@@ -15,19 +15,19 @@ Treat each numbered section as binding. Work through the build plan in order, an
 
 ## Product Overview
 
-Le CoookBoook is a web-based recipe management application designed for families and friends to collectively curate, organize, and execute cooking recipes via a shared Google Drive repository. The application excels at bridging the gap between inventory management and step-by-step culinary execution by automatically calculating ingredient requirements and providing an interactive, distraction-free cooking interface.
+Le CoookBoook is a web-based recipe management application designed for families and friends to collectively curate, organize, and execute cooking recipes via a shared Google Drive repository. It turns selected recipes into shopping lists and provides an interactive, distraction-free cooking interface.
 
 ## User Journeys
 
 1. Creating a Recipe: User clicks Add Recipe, enters details, adds modular steps using the input assistant, uploads images, and saves. The app creates a dedicated folder in Google Drive containing the JSON and binary image files.
 
-2. Updating Pantry: User accesses the Settings/Pantry tab, toggles available ingredients from a master list, and saves locally to the browser's LocalStorage.
+2. Planning Shopping: User opens Shopping list and selects recipes and servings. The combined checklist recalculates and saves locally whenever a selection or serving count changes. The user checks off items while shopping and can copy or print the list.
 
 3. Cooking a Meal: User selects a recipe from the Grid view, clicks Cook, enters the interactive cooking mode where they follow steps with built-in timers, and marks the recipe as cooked upon completion.
 
 ## Scope
 
-In Scope: Google Drive file-based CRUD, recipe card grid/list views, recipe creator with modular step builder, ingredient inventory tracking, cooking mode with timers and wake-lock, and theme configuration.
+In Scope: Google Drive file-based CRUD, recipe card grid/list views, recipe creator with modular step builder, recipe-generated shopping lists, cooking mode with timers and wake-lock, and theme configuration.
 
 Out of Scope: Social networking features, automated grocery ordering, nutritional analysis, and collaborative editing with conflict resolution (manual reloads required for shared state).
 
@@ -45,16 +45,16 @@ Out of Scope: Social networking features, automated grocery ordering, nutritiona
 - Recipe Detail: Full view of ingredients, steps, and images for a specific recipe.
 - Recipe Editor: Form interface to create or update a JSON recipe card.
 - Cooking Mode: Full-screen interface displaying individual steps, timers, and progress indicators.
-- Pantry/Settings: Inventory management for ingredients and global color configuration for recipe origins.
+- Shopping List: Recipe selection, servings, combined ingredient checklist, copy, and print.
+- Settings: Theme, per-browser default units (Recipe default, Metric, or Imperial), and global color configuration for recipe origins.
 
 ## Success Criteria
 
 - Ability to perform a full CRUD cycle on a recipe stored in a Google Drive folder.
 - Cooking mode correctly bundles steps and provides functioning timers.
-- Pantry inventory correctly flags missing ingredients when viewing a recipe.
+- Shopping lists scale selected recipes and combine compatible amounts without losing descriptive quantities. They follow the saved default units, using metric when Recipe default is selected. A saved Metric / Imperial switch changes the list display, copy, and print without changing shared recipe data.
 - Interface remains fully functional when offline after initial load, provided user has cached assets.
 - Device screen remains active during the execution of the Cooking Mode.
-
 
 ---
 
@@ -65,17 +65,17 @@ Out of Scope: Social networking features, automated grocery ordering, nutritiona
 - /recipe/:id: View, edit, or delete a specific recipe.
 - /add: Create a new recipe via form input.
 - /cook/:id: Interactive cooking mode interface.
-- /pantry: Manage personal ingredient stock levels.
-- /settings: Global country-to-color configuration.
+- #/shopping-list: Automatically build a shopping checklist from selected recipes and servings.
+- /settings: Theme, per-browser default units, and global country-to-color configuration.
 
 ### Dashboard
-- Header: Logo, SearchBar, FilterBar (Ingredient, Time, Rating, Origin, Meat, PotCount), LayoutToggle (Grid/List).
+- Header: Logo, SearchBar, FilterBar (Time, Rating, Origin, Meat, PotCount), LayoutToggle (Grid/List).
 - Main: RecipeGrid containing RecipeCard instances.
 - RecipeCard: Displays recipe image, title, rating, and origin color strip. Reads from local Drive-sync cache.
 
 ### RecipeDetail
 - Header: EditButton, DeleteButton, BackButton.
-- Content: RecipeHeader (Title, Tags, OriginColor), IngredientsList (highlights missing items against local Pantry state), StepsView (bundled by ingredient), GalleryView.
+- Content: RecipeHeader (Title, Tags, OriginColor), IngredientsList (amounts scale with selected servings and follow default units, with a temporary per-recipe swap), AddToShoppingListButton, StepsView (bundled by ingredient), GalleryView.
 
 ### AddRecipe
 - Header: Title "New Recipe", SaveButton.
@@ -85,13 +85,20 @@ Out of Scope: Social networking features, automated grocery ordering, nutritiona
 ### CookingMode
 - Header: ProgressTracker, ScreenAwakeToggle.
 - Body: CurrentStepCard (Large text for step instructions), TimerWidget (Start/Stop/Reset), BackButton, NextButton.
+- Finish: Save cooking history and return directly to the recipe.
 
-### Pantry
-- Header: Title "My Ingredients".
-- Content: IngredientCategoryTabs (Meat, Fish, Dairy, Veg, Starch), InventoryTable (Checkboxes for stock status).
+### Shopping List
+- Header: Title "Shopping list" and a top-right Metric / Imperial switch; list actions include copy, print, and clear.
+- Content: Recipe picker with selection checkboxes and per-recipe servings alongside a combined ingredient checklist that recalculates automatically as selections or serving counts change.
+- Quantities: Merge compatible units and retain incompatible measures as separate rows. Follow Settings default units, falling back to metric for Recipe default: g/kg and mL/L, including spoon amounts. Imperial view uses oz/lb and imperial fl oz/pints. Keep counts, descriptive text, and package structure intact while converting recognized content weights.
+- Persistence: Automatically save selected recipes, calculated quantities, checked items, and the selected unit system in this browser. Switching units updates the checklist, source quantities, copy, and print without changing recipe data or checked items.
+
+### Settings
+- Default units: Recipe default, Metric, or Imperial, saved for this browser. Recipe default is the initial preference and shows recipe measurements as written; Metric and Imperial convert recipe ingredients and cooking prep.
+- A changed default clears temporary recipe swaps and resets the shopping-list units to the new preference, with metric as the fallback for Recipe default. Recipes, serving counts, and checked shopping items are preserved.
 
 ## Component Inventory
-- NavBar: Primary horizontal navigation (Home, Pantry, Settings).
+- NavBar: Primary horizontal navigation (Home, Shopping list, Settings).
 - RecipeCard: Standard container for recipe preview metadata.
 - IngredientSelector: Modal to choose ingredients from predefined categories.
 - StepForm: Inputs for modular step definitions.
@@ -99,8 +106,7 @@ Out of Scope: Social networking features, automated grocery ordering, nutritiona
 
 ## Data Management
 - Source of Truth: Google Drive folder structure /recipes/[recipeId]/recipe.json and /recipes/[recipeId]/[images].
-- Local State: Pantry inventory (JSON in browser localStorage), User settings (LocalStorage).
-
+- Local State: Shopping list, cooking history, and user settings in separate browser localStorage records.
 
 ---
 
@@ -114,21 +120,32 @@ Represents an individual recipe document stored as a JSON file in Google Drive.
 - **title** (string, required) — The name of the recipe.
 - **origin** (string, required) — Country of origin for color-coding.
 - **cook_time** (number, required) — Total time in minutes.
+- **servings** (number, optional) — Original number of people the ingredient amounts serve. User adjustments change displayed amounts without changing the saved recipe.
 - **rating** (number, required) — 1 to 5 integer.
 - **meat_type** (string, required) — e.g., Poultry, Beef, Vegan, Vegetarian.
 - **pot_count** (number, required) — Number of pots/pans required.
-- **ingredients** (array, required) — List of objects {name: string, quantity: string}.
-- **steps** (array, required) — List of objects {action: string, ingredient_ids: array, heat: string, duration: number}.
-- **image_paths** (array, required) — List of filenames stored in the folder.
+- **ingredients** (array, required) — List of objects with a plain ingredient name, quantity, optional ID, and optional free-text `prep` note. Cooking Mode uses the amounts and prep notes to build the opening checklist. Shopping lists match ingredient names and compatible quantity dimensions.
+- **steps** (array, required) — Ordered actions with ingredient IDs, heat, duration in minutes, and an optional `stage` of `prep`, `cook`, or `finish`. Set duration to 0 for steps without a timer. Use an empty array when the prep checklist covers the entire recipe.
+- **image_paths** (array, required) — List of attached image filenames or image URLs. Device-only recipes can store pasted or uploaded photos inline until saved to Drive.
 
-### LocalPantry
-Stored in browser LocalStorage to track user-specific inventory.
-- **user_id** (string, required) — Unique device key.
-- **owned_ingredients** (array, required) — List of ingredient IDs currently in stock.
-- **cooked_history** (array, required) — List of recipe IDs cooked by the user.
+### LocalShoppingList
+Stored in browser localStorage, separately from shared recipes and settings.
+- Recipe selections retain recipe IDs, titles, original servings, selected servings, and ingredient snapshots.
+- Generated items retain the ingredient name, metric quantity, source recipes, and checked state. Display quantities are recalculated from the original ingredient snapshots; recognized amounts are combined at full precision before formatting to avoid drift when switching units.
+- Compatible quantity dimensions can be summed after scaling. Different dimensions remain separate; ranges and package descriptions keep their structure, and unknown text remains unchanged. Recognized weights inside package descriptions convert with the selected units.
+- A changed recipe selection or serving count immediately recalculates and saves the list. Checked items remain checked only when their calculated amount is unchanged.
+- The saved shopping-list unit system follows Default units unless manually changed using the list switch. Recipe default falls back to metric (g/kg and mL/L) for the combined list. Imperial view uses oz/lb and imperial fl oz/pints, with the same system applied to checklist amounts, source amounts, copy, and print. Changing this display setting preserves checked items and the original shared recipe quantities.
+
+### LocalSettings
+- **defaultUnitSystem** stores the browser preference: Recipe default, Metric, or Imperial. An absent preference starts at Recipe default, which displays recipe measurements as written.
+- Metric or Imperial converts recipe ingredients and cooking prep. Per-recipe swaps temporarily override this preference; changing Default units clears those swaps and resets the shopping list to the new default, with metric as its fallback for Recipe default.
+- Default-unit changes preserve original recipe quantities, serving counts, and checked shopping items.
+
+### LocalCookingHistory
+A separate localStorage record stores the unique recipe IDs cooked on this device. Finishing a recipe saves its ID and exits cooking mode directly. Existing history is preserved during the storage transition.
 
 ## Relations
-- RecipeCard is the source of truth for all users. Pantry is specific to the browser instance. When a RecipeCard is deleted from Drive, all local references in cooked_history should be purged.
+- RecipeCard is the source of truth for shared recipes. Shopping lists and cooking history are specific to the browser instance. Deleting a recipe removes its ID from local cooking history; saved shopping snapshots retain the information needed for the planned shop.
 
 ## Permissions
 - Read/Write for all authenticated users with Google Drive access. No role-based restrictions.
@@ -143,8 +160,8 @@ Stored in browser LocalStorage to track user-specific inventory.
   "rating": 5,
   "meat_type": "Poultry",
   "pot_count": 1,
-  "ingredients": [{"name": "Chicken", "quantity": "500g"}],
-  "steps": [{"action": "Cook", "ingredient_ids": ["chicken-id"], "heat": "medium", "duration": 15}],
+  "ingredients": [{"name": "Chicken", "quantity": "500g", "prep": "Cut into bite-sized pieces."}],
+  "steps": [{"stage": "cook", "action": "Cook the chicken", "ingredient_ids": ["chicken"], "heat": "medium", "duration": 15}],
   "image_paths": ["main.webp"]
 }
 ```
@@ -156,7 +173,6 @@ Stored in browser LocalStorage to track user-specific inventory.
 ## Uniqueness Constraints
 - Each RecipeCard ID must be unique within the Google Drive root folder.
 - Each ingredient name within the master ingredient table must be unique.
-
 
 ---
 
@@ -217,7 +233,6 @@ Le CoookBoook is playful, organized, and approachable, using a vibrant palette a
 - Focus: Outline 2px solid var(--primary), offset 2px.
 - Accessibility: Minimum 44x44px touch targets. Contrast ratio > 4.5:1.
 
-
 ---
 
 # 5. Layout specifications
@@ -238,7 +253,14 @@ Le CoookBoook is playful, organized, and approachable, using a vibrant palette a
 - Header: 48px high, back arrow left, action icons right.
 - Layout: 2 column layout on desktop (50/50), 1 column stack on tablet/mobile.
 - Left column: Image gallery and basic info.
-- Right column: Ingredients list (checkboxed) and Steps list.
+- Right column: Ingredients with serving controls and Add to shopping list action, followed by steps.
+
+### ShoppingList Layout
+- Desktop: Recipe selection and servings beside the ingredient checklist, which updates automatically as the selections change.
+- Header: A compact Metric / Imperial switch at the top right, initially following Settings default units with a metric fallback for Recipe default.
+- Tablet/mobile: Selection and checklist stack in one column, with controls wrapping to fit.
+- Checked items remain legible with a visible completed state.
+- Print view contains the list with recipe sources and quantities in the selected unit system, with navigation and selection controls hidden.
 
 ### AddRecipe Layout
 - Single column form container with 600px max-width.
@@ -256,15 +278,16 @@ Le CoookBoook is playful, organized, and approachable, using a vibrant palette a
 - Tablet (768-1024px): Grid items 3 per row, text elements scale down by 10%.
 - Mobile (<768px): Navigation converts to hamburger menu, grid items stack 1 per row, image aspect ratio forces 16:9.
 
-
 ---
 
 # 6. Interactions & states
 
 ## Interaction Flows
 1. Adding a Recipe: User clicks "Add New". System opens modal. User inputs Title, Country (select), Time, Rating, Ingredients. Step inputs use "ING" shortcut to trigger ingredient table popup. System auto-bundles identical ingredients.
-2. Cooking Mode: User selects recipe. Clicks "Cook". Screen enters fullscreen. Displays "Prepare ingredients". Buttons: "Back", "Next" (with step count display).
-3. Stock Filtering: User updates "My Ingredients" (Local Storage). Recipe view cross-references this, highlighting missing items in red text.
+2. Cooking Mode: The user selects a recipe, starts cooking, and works through the prep checklist and steps. Finish saves the recipe in cooking history and returns directly to the recipe.
+3. Shopping List: Users select one or more recipes and set servings. The combined ingredient checklist recalculates and saves immediately whenever a selection or serving count changes. They can also add a recipe directly from its detail page using its current servings. The button confirms Added ✓ and keeps them on the recipe to continue browsing. Compatible quantities combine; descriptive amounts, ranges, package sizes, and incompatible measures keep their meaning. Users check off items, copy or print the list, or clear the plan. Selections and checked items save in the browser.
+4. Shopping Units: The list follows Settings default units, using metric for Recipe default, including converted spoon amounts. The top-right Metric / Imperial switch immediately changes the checklist, source amounts, copy, and print; its setting persists in this browser. Counts and unknown text remain unchanged, and recognized weights inside package descriptions convert. Switching units preserves checked items and the original shared recipes.
+5. Default Units: Users choose Recipe default, Metric, or Imperial in Settings. Recipe default is the initial preference and shows original recipe measurements; explicit Metric or Imperial applies to recipe ingredients and cooking prep. A manual recipe swap or shopping-list switch can override the default. Changing the global default clears temporary recipe swaps and resets list units to the new preference, using metric for Recipe default, while preserving recipes, servings, and checked items.
 
 ## Screen States
 ### Recipe Dashboard
@@ -279,11 +302,16 @@ Le CoookBoook is playful, organized, and approachable, using a vibrant palette a
 - Error: "Step data corrupt."
 - Success: Step instructions, ingredient list, and Timer controls.
 
+### Shopping List
+- Empty: Prompt to select recipes; the checklist appears automatically as recipes are selected.
+- Updated plan: Immediately display and save revised quantities after recipe selections or servings change.
+- Error: Explain storage or clipboard failures without claiming the action succeeded.
+- Success: Ingredient checklist with source recipes, quantities, and completion count.
+
 ## Keyboard/Accessibility
 - Escape to close modals.
 - Tab navigation follows logical flow (Form -> Submit).
 - Screen readers announce cooking step changes.
-
 
 ---
 
@@ -300,23 +328,25 @@ Le CoookBoook is playful, organized, and approachable, using a vibrant palette a
 - File: forms.js (Recipe form logic and Regex parsing for modular steps).
 - Criteria: Save a recipe JSON to Drive; load and display it in the grid.
 
-## Phase 3: Cooking Mode & Inventory
-- File: inventory.js (Manage LocalStorage ingredient stock).
+## Phase 3: Cooking Mode & Shopping Lists
+- File: inventory.js (Ingredient lookup, settings, origin helpers, and local cooking history).
+- File: shoppingList.js (Recipe selection, serving scaling, combined checklist, saved Metric / Imperial display, persistence, copy, and print).
 - File: cookMode.js (Fullscreen logic, timer, and state machine).
-- Criteria: "Cook" button activates fullscreen; missing ingredients are highlighted against Stock list.
+- Criteria: "Cook" activates fullscreen and Finish saves history and returns directly. Shopping list automatically recalculates and saves compatible amounts whenever selected recipes or servings change, and keeps checked items across reloads when their amounts are unchanged.
 
 ## QA Checklist
 1. Authenticate with Google Drive.
 2. Create a recipe with at least 3 steps and 2 shared ingredients.
 3. Verify shared ingredients are bundled in the UI.
-4. Change stock in Inventory and see recipe highlighting update.
+4. Select multiple recipes, adjust servings, and verify the shopping checklist updates automatically: compatible quantities combine while descriptive quantities remain intact. Check items and reload to verify persistence; copy and print the list.
+   Switch between metric and imperial, reload, and confirm the saved system applies to checklist amounts, source amounts, copy, and print. Check that repeated switching preserves quantities and checked items, and that original recipe data is unchanged.
+   Change Default units in Settings through Recipe default, Metric, and Imperial. Verify recipe ingredients and cooking prep follow it, list units reset to the new default (metric for Recipe default), temporary recipe swaps reset, and servings and checked items are preserved across the change and reload.
 5. Launch Cooking Mode and verify "Next/Back" navigation.
 6. Test timer start/stop/reset.
 7. Verify image upload works in the recipe card.
 8. Ensure all touch targets are at least 44px.
 9. Test empty state display.
 10. Confirm dark/light modes are handled via CSS variables if system toggle exists.
-
 
 ---
 

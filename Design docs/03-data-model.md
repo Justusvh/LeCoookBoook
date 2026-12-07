@@ -10,19 +10,28 @@ Represents an individual recipe document stored as a JSON file in Google Drive.
 - **rating** (number, required) — 1 to 5 integer.
 - **meat_type** (string, required) — e.g., Poultry, Beef, Vegan, Vegetarian.
 - **pot_count** (number, required) — Number of pots/pans required.
-- **ingredients** (array, required) — List of objects with a plain ingredient name, quantity, optional ID, and optional free-text `prep` note. Cooking Mode uses the amounts and prep notes to build the opening checklist. Pantry matching uses the plain ingredient name.
+- **ingredients** (array, required) — List of objects with a plain ingredient name, quantity, optional ID, and optional free-text `prep` note. Cooking Mode uses the amounts and prep notes to build the opening checklist. Shopping lists match ingredient names and compatible quantity dimensions.
 - **steps** (array, required) — Ordered actions with ingredient IDs, heat, duration in minutes, and an optional `stage` of `prep`, `cook`, or `finish`. Set duration to 0 for steps without a timer. Use an empty array when the prep checklist covers the entire recipe.
 - **image_paths** (array, required) — List of attached image filenames or image URLs. Device-only recipes can store pasted or uploaded photos inline until saved to Drive.
 
-### LocalPantry
-Stored in browser LocalStorage to track user-specific inventory.
-- **user_id** (string, required) — Unique device key.
-- **items** (array, required) — Pantry entries with an ingredient ID, name, category, unit, and optional quantity. A blank quantity means on hand with no tracked amount, and zero means out of stock. Empty items stay in the pantry until explicitly deleted. Changes save immediately in the browser.
-- **owned_ingredients** (array, retained for compatibility) — List of in-stock IDs derived from `items`. Older pantries with only this list are loaded as items without tracked quantities.
-- **cooked_history** (array, required) — List of recipe IDs cooked by the user.
+### LocalShoppingList
+Stored in browser localStorage, separately from shared recipes and settings.
+- Recipe selections retain recipe IDs, titles, original servings, selected servings, and ingredient snapshots.
+- Generated items retain the ingredient name, metric quantity, source recipes, and checked state. Display quantities are recalculated from the original ingredient snapshots; recognized amounts are combined at full precision before formatting to avoid drift when switching units.
+- Compatible quantity dimensions can be summed after scaling. Different dimensions remain separate; ranges and package descriptions keep their structure, and unknown text remains unchanged. Recognized weights inside package descriptions convert with the selected units.
+- A changed recipe selection or serving count immediately recalculates and saves the list. Checked items remain checked only when their calculated amount is unchanged.
+- The saved shopping-list unit system follows Default units unless manually changed using the list switch. Recipe default falls back to metric (g/kg and mL/L) for the combined list. Imperial view uses oz/lb and imperial fl oz/pints, with the same system applied to checklist amounts, source amounts, copy, and print. Changing this display setting preserves checked items and the original shared recipe quantities.
+
+### LocalSettings
+- **defaultUnitSystem** stores the browser preference: Recipe default, Metric, or Imperial. An absent preference starts at Recipe default, which displays recipe measurements as written.
+- Metric or Imperial converts recipe ingredients and cooking prep. Per-recipe swaps temporarily override this preference; changing Default units clears those swaps and resets the shopping list to the new default, with metric as its fallback for Recipe default.
+- Default-unit changes preserve original recipe quantities, serving counts, and checked shopping items.
+
+### LocalCookingHistory
+A separate localStorage record stores the unique recipe IDs cooked on this device. Finishing a recipe saves its ID and exits cooking mode directly. Existing history is preserved during the storage transition.
 
 ## Relations
-- RecipeCard is the source of truth for all users. Pantry is specific to the browser instance. When a RecipeCard is deleted from Drive, all local references in cooked_history should be purged.
+- RecipeCard is the source of truth for shared recipes. Shopping lists and cooking history are specific to the browser instance. Deleting a recipe removes its ID from local cooking history; saved shopping snapshots retain the information needed for the planned shop.
 
 ## Permissions
 - Read/Write for all authenticated users with Google Drive access. No role-based restrictions.

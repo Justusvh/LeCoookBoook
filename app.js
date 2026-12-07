@@ -1,6 +1,6 @@
 const App = (() => {
   const app=document.getElementById("app");
-  let recipes=[], layout="grid", driveConnected=false, connectingDrive=false, filter={search:"",ingredient:"",time:"",rating:"",origin:"",meat:"",pots:""};
+  let recipes=[], layout="grid", driveConnected=false, connectingDrive=false, filter={search:"",time:"",rating:"",origin:"",meat:"",pots:""};
   let draftCheck=null, renderedHash=null, routeIndex=0, cookActionObserver=null;
   const pendingRatings=new Set();
   const DRIVE_OAUTH_STATE_KEY="lecoookboook.drive-oauth-state.v1";
@@ -80,7 +80,7 @@ const App = (() => {
   function shell(content) {
     return `<div class="app-shell"><header class="navbar"><div class="nav-inner"><button class="brand" data-nav="#/"><span class="brand-mark">🍲</span><span class="brand-name">Le CoookBoook</span></button>
       <button class="hamburger" id="menu-toggle" aria-label="Open navigation">☰</button>
-      <nav class="nav-links" id="nav-links"><button class="nav-link ${isActive("/")?"active":""}" data-nav="#/">Home</button><button class="nav-link ${isActive("/pantry")?"active":""}" data-nav="#/pantry">Pantry</button><button class="nav-link ${isActive("/settings")?"active":""}" data-nav="#/settings">Settings</button><button class="button button-ghost auth-button" id="drive-auth" ${connectingDrive?"disabled":""}>${driveButtonLabel()}</button></nav></div></header>${content}</div>`;
+      <nav class="nav-links" id="nav-links"><button class="nav-link ${isActive("/")?"active":""}" data-nav="#/">Home</button><button class="nav-link ${isActive("/shopping-list")?"active":""}" data-nav="#/shopping-list">Shopping list</button><button class="nav-link ${isActive("/settings")?"active":""}" data-nav="#/settings">Settings</button><button class="button button-ghost auth-button" id="drive-auth" ${connectingDrive?"disabled":""}>${driveButtonLabel()}</button></nav></div></header>${content}</div>`;
   }
   function bindShell() {
     document.querySelectorAll("[data-nav]").forEach(b=>b.addEventListener("click",()=>navigate(b.dataset.nav)));
@@ -143,7 +143,7 @@ const App = (() => {
       }
       else renderDetail(id);
     } else if(hash.startsWith("/cook/"))renderCook(decodeURIComponent(hash.split("/")[2]));
-    else if(hash==="/pantry")renderPantry();
+    else if(hash==="/shopping-list")renderShoppingList();
     else if(hash==="/settings")renderSettings();
     else renderDashboard();
   }
@@ -156,7 +156,6 @@ const App = (() => {
       const q=filter.search.toLowerCase();
       const origin=Inventory.originName(r.origin,originNames);
       if(q&&!`${r.title} ${r.origin} ${origin} ${r.meat_type}`.toLowerCase().includes(q))return false;
-      if(filter.ingredient&&!r.ingredients.some(i=>i.name.toLowerCase().includes(filter.ingredient.toLowerCase())))return false;
       if(filter.time&&r.cook_time>Number(filter.time))return false;
       if(filter.rating&&r.rating<Number(filter.rating))return false;
       if(selectedOrigin&&Inventory.originKey(origin)!==selectedOrigin)return false;
@@ -176,7 +175,6 @@ const App = (() => {
           <div class="layout-toggle"><button id="grid-layout" class="${layout==="grid"?"active":""}" aria-label="Grid view">▦</button><button id="list-layout" class="${layout==="list"?"active":""}" aria-label="List view">☷</button></div>
         </div>
         <div class="filter-options" id="recipe-filters" role="group" aria-label="Recipe filters" ${filtersExpanded?"":"hidden"}>
-          ${filterSelect("ingredient","Ingredient",["Chicken","Beef","Pasta","Tomato","Rice","Fish"])}
           ${filterSelect("time","Time",["15","30","45","60"],"minutes")}
           ${filterSelect("rating","Rating",["3","4","5"],"stars")}
           ${filterSelect("origin","Origin",originNames)}
@@ -223,37 +221,28 @@ const App = (() => {
     const meta=[stage,names,heat,step.duration ? `${step.duration} min` : ""].filter(Boolean).join(" · ");
     return `<div class="step-item"><div class="step-number">${index+1}</div><div><strong>${Forms.escapeHtml(step.action)}</strong><p class="step-meta">${Forms.escapeHtml(meta)}</p></div></div>`;
   }
-  function detailIngredient(ingredient,system,scale,{status,item}) {
+  function detailIngredient(ingredient,system,scale) {
     const name=Forms.escapeHtml(ingredient.name);
     const prep=ingredient.prep ? `<small class="ingredient-prep">${Forms.escapeHtml(ingredient.prep)}</small>` : "";
-    const stockLabel=item?"Out of stock":"Missing from pantry";
-    const marker=status==="missing" ? `<span class="ingredient-stock-marker" role="img" aria-label="${stockLabel}" title="${stockLabel}"></span>` : "";
-    const onHand=item?.quantity>0 ? `<small class="ingredient-on-hand">Have ${Forms.escapeHtml(RecipeUnits.pantryQuantityLabel(item.quantity,item.unit))}</small>` : "";
     return `<div class="ingredient-row">
-      <div class="ingredient-description"><span>${name}</span>${marker}${prep}</div>
+      <div class="ingredient-description"><span>${name}</span>${prep}</div>
       <div class="ingredient-details">
         <div class="ingredient-quantities">
-          <strong class="ingredient-amount">${Forms.escapeHtml(RecipeUnits.formatQuantity(ingredient.quantity,system,scale))}</strong>
-          ${onHand}
+          <strong class="ingredient-amount">${Forms.escapeHtml(RecipeUnits.formatRecipeQuantity(ingredient.quantity,system,scale))}</strong>
         </div>
       </div>
     </div>`;
   }
   function ingredientRows(recipe,system,scale) {
-    const pantry=Inventory.getPantry();
-    const rows=recipe.ingredients.map(ingredient=>({ingredient,stock:Inventory.pantryStatus(ingredient,pantry,scale)}));
-    const missing=rows.filter(row=>row.stock.status==="missing").length;
-    const short=rows.filter(row=>row.stock.status==="short").length;
-    const summary=[missing?`${missing} missing from pantry`:"",short?`${short} short on amount`:""].filter(Boolean).join(" · ");
-    return {summary,html:rows.map(({ingredient,stock})=>detailIngredient(ingredient,system,scale,stock)).join("")};
+    return recipe.ingredients.map(ingredient=>detailIngredient(ingredient,system,scale)).join("");
   }
-  function unitSwapLabel(alternate,system) {
-    if(system!=="original") return "Show original units";
-    return alternate==="us" ? "Show US units" : "Show metric units";
+  function unitSwapLabel(recipe) {
+    const target=RecipeUnits.recipeSwapTarget(recipe);
+    return target==="metric" ? "Show metric units" : target==="imperial" ? "Show imperial units" : "Show original units";
   }
   function renderIngredientCard(recipe) {
     const settings=Inventory.getSettings();
-    const alternate=RecipeUnits.alternateSystem(recipe);
+    const alternate=RecipeUnits.recipeSwapTarget(recipe);
     const system=RecipeUnits.recipeSystem(recipe);
     const servings=RecipeUnits.recipeServings(recipe,settings);
     const scale=RecipeUnits.servingScale(recipe,settings);
@@ -263,18 +252,18 @@ const App = (() => {
       <div class="ingredients-heading">
         <div class="ingredients-title-row">
           <h2>Ingredients</h2>
-          <span class="ingredients-pantry-status" id="recipe-pantry-status" ${rows.summary?"":"hidden"}>${rows.summary}</span>
+          <button type="button" class="button button-ghost" id="add-shopping-list" aria-live="polite">Add to shopping list</button>
         </div>
         <div class="recipe-quantity-controls">
           ${servings?`<label class="recipe-units-control">Servings
             <input id="recipe-target-servings" class="input recipe-servings-input" type="number" min="1" step="1" value="${servings}" aria-describedby="recipe-units-note">
           </label>
           <button type="button" class="button button-ghost recipe-servings-reset" id="reset-recipe-servings" ${RecipeUnits.servingOverride(recipe.id,settings)?"":"hidden"}>Reset servings</button>`:""}
-          ${alternate?`<button type="button" class="button button-ghost recipe-unit-swap" id="recipe-unit-swap" aria-describedby="recipe-units-note">${unitSwapLabel(alternate,system)}</button>`:""}
+          ${alternate?`<button type="button" class="button button-ghost recipe-unit-swap" id="recipe-unit-swap" aria-describedby="recipe-units-note">${unitSwapLabel(recipe)}</button>`:""}
         </div>
       </div>
       <p class="small recipe-units-note" id="recipe-units-note" ${note?"":"hidden"}>${note}</p>
-      <div id="recipe-ingredient-list">${rows.html}</div>
+      <div id="recipe-ingredient-list">${rows}</div>
     </div>`;
   }
   function recipeQuantityNote(servings,scale,system) {
@@ -286,12 +275,11 @@ const App = (() => {
   }
   function bindRecipeUnits(recipe) {
     const swap=document.getElementById("recipe-unit-swap");
-    const alternate=RecipeUnits.alternateSystem(recipe);
     const servingInput=document.getElementById("recipe-target-servings");
     const resetServings=document.getElementById("reset-recipe-servings");
     const note=document.getElementById("recipe-units-note");
-    const pantryStatus=document.getElementById("recipe-pantry-status");
     const ingredientList=document.getElementById("recipe-ingredient-list");
+    const shoppingButton=document.getElementById("add-shopping-list");
     function updateAmounts() {
       const settings=Inventory.getSettings();
       const system=RecipeUnits.recipeSystem(recipe);
@@ -299,15 +287,15 @@ const App = (() => {
       const servings=RecipeUnits.recipeServings(recipe,settings);
       note.textContent=recipeQuantityNote(servings,scale,system);
       note.hidden=!note.textContent;
-      if(swap) swap.textContent=unitSwapLabel(alternate,system);
+      if(swap) swap.textContent=unitSwapLabel(recipe);
       if(servingInput) {
         servingInput.value=servings;
         resetServings.hidden=!RecipeUnits.servingOverride(recipe.id,settings);
       }
-      const rows=ingredientRows(recipe,system,scale);
-      pantryStatus.textContent=rows.summary;
-      pantryStatus.hidden=!rows.summary;
-      ingredientList.innerHTML=rows.html;
+      ingredientList.innerHTML=ingredientRows(recipe,system,scale);
+      const added=shoppingButton.dataset.servings===String(servings);
+      shoppingButton.innerHTML=added?'Added <span aria-hidden="true">✓</span>':"Add to shopping list";
+      shoppingButton.classList.toggle("is-added",added);
     }
     swap?.addEventListener("click",()=>{
       RecipeUnits.swapSystem(recipe);
@@ -440,6 +428,14 @@ const App = (() => {
     bindShell();
     bindRecipeRating(id);
     bindRecipeUnits(r);
+    document.getElementById("add-shopping-list").addEventListener("click",event=>{
+      try {
+        ShoppingList.setRecipe(r,RecipeUnits.recipeServings(r));
+        event.currentTarget.innerHTML='Added <span aria-hidden="true">✓</span>';
+        event.currentTarget.classList.add("is-added");
+        event.currentTarget.dataset.servings=String(RecipeUnits.recipeServings(r));
+      } catch { toast("Could not save your shopping list in this browser."); }
+    });
     document.getElementById("back-detail").addEventListener("click",()=>location.hash="#/");
     document.getElementById("edit-detail").addEventListener("click",()=>location.hash=`#/recipe/${encodeURIComponent(id)}/edit`);
     const cookButton=document.getElementById("cook-detail");
@@ -504,9 +500,8 @@ const App = (() => {
         toast(`Could not delete the recipe. ${driveErrorMessage(error)}`);
         return;
       }
-      const pantry=Inventory.getPantry();
-      pantry.cooked_history=pantry.cooked_history.filter(id=>id!==recipe.id);
-      Inventory.savePantry(pantry);
+      try { Inventory.removeCookedRecipe(recipe.id); }
+      catch { toast("Recipe deleted, but cooking history could not be updated."); }
       await refreshRecipes(false);
       toast("Recipe deleted");
       if(editor.isConnected) {
@@ -575,20 +570,23 @@ const App = (() => {
     });
     selectTab(initialTab==="import"?1:0);
   }
-  function renderPantry() {
-    app.innerHTML=shell(PantryView.render(recipes));
+  function renderShoppingList() {
+    app.innerHTML=shell(ShoppingList.render(recipes));
     bindShell();
-    PantryView.bind(recipes);
+    ShoppingList.bind(recipes,{toast});
   }
   function renderSettings() {
     const settings=Inventory.getSettings();
     const originColors=Inventory.originColors(recipes);
     const configuredFolder=window.LECOOOKBOOOK_CONFIG?.googleDriveFolderId||"";
     const configuredClient=window.LECOOOKBOOOK_CONFIG?.googleOAuthClientId||"";
-    app.innerHTML=shell(`<main class="main"><div class="settings-head"><div><p class="eyebrow">Preferences</p><h1>Settings</h1></div><button class="button button-primary" id="save-settings">Save Settings</button></div><div class="settings-grid"><div class="card settings-card"><h2>Origin colors</h2><div id="origin-colors">${Object.entries(originColors).map(([name,color])=>`<div class="origin-row"><input class="input origin-name" value="${Forms.escapeHtml(name)}" aria-label="Origin name"><input type="color" class="origin-color" value="${Forms.escapeHtml(color)}" aria-label="${Forms.escapeHtml(name)} color"></div>`).join("")}</div><button class="button button-ghost" id="add-origin">＋ Add origin</button></div><div class="card settings-card"><h2>Appearance</h2><div class="field"><label for="theme">Color mode</label><select id="theme" class="input"><option value="system" ${settings.theme==="system"?"selected":""}>System</option><option value="light" ${settings.theme==="light"?"selected":""}>Light</option><option value="dark" ${settings.theme==="dark"?"selected":""}>Dark</option></select></div><div class="field"><label for="default-target-servings">Default servings</label><input id="default-target-servings" class="input" type="number" min="1" step="1" value="${RecipeUnits.servingCount(settings.defaultServings)||""}" placeholder="Use each recipe’s serving count"></div><h2>Google Drive</h2><p class="small">${configuredFolder?"Folder configured: "+Forms.escapeHtml(configuredFolder):"No Google Drive folder configured."}</p><p class="small">${configuredClient?(driveConnected?"Connected. New saves go to Google Drive.":"Connect Drive to save recipes to the shared folder."):"OAuth Web Client ID is not configured in config.js."}</p></div></div></main>`);
+    const defaultUnits=`<div class="field"><label for="default-unit-system">Default units</label><select id="default-unit-system" class="input">${[["original","Recipe default"],["metric","Metric"],["imperial","Imperial"]].map(([value,label])=>`<option value="${value}" ${RecipeUnits.defaultSystem(settings)===value?"selected":""}>${label}</option>`).join("")}</select></div>`;
+    app.innerHTML=shell(`<main class="main"><div class="settings-head"><div><p class="eyebrow">Preferences</p><h1>Settings</h1></div><button class="button button-primary" id="save-settings">Save Settings</button></div><div class="settings-grid"><div class="card settings-card"><h2>Origin colors</h2><div id="origin-colors">${Object.entries(originColors).map(([name,color])=>`<div class="origin-row"><input class="input origin-name" value="${Forms.escapeHtml(name)}" aria-label="Origin name"><input type="color" class="origin-color" value="${Forms.escapeHtml(color)}" aria-label="${Forms.escapeHtml(name)} color"></div>`).join("")}</div><button class="button button-ghost" id="add-origin">＋ Add origin</button></div><div class="card settings-card"><h2>Appearance</h2><div class="field"><label for="theme">Color mode</label><select id="theme" class="input"><option value="system" ${settings.theme==="system"?"selected":""}>System</option><option value="light" ${settings.theme==="light"?"selected":""}>Light</option><option value="dark" ${settings.theme==="dark"?"selected":""}>Dark</option></select></div>${defaultUnits}<div class="field"><label for="default-target-servings">Default servings</label><input id="default-target-servings" class="input" type="number" min="1" step="1" value="${RecipeUnits.servingCount(settings.defaultServings)||""}" placeholder="Use each recipe’s serving count"></div><h2>Google Drive</h2><p class="small">${configuredFolder?"Folder configured: "+Forms.escapeHtml(configuredFolder):"No Google Drive folder configured."}</p><p class="small">${configuredClient?(driveConnected?"Connected. New saves go to Google Drive.":"Connect Drive to save recipes to the shared folder."):"OAuth Web Client ID is not configured in config.js."}</p></div></div></main>`);
     bindShell();
     document.getElementById("add-origin").addEventListener("click",()=>document.getElementById("origin-colors").insertAdjacentHTML("beforeend",`<div class="origin-row"><input class="input origin-name" value="" placeholder="Country"><input type="color" class="origin-color" value="#F59E0B"></div>`));
     document.getElementById("save-settings").addEventListener("click",()=>{
+      const previousUnitSystem=RecipeUnits.defaultSystem();
+      settings.defaultUnitSystem=document.getElementById("default-unit-system").value;
       settings.theme=document.getElementById("theme").value;
       const servings=document.getElementById("default-target-servings");
       if(!servings.reportValidity()) return;
@@ -605,7 +603,15 @@ const App = (() => {
         if(key&&!editedOrigins.has(key)) editedOrigins.set(key,[name,row.querySelector(".origin-color").value]);
       });
       settings.originColors=Object.fromEntries(editedOrigins.values());
-      Inventory.saveSettings(settings);applyTheme();renderSettings();toast("Settings saved");
+      try { Inventory.saveSettings(settings); }
+      catch { toast("Could not save settings in this browser."); return; }
+      let unitsSaved=true;
+      if(previousUnitSystem!==settings.defaultUnitSystem) {
+        try { ShoppingList.resetUnitsToDefault(); }
+        catch { unitsSaved=false; }
+      }
+      applyTheme();renderSettings();
+      toast(unitsSaved?"Settings saved":"Settings saved; could not save the shopping-list unit change.");
     });
   }
   function renderCook(id) {

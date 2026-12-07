@@ -14,7 +14,14 @@
 - Header: 48px high, back arrow left, action icons right.
 - Layout: 2 column layout on desktop (50/50), 1 column stack on tablet/mobile.
 - Left column: Image gallery and basic info.
-- Right column: Ingredients list (checkboxed) and Steps list.
+- Right column: Ingredients with serving controls and Add to shopping list action, followed by steps.
+
+### ShoppingList Layout
+- Desktop: Recipe selection and servings beside the ingredient checklist, which updates automatically as the selections change.
+- Header: A compact Metric / Imperial switch at the top right, initially following Settings default units with a metric fallback for Recipe default.
+- Tablet/mobile: Selection and checklist stack in one column, with controls wrapping to fit.
+- Checked items remain legible with a visible completed state.
+- Print view contains the list with recipe sources and quantities in the selected unit system, with navigation and selection controls hidden.
 
 ### AddRecipe Layout
 - Single column form container with 600px max-width.

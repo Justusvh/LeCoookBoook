@@ -15,15 +15,15 @@ function unitsWithSettings(initial={}) {
   return runInNewContext(source+"\nRecipeUnits;",{Inventory});
 }
 
-test("pantry comparisons normalize compatible amounts and leave unsupported quantities unknown",()=>{
+test("amount parsing normalizes compatible measures and leaves unsupported quantities unknown",()=>{
   const units=unitsWithSettings();
   assert.equal(units.convertibleAmount(0.4,"kg").amount,400);
-  assert.equal(units.pantryAmount("2–3 onions"),null);
-  assert.equal(units.pantryAmount("2–3","each").amount,2);
-  assert.equal(units.pantryAmount("2","clove").dimension,"count:clove");
-  assert.equal(units.pantryAmount("2","g").dimension,"count:piece");
-  assert.equal(units.pantryAmount("1 can (400 g)").dimension,"count:can");
-  assert.equal(units.pantryAmount("to taste"),null);
+  assert.equal(units.parseAmount("2–3 onions"),null);
+  assert.equal(units.parseAmount("2–3","each").amount,2);
+  assert.equal(units.parseAmount("2","clove").dimension,"count:clove");
+  assert.equal(units.parseAmount("2","g").dimension,"count:piece");
+  assert.equal(units.parseAmount("1 can (400 g)").dimension,"count:can");
+  assert.equal(units.parseAmount("to taste"),null);
 });
 
 test("converts customary and metric quantities within their dimensions",()=>{
@@ -64,7 +64,7 @@ test("original measurements are the starting view and swapping applies only to t
   const soup={id:"soup",ingredients:[{quantity:"2 cups"}]};
   assert.equal(units.recipeSystem(curry),"original");
   units.swapSystem(curry);
-  assert.equal(units.recipeSystem(curry),"us");
+  assert.equal(units.recipeSystem(curry),"imperial");
   assert.equal(units.recipeSystem(soup),"original");
   assert.equal(unitsWithSettings(previousSettings).recipeSystem(curry),"original");
   units.swapSystem(curry);
@@ -110,4 +110,164 @@ test("serving defaults and overrides require a valid source count",()=>{
   units.saveServingOverride("pasta",null);
   assert.equal(units.recipeServings(recipe),6);
   assert.equal(units.servingCount(2.5),null);
+});
+
+test("shopping quantities consistently show metric units including recipe source amounts",()=>{
+  const units=unitsWithSettings();
+  assert.equal(units.formatShoppingQuantity("1 tbsp"),"14.8 mL");
+  assert.equal(units.formatShoppingQuantity("1 oz"),"28.3 g");
+  assert.equal(units.formatShoppingQuantity("2 cups","metric",2),"946 mL");
+  assert.equal(units.formatShoppingQuantity("1500 g"),"1.5 kg");
+  assert.equal(units.formatShoppingQuantity("1.5 L"),"1.5 L");
+  assert.equal(units.formatShoppingAmount(1500,"mass"),"1.5 kg");
+  assert.equal(units.formatShoppingAmount(14.78676478125,"volume"),"14.8 mL");
+});
+
+test("shopping imperial mode uses actual UK imperial volume measures",()=>{
+  const units=unitsWithSettings();
+  assert.equal(units.formatShoppingAmount(28.4130625,"volume","imperial"),"1 fl oz");
+  assert.equal(units.formatShoppingAmount(568.26125,"volume","imperial"),"1 pt");
+  assert.equal(units.formatShoppingQuantity("1 L","imperial"),"1.76 pt");
+  assert.equal(units.formatShoppingQuantity("100 ml","imperial"),"3.52 fl oz");
+  assert.equal(units.formatShoppingQuantity("1 kg","imperial"),"2.2 lb");
+  assert.equal(units.formatShoppingAmount(28.349523125,"mass","imperial"),"1 oz");
+  // Source recipe fluid ounces retain their established US convention.
+  assert.equal(units.formatShoppingQuantity("1 fl oz","imperial"),"1.04 fl oz");
+  assert.equal(units.formatQuantity("1 L","us"),"4.23 cups");
+});
+
+test("shopping quantity ranges and fractions scale before their final conversion",()=>{
+  const units=unitsWithSettings();
+  assert.equal(units.formatShoppingQuantity("1–2 tbsp","metric",2),"29.6–59.1 mL");
+  assert.equal(units.formatShoppingQuantity("1/2–1 lb","metric",2),"454–907 g");
+  assert.equal(units.formatShoppingQuantity("100–1000 ml","imperial"),"0.176–1.76 pt");
+  assert.equal(units.formatShoppingQuantity("½ cup","metric",2),"237 mL");
+  assert.equal(units.formatShoppingQuantity("1,5 l","imperial"),"2.64 pt");
+});
+
+test("shopping package sizes convert independently of scaled package counts",()=>{
+  const units=unitsWithSettings();
+  assert.equal(units.formatShoppingQuantity("1 can (400 g)","imperial"),"1 can (14.1 oz)");
+  assert.equal(units.formatShoppingQuantity("1 can (400 g)","imperial",2),"2 cans (14.1 oz each)");
+  assert.equal(units.formatShoppingQuantity("2 cans (1 lb each)","metric",0.5),"1 can (454 g)");
+  assert.equal(units.formatShoppingQuantity("1 bottle (1 L)","imperial",2),"2 bottles (1.76 pt each)");
+  assert.equal(units.formatShoppingQuantity("1 can (small)","metric",2),"2 cans (small each)");
+});
+
+test("shopping helpers retain counts and descriptive quantities without inferring dimensions",()=>{
+  const units=unitsWithSettings();
+  assert.equal(units.formatShoppingQuantity("2 cloves","imperial",0.5),"1 clove");
+  assert.equal(units.formatShoppingQuantity("2","metric",2),"4");
+  assert.equal(units.formatShoppingQuantity(2,"imperial",2),"4");
+  assert.equal(units.formatShoppingAmount(3,"count:clove","imperial"),"3 cloves");
+  assert.equal(units.formatShoppingAmount(2,"count:piece"),"2");
+  for(const quantity of ["to taste","1 packed cup","1 cup chopped","1,000 ml","1/0 cup","3–2 tbsp"]) {
+    assert.equal(units.formatShoppingQuantity(quantity,"imperial",2),quantity);
+  }
+});
+
+test("shopping conversions remain stable when toggled repeatedly from raw quantities",()=>{
+  const units=unitsWithSettings();
+  const quantity="1/3 cup";
+  const original=units.parseAmount(quantity).amount;
+  const expectedMetric=units.formatShoppingQuantity(quantity,"metric",7);
+  const expectedImperial=units.formatShoppingQuantity(quantity,"imperial",7);
+  assert.equal(expectedMetric,"552 mL");
+  assert.equal(expectedImperial,"19.4 fl oz");
+  for(let index=0;index<10;index++) {
+    assert.equal(units.formatShoppingAmount(original*7,"volume","metric"),expectedMetric);
+    assert.equal(units.formatShoppingAmount(original*7,"volume","imperial"),expectedImperial);
+  }
+});
+
+test("the saved default unit preference is read for every recipe and survives a new session",()=>{
+  const recipe={id:"soup",ingredients:[{quantity:"1 cup"}]};
+  for(const preference of ["original","metric","imperial"]) {
+    const settings={defaultUnitSystem:preference};
+    const units=unitsWithSettings(settings);
+    assert.equal(units.defaultSystem(),preference);
+    assert.equal(units.recipeSystem(recipe),preference);
+    assert.equal(unitsWithSettings(settings).recipeSystem(recipe),preference);
+  }
+  const units=unitsWithSettings();
+  for(const value of [undefined,null,"us","Metric",false,0,{},[]]) {
+    assert.equal(units.defaultSystem({defaultUnitSystem:value}),"original");
+  }
+  assert.equal(units.defaultSystem(null),"original");
+});
+
+test("forced metric and imperial preferences temporarily swap to original and back per recipe",()=>{
+  const curry={id:"curry",ingredients:[{quantity:"500 g"}]};
+  const soup={id:"soup",ingredients:[{quantity:"1 cup"}]};
+  for(const preference of ["metric","imperial"]) {
+    const units=unitsWithSettings({defaultUnitSystem:preference});
+    assert.equal(units.recipeSwapTarget(curry),"original");
+    units.swapSystem(curry);
+    assert.equal(units.recipeSystem(curry),"original");
+    assert.equal(units.recipeSystem(soup),preference);
+    assert.equal(units.recipeSwapTarget(curry),preference);
+    units.swapSystem(curry);
+    assert.equal(units.recipeSystem(curry),preference);
+  }
+});
+
+test("recipe-default swaps expose metric or imperial targets while counts need no conversion",()=>{
+  const units=unitsWithSettings();
+  const metric={id:"metric",ingredients:[{quantity:"500 g"}]};
+  const customary={id:"customary",ingredients:[{quantity:"1 cup"}]};
+  const counts={id:"counts",ingredients:[{quantity:"3 cloves"}]};
+  assert.equal(units.recipeSwapTarget(metric),"imperial");
+  assert.equal(units.recipeSwapTarget(customary),"metric");
+  assert.equal(units.recipeSwapTarget(counts),"");
+  units.swapSystem(counts);
+  assert.equal(units.recipeSystem(counts),"original");
+  units.swapSystem(customary);
+  assert.equal(units.recipeSystem(customary),"metric");
+  assert.equal(units.recipeSwapTarget(customary),"original");
+});
+
+test("changing the default invalidates temporary swaps for the current recipe and other recipes",()=>{
+  const settings={defaultUnitSystem:"metric"};
+  const units=unitsWithSettings(settings);
+  const curry={id:"curry",ingredients:[{quantity:"500 g"}]};
+  const soup={id:"soup",ingredients:[{quantity:"1 cup"}]};
+  units.swapSystem(curry);
+  assert.equal(units.recipeSystem(curry),"original");
+  settings.defaultUnitSystem="imperial";
+  assert.equal(units.recipeSystem(curry),"imperial");
+  assert.equal(units.recipeSwapTarget(curry),"original");
+  units.swapSystem(soup);
+  assert.equal(units.recipeSystem(soup),"original");
+  settings.defaultUnitSystem="metric";
+  assert.equal(units.recipeSystem(curry),"metric");
+  settings.defaultUnitSystem="imperial";
+  assert.equal(units.recipeSystem(soup),"imperial");
+});
+
+test("recipe display uses forced systems for package contents without changing original or legacy US formatting",()=>{
+  const units=unitsWithSettings();
+  assert.equal(units.formatRecipeQuantity("1 can (14 oz)","metric",2),"2 cans (397 g each)");
+  assert.equal(units.formatRecipeQuantity("1 bottle (1 L)","imperial",2),"2 bottles (1.76 pt each)");
+  assert.equal(units.formatRecipeQuantity("1 can (400 g)","original",2),"2 cans (400 g each)");
+  assert.equal(units.formatRecipeQuantity("1 can (400 g)","original"),"1 can (400 g)");
+  assert.equal(units.formatRecipeQuantity("1 L","us"),"4.23 cups");
+  assert.equal(units.formatQuantity("1 L","imperial"),"1.76 pt");
+  assert.equal(units.formatQuantity("1 L","us"),"4.23 cups");
+});
+
+test("settings reads invalidate swaps even when the preference changes twice before revisiting a recipe",()=>{
+  const settings={defaultUnitSystem:"metric"};
+  const units=unitsWithSettings(settings);
+  const curry={id:"curry",ingredients:[{quantity:"500 g"}]};
+  units.swapSystem(curry);
+  assert.equal(units.recipeSystem(curry),"original");
+  // Inspecting a supplied settings object validates it without changing live
+  // temporary recipe choices.
+  assert.equal(units.defaultSystem({defaultUnitSystem:"imperial"}),"imperial");
+  assert.equal(units.recipeSystem(curry),"original");
+  settings.defaultUnitSystem="imperial";
+  assert.equal(units.defaultSystem(),"imperial");
+  settings.defaultUnitSystem="metric";
+  assert.equal(units.defaultSystem(),"metric");
+  assert.equal(units.recipeSystem(curry),"metric");
 });

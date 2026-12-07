@@ -4,9 +4,17 @@ Static recipe app with optional Google Drive sync.
 
 Run the regression tests with `node --test` on Node.js 22 or newer. The Drive tests use a fake service and never access a Google account. GitHub Actions also runs the tests on pushes and pull requests.
 
-Pantry changes save automatically and are restored when you reopen the same site in the same browser profile. The pantry is personal and stays separate from the shared Google Drive collection. Empty items stay in the pantry for easy restocking, and the trash icon removes an item from the list. Use **+** beside a recipe ingredient to add the amount you bought to your pantry. Leave the amount blank to mark it on hand. Missing or short amounts are advisory and never hide recipes.
+Open **Shopping list** to select recipes and choose servings. The combined ingredient checklist recalculates and saves automatically whenever you change a selection or serving count. You can also use **Add to shopping list** on a recipe to use its currently selected servings. The button confirms **Added ✓** and keeps you on the recipe so you can continue browsing. Recipe ingredients and their serving controls remain available on each recipe.
 
-After cooking, review the ingredients used from your pantry. Change the suggested amounts or mark an ingredient out of stock if you finished it. The pantry changes only if you choose to apply the review. You can also finish the recipe without updating stock.
+Compatible quantities combine automatically. Shopping lists use your default units from Settings, falling back to metric for **Recipe default**: g/kg for weights and mL/L for volumes, including spoon measurements. Use the **Metric / Imperial** switch at the top right to change the checklist, source amounts, copied list, and printout. Your choice saves in this browser; switching units preserves checked items and leaves the shared recipes unchanged. Counts and unknown text such as "to taste" keep their meaning, and recognized weights inside package descriptions convert with the selected units. Check off items as you shop, copy the list, or print it. Your selections and checklist save in this browser, separately from the shared Google Drive recipe collection.
+
+In **Settings → Default units**, choose **Recipe default**, **Metric**, or **Imperial**. The initial **Recipe default** keeps recipe measurements as written; Metric and Imperial apply conversions to recipe ingredients and cooking prep. The preference saves in this browser. You can still swap units on an individual recipe or change the shopping-list switch. Changing Default units resets these overrides to the new default, while preserving recipe data, serving counts, and checked shopping items.
+
+**Finish** in cooking mode marks the recipe as cooked and returns to the recipe. Cooking history remains saved on this device.
+
+## Local preview
+
+Serve this folder with a static HTTP server on port 8000, then open `http://localhost:8000`. The shopping utility is available directly at `http://localhost:8000/#/shopping-list`. In VS Code, open the preview URL using the integrated browser or Simple Browser to keep it in an editor tab.
 
 ## Deploy to GitHub Pages
 

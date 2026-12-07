@@ -25,7 +25,7 @@ remove the background box both "Recipes and Edit" sit in
 
 ########################## Recipe Card updates ####################
 
-lets add catergories to each card - 
+lets add catergories to each card -
 Dinner
 Breakfast
 Starter
@@ -49,8 +49,13 @@ In the prep state, dont show ingredience items that dont need prepping (you dont
 Update the exiting import prompt and json to account all of the above.
 
 ############ Filter Updates ################
-The filter dont really work as intended yet, make them more logical - Time filter should show all items less than the selected time. Rating should show only items at and above the requested rating. Remove the "ingredient" filter and just have the "meat" one
+The filter dont really work as intended yet, make them more logical - Time filter should show all items less than the selected time. Rating should show only items at and above the requested rating.
 
-########### Pantry Updates ###################
+########### Completed Updates ###################
 
-Remove the pantry and all references to it entirely.
+[x] Remove the standalone ingredient listing and stock tracking. Keep ingredient amounts on each recipe.
+[x] Remove the ingredient filter; retain the meat filter.
+[x] Add recipe-generated shopping lists with automatic totals when recipe selections or servings change, a saved checklist, copy, and print.
+[x] Default shopping quantities to metric and add a saved Metric / Imperial switch for the checklist, source amounts, copy, and print.
+[x] Add per-browser Default units in Settings: Recipe default, Metric, or Imperial, applied across recipe ingredients, cooking prep, and the shopping list.
+[x] Finish cooking directly and preserve cooking history on this device.

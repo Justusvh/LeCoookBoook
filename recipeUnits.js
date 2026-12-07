@@ -1,5 +1,6 @@
 const RecipeUnits = (() => {
-  const swappedRecipes = new Set();
+  const swappedRecipes = new Map();
+  let swapDefault = null;
   const units = new Map([
     ["ml", {kind:"volume", system:"metric", factor:1, aliases:["milliliter","milliliters","millilitre","millilitres"]}],
     ["cl", {kind:"volume", system:"metric", factor:10, aliases:["centiliter","centiliters","centilitre","centilitres"]}],
@@ -50,8 +51,27 @@ const RecipeUnits = (() => {
     }
     return metric===us ? first : metric>us ? "metric" : "us";
   }
+  function defaultSystem(settings=Inventory.getSettings()) {
+    const preference=settings?.defaultUnitSystem;
+    const system=preference==="metric"||preference==="imperial"?preference:"original";
+    if(arguments.length===0&&swapDefault!==system) {
+      swappedRecipes.clear();
+      swapDefault=system;
+    }
+    return system;
+  }
   function recipeSystem(recipe) {
-    return (swappedRecipes.has(recipe.id)&&alternateSystem(recipe))||"original";
+    const preference=defaultSystem();
+    const temporary=swappedRecipes.get(recipe.id);
+    return temporary?.preference===preference?temporary.system:preference;
+  }
+  function recipeSwapTarget(recipe) {
+    const system=recipeSystem(recipe);
+    const preference=defaultSystem();
+    if(system!==preference) return preference;
+    if(preference!=="original") return "original";
+    const alternate=alternateSystem(recipe);
+    return alternate==="us"?"imperial":alternate;
   }
   function saveValue(id,key,value) {
     const settings=Inventory.getSettings();
@@ -60,8 +80,11 @@ const RecipeUnits = (() => {
     Inventory.saveSettings({...settings,[key]:Object.fromEntries(overrides)});
   }
   function swapSystem(recipe) {
-    if(swappedRecipes.has(recipe.id)) swappedRecipes.delete(recipe.id);
-    else if(alternateSystem(recipe)) swappedRecipes.add(recipe.id);
+    const target=recipeSwapTarget(recipe);
+    if(!target) return;
+    const preference=defaultSystem();
+    if(target===preference) swappedRecipes.delete(recipe.id);
+    else swappedRecipes.set(recipe.id,{preference,system:target});
   }
   function servingCount(value) {
     if(typeof value!=="string"&&typeof value!=="number") return null;
@@ -117,7 +140,7 @@ const RecipeUnits = (() => {
     const count=["each","count","pc","pcs"].includes(name)?"piece":counts.get(name)?.[0];
     return count ? {amount,dimension:`count:${count}`} : null;
   }
-  function pantryAmount(quantity,defaultUnit="each") {
+  function parseAmount(quantity,defaultUnit="each") {
     if(typeof quantity!=="string"&&typeof quantity!=="number") return null;
     const text=String(quantity).trim().replaceAll("⁄","/");
     const packageAmount=/^(.*?)\s*\(([^()]*)\)$/.exec(text);
@@ -131,13 +154,14 @@ const RecipeUnits = (() => {
     const preferred=convertibleAmount(1,defaultUnit);
     return convertibleAmount(amount,preferred?.dimension.startsWith("count:")?defaultUnit:"each");
   }
-  function pantryQuantityLabel(quantity,unit) {
+  function quantityLabel(quantity,unit) {
     const name=unitName(unit);
     const label=name==="each" ? "" : counts.get(name)?.[quantity===1?0:1] ??
       ({ml:"mL",l:"L"}[name]||unit);
     return `${numbers.format(quantity)}${label?` ${label}`:""}`;
   }
   function formatQuantity(quantity,system,scale=1) {
+    if(system==="imperial") return formatShoppingQuantity(quantity,system,scale);
     const scaled=Number.isFinite(scale)&&scale>0&&scale!==1;
     const conversion=system==="metric"||system==="us";
     if(!scaled&&!conversion) return quantity;
@@ -173,9 +197,77 @@ const RecipeUnits = (() => {
     return `${displayed.join("–")}${label?` ${label}`:""}${sizeNote}`;
   }
 
+  function formatRecipeQuantity(quantity,system,scale=1) {
+    return system==="metric"||system==="imperial"
+      ? formatShoppingQuantity(quantity,system,scale) : formatQuantity(quantity,system,scale);
+  }
+
+  function shoppingDisplayUnit(dimension,system,value) {
+    if(dimension==="mass") {
+      if(system==="imperial") return value>=units.get("lb").factor
+        ? {factor:units.get("lb").factor,label:"lb"} : {factor:units.get("oz").factor,label:"oz"};
+      return value>=1000 ? {factor:1000,label:"kg"} : {factor:1,label:"g"};
+    }
+    if(dimension==="volume") {
+      // These are UK imperial measures. Recipe input cups, spoons and fluid
+      // ounces continue to use the existing US recipe conversion factors.
+      if(system==="imperial") return value>=568.26125
+        ? {factor:568.26125,label:"pt"} : {factor:28.4130625,label:"fl oz"};
+      return value>=1000 ? {factor:1000,label:"L"} : {factor:1,label:"mL"};
+    }
+    return null;
+  }
+  function shoppingMeasuredLabel(amounts,dimension,system) {
+    const target=shoppingDisplayUnit(dimension,system,amounts.at(-1));
+    return target ? `${amounts.map(amount=>numbers.format(amount/target.factor)).join("–")} ${target.label}` : "";
+  }
+  function formatShoppingAmount(baseAmount,dimension,system="metric") {
+    if(typeof baseAmount!=="number"||!Number.isFinite(baseAmount)||baseAmount<0) return "";
+    const measured=shoppingMeasuredLabel([baseAmount],dimension,system);
+    if(measured) return measured;
+    if(typeof dimension==="string"&&dimension.startsWith("count:")) {
+      const unit=dimension==="count:piece"?"each":dimension.slice("count:".length);
+      return quantityLabel(baseAmount,unit);
+    }
+    return "";
+  }
+  function formatShoppingQuantity(quantity,system="metric",scale=1) {
+    if(typeof quantity!=="string"&&typeof quantity!=="number") return quantity;
+    const text=String(quantity).trim().replaceAll("⁄","/");
+    const packageAmount=/^(.*?)\s*\(([^()]*)\)$/.exec(text);
+    const match=(packageAmount?.[1]??text).match(quantityPattern);
+    if(!match) return quantity;
+    const [,first,last,unitText=""]=match;
+    const name=unitName(unitText);
+    const definition=units.get(aliases.get(name));
+    const count=counts.get(name);
+    const genericCount=["each","count","pc","pcs"].includes(name);
+    if(name&&!definition&&!count&&!genericCount) return quantity;
+    if(packageAmount&&!packageNames.has(name)) return quantity;
+    const ratio=Number.isFinite(scale)&&scale>0?scale:1;
+    // Work from the original parsed numbers, retaining full precision until
+    // the final display. Toggling a shopping list never re-parses rounded text.
+    const amounts=(last?[first,last]:[first]).map(value=>readAmount(value)*ratio);
+    if(amounts.some(value=>!Number.isFinite(value)||value<0)||amounts[0]>amounts.at(-1)) return quantity;
+    if(definition) {
+      const baseAmounts=amounts.map(value=>value*definition.factor);
+      if(baseAmounts.some(value=>!Number.isFinite(value))) return quantity;
+      return shoppingMeasuredLabel(baseAmounts,definition.kind,system);
+    }
+    const plural=amounts.at(-1)!==1;
+    const label=count?.[Number(plural)]||(genericCount&&name!=="each"?(plural?"pieces":"piece"):name);
+    let sizeNote="";
+    if(packageAmount) {
+      const rawSize=packageAmount[2].trim().replace(/\s+each$/i,"");
+      const size=formatShoppingQuantity(rawSize,system);
+      sizeNote=` (${size}${plural?" each":""})`;
+    }
+    return `${amounts.map(value=>numbers.format(value)).join("–")}${label?` ${label}`:""}${sizeNote}`;
+  }
+
   return {
-    alternateSystem,recipeSystem,swapSystem,
-    servingCount,servingOverride,recipeServings,servingScale,saveServingOverride,formatQuantity,
-    convertibleAmount,pantryAmount,pantryQuantityLabel
+    alternateSystem,defaultSystem,recipeSystem,recipeSwapTarget,swapSystem,
+    servingCount,servingOverride,recipeServings,servingScale,saveServingOverride,formatQuantity,formatRecipeQuantity,
+    convertibleAmount,parseAmount,quantityLabel,formatShoppingQuantity,formatShoppingAmount
   };
 })();

@@ -8,7 +8,6 @@ function recipeId(value="") {
   function ingredientName(ingredients, id) {
     return ingredients?.find(item => (item.id ?? ingredientId(item.name)) === id)?.name
       ?? Inventory.ingredients.find(item => item.id === id)?.name
-      ?? Inventory.getPantry().items.find(item => item.id === id)?.name
       ?? id;
   }
   function escapeHtml(value="") { return String(value).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#039;"}[c])); }
@@ -25,7 +24,6 @@ function recipeId(value="") {
 
   function openSelector(selectedIds=[],multiple=true,onChange=()=>{}) {
     const catalog=new Map(Inventory.ingredients.map(item=>[item.id,item]));
-    for(const item of Inventory.getPantry().items) if(!catalog.has(item.id)) catalog.set(item.id,item);
     const choices=[...catalog.values()].sort((a,b)=>a.name.localeCompare(b.name));
     const categories=Inventory.categories.filter(category=>choices.some(item=>item.category===category.id));
     document.getElementById("modal-root").innerHTML=ingredientSelector(categories);
