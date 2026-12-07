@@ -41,7 +41,7 @@ const ShoppingList = (() => {
     readError = false;
   }
   function signature(selections) {
-    return JSON.stringify({version:2,selections});
+    return JSON.stringify({version:3,selections});
   }
   function currentPlan(recipes,selections) {
     const byId = new Map(recipes.map(recipe => [recipe.id,recipe]));
@@ -53,7 +53,7 @@ const ShoppingList = (() => {
     // In particular, a range must never be treated as its lower endpoint.
     if(!/^(?:(?:\d+\s+)?\d+\s*[\/⁄]\s*\d+|(?:\d+\s*)?[¼½¾⅓⅔⅛⅜⅝⅞]|\d+(?:[.,]\d+)?|[.,]\d+)\s*(?:[a-z][a-z.\s]*)?$/i.test(raw)) return null;
     const info = Inventory.ingredientInfo(name);
-    return RecipeUnits.parseAmount(raw,info.unit);
+    return RecipeUnits.ingredientAmount(raw,name,info.unit);
   }
   function generate(recipes,selections,unitSystem = "metric") {
     const plan = currentPlan(recipes,selections);
@@ -63,7 +63,7 @@ const ShoppingList = (() => {
       for(const [ingredientIndex,ingredient] of recipe.ingredients.entries()) {
         const parsed = measure(ingredient.quantity,ingredient.name);
         const info = Inventory.ingredientInfo(ingredient.name);
-        const quantity = String(RecipeUnits.formatShoppingQuantity(ingredient.quantity,unitSystem,scale) ?? "").trim();
+        const quantity = String(RecipeUnits.formatShoppingQuantity(ingredient.quantity,unitSystem,scale,ingredient) ?? "").trim();
         const originalQuantity = String(RecipeUnits.formatQuantity(ingredient.quantity,"original",scale) ?? "").trim();
         const safe = parsed && Number.isFinite(parsed.amount * scale);
         const dimension = parsed?.dimension === "count:tin" ? "count:can" : parsed?.dimension;
@@ -97,6 +97,10 @@ const ShoppingList = (() => {
     const index = state.selections.findIndex(item => item.id === selected.id);
     if(index < 0) state.selections.push(selected); else state.selections[index] = selected;
     save(generatedState([],state.selections,state.items,shoppingSystem(state)));
+  }
+  function hasRecipe(recipe,servings = RecipeUnits.recipeServings(recipe)) {
+    const selected = snapshot(recipe,servings);
+    return getState().selections.some(selection => selection.id === selected.id && JSON.stringify(selection) === JSON.stringify(selected));
   }
   function shoppingSystem(state) {
     return state.defaultUnitSystem === RecipeUnits.defaultSystem() ? state.unitSystem : defaultShoppingSystem();
@@ -229,5 +233,5 @@ const ShoppingList = (() => {
     });
     page.querySelector("#shopping-print").addEventListener("click",() => window.print());
   }
-  return {render,bind,setRecipe,setUnitSystem,resetUnitsToDefault,getState,generate,listText};
+  return {render,bind,setRecipe,hasRecipe,setUnitSystem,resetUnitsToDefault,getState,generate,listText};
 })();

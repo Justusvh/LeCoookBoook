@@ -72,6 +72,44 @@ test("the copied prompt and its valid example reflect changed cookbook settings"
   assert.equal(example.category,"Picnic");
   assert.equal(example.pot_count,0);
   assert.equal(parse(example).title,"Lemon Chickpea Salad");
+  assert.equal(example.ingredients.find(ingredient=>ingredient.name==="Olive oil").quantity,"15 mL");
+});
+
+test("the prompt distinguishes solid mass from liquid volume and prioritizes source metric amounts",()=>{
+  const prompt=importer().api.getPrompt();
+  assert.match(prompt,/measured solids in g or kg.*liquids in mL or L/);
+  assert.match(prompt,/Prefer metric weights or volumes supplied by the source recipe/);
+  assert.match(prompt,/ingredient-specific weight equivalent or density/);
+  assert.match(prompt,/1 cup of plain\/all-purpose flour is approximately 120 g/);
+  assert.match(prompt,/1 cup of stock is approximately 237 mL/);
+  assert.match(prompt,/Never convert 1 cup of flour to 237 g or 237 mL/);
+  assert.match(prompt,/do not assume every cup is 250 mL/);
+  assert.match(prompt,/ask for clarification or a source metric amount.*instead of inventing a conversion/);
+  assert.match(prompt,/same metric amounts in prep notes and step instructions/);
+});
+
+test("the prompt keeps counts and package sizes while both examples use metric measured amounts",()=>{
+  const {api,settings,parse}=importer();
+  for(const maxPotCount of [1,3]) {
+    settings.set({...settings.get(),maxPotCount});
+    const prompt=api.getPrompt();
+    assert.match(prompt,/Preserve useful counts such as eggs, onions, cloves, cans, and pinches/);
+    assert.match(prompt,/keep "to taste"/);
+    assert.match(prompt,/"1 can \(400 g\)" or "1 bottle \(500 mL\)"/);
+    const example=JSON.parse(/Example:\s*\n([\s\S]*?)\n\s*Recipe to convert:/.exec(prompt)[1]);
+    assert.doesNotThrow(()=>parse(example));
+    assert.equal(example.ingredients.find(ingredient=>ingredient.name==="Chickpeas").quantity,"1 can (400 g)");
+    for(const ingredient of example.ingredients) assert.doesNotMatch(ingredient.quantity,/\b(?:cups?|tbsp|tsp|oz|lb)\b/i);
+  }
+});
+
+test("legacy cup quantities remain importable without inventing metric weights",()=>{
+  const {parse}=importer();
+  const result=parse(recipe({ingredients:[
+    {name:"Flour",quantity:"1 cup"},{name:"Stock",quantity:"1 cup"}
+  ],steps:[]}));
+  assert.equal(result.ingredients[0].quantity,"1 cup");
+  assert.equal(result.ingredients[1].quantity,"1 cup");
 });
 
 test("category support retains ingredient-reference and stage-order validation",()=>{

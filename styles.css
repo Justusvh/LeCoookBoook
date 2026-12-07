@@ -103,15 +103,17 @@ textarea { min-height:96px; padding:12px; resize:vertical; }
 .card-title-row h3 { margin:0; }
 .rating { color:#B45309; white-space:nowrap; }
 .card-meta { display:flex; gap:12px; color:var(--text-secondary); font-size:14px; margin-top:8px; }
+.card-meta > span:first-child { white-space:nowrap; }
+.card-diets { display:flex; flex-wrap:wrap; gap:4px 8px; }
 .recipe-grid.list .recipe-card { min-height:150px; display:grid; grid-template-columns:220px 1fr; }
 .recipe-grid.list .card-image { height:150px; }
 .recipe-grid.list .origin-strip { position:absolute; height:100%; width:7px; left:0; }
 .empty-state { text-align:center; padding:64px 24px; border:1px dashed var(--border); border-radius:16px; background:white; }
 .empty-icon { font-size:48px; }
 .recipe-detail-page { padding-top:12px; }
-.detail-header { position:sticky; top:64px; z-index:20; display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:12px; padding:8px 0; background:var(--bg); }
+.detail-header { position:sticky; top:64px; z-index:20; display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:12px; padding:8px 0; background:transparent; }
 .detail-actions { display:flex; align-items:center; gap:8px; }
-.detail-header .button { min-height:44px; padding-inline:16px; }
+.detail-header .button { min-height:44px; padding-inline:16px; background:var(--surface); }
 .detail-header .recipe-back { padding-inline:12px; }
 .recipe-cook-action { grid-area:action; justify-self:end; min-width:154px; min-height:48px; --primary-foreground:#1C1917; }
 .recipe-cook-button { width:100%; color:var(--primary-foreground); white-space:nowrap; }

@@ -12,7 +12,7 @@
 - Category groups: A small heading and horizontal separator above each nonempty group, retaining the selected grid/list layout within every group.
 
 ### RecipeDetail Layout
-- Header: 48px high, back arrow left, action icons right.
+- Header: Transparent toolbar with back arrow/Recipes left and author Edit action right. Individual button surfaces retain contrast without a shared background box.
 - Layout: 2 column layout on desktop (50/50), 1 column stack on tablet/mobile.
 - Left column: Image gallery and basic info.
 - Right column: Ingredients with serving controls and Add to shopping list action, followed by steps.

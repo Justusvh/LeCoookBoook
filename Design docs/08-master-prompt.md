@@ -55,6 +55,8 @@ Out of Scope: Social networking features, automated grocery ordering, nutritiona
 - Shared cookbook settings load from cookbook-settings.json; browser preferences stay personal. Connected settings saves detect conflicting remote changes.
 - Cooking mode correctly bundles steps and provides functioning timers.
 - Shopping lists scale selected recipes and combine compatible amounts without losing descriptive quantities. They follow the saved default units, using metric when Recipe default is selected. A saved Metric / Imperial switch changes the list display, copy, and print without changing shared recipe data.
+- Vegetarian filtering includes Vegan recipes, while Vegan filtering remains specific to Vegan recipes. Vegan recipes show both labels without rewriting their saved classification.
+- Ingredient-aware conversion uses curated mass equivalents for recognized solids; liquids and unknown ingredient densities remain volumes. Original saved quantities and the original-units option remain available.
 - Interface remains fully functional when offline after initial load, provided user has cached assets.
 - Device screen remains active during the execution of the Cooking Mode.
 
@@ -74,10 +76,12 @@ Out of Scope: Social networking features, automated grocery ordering, nutritiona
 - Header: Logo, SearchBar, FilterBar (Category, Time, Rating, Origin, Meat, PotCount), LayoutToggle (Grid/List).
 - Main: Category sections with headings and horizontal separators, each containing a RecipeGrid. Empty categories are hidden. Existing custom recipe categories remain visible even if removed from the configured choices.
 - RecipeCard: Displays recipe image, title, category, rating, and origin color strip. Reads from local Drive-sync cache.
+- Dietary labels: Vegan recipes also display Vegetarian. Vegetarian filtering/search includes both classifications; the Vegan filter includes only Vegan recipes.
 
 ### RecipeDetail
-- Header: EditButton, DeleteButton, BackButton.
+- Header: Transparent toolbar for Recipes/Back and author Edit controls. Individual button surfaces remain for legibility; there is no shared background box.
 - Content: RecipeHeader (Title, Tags, OriginColor), IngredientsList (amounts scale with selected servings and follow default units, with a temporary per-recipe swap), AddToShoppingListButton, StepsView (bundled by ingredient), GalleryView.
+- AddToShoppingListButton: First add stays on the recipe and shows Added ✓. A subsequent click opens the list when its saved recipe snapshot and servings still match; a changed recipe or serving count is added or updated first.
 
 ### AddRecipe
 - Header: Title "New Recipe", SaveButton.
@@ -93,6 +97,7 @@ Out of Scope: Social networking features, automated grocery ordering, nutritiona
 - Header: Title "Shopping list" and a top-right Metric / Imperial switch; list actions include copy, print, and clear.
 - Content: Recipe picker with selection checkboxes and per-recipe servings alongside a combined ingredient checklist that recalculates automatically as selections or serving counts change.
 - Quantities: Merge compatible units and retain incompatible measures as separate rows. Follow Settings default units, falling back to metric for Recipe default: g/kg and mL/L, including spoon amounts. Imperial view uses oz/lb and imperial fl oz/pints. Keep counts, descriptive text, and package structure intact while converting recognized content weights.
+- Ingredient-aware measures: Use curated exact ingredient-name matches to convert recognized baking solids from volume to mass before merging. Stock and other liquids remain volumes; unknown ingredient densities are not guessed.
 - Persistence: Automatically save selected recipes, calculated quantities, checked items, and the selected unit system in this browser. Switching units updates the checklist, source quantities, copy, and print without changing recipe data or checked items.
 
 ### Settings
@@ -129,7 +134,7 @@ Represents an individual recipe document stored as a JSON file in Google Drive.
 - **cook_time** (number, required) — Total time in minutes.
 - **servings** (number, optional) — Original number of people the ingredient amounts serve. User adjustments change displayed amounts without changing the saved recipe.
 - **rating** (number, required) — 1 to 5 integer.
-- **meat_type** (string, required) — e.g., Poultry, Beef, Vegan, Vegetarian.
+- **meat_type** (string, required) — e.g., Poultry, Beef, Vegan, Vegetarian. Keep the saved single classification; derive the additional Vegetarian label and filter membership for Vegan recipes at display time.
 - **pot_count** (number, required) — Number of pots/pans required. New recipes and imports use the shared maximum; older recipes retain higher saved values when edited.
 - **ingredients** (array, required) — List of objects with a plain ingredient name, quantity, optional ID, and optional free-text `prep` note. Cooking Mode uses the amounts and prep notes to build the opening checklist. Shopping lists match ingredient names and compatible quantity dimensions.
 - **steps** (array, required) — Ordered actions with ingredient IDs, heat, duration in minutes, and an optional `stage` of `prep`, `cook`, or `finish`. Set duration to 0 for steps without a timer. Use an empty array when the prep checklist covers the entire recipe.
@@ -148,6 +153,7 @@ Stored in cookbook-settings.json in the configured Drive root, with a browser ca
 Stored in browser localStorage, separately from shared recipes and settings.
 - Recipe selections retain recipe IDs, titles, original servings, selected servings, and ingredient snapshots.
 - Generated items retain the ingredient name, metric quantity, source recipes, and checked state. Display quantities are recalculated from the original ingredient snapshots; recognized amounts are combined at full precision before formatting to avoid drift when switching units.
+- For recognized ingredient names, a curated weight table converts volume measures of solids to mass before grouping. Table values are approximate ingredient equivalents; do not infer density for unknown foods or treat all cups as water. Liquids retain volume. This conversion does not rewrite saved recipe quantities.
 - Compatible quantity dimensions can be summed after scaling. Different dimensions remain separate; ranges and package descriptions keep their structure, and unknown text remains unchanged. Recognized weights inside package descriptions convert with the selected units.
 - A changed recipe selection or serving count immediately recalculates and saves the list. Checked items remain checked only when their calculated amount is unchanged.
 - The saved shopping-list unit system follows Default units unless manually changed using the list switch. Recipe default falls back to metric (g/kg and mL/L) for the combined list. Imperial view uses oz/lb and imperial fl oz/pints, with the same system applied to checklist amounts, source amounts, copy, and print. Changing this display setting preserves checked items and the original shared recipe quantities.
@@ -271,7 +277,7 @@ Le CoookBoook is playful, organized, and approachable, using a vibrant palette a
 - Category groups: A small heading and horizontal separator above each nonempty group, retaining the selected grid/list layout within every group.
 
 ### RecipeDetail Layout
-- Header: 48px high, back arrow left, action icons right.
+- Header: Transparent toolbar with back arrow/Recipes left and author Edit action right. Individual button surfaces retain contrast without a shared background box.
 - Layout: 2 column layout on desktop (50/50), 1 column stack on tablet/mobile.
 - Left column: Image gallery and basic info.
 - Right column: Ingredients with serving controls and Add to shopping list action, followed by steps.
@@ -310,13 +316,15 @@ Le CoookBoook is playful, organized, and approachable, using a vibrant palette a
 # 6. Interactions & states
 
 ## Interaction Flows
-1. Adding a Recipe: User opens Add Recipe, chooses a category, and enters the title, origin, time, rating, and ingredients. The import prompt includes schema version 2, shared categories, and the configured pot limit. Legacy imports without a category use Uncategorized. Step inputs use "ING" to open ingredient selection.
+1. Adding a Recipe: User opens Add Recipe, chooses a category, and enters the title, origin, time, rating, and ingredients. The import prompt includes schema version 2, shared categories, and the configured pot limit. It prefers metric amounts supplied by the source, ingredient-specific mass equivalents for solids, and metric volumes for liquids; it does not apply water density to every cup measure. Legacy imports without a category use Uncategorized. Step inputs use "ING" to open ingredient selection.
 2. Cooking Mode: The user selects a recipe, starts cooking, and works through the prep checklist and steps. Finish saves the recipe in cooking history and returns directly to the recipe.
-3. Shopping List: Users select one or more recipes and set servings. The combined ingredient checklist recalculates and saves immediately whenever a selection or serving count changes. They can also add a recipe directly from its detail page using its current servings. The button confirms Added ✓ and keeps them on the recipe to continue browsing. Compatible quantities combine; descriptive amounts, ranges, package sizes, and incompatible measures keep their meaning. Users check off items, copy or print the list, or clear the plan. Selections and checked items save in the browser.
+3. Shopping List: Users select one or more recipes and set servings. The combined ingredient checklist recalculates and saves immediately whenever a selection or serving count changes. They can also add a recipe directly from its detail page using its current servings. The first click confirms Added ✓ and stays on the recipe. Clicking Added ✓ opens the list if the recipe snapshot and servings already match; changing either makes the next click add or update those amounts first. Revisited recipes recognize an existing matching addition. Compatible quantities combine; descriptive amounts, ranges, package sizes, and incompatible measures keep their meaning. Users check off items, copy or print the list, or clear the plan. Selections and checked items save in the browser.
 4. Shopping Units: The list follows Settings default units, using metric for Recipe default, including converted spoon amounts. The top-right Metric / Imperial switch immediately changes the checklist, source amounts, copy, and print; its setting persists in this browser. Counts and unknown text remain unchanged, and recognized weights inside package descriptions convert. Switching units preserves checked items and the original shared recipes.
 5. Default Units: Users choose Recipe default, Metric, or Imperial in Settings. Recipe default is the initial preference and shows original recipe measurements; explicit Metric or Imperial applies to recipe ingredients and cooking prep. A manual recipe swap or shopping-list switch can override the default. Changing the global default clears temporary recipe swaps and resets list units to the new preference, using metric for Recipe default, while preserving recipes, servings, and checked items.
 6. Cookbook Settings: Users edit categories, origin colors, and the pot limit separately from personal preferences. Connected saves check the latest Drive file against their loaded baseline; conflicting changes are reported instead of silently overwritten. New origins receive a saved random color.
 7. Category Changes: The dashboard groups recipes and offers a category filter. On an explicit author save, a changed category moves the existing recipe folder and keeps recipe/photo IDs. Connecting or browsing reads legacy and categorized layouts without moving data.
+8. Dietary Filtering: Vegetarian includes Vegetarian and Vegan recipes; Vegan includes only Vegan recipes. Vegan cards and detail pages show both labels, with the original meat_type stored unchanged.
+9. Ingredient-Aware Conversion: Recipe ingredients, cooking prep, and shopping lists use curated known-ingredient mass equivalents for recognized solids and volume for liquids or unknown densities. A US cup of plain/all-purpose flour can display approximately 120 g while a cup of stock displays approximately 237 mL. The original recipe values remain available through the existing unit controls.
 
 ## Screen States
 ### Recipe Dashboard
@@ -391,6 +399,9 @@ Le CoookBoook is playful, organized, and approachable, using a vibrant palette a
 11. Change a recipe category, reload, and confirm the editor, card, category grouping, and filter agree. Verify imports follow shared category choices and preserve legacy Uncategorized recipes.
 12. Load flat legacy and nested categorized recipes together. Save one authorized recipe to change its category, and verify only that folder moves while its ID and photos remain intact.
 13. Connect two clients to shared settings, change categories/colors/pot limits, and check remote conflict handling. Confirm theme, servings, and units stay personal, caches are isolated by configured folder, and invalid or future shared schemas do not overwrite saved data.
+14. Check that the Recipes/Edit toolbar has no shared background box, Vegetarian results include Vegan recipes, and the Vegan filter remains specific. Confirm the saved meat_type is unchanged.
+15. Add a recipe to the shopping list and verify the first click stays on the recipe with Added ✓, the next matching click opens the list, and changed servings update the addition first.
+16. Compare recognized flour cups with stock cups in recipe ingredients, cooking prep, and shopping totals: metric results should use approximate mass for known flour and volume for stock. Verify unknown densities remain volumes, original values remain available, and import guidance prefers source metric amounts.
 
 ---
 

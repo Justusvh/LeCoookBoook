@@ -40,5 +40,7 @@ Out of Scope: Social networking features, automated grocery ordering, nutritiona
 - Shared cookbook settings load from cookbook-settings.json; browser preferences stay personal. Connected settings saves detect conflicting remote changes.
 - Cooking mode correctly bundles steps and provides functioning timers.
 - Shopping lists scale selected recipes and combine compatible amounts without losing descriptive quantities. They follow the saved default units, using metric when Recipe default is selected. A saved Metric / Imperial switch changes the list display, copy, and print without changing shared recipe data.
+- Vegetarian filtering includes Vegan recipes, while Vegan filtering remains specific to Vegan recipes. Vegan recipes show both labels without rewriting their saved classification.
+- Ingredient-aware conversion uses curated mass equivalents for recognized solids; liquids and unknown ingredient densities remain volumes. Original saved quantities and the original-units option remain available.
 - Interface remains fully functional when offline after initial load, provided user has cached assets.
 - Device screen remains active during the execution of the Cooking Mode.

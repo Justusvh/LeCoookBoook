@@ -164,12 +164,12 @@ const App = (() => {
       const q=filter.search.toLowerCase();
       const origin=Inventory.originName(r.origin,originNames);
       const category=CookbookSettings.categoryName(r.category);
-      if(q&&!`${r.title} ${r.origin} ${origin} ${r.meat_type} ${category}`.toLowerCase().includes(q))return false;
+      if(q&&!`${r.title} ${r.origin} ${origin} ${dietaryLabels(r.meat_type).join(" ")} ${category}`.toLowerCase().includes(q))return false;
       if(filter.category&&category!==CookbookSettings.categoryName(filter.category))return false;
       if(filter.time&&r.cook_time>Number(filter.time))return false;
       if(filter.rating&&r.rating<Number(filter.rating))return false;
       if(selectedOrigin&&Inventory.originKey(origin)!==selectedOrigin)return false;
-      if(filter.meat&&r.meat_type!==filter.meat)return false;
+      if(filter.meat&&!dietaryLabels(r.meat_type).includes(filter.meat))return false;
       if(filter.pots&&r.pot_count>Number(filter.pots))return false;
       return true;
     });
@@ -223,8 +223,9 @@ const App = (() => {
     if(source) return `<img src="${Forms.escapeHtml(source)}" alt="${Forms.escapeHtml(recipe.title)}" referrerpolicy="no-referrer">`;
     return `<span class="${fallbackClass}">${Forms.escapeHtml(recipe.imageEmoji||"🍽️")}</span>`;
   }
+  function dietaryLabels(meatType) { return meatType==="Vegan"?["Vegan","Vegetarian"]:[meatType]; }
   function card(r, origin, originColors) {
-    return `<article class="card recipe-card" data-id="${Forms.escapeHtml(r.id)}"><div class="origin-strip" style="background:${Forms.escapeHtml(originColors[origin]||"#F59E0B")}"></div><div class="card-image">${recipeArtwork(r,"card-placeholder")}</div><div class="card-body"><div class="card-title-row"><h3>${Forms.escapeHtml(r.title)}</h3><span class="rating">★ ${r.rating}</span></div><p class="recipe-category-label">${Forms.escapeHtml(CookbookSettings.categoryName(r.category))}</p><div class="card-meta"><span>${r.cook_time} min</span><span>${Forms.escapeHtml(r.meat_type)}</span></div></div></article>`;
+    return `<article class="card recipe-card" data-id="${Forms.escapeHtml(r.id)}"><div class="origin-strip" style="background:${Forms.escapeHtml(originColors[origin]||"#F59E0B")}"></div><div class="card-image">${recipeArtwork(r,"card-placeholder")}</div><div class="card-body"><div class="card-title-row"><h3>${Forms.escapeHtml(r.title)}</h3><span class="rating">★ ${r.rating}</span></div><p class="recipe-category-label">${Forms.escapeHtml(CookbookSettings.categoryName(r.category))}</p><div class="card-meta"><span>${r.cook_time} min</span><span class="card-diets">${dietaryLabels(r.meat_type).map(label=>`<span>${Forms.escapeHtml(label)}</span>`).join("")}</span></div></div></article>`;
   }
   function detailStep(step, index, ingredients) {
     const names=(step.ingredient_ids||[]).map(id=>Forms.ingredientName(ingredients,id)).join(", ");
@@ -240,7 +241,7 @@ const App = (() => {
       <div class="ingredient-description"><span>${name}</span>${prep}</div>
       <div class="ingredient-details">
         <div class="ingredient-quantities">
-          <strong class="ingredient-amount">${Forms.escapeHtml(RecipeUnits.formatRecipeQuantity(ingredient.quantity,system,scale))}</strong>
+          <strong class="ingredient-amount">${Forms.escapeHtml(RecipeUnits.formatRecipeQuantity(ingredient.quantity,system,scale,ingredient))}</strong>
         </div>
       </div>
     </div>`;
@@ -305,9 +306,7 @@ const App = (() => {
         resetServings.hidden=!RecipeUnits.servingOverride(recipe.id,settings);
       }
       ingredientList.innerHTML=ingredientRows(recipe,system,scale);
-      const added=shoppingButton.dataset.servings===String(servings);
-      shoppingButton.innerHTML=added?'Added <span aria-hidden="true">✓</span>':"Add to shopping list";
-      shoppingButton.classList.toggle("is-added",added);
+      syncShoppingButton(shoppingButton,ShoppingList.hasRecipe(recipe,servings));
     }
     swap?.addEventListener("click",()=>{
       RecipeUnits.swapSystem(recipe);
@@ -330,6 +329,13 @@ const App = (() => {
       saveServings(null);
       servingInput.focus();
     });
+    syncShoppingButton(shoppingButton,ShoppingList.hasRecipe(recipe));
+  }
+  function syncShoppingButton(button,added) {
+    button.innerHTML=added?'Added <span aria-hidden="true">✓</span>':"Add to shopping list";
+    button.classList.toggle("is-added",added);
+    button.title=added?"Open shopping list":"Add to shopping list";
+    button.setAttribute("aria-label",added?"Added to shopping list. Open shopping list":"Add to shopping list");
   }
   function recipeRatingValue(recipe) {
     const rating=Number(recipe.rating);
@@ -419,7 +425,7 @@ const App = (() => {
               <span class="tag">${Forms.escapeHtml(CookbookSettings.categoryName(r.category))}</span>
               <span class="tag">${Forms.escapeHtml(r.cook_time)} min</span>
               <span class="tag" style="border-left:4px solid ${Forms.escapeHtml(originColors[origin]||"#F59E0B")}">${Forms.escapeHtml(origin)}</span>
-              <span class="tag">${Forms.escapeHtml(r.meat_type)}</span>
+              ${dietaryLabels(r.meat_type).map(label=>`<span class="tag">${Forms.escapeHtml(label)}</span>`).join("")}
               <span class="tag">${Forms.escapeHtml(r.pot_count)} ${r.pot_count===1?"pot":"pots"}</span>
               ${renderRecipeRating(r)}
             </div>
@@ -443,10 +449,9 @@ const App = (() => {
     bindRecipeUnits(r);
     document.getElementById("add-shopping-list").addEventListener("click",event=>{
       try {
+        if(ShoppingList.hasRecipe(r)) { navigate("#/shopping-list"); return; }
         ShoppingList.setRecipe(r,RecipeUnits.recipeServings(r));
-        event.currentTarget.innerHTML='Added <span aria-hidden="true">✓</span>';
-        event.currentTarget.classList.add("is-added");
-        event.currentTarget.dataset.servings=String(RecipeUnits.recipeServings(r));
+        syncShoppingButton(event.currentTarget,true);
       } catch { toast("Could not save your shopping list in this browser."); }
     });
     document.getElementById("back-detail").addEventListener("click",()=>location.hash="#/");

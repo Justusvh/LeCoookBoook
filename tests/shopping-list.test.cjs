@@ -73,14 +73,50 @@ test("detail additions persist, replace servings without duplicating recipes, an
   const first = shopping({storage});
   const pasta = recipe("pasta",[["Pasta","250 g"]],2);
   first.setRecipe(pasta,4);
+  assert.equal(first.hasRecipe(pasta,4),true);
+  assert.equal(first.hasRecipe(pasta,2),false);
+  assert.equal(first.hasRecipe({...pasta,ingredients:[{name:"Pasta",quantity:"500 g"}]},4),false);
   assert.equal(first.getState().items[0].quantity,"500 g");
   const restored = shopping({storage});
   assert.equal(restored.getState().selections[0].baseServings,2);
+  assert.equal(restored.hasRecipe(pasta,4),true);
   restored.setRecipe(pasta,6);
   assert.equal(restored.getState().items[0].quantity,"750 g");
   assert.equal(restored.getState().selections.length,1);
   restored.setRecipe(recipe("sauce",[["Pasta","250 g"]]),2);
   assert.equal(restored.getState().items[0].quantity,"1 kg");
+});
+
+test("ingredient-aware shopping totals combine flour cups with grams and keep stock as volume",() => {
+  const list = shopping();
+  const recipes = [recipe("pie",[["Flour","1 cup"],["Vegetable stock","1 cup"]]),recipe("sauce",[["Flour","120 g"],["Vegetable stock","250 ml"]])];
+  const rows = list.generate(recipes,[{id:"pie",servings:2},{id:"sauce",servings:2}]);
+  assert.equal(rows.length,2);
+  assert.equal(rows.find(row=>row.name === "Flour").quantity,"240 g");
+  assert.equal(rows.find(row=>row.name === "Flour").sources[0].quantity,"120 g");
+  assert.equal(rows.find(row=>row.name === "Vegetable stock").quantity,"487 mL");
+  const imperial = list.generate(recipes,[{id:"pie",servings:2},{id:"sauce",servings:2}],"imperial");
+  assert.equal(imperial.find(row=>row.name === "Flour").quantity,"8.47 oz");
+  assert.equal(imperial.find(row=>row.name === "Vegetable stock").quantity,"17.1 fl oz");
+});
+
+test("saved flour lists migrate from volume to mass before checkboxes are used",() => {
+  const storage = new Map();
+  const flour = recipe("bread",[["Flour","1 cup"]]);
+  shopping({storage}).setRecipe(flour,2);
+  const saved = JSON.parse(storage.get(KEY));
+  saved.generated = JSON.stringify({version:2,selections:saved.selections});
+  saved.items[0].id = JSON.stringify(["flour","volume",""]);
+  saved.items[0].quantity = "237 mL";
+  saved.items[0].checked = true;
+  storage.set(KEY,JSON.stringify(saved));
+  const list = shopping({storage});
+  const html = list.render([flour]);
+  assert.equal(list.getState().items[0].quantity,"120 g");
+  assert.equal(list.getState().items[0].checked,false);
+  assert.match(list.getState().items[0].id,/mass/);
+  assert.match(html,/120 g/);
+  assert.equal(JSON.parse(storage.get(KEY)).items[0].quantity,"120 g");
 });
 
 test("checked items survive regeneration only while their total amount stays the same",() => {

@@ -38,3 +38,6 @@
 11. Change a recipe category, reload, and confirm the editor, card, category grouping, and filter agree. Verify imports follow shared category choices and preserve legacy Uncategorized recipes.
 12. Load flat legacy and nested categorized recipes together. Save one authorized recipe to change its category, and verify only that folder moves while its ID and photos remain intact.
 13. Connect two clients to shared settings, change categories/colors/pot limits, and check remote conflict handling. Confirm theme, servings, and units stay personal, caches are isolated by configured folder, and invalid or future shared schemas do not overwrite saved data.
+14. Check that the Recipes/Edit toolbar has no shared background box, Vegetarian results include Vegan recipes, and the Vegan filter remains specific. Confirm the saved meat_type is unchanged.
+15. Add a recipe to the shopping list and verify the first click stays on the recipe with Added ✓, the next matching click opens the list, and changed servings update the addition first.
+16. Compare recognized flour cups with stock cups in recipe ingredients, cooking prep, and shopping totals: metric results should use approximate mass for known flour and volume for stock. Verify unknown densities remain volumes, original values remain available, and import guidance prefers source metric amounts.

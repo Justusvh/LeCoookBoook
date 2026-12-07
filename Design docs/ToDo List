@@ -12,7 +12,6 @@ Add a Dev button that refreshes that wipes the cache for the page and reloads it
 Put the cooking task into a box so its easier to read. Same with the timer.
 Make the timer much bigger.
 
-remove the background box both "Recipes and Edit" sit in
 
 ########################## Next Recipe Structure Updates ####################
 
@@ -42,3 +41,7 @@ Update the import prompt and JSON as ingredient sections, step sections, and adv
 [x] Filter time at or below the selected minutes and ratings at or above the selected stars.
 [x] Restrict authored-recipe Edit controls and mutations to the author.
 [x] Show borders on recipe cards and center their cover photos.
+[x] Remove the shared Recipes/Edit toolbar background while keeping individual button contrast.
+[x] Show Vegan recipes as both Vegan and Vegetarian; include both in Vegetarian results while keeping the Vegan filter specific and saved classifications unchanged.
+[x] Keep the first recipe-to-shopping-list addition on the recipe with Added ✓; a second matching click opens the list, and changed ingredients or servings update the addition first.
+[x] Use curated ingredient-specific mass equivalents for recognized solids and volume for liquids or unknown densities; update import guidance to prefer source metric amounts and preserve original recipe quantities.

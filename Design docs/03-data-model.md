@@ -10,7 +10,7 @@ Represents an individual recipe document stored as a JSON file in Google Drive.
 - **cook_time** (number, required) — Total time in minutes.
 - **servings** (number, optional) — Original number of people the ingredient amounts serve. User adjustments change displayed amounts without changing the saved recipe.
 - **rating** (number, required) — 1 to 5 integer.
-- **meat_type** (string, required) — e.g., Poultry, Beef, Vegan, Vegetarian.
+- **meat_type** (string, required) — e.g., Poultry, Beef, Vegan, Vegetarian. Keep the saved single classification; derive the additional Vegetarian label and filter membership for Vegan recipes at display time.
 - **pot_count** (number, required) — Number of pots/pans required. New recipes and imports use the shared maximum; older recipes retain higher saved values when edited.
 - **ingredients** (array, required) — List of objects with a plain ingredient name, quantity, optional ID, and optional free-text `prep` note. Cooking Mode uses the amounts and prep notes to build the opening checklist. Shopping lists match ingredient names and compatible quantity dimensions.
 - **steps** (array, required) — Ordered actions with ingredient IDs, heat, duration in minutes, and an optional `stage` of `prep`, `cook`, or `finish`. Set duration to 0 for steps without a timer. Use an empty array when the prep checklist covers the entire recipe.
@@ -29,6 +29,7 @@ Stored in cookbook-settings.json in the configured Drive root, with a browser ca
 Stored in browser localStorage, separately from shared recipes and settings.
 - Recipe selections retain recipe IDs, titles, original servings, selected servings, and ingredient snapshots.
 - Generated items retain the ingredient name, metric quantity, source recipes, and checked state. Display quantities are recalculated from the original ingredient snapshots; recognized amounts are combined at full precision before formatting to avoid drift when switching units.
+- For recognized ingredient names, a curated weight table converts volume measures of solids to mass before grouping. Table values are approximate ingredient equivalents; do not infer density for unknown foods or treat all cups as water. Liquids retain volume. This conversion does not rewrite saved recipe quantities.
 - Compatible quantity dimensions can be summed after scaling. Different dimensions remain separate; ranges and package descriptions keep their structure, and unknown text remains unchanged. Recognized weights inside package descriptions convert with the selected units.
 - A changed recipe selection or serving count immediately recalculates and saves the list. Checked items remain checked only when their calculated amount is unchanged.
 - The saved shopping-list unit system follows Default units unless manually changed using the list switch. Recipe default falls back to metric (g/kg and mL/L) for the combined list. Imperial view uses oz/lb and imperial fl oz/pints, with the same system applied to checklist amounts, source amounts, copy, and print. Changing this display setting preserves checked items and the original shared recipe quantities.

@@ -10,10 +10,12 @@
 - Header: Logo, SearchBar, FilterBar (Category, Time, Rating, Origin, Meat, PotCount), LayoutToggle (Grid/List).
 - Main: Category sections with headings and horizontal separators, each containing a RecipeGrid. Empty categories are hidden. Existing custom recipe categories remain visible even if removed from the configured choices.
 - RecipeCard: Displays recipe image, title, category, rating, and origin color strip. Reads from local Drive-sync cache.
+- Dietary labels: Vegan recipes also display Vegetarian. Vegetarian filtering/search includes both classifications; the Vegan filter includes only Vegan recipes.
 
 ### RecipeDetail
-- Header: EditButton, DeleteButton, BackButton.
+- Header: Transparent toolbar for Recipes/Back and author Edit controls. Individual button surfaces remain for legibility; there is no shared background box.
 - Content: RecipeHeader (Title, Tags, OriginColor), IngredientsList (amounts scale with selected servings and follow default units, with a temporary per-recipe swap), AddToShoppingListButton, StepsView (bundled by ingredient), GalleryView.
+- AddToShoppingListButton: First add stays on the recipe and shows Added ✓. A subsequent click opens the list when its saved recipe snapshot and servings still match; a changed recipe or serving count is added or updated first.
 
 ### AddRecipe
 - Header: Title "New Recipe", SaveButton.
@@ -29,6 +31,7 @@
 - Header: Title "Shopping list" and a top-right Metric / Imperial switch; list actions include copy, print, and clear.
 - Content: Recipe picker with selection checkboxes and per-recipe servings alongside a combined ingredient checklist that recalculates automatically as selections or serving counts change.
 - Quantities: Merge compatible units and retain incompatible measures as separate rows. Follow Settings default units, falling back to metric for Recipe default: g/kg and mL/L, including spoon amounts. Imperial view uses oz/lb and imperial fl oz/pints. Keep counts, descriptive text, and package structure intact while converting recognized content weights.
+- Ingredient-aware measures: Use curated exact ingredient-name matches to convert recognized baking solids from volume to mass before merging. Stock and other liquids remain volumes; unknown ingredient densities are not guessed.
 - Persistence: Automatically save selected recipes, calculated quantities, checked items, and the selected unit system in this browser. Switching units updates the checklist, source quantities, copy, and print without changing recipe data or checked items.
 
 ### Settings

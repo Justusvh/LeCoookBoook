@@ -271,3 +271,83 @@ test("settings reads invalidate swaps even when the preference changes twice bef
   assert.equal(units.defaultSystem(),"metric");
   assert.equal(units.recipeSystem(curry),"metric");
 });
+
+test("ingredient-aware metric quantities use flour weights while stock stays liquid volume",()=>{
+  const units=unitsWithSettings();
+  assert.equal(units.formatRecipeQuantity("1 cup","metric",1,"Flour"),"120 g");
+  assert.equal(units.formatShoppingQuantity("1 cup","metric",1,{name:"Plain Flour"}),"120 g");
+  assert.equal(units.formatRecipeQuantity("1 cup","metric",1,{name:"Chicken stock"}),"237 mL");
+  assert.equal(units.formatShoppingQuantity("1 tbsp","metric",1,"All-purpose flour"),"7.5 g");
+  assert.equal(units.formatShoppingQuantity("1 tsp","metric",1,"Baking powder"),"4 g");
+  assert.equal(units.formatShoppingQuantity("1/2 tsp","metric",1,"Baking soda"),"3 g");
+});
+
+test("different flour types use their own exact-name references without generic flour matching",()=>{
+  const units=unitsWithSettings();
+  assert.equal(units.formatShoppingQuantity("1 cup","metric",1,"Bread flour"),"120 g");
+  assert.equal(units.formatShoppingQuantity("1 cup","metric",1,"Almond flour"),"96 g");
+  assert.equal(units.formatShoppingQuantity("1 cup","metric",1,"  ALL-PURPOSE   FLOUR  "),"120 g");
+  for(const name of ["Millet flour","Whole wheat flour","Gluten-free flour","Flour blend","Sifted flour","Almond meal","Flourless cake mix"]) {
+    assert.equal(units.formatShoppingQuantity("1 cup","metric",1,name),"237 mL");
+  }
+});
+
+test("ingredient-specific fractions and ranges scale from raw amounts before formatting",()=>{
+  const units=unitsWithSettings();
+  assert.equal(units.formatRecipeQuantity("1 1/2 cups","metric",2,"Flour"),"360 g");
+  assert.equal(units.formatRecipeQuantity("½ cup","metric",2,"Almond flour"),"96 g");
+  assert.equal(units.formatShoppingQuantity("1/2–1 cup","metric",2,"Flour"),"120–240 g");
+  assert.equal(units.formatShoppingQuantity("1–2 tbsp","metric",2,"Flour"),"15–30 g");
+  assert.equal(units.formatShoppingQuantity("1 cup","metric",10,"Flour"),"1.2 kg");
+});
+
+test("ingredient-aware imperial quantities use weight without converting existing mass a second time",()=>{
+  const units=unitsWithSettings();
+  assert.equal(units.formatRecipeQuantity("1 cup","imperial",1,"Flour"),"4.23 oz");
+  assert.equal(units.formatShoppingQuantity("1 cup","imperial",4,"Flour"),"1.06 lb");
+  assert.equal(units.formatRecipeQuantity("100 g","metric",2,"Flour"),"200 g");
+  assert.equal(units.formatRecipeQuantity("1 oz","metric",1,"Flour"),"28.3 g");
+  assert.equal(units.formatRecipeQuantity("100 g","imperial",1,"Chicken stock"),"3.53 oz");
+});
+
+test("known ingredient identities never alter original amounts, descriptive text or bare counts",()=>{
+  const units=unitsWithSettings();
+  assert.equal(units.formatRecipeQuantity("1 cup","original",1,"Flour"),"1 cup");
+  assert.equal(units.formatRecipeQuantity("1 cup","original",2,"Flour"),"2 cups");
+  assert.equal(units.formatShoppingQuantity("1 cup","original",1,"Flour"),"1 cup");
+  assert.equal(units.formatRecipeQuantity("to taste","metric",2,"Flour"),"to taste");
+  assert.equal(units.formatRecipeQuantity("1 packed cup","metric",2,"Flour"),"1 packed cup");
+  assert.equal(units.formatRecipeQuantity("2","metric",2,"Flour"),"4");
+  assert.equal(units.formatShoppingQuantity("1 cup","metric",1,null),"237 mL");
+  assert.equal(units.formatShoppingQuantity("1 cup","metric",1,{id:"flour"}),"237 mL");
+});
+
+test("package sizes use ingredient density only for explicit original volume contents",()=>{
+  const units=unitsWithSettings();
+  assert.equal(units.formatShoppingQuantity("1 bag (2 cups)","metric",2,"Flour"),"2 bags (240 g each)");
+  assert.equal(units.formatRecipeQuantity("1 bag (2 cups)","imperial",1,"Flour"),"1 bag (8.47 oz)");
+  assert.equal(units.formatShoppingQuantity("1 bottle (2 cups)","metric",2,"Chicken stock"),"2 bottles (473 mL each)");
+  assert.equal(units.formatShoppingQuantity("1 bag (200 g)","metric",2,"Flour"),"2 bags (200 g each)");
+  assert.equal(units.formatRecipeQuantity("1 bag (2 cups)","original",2,"Flour"),"2 bags (2 cups each)");
+});
+
+test("ingredientAmount combines exact ingredient-aware measures without changing generic parsing",()=>{
+  const units=unitsWithSettings();
+  const flour=units.ingredientAmount("1/3 cup",{name:"Flour"});
+  assert.equal(flour.amount,40);
+  assert.equal(flour.dimension,"mass");
+  assert.equal(units.ingredientAmount("1 cup","Chicken stock").dimension,"volume");
+  assert.equal(units.ingredientAmount("100 g","Flour").amount,100);
+  assert.equal(units.ingredientAmount("2","Garlic","clove").dimension,"count:clove");
+  assert.equal(units.ingredientAmount("2","Flour","g").dimension,"count:piece");
+  for(const quantity of ["1–2 cups","1 bag (2 cups)","to taste","1 packed cup","1/0 cup","1,000 ml"]) {
+    assert.equal(units.ingredientAmount(quantity,"Flour"),null);
+  }
+  assert.equal(units.parseAmount("1 cup").dimension,"volume");
+  assert.equal(units.parseAmount("1 cup").amount,236.5882365);
+  for(let index=0;index<10;index++) {
+    assert.equal(units.formatShoppingQuantity("1/3 cup","metric",7,"Flour"),"280 g");
+    assert.equal(units.formatShoppingQuantity("1/3 cup","imperial",7,"Flour"),"9.88 oz");
+    assert.equal(units.formatShoppingAmount(flour.amount*7,"mass"),"280 g");
+  }
+});

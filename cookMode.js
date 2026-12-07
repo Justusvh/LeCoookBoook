@@ -48,7 +48,7 @@ const CookMode = (() => {
     const scale=RecipeUnits.servingScale(state.recipe);
     const rows=ingredients.map((ingredient,index)=>{
       const prep=typeof ingredient.prep==="string"?ingredient.prep.trim():"";
-      const quantity=RecipeUnits.formatRecipeQuantity(ingredient.quantity,system,scale);
+      const quantity=RecipeUnits.formatRecipeQuantity(ingredient.quantity,system,scale,ingredient);
       return `<li><label class="prep-ingredient">
         <input type="checkbox" data-prep-item="${index}" ${state.prepared.has(index)?"checked":""}>
         <span><strong>${Forms.escapeHtml(ingredient.name)}</strong>${quantity?` <span class="prep-quantity">${Forms.escapeHtml(quantity)}</span>`:""}${prep?`<span class="prep-note">${Forms.escapeHtml(prep)}</span>`:""}</span>
