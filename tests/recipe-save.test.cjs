@@ -48,9 +48,51 @@ test("recipe save waits for persistence before announcing success or navigating"
   assert.equal(location.hash,"#/add");
   assert.deepEqual(messages,[]);
   complete(draft);
-  assert.equal(await saving,true);
+  assert.equal(await saving,draft);
   assert.equal(location.hash,"#/recipe/spinach");
   assert.deepEqual(messages,["Recipe saved to Google Drive."]);
+});
+
+test("a submitted version saves without closing an editor containing newer edits",async()=>{
+  let complete;
+  const pending=new Promise(resolve=>{complete=resolve;});
+  const {api,form,location,writes}=saveWorkflow({shared:true,save:()=>pending});
+  let current=true;
+  const saving=api.saveManualRecipe(draft,form,{isCurrent:()=>current});
+  current=false;
+  complete(writes[0]);
+  assert.equal((await saving).title,draft.title);
+  assert.equal(location.hash,"#/add");
+  assert.equal(api.recipes()[0].title,draft.title);
+});
+
+test("a save fails visibly after navigation even if the original editor was removed",async()=>{
+  let reject;
+  const pending=new Promise((resolve,fail)=>{reject=fail;});
+  const {api,form,location,messages}=saveWorkflow({shared:true,save:()=>pending});
+  const saving=api.saveManualRecipe(draft,form);
+  location.hash="#/help";
+  form.isConnected=false;
+  reject(Object.assign(new Error("Unauthorized"),{status:401}));
+  await assert.rejects(saving,error=>/session expired/.test(error.message)&&!/changes are still here/.test(error.message));
+  assert.equal(location.hash,"#/help");
+  assert.match(messages[0],/Creamed Spinach.*Could not save.*session expired/);
+});
+
+test("a second submit waits for the current recipe write and can retry when it settles",async()=>{
+  let complete;
+  const pending=new Promise(resolve=>{complete=resolve;});
+  const {api,form,location,writes}=saveWorkflow({shared:true,save:()=>pending});
+  const first=api.saveManualRecipe(draft,form);
+  location.hash="#/add/import";
+  const other={...draft,id:"soup",title:"Soup"};
+  await assert.rejects(api.saveAndOpen(other,"Recipe imported",form),/Wait for the current save/);
+  assert.equal(writes.length,1);
+  complete(writes[0]);
+  await first;
+  assert.equal(location.hash,"#/add/import");
+  await api.saveAndOpen(other,"Recipe imported",form);
+  assert.equal(writes.length,2);
 });
 
 test("Drive save failures reach the editor with an actionable message and no success",async()=>{
@@ -95,4 +137,13 @@ test("declining a recipe overwrite cancels saving without an error or write",asy
   assert.equal(await api.saveManualRecipe(draft,form),false);
   assert.deepEqual(writes,[]);
   assert.deepEqual(messages,[]);
+});
+
+test("new drafts with a generated ID require overwrite approval and known edits retain the latest rating",async()=>{
+  const {api,form,writes}=saveWorkflow({records:[{...draft,rating:5}],approve:false});
+  assert.equal(await api.saveManualRecipe(draft,form),false);
+  assert.deepEqual(writes,[]);
+  await api.saveManualRecipe({...draft,title:"Spinach for two",rating:3},form,{editingId:draft.id});
+  assert.equal(writes[0].id,draft.id);
+  assert.equal(writes[0].rating,5);
 });

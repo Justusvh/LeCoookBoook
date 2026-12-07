@@ -205,10 +205,10 @@ function recipeId(value="") {
     const emojiInput=form.querySelector("#emoji");
     const emojiTrigger=form.querySelector("#choose-emoji");
     emojiTrigger.addEventListener("click",()=>{
-      if(saving||!form.isConnected) return;
+      if(!form.isConnected) return;
       EmojiPicker.open({
         trigger:emojiTrigger,value:emojiInput.value,onSelect:value=>{
-          if(saving||!form.isConnected) return;
+          if(!form.isConnected) return;
           emojiInput.value=value;
           emojiTrigger.querySelector("[data-emoji-preview]").textContent=value||"🍽️";
         emojiTrigger.setAttribute("aria-label",value?`Choose emoji. Current: ${value}`:"Choose emoji. Using default.");
@@ -251,7 +251,8 @@ function recipeId(value="") {
     }
     potInput.addEventListener("input",validatePotCount);
     validatePotCount();
-    let id=recipe?.id;
+    let editingId=recipe?.id;
+    let id=editingId;
     let saving=false;
     const photos=RecipePhotos.bind(form,recipe,()=>{
       saveButton.disabled=saving||photos.isBusy();
@@ -335,10 +336,15 @@ function recipeId(value="") {
     let savedDraft=JSON.stringify(readDraft());
     let savedPhotos=photos.snapshot();
     let wasDirty=false;
-    function hasUnsavedChanges() {
+    function matchesDraft(draftKey,photoPaths) {
+      if(photos.isBusy()||photos.hasPendingURL()) return false;
       const currentPhotos=photos.snapshot();
-      const photosChanged=currentPhotos.length!==savedPhotos.length || currentPhotos.some((path,index)=>path!==savedPhotos[index]);
-      return photos.isBusy() || photos.hasPendingURL() || photosChanged || JSON.stringify(readDraft())!==savedDraft;
+      return currentPhotos.length===photoPaths.length &&
+        currentPhotos.every((path,index)=>path===photoPaths[index]) &&
+        JSON.stringify(readDraft())===draftKey;
+    }
+    function hasUnsavedChanges() {
+      return !matchesDraft(savedDraft,savedPhotos);
     }
     function updateDraftState() {
       if (!form.isConnected) return;
@@ -349,7 +355,7 @@ function recipeId(value="") {
       }
     }
 
-    cancelButton.addEventListener("click",()=>{ if(!saving) onCancel?.(); });
+    cancelButton.addEventListener("click",()=>onCancel?.());
     form.addEventListener("input",event=>{
       const input=event.target;
       if(input.matches(".ingredient-section,.step-section")) {
@@ -386,11 +392,11 @@ function recipeId(value="") {
     });
     stepBuilder.addEventListener("click",event=>{
       const button=event.target.closest(".step-ingredients");
-      if(!button||saving||!form.isConnected)return;
+      if(!button||!form.isConnected)return;
       const ingredients=readIngredients();
       const rows=[...ingredientManager.querySelectorAll(".ingredient-manager")];
       openStepSelector(ingredients,(button.dataset.ids||"").split(",").filter(Boolean),ids=>{
-        if(saving||!form.isConnected||!button.isConnected) return;
+        if(!form.isConnected||!button.isConnected) return;
         const selected=new Set(ids);
         ingredients.forEach((ingredient,index)=>{
           const ingredientKey=ingredient.id??ingredientId(ingredient.name);
@@ -408,33 +414,35 @@ function recipeId(value="") {
       if(!form.reportValidity()) return;
       saving=true;
       saveButton.disabled=true;
-      cancelButton.disabled=true;
       feedback.start();
       try {
+        const draft=readDraft();
+        const draftKey=JSON.stringify(draft);
         if(photos.hasPendingURL() && !await photos.addPendingURL()) return;
         if(!form.isConnected)return;
-        form.inert=true;
-        const draft=readDraft();
+        const photoPaths=photos.snapshot();
         id??=recipeId(draft.title);
         const out={
           ...draft,
           id,
           ingredients:draft.ingredients.filter(ingredient=>ingredient.name),
           steps:draft.steps.filter(step=>step.action),
-          image_paths:photos.snapshot()
+          image_paths:photoPaths
         };
-        if(await onSave(out)===true) {
-          savedDraft=JSON.stringify(draft);
-          savedPhotos=photos.snapshot();
+        const isCurrent=()=>form.isConnected&&matchesDraft(draftKey,photoPaths);
+        const saved=await onSave(out,isCurrent,editingId);
+        if(saved===true||saved?.id) {
+          id=saved.id||id;
+          editingId=id;
+          savedDraft=draftKey;
+          savedPhotos=photoPaths;
           updateDraftState();
         }
       } catch(error) {
         feedback.fail(error);
       } finally {
         saving=false;
-        form.inert=false;
         saveButton.disabled=photos.isBusy();
-        cancelButton.disabled=false;
         feedback.finish();
       }
     });

@@ -1,8 +1,5 @@
 ########## General Updates ##############
 
-Next stuff:
-Making changes freese the navigation and inputs. Change the saving to be async or run in the background (account for people changing inputs mid background save).
-
 Admin stuff -
 Allow the owner of the google drive file to have admin privilages on all recipes.
 Make some options in the settings only visible to the admin: Categories, Origin Colors (change "origin" globably to "cuisine").
@@ -10,6 +7,7 @@ Remove the "max pots/pans" limit entirely, it doesn't need that.
 
 ########### Completed Updates ###################
 
+[x] Save recipes, imports, and Settings in the background. Keep navigation and inputs available, save the submitted values, and preserve edits made while the save is running.
 [x] Center the cooking step and anchor the timer at the upper right and the ingredients at the lower left on roomy screens. Stack the panels on smaller screens.
 [x] Play a cooking timer alarm at zero and silence it when stopped, when changing steps, or when exiting cooking mode.
 [x] Highlight ingredient names in cooking instructions and add personal text colors with a live preview and per-browser storage alongside the existing background preferences.

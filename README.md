@@ -38,6 +38,8 @@ Ingredient names stand out in step instructions. In **Settings → Your preferen
 
 Open **Help** from the navigation for a cookbook overview and step-by-step guides to entering a recipe manually or importing one with AI.
 
+Recipe, import, and Settings saves run in the background. You can keep editing or navigate while a save runs. Each save uses the values you submitted. Edits made afterward stay in the form and can be saved when the first save finishes. Recipe and import saves open the saved recipe when the submitted draft is still active and there are no newer edits to keep.
+
 ## Local preview
 
 Serve this folder with a static HTTP server on port 8000, then open `http://localhost:8000`. The shopping utility is available directly at `http://localhost:8000/#/shopping-list`. In VS Code, open the preview URL using the integrated browser or Simple Browser to keep it in an editor tab.

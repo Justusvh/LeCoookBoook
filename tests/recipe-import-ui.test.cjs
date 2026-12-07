@@ -59,7 +59,9 @@ function importer(options={}) {
   const json=nodes["import-recipe-json"],status=nodes["import-recipe-status"];
   json.value=JSON.stringify(recipe(),null,2);
   const photos={
-    snapshot:()=>[],isBusy:()=>false,hasPendingURL:()=>Boolean(options.photo),
+    snapshot:()=>[...(options.photos?.() || [])],
+    isBusy:()=>Boolean(options.photosBusy?.()),
+    hasPendingURL:()=>Boolean(options.pendingURL ? options.pendingURL() : options.photo),
     addPendingURL:()=>options.photo(photoPicker)
   };
   const api=runInNewContext(source+"\nRecipeImport;",{
@@ -68,23 +70,25 @@ function importer(options={}) {
     navigator:{clipboard:{readText:async()=>JSON.stringify(recipe())}},
     RecipePhotos:{render:()=>"",bind:()=>photos}
   });
-  const isDirty=api.bind(async result=>{
+  const isDirty=api.bind(async (result,isCurrent,editingId)=>{
     saves.push(JSON.parse(JSON.stringify(result)));
-    return options.save ? options.save(result) : true;
+    return options.save ? options.save(result,isCurrent,editingId) : true;
   },message=>toasts.push(message),()=>{});
   return {api,nodes,submit,status,form,json,photoPicker,saves,toasts,isDirty};
 }
 
-test("import immediately shows saving progress and blocks duplicate submissions until completion",async()=>{
+test("import shows saving progress and blocks duplicate submissions while inputs stay editable",async()=>{
   const operation=deferred();
-  const {submit,status,form,json,photoPicker,saves}=importer({save:()=>operation.promise});
+  const {submit,status,form,json,photoPicker,nodes,saves,isDirty}=importer({save:()=>operation.promise});
   const pending=form.fire("submit");
   assert.match(submit.textContent,/Saving changes/);
   assert.match(submit.innerHTML,/save-spinner/);
   assert.equal(submit.getAttribute("aria-busy"),"true");
   assert.equal(submit.disabled,true);
-  assert.equal(json.readOnly,true);
-  assert.equal(photoPicker.inert,true);
+  assert.equal(json.readOnly,false);
+  assert.equal(photoPicker.inert,false);
+  assert.equal(nodes["import-recipe-file"].disabled,false);
+  assert.equal(nodes["paste-recipe-output"].disabled,false);
   assert.equal(status.dataset.state,"saving");
   assert.equal(status.getAttribute("role"),"status");
   await form.fire("submit");
@@ -97,6 +101,52 @@ test("import immediately shows saving progress and blocks duplicate submissions 
   assert.equal(json.readOnly,false);
   assert.equal(photoPicker.inert,false);
   assert.equal(status.hidden,true);
+  assert.equal(isDirty(),false);
+});
+
+test("import only marks the submitted text and photos saved and reuses the saved ID for newer edits",async()=>{
+  const operation=deferred();
+  const photos=["original.png"];
+  let canOpen;
+  const {form,json,status,saves,isDirty}=importer({
+    photos:()=>photos,
+    save(_recipe,isCurrent,editingId) {
+      if (canOpen) {
+        assert.equal(editingId,"stored-recipe-id");
+        return {id:"stored-recipe-id"};
+      }
+      assert.equal(editingId,undefined);
+      canOpen=isCurrent;
+      return operation.promise;
+    }
+  });
+  const original=json.value;
+  const pending=form.fire("submit");
+  assert.equal(canOpen(),true);
+  json.value=JSON.stringify({...recipe(),title:"Edited mushrooms"});
+  photos.push("new.png");
+  await json.fire("input");
+  assert.equal(status.dataset.state,"saving");
+  assert.equal(canOpen(),false);
+
+  operation.resolve({id:"stored-recipe-id"});
+  await pending;
+  assert.equal(saves[0].title,"Garlic mushrooms");
+  assert.deepEqual(saves[0].image_paths,["original.png"]);
+  assert.equal(isDirty(),true);
+  assert.match(status.textContent,/newer changes/);
+  const revised=json.value;
+  json.value=original;
+  photos.pop();
+  assert.equal(isDirty(),false);
+
+  json.value=revised;
+  photos.push("new.png");
+  await form.fire("submit");
+  assert.equal(saves[1].id,"stored-recipe-id");
+  assert.equal(saves[1].title,"Edited mushrooms");
+  assert.deepEqual(saves[1].image_paths,["original.png","new.png"]);
+  assert.equal(isDirty(),false);
 });
 
 test("failed imports retain the draft and show a persistent actionable error, then allow retry",async()=>{
@@ -126,22 +176,47 @@ test("failed imports retain the draft and show a persistent actionable error, th
   assert.equal(status.textContent,"");
 });
 
-test("Back to prompt cannot hide save progress while persistence is pending",async()=>{
+test("Back to prompt remains usable and a background save cannot reopen a hidden import form",async()=>{
   const operation=deferred();
-  const {nodes,form}=importer({save:()=>operation.promise});
+  let canOpen;
+  const {nodes,form,json,isDirty}=importer({save:(_recipe,isCurrent)=>{
+    canOpen=isCurrent;
+    return operation.promise;
+  }});
   const back=nodes["import-back-to-prompt"],output=nodes["recipe-import-output"],copy=nodes["recipe-import-copy"];
   await nodes["import-skip-prompt"].fire("click");
+  const original=json.value;
   const pending=form.fire("submit");
-  assert.equal(back.disabled,true);
-  await back.fire("click");
-  assert.equal(output.hidden,false);
-  assert.equal(copy.hidden,true);
-  operation.resolve(true);
-  await pending;
   assert.equal(back.disabled,false);
+  assert.equal(canOpen(),true);
   await back.fire("click");
   assert.equal(output.hidden,true);
   assert.equal(copy.hidden,false);
+  assert.equal(canOpen(),false);
+  operation.resolve(true);
+  await pending;
+  assert.equal(output.hidden,true);
+  assert.equal(json.value,original);
+  assert.equal(isDirty(),false);
+});
+
+test("inputs still being prepared prevent a pending import from opening the saved recipe",async()=>{
+  const operation=deferred();
+  let photosBusy=false,pendingURL=false,canOpen;
+  const {form,isDirty}=importer({
+    photosBusy:()=>photosBusy,
+    pendingURL:()=>pendingURL,
+    save(_recipe,isCurrent) { canOpen=isCurrent; return operation.promise; }
+  });
+  const pending=form.fire("submit");
+  photosBusy=true;
+  assert.equal(canOpen(),false);
+  photosBusy=false;
+  pendingURL=true;
+  assert.equal(canOpen(),false);
+  operation.resolve(true);
+  await pending;
+  assert.equal(isDirty(),true);
 });
 
 test("pending photo preparation shows progress, remains usable internally, and reports unexpected failures",async()=>{

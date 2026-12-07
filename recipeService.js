@@ -100,11 +100,11 @@ const RecipeService = (() => {
   }
   async function save(recipe) {
     const shared=Boolean(token);
-    const recipes=[...getCache()];
-    const existing=recipes.find(item=>item.id===recipe.id);
+    const existing=getCache().find(item=>item.id===recipe.id);
     const normalized=CookbookSettings.normalizeRecipe(mergeRecipe(existing,recipe));
     let owned=shared ? withRecipeAuthor(existing ? {...normalized,author:recipe.author||existing.author} : normalized) : normalized;
     if(shared) owned=await saveToDrive(owned,recipe);
+    const recipes=getCache();
     const index=recipes.findIndex(r=>r.id===owned.id);
     if(index>=0) recipes[index]=owned; else recipes.unshift(owned);
     try {

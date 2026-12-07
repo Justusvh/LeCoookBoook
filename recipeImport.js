@@ -323,13 +323,26 @@ Recipe to convert:
     const status = document.getElementById("import-recipe-status");
     const submit = form.querySelector('button[type="submit"]');
     const feedback = Forms.bindSaveFeedback(submit, status);
-    const photoPicker = form.querySelector("[data-recipe-photos]");
-    let draft;
-    let working = false;
+    let draft, savedDraft;
+    let readingInput = false, saving = false;
     const photos = RecipePhotos.bind(form, null, () => {
-      submit.disabled = working || photos.isBusy();
+      updateSubmit();
       onDraftStateChange();
     });
+
+    function updateSubmit() {
+      submit.disabled = saving || readingInput || photos.isBusy();
+    }
+
+    function hasPendingInput() {
+      return readingInput || file.files.length > 0 || photos.isBusy() || photos.hasPendingURL();
+    }
+
+    function matchesDraft(snapshot) {
+      if (hasPendingInput() || json.value !== snapshot.source) return false;
+      const currentImages = photos.snapshot();
+      return currentImages.length === snapshot.images.length && currentImages.every((image, index) => image === snapshot.images[index]);
+    }
 
     function show(message, error = false) {
       status.hidden = !message;
@@ -357,14 +370,14 @@ Recipe to convert:
       json.focus();
     }
 
-    function setBusy(busy, preparingPhotos = false) {
-      working = busy;
+    function setReadingInput(busy) {
+      readingInput = busy;
       paste.disabled = busy;
       back.disabled = busy;
-      submit.disabled = busy || photos.isBusy();
       file.disabled = busy;
       json.readOnly = busy;
-      photoPicker.inert = (busy && !preparingPhotos) || photos.isBusy();
+      updateSubmit();
+      onDraftStateChange();
     }
 
     copy.addEventListener("click", async () => {
@@ -392,7 +405,7 @@ Recipe to convert:
       }
     });
     back.addEventListener("click", () => {
-      if (!working) setOutputStep(false);
+      if (!readingInput) setOutputStep(false);
     });
     continueButton.addEventListener("click", () => setOutputStep(true));
     document.getElementById("import-skip-prompt").addEventListener("click", () => {
@@ -401,50 +414,52 @@ Recipe to convert:
     });
     manualOutput.addEventListener("click", openOutputForm);
     paste.addEventListener("click", async () => {
-      setBusy(true);
+      if (readingInput) return;
+      setReadingInput(true);
       try {
         const output = await navigator.clipboard.readText();
+        if (!form.isConnected) return;
         if (output.trim().replace(/\r\n/g, "\n") === prompt) {
           show("Your clipboard still has the prompt. Copy the JSON reply from your AI tool and try again.");
         } else if (output.trim()) {
           json.value = output;
-          onDraftStateChange();
-          show("Output pasted. Add a photo if you like, then select Import recipe.");
+          if (!saving) show("Output pasted. Add a photo if you like, then select Import recipe.");
         } else {
           show("Your clipboard is empty. Copy the JSON from your AI tool, then paste it here.");
         }
       } catch {
-        show("Paste the copied JSON into the box using your keyboard or device’s Paste menu.");
+        if (form.isConnected) show("Paste the copied JSON into the box using your keyboard or device’s Paste menu.");
       } finally {
-        setBusy(false);
-        openOutputForm();
+        setReadingInput(false);
+        if (form.isConnected && !outputStep.hidden) openOutputForm();
       }
     });
 
     json.addEventListener("input", () => {
-      show("");
+      if (!saving) show("");
       onDraftStateChange();
     });
     file.addEventListener("change", async () => {
       const selected = file.files[0];
-      if (!selected) return;
-      setBusy(true);
-      onDraftStateChange();
+      if (!selected || readingInput) return;
+      setReadingInput(true);
       try {
-        json.value = await selected.text();
-        show("");
+        const content = await selected.text();
+        if (form.isConnected) {
+          json.value = content;
+          if (!saving) show("");
+        }
       } catch {
-        show("Could not read that file. Try pasting its contents.", true);
+        if (form.isConnected) show("Could not read that file. Try pasting its contents.", true);
       } finally {
         file.value = "";
-        setBusy(false);
-        onDraftStateChange();
+        setReadingInput(false);
       }
     });
 
     form.addEventListener("submit", async event => {
       event.preventDefault();
-      if (working || submit.disabled) return;
+      if (saving || readingInput || photos.isBusy()) return;
       show("");
       try {
         if (draft?.source !== json.value) draft = {source: json.value, recipe: parse(json.value)};
@@ -453,21 +468,36 @@ Recipe to convert:
         json.focus();
         return;
       }
-      setBusy(true, true);
+      const { source, recipe } = draft;
+      saving = true;
+      updateSubmit();
       feedback.start();
       try {
         if (photos.hasPendingURL() && !await photos.addPendingURL()) return;
         if (!form.isConnected) return;
-        setBusy(true);
-        await save({...draft.recipe, image_paths: photos.snapshot()});
+        const images = photos.snapshot();
+        const snapshot = { source, images };
+        const editingId = savedDraft?.id;
+        const id = editingId ?? recipe.id;
+        const result = await save(
+          {...recipe, id, image_paths: [...images]},
+          () => form.isConnected && !outputStep.hidden && !form.hidden && matchesDraft(snapshot),
+          editingId
+        );
+        if (result === true || result?.id) {
+          savedDraft = {...snapshot, id: result?.id ?? id};
+          if (form.isConnected && !matchesDraft(snapshot)) show("Saved. Your newer changes are still unsaved.");
+          onDraftStateChange();
+        }
       } catch (error) {
-        feedback.fail(error);
+        if (form.isConnected) feedback.fail(error);
       } finally {
-        setBusy(false);
+        saving = false;
+        updateSubmit();
         feedback.finish();
       }
     });
-    return () => Boolean(json.value.trim() || file.files.length || photos.isBusy() || photos.hasPendingURL() || photos.snapshot().length);
+    return () => savedDraft ? !matchesDraft(savedDraft) : Boolean(json.value.trim() || hasPendingInput() || photos.snapshot().length);
   }
 
   return {render, bind, parse, getPrompt};

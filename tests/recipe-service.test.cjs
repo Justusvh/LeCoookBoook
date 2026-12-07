@@ -800,6 +800,29 @@ test("conflicting shared settings changes reject without overwriting remote or c
   assert.equal(service.getCookbookSettings().maxPotCount,3);
 });
 
+test("a background recipe save preserves a rating saved to a different recipe while it uploads",async()=>{
+  const {service,faults,recordedRecipes,storage}=fakeDrive();
+  await service.initDrive("fixture-token");
+  const original=await service.save(recipe("soup"));
+  const other=await service.save(recipe("stew"));
+  const file=recordedRecipes().find(entry=>entry.name==="soup.json");
+  const started=deferred(),release=deferred();
+  faults.beforeRequest=async endpoint=>{
+    if(endpoint.pathname===`/upload/drive/v3/files/${file.id}`) {
+      started.resolve();
+      await release.promise;
+    }
+  };
+  const pending=service.save({...original,cook_time:25});
+  await started.promise;
+  try { await service.rate(other.id,5); }
+  finally { release.resolve(); }
+  await pending;
+  const cached=JSON.parse(storage.get(cacheKey));
+  assert.equal(cached.find(item=>item.id===original.id).cook_time,25);
+  assert.equal(cached.find(item=>item.id===other.id).rating,5);
+});
+
 test("failed shared settings upload leaves both the previous cache and remote JSON intact",async()=>{
   const {service,entries,faults}=fakeDrive();
   await service.initDrive("fixture-token");

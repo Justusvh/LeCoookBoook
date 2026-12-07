@@ -3,6 +3,7 @@ const App = (() => {
   let recipes=[], layout="grid", driveConnected=false, connectingDrive=false, filter={search:"",category:[],time:[],rating:[],origin:[],meat:[],pots:[]};
   let draftCheck=null, renderedHash=null, routeIndex=0, cookActionObserver=null;
   const pendingRatings=new Set();
+  let pendingRecipeChange=null;
   const DRIVE_OAUTH_STATE_KEY="lecoookboook.drive-oauth-state.v1";
   const DRIVE_OAUTH_RETURN_KEY="lecoookboook.drive-oauth-return.v1";
   const DRIVE_REFRESH_SAFETY_WINDOW=60000;
@@ -125,9 +126,6 @@ const App = (() => {
     watchDraft();
     location.hash=hash;
   }
-  async function refreshRecipes(showError=true) {
-    try { recipes=await RecipeService.list(); } catch(e) { if(showError)toast("Failed to connect to Google Drive. Check permissions."); recipes=RecipeService.getCache(); }
-  }
   function driveButtonLabel() {
     if(connectingDrive) return "Connecting Drive…";
     return driveConnected ? "Drive connected" : "Connect Drive";
@@ -162,10 +160,10 @@ const App = (() => {
   function recipeNameKey(name) {
     return String(name||"").trim().toLowerCase();
   }
-  function recipeConflict(recipe) {
+  function recipeConflict(recipe,editingId) {
     const id=recipe.id||Forms.recipeId(recipe.title);
     const name=recipeNameKey(recipe.title);
-    const others=recipes.filter(item=>item.id!==recipe.id);
+    const others=recipes.filter(item=>item.id!==editingId);
     return others.find(item=>recipeNameKey(item.title)===name) || others.find(item=>item.id===id) || null;
   }
   function approveRecipeOverwrite(conflict, draftTitle) {
@@ -205,7 +203,12 @@ const App = (() => {
       const id=decodeURIComponent(parts[2]);
       if(parts[3]==="edit" && recipes.some(recipe=>recipe.id===id)) {
         const recipe=recipes.find(r=>r.id===id);
-        if(canModifyRecipe(recipe)) renderEditor(recipe);
+        if(pendingRecipeChange===id) {
+          toast("This recipe is still saving. You can reopen its editor when the save finishes.");
+          renderedHash=`#/recipe/${encodeURIComponent(id)}`;
+          history.replaceState(history.state,"",renderedHash);
+          renderDetail(id);
+        } else if(canModifyRecipe(recipe)) renderEditor(recipe);
         else {
           toast("Only the author of a recipe can modify or delete it.");
           renderDetail(id);
@@ -524,6 +527,7 @@ const App = (() => {
       const recipe=recipes.find(item=>item.id===id);
       if(!recipe) return;
       if(pendingRatings.has(id)||rating<1||rating>5||!Number.isInteger(rating)||String(rating)===recipeRatingValue(recipe)) return;
+      if(pendingRecipeChange===id) { toast("Wait for this recipe change to finish, then rate it."); return; }
       if(connectingDrive) { toast("Wait for Google Drive to finish connecting, then try again."); return; }
       if(refreshingApp) return;
       const restoreFocus=document.activeElement===button;
@@ -656,7 +660,7 @@ const App = (() => {
     const form=document.getElementById("recipe-form");
     const isDirty=Forms.bindEditor(recipe,{
       onCancel:()=>navigate(`#/recipe/${encodeURIComponent(recipe.id)}`),
-      onSave:out=>saveManualRecipe(out,form),
+      onSave:(out,isCurrent,editingId)=>saveManualRecipe(out,form,{isCurrent,editingId}),
       onDraftStateChange:syncDraftWarning
     });
     watchDraft(isDirty);
@@ -672,11 +676,17 @@ const App = (() => {
         return;
       }
       if(editor.inert || saveButton.disabled) return;
+      if(pendingRecipeChange!==null||savingSettings||pendingRatings.has(recipe.id)) {
+        toast("Wait for the current save to finish, then delete the recipe.");
+        return;
+      }
       if(connectingDrive) { toast("Wait for Google Drive to finish connecting, then try again."); return; }
       const warnings=[`Are you sure you want to delete “${recipe.title}”?`];
       if(driveConnected) warnings.push("This removes the recipe from the shared Google Drive collection.");
       if(isDirty()) warnings.push("Your unsaved changes will also be lost.");
       if(!confirm(warnings.join("\n\n"))) return;
+      const startHash=location.hash;
+      pendingRecipeChange=recipe.id;
       editor.inert=true;
       try { await RecipeService.remove(recipe.id); }
       catch(error) {
@@ -684,15 +694,17 @@ const App = (() => {
         if(button.isConnected) button.focus();
         toast(`Could not delete the recipe. ${driveErrorMessage(error)}`);
         return;
+      } finally {
+        pendingRecipeChange=null;
       }
       try { Inventory.removeCookedRecipe(recipe.id); }
       catch { toast("Recipe deleted, but cooking history could not be updated."); }
-      await refreshRecipes(false);
+      recipes=recipes.filter(item=>item.id!==recipe.id);
       toast("Recipe deleted");
-      if(editor.isConnected) {
+      if(editor.isConnected&&location.hash===startHash) {
         watchDraft();
         location.hash="#/";
-      } else if(!location.hash || location.hash==="#/") renderDashboard();
+      } else refreshDashboardIfVisible();
     });
   }
   function renderAddRecipe(initialTab) {
@@ -725,20 +737,17 @@ const App = (() => {
       if (location.hash!==renderedHash) history.replaceState(history.state,"",renderedHash);
     }
 
-    async function saveFromTab(save,otherDraft) {
-      if (otherDraft() && !confirm("Saving will close Add Recipe and discard the draft in the other tab. Continue?")) return false;
-      tabs.forEach(tab=>tab.disabled=true);
-      try { return await save(); }
-      finally { tabs.forEach(tab=>tab.disabled=false); }
-    }
-
     const manualDirty=Forms.bindEditor(null,{
       onCancel:()=>navigate("#/"),
-      onSave:recipe=>saveFromTab(()=>saveManualRecipe(recipe,manualForm),importDirty),
+      onSave:(recipe,isCurrent,editingId)=>saveManualRecipe(recipe,manualForm,{
+        isCurrent:()=>isCurrent()&&!panels[0].hidden&&!importDirty(),editingId
+      }),
       onDraftStateChange:syncDraftWarning
     });
     const importDirty=RecipeImport.bind(
-      recipe=>saveFromTab(()=>saveAndOpen(recipe,"Recipe imported",importForm),manualDirty),
+      (recipe,isCurrent,editingId)=>saveAndOpen(recipe,"Recipe imported",importForm,{
+        isCurrent:()=>isCurrent()&&!panels[1].hidden&&!manualDirty(),editingId
+      }),
       toast,syncDraftWarning
     );
     watchDraft(()=>manualDirty() || importDirty());
@@ -800,16 +809,32 @@ const App = (() => {
       </button>
     </div>`;
   }
+  let pendingSettingsDraft=null;
+  function personalSettingsDraft(settings) {
+    return {
+      theme:settings.theme,
+      backgroundFile:normalizeBackgroundFile(settings.backgroundFile),
+      backgroundSaturation:backgroundPercent(settings.backgroundSaturation,150),
+      backgroundOpacity:backgroundPercent(settings.backgroundOpacity,100),
+      cookingTextColors:{...settings.cookingTextColors},
+      defaultUnitSystem:RecipeUnits.defaultSystem(settings),
+      defaultServings:RecipeUnits.servingCount(settings.defaultServings)
+    };
+  }
   function renderSettings() {
-    const settings=Inventory.getSettings();
+    let openedSubmission=pendingSettingsDraft;
+    const savedSettings=Inventory.getSettings();
+    let personalBaseline=personalSettingsDraft(savedSettings);
+    const settings={...savedSettings,...openedSubmission?.personal};
     const background=backgroundAppearance(settings);
-    const cookbook=RecipeService.getCookbookSettings();
-    const originColors=Inventory.originColors(recipes);
+    let cookbookBaseline=CookbookSettings.normalize({...RecipeService.getCookbookSettings(),originColors:Inventory.originColors(recipes)});
+    const cookbook=openedSubmission?.cookbook||cookbookBaseline;
+    const originColors=cookbook.originColors;
     const configuredFolder=window.LECOOOKBOOOK_CONFIG?.googleDriveFolderId||"";
     const configuredClient=window.LECOOOKBOOOK_CONFIG?.googleOAuthClientId||"";
     app.innerHTML=shell(`<main class="main settings-page">
-      <div class="settings-head"><h1 class="page-title-art"><img src="assets/settings.png" alt="Settings"></h1><button class="button button-primary" id="save-settings" ${savingSettings?"disabled":""}>${savingSettings?"Saving…":"Save Settings"}</button></div>
-      <div class="settings-grid" id="settings-fields" ${savingSettings?"inert":""}>
+      <div class="settings-head"><h1 class="page-title-art"><img src="assets/settings.png" alt="Settings"></h1><button class="button button-primary" id="save-settings" ${savingSettings?'disabled aria-busy="true"':""}>${savingSettings?"Saving…":"Save Settings"}</button></div>
+      <div class="settings-grid" id="settings-fields">
         <section class="card settings-card" aria-labelledby="cookbook-settings-heading">
           <h2 id="cookbook-settings-heading">Cookbook</h2>
           <p class="settings-scope">${driveConnected?"Shared with everyone using this cookbook.":"Saved on this device. Connect Drive to share cookbook settings."}</p>
@@ -855,6 +880,11 @@ const App = (() => {
     </main>`);
     bindShell();
     bindDevRefresh();
+    if(openedSubmission) applyTheme(settings);
+    const fields=document.getElementById("settings-fields");
+    const markEdited=()=>{fields.dataset.edited="true";};
+    fields.addEventListener("input",markEdited);
+    fields.addEventListener("change",markEdited);
     const backgroundDraft={backgroundFile:normalizeBackgroundFile(settings.backgroundFile),backgroundSaturation:backgroundPercent(settings.backgroundSaturation,150),backgroundOpacity:backgroundPercent(settings.backgroundOpacity,100)};
     const cookingColors={...settings.cookingTextColors};
     const colorInputs=Object.entries(cookingColorProperties).map(([key,property])=>({key,property,input:document.getElementById(`cook-color-${key}`)}));
@@ -886,6 +916,7 @@ const App = (() => {
     saturationSlider.addEventListener("input",()=>{backgroundDraft.backgroundSaturation=Number(saturationSlider.value);previewAppearance();});
     themeInput.addEventListener("change",previewAppearance);
     document.getElementById("reset-background").addEventListener("click",()=>{
+      markEdited();
       backgroundDraft.backgroundFile=null;backgroundDraft.backgroundSaturation=null;backgroundDraft.backgroundOpacity=null;
       previewAppearance();
       void refreshBackgroundImage({...settings,...backgroundDraft});
@@ -896,6 +927,7 @@ const App = (() => {
       applyCookingTextColors(cookingColors[mode]);
     });
     document.getElementById("reset-cooking-text").addEventListener("click",()=>{
+      markEdited();
       delete cookingColors[document.documentElement.dataset.theme];
       applyCookingTextColors();
       showCookingColorValues();
@@ -905,6 +937,7 @@ const App = (() => {
     const addCategory=document.getElementById("add-category");
     const categoryInputs=()=>[...categoryList.querySelectorAll(".cookbook-category-name")];
     addCategory.addEventListener("click",()=>{
+      markEdited();
       categoryList.insertAdjacentHTML("beforeend",categorySettingRow());
       categoryList.lastElementChild.querySelector("input").focus();
     });
@@ -918,17 +951,27 @@ const App = (() => {
     categoryList.addEventListener("click",event=>{
       const remove=event.target.closest("[data-remove-category]");
       if(!remove) return;
+      markEdited();
       const row=remove.closest(".cookbook-category-row");
       const next=row.nextElementSibling?.querySelector("input")||row.previousElementSibling?.querySelector("input")||addCategory;
       row.remove();
       categoryInputs().forEach(input=>input.setCustomValidity(""));
       next.focus();
     });
-    document.getElementById("add-origin").addEventListener("click",()=>document.getElementById("origin-colors").insertAdjacentHTML("beforeend",`<div class="origin-row"><input class="input origin-name" value="" placeholder="Country" aria-label="Origin name"><input type="color" class="origin-color" value="#F59E0B" aria-label="Origin color"></div>`));
+    document.getElementById("add-origin").addEventListener("click",()=>{
+      markEdited();
+      document.getElementById("origin-colors").insertAdjacentHTML("beforeend",`<div class="origin-row"><input class="input origin-name" value="" placeholder="Country" aria-label="Origin name"><input type="color" class="origin-color" value="#F59E0B" aria-label="Origin color"></div>`);
+    });
     document.getElementById("save-settings").addEventListener("click",async event=>{
       const button=event.currentTarget;
       if(button.disabled||savingSettings) return;
       if(connectingDrive) { toast("Wait for Google Drive to finish connecting, then save settings."); return; }
+      if(pendingRecipeChange!==null) { toast("Wait for the recipe change to finish, then save settings."); return; }
+      if(openedSubmission) {
+        if(openedSubmission.cookbookSaved) cookbookBaseline=openedSubmission.cookbook;
+        if(openedSubmission.personalSaved) personalBaseline=openedSubmission.personal;
+        openedSubmission=null;
+      }
       const servingInput=document.getElementById("default-target-servings");
       const potInput=document.getElementById("max-pot-count");
       if(!servingInput.reportValidity()||!potInput.reportValidity()) return;
@@ -947,10 +990,7 @@ const App = (() => {
         } catch(error) { input.setCustomValidity(error.message); }
         if(!input.reportValidity()) return;
       }
-      const previousUnitSystem=RecipeUnits.defaultSystem();
-      const personal={...settings,...backgroundDraft,cookingTextColors:cookingColors,theme:themeInput.value,defaultUnitSystem:document.getElementById("default-unit-system").value,defaultServings:RecipeUnits.servingCount(servingInput.value)};
-      for(const key of ["backgroundFile","backgroundSaturation","backgroundOpacity"]) if(personal[key]===null) delete personal[key];
-      if(!Object.keys(cookingColors).length) delete personal.cookingTextColors;
+      const personal={...backgroundDraft,cookingTextColors:{...cookingColors},theme:themeInput.value,defaultUnitSystem:document.getElementById("default-unit-system").value,defaultServings:RecipeUnits.servingCount(servingInput.value)};
       const editedOrigins=new Map();
       const knownOrigins=originOptions(originColors);
       document.querySelectorAll(".origin-row").forEach(row=>{
@@ -958,37 +998,71 @@ const App = (() => {
         const key=Inventory.originKey(name);
         if(key&&!editedOrigins.has(key)) editedOrigins.set(key,[name,row.querySelector(".origin-color").value]);
       });
-      let shared;
+      let cookbookDraft;
       try {
-        shared=CookbookSettings.normalize({...cookbook,categories:inputs.map(input=>input.value),maxPotCount:Number(potInput.value),originColors:Object.fromEntries(editedOrigins.values())},{strict:true});
+        cookbookDraft=CookbookSettings.normalize({...cookbookBaseline,categories:inputs.map(input=>input.value),maxPotCount:Number(potInput.value),originColors:Object.fromEntries(editedOrigins.values())},{strict:true});
       } catch(error) { toast(error.message); return; }
-      const displayedCookbook=CookbookSettings.normalize({...cookbook,originColors},{strict:true});
-      const cookbookChanged=JSON.stringify(shared)!==JSON.stringify(displayedCookbook);
-      const fields=document.getElementById("settings-fields");
+      const same=(first,second)=>JSON.stringify(first)===JSON.stringify(second);
+      const shared=RecipeService.getCookbookSettings();
+      let cookbookChanged=false;
+      for(const key of ["categories","maxPotCount"]) {
+        if(same(cookbookDraft[key],cookbookBaseline[key])) continue;
+        shared[key]=cookbookDraft[key];
+        cookbookChanged=true;
+      }
+      for(const name of new Set([...Object.keys(cookbookDraft.originColors),...Object.keys(cookbookBaseline.originColors)])) {
+        const color=cookbookDraft.originColors[name];
+        if(color===cookbookBaseline.originColors[name]) continue;
+        if(color===undefined) delete shared.originColors[name];
+        else shared.originColors[name]=color;
+        cookbookChanged=true;
+      }
+      const personalChanges=Object.entries(personal).filter(([key,value])=>!same(value,personalBaseline[key]));
       const connected=driveConnected;
-      let cookbookSaved=false;
-      let settingsSaved=false;
+      const submission={cookbook:cookbookDraft,personal,cookbookSaved:false,personalSaved:false};
+      pendingSettingsDraft=submission;
+      delete fields.dataset.edited;
       savingSettings=true;updateDriveButton();
-      button.disabled=true;button.textContent="Saving…";fields.inert=true;
+      button.disabled=true;button.textContent="Saving…";button.setAttribute("aria-busy","true");
       try {
         if(cookbookChanged) {
           await RecipeService.saveCookbookSettings(shared);
-          cookbookSaved=true;
+          cookbookBaseline=cookbookDraft;
         }
-        Inventory.saveSettings(personal);
+        submission.cookbookSaved=true;
+        const updated=Inventory.getSettings();
+        const previousUnitSystem=RecipeUnits.defaultSystem(updated);
+        for(const [key,value] of personalChanges) {
+          if(value===null||key==="cookingTextColors"&&!Object.keys(value).length) delete updated[key];
+          else updated[key]=value;
+        }
+        if(personalChanges.length) Inventory.saveSettings(updated);
+        personalBaseline=personal;
+        submission.personalSaved=true;
         let unitsSaved=true;
-        if(previousUnitSystem!==personal.defaultUnitSystem) {
+        if(previousUnitSystem!==RecipeUnits.defaultSystem(updated)) {
           try { ShoppingList.resetUnitsToDefault(); } catch { unitsSaved=false; }
         }
-        applyTheme();
-        settingsSaved=true;
-        toast(unitsSaved?(cookbookChanged?(connected?"Cookbook settings saved to Google Drive. Preferences saved on this device.":"Settings saved on this device."):"Preferences saved on this device."):"Settings saved; could not save the shopping-list unit change.");
+        const message=unitsSaved?(cookbookChanged?(connected?"Cookbook settings saved to Google Drive. Preferences saved on this device.":"Settings saved on this device."):"Preferences saved on this device."):"Settings saved; could not save the shopping-list unit change.";
+        const newerEdits=location.hash==="#/settings"&&document.getElementById("settings-fields")?.dataset.edited;
+        toast(newerEdits?`${message} Newer edits are still unsaved.`:message);
       } catch(error) {
-        toast(!cookbookChanged?"Could not save your preferences in this browser.":cookbookSaved?"Cookbook settings saved, but personal preferences could not be saved in this browser.":`Could not save cookbook settings. ${driveErrorMessage(error)}`);
+        toast(!cookbookChanged?"Could not save your preferences in this browser.":submission.cookbookSaved?"Cookbook settings saved, but personal preferences could not be saved in this browser.":`Could not save cookbook settings. ${driveErrorMessage(error)}`);
       } finally {
+        pendingSettingsDraft=null;
         savingSettings=false;updateDriveButton();
-        if(location.hash==="#/settings"&&(settingsSaved||!button.isConnected)) renderSettings();
-        else if(button.isConnected) { button.disabled=false;button.textContent="Save Settings";fields.inert=false; }
+        const activeSave=document.getElementById("save-settings");
+        const activeFields=document.getElementById("settings-fields");
+        if(location.hash==="#/settings"&&activeSave) {
+          if(submission.personalSaved&&!activeFields.dataset.edited&&!activeFields.contains(document.activeElement)) {
+            applyTheme();
+            renderSettings();
+          } else {
+            activeSave.disabled=false;
+            activeSave.textContent="Save Settings";
+            activeSave.removeAttribute("aria-busy");
+          }
+        } else if(submission.personalSaved) applyTheme();
       }
     });
   }
@@ -997,7 +1071,7 @@ const App = (() => {
     const status=document.getElementById("dev-refresh-status");
     button.addEventListener("click",async()=>{
       if(refreshingApp||button.disabled) return;
-      if(savingSettings||pendingRatings.size||connectingDrive) {
+      if(savingSettings||pendingRecipeChange!==null||pendingRatings.size||connectingDrive) {
         toast("Wait for the current save or Drive connection to finish, then refresh the app.");
         return;
       }
@@ -1059,33 +1133,57 @@ const App = (() => {
     if (recipes.some(item=>item.id===saved.id)) recipes=recipes.map(item=>item.id===saved.id?saved:item);
     else recipes=[saved,...recipes];
   }
-  async function saveAndOpen(recipe,message,form) {
+  function refreshDashboardIfVisible() {
+    if(renderedHash!=="#/"||(location.hash&&location.hash!=="#/")) return;
+    const focusedSearch=document.activeElement?.id==="search"?document.activeElement:null;
+    renderDashboard();
+    if(focusedSearch) {
+      const search=document.getElementById("search");
+      search.focus();
+      search.setSelectionRange(focusedSearch.selectionStart,focusedSearch.selectionEnd,focusedSearch.selectionDirection);
+    }
+  }
+  async function saveAndOpen(recipe,message,form,{isCurrent=()=>true,editingId,keepRating=false}={}) {
     if(connectingDrive) throw new Error("Wait for Google Drive to finish connecting, then save again.");
-    const conflict=recipeConflict(recipe);
+    if(pendingRecipeChange!==null||savingSettings) throw new Error("Wait for the current save to finish, then try again.");
+    const conflict=recipeConflict(recipe,editingId);
     if(!approveRecipeOverwrite(conflict,recipe.title)) return false;
     const shared=driveConnected;
     const saveId=conflict?.id || recipe.id || Forms.recipeId(recipe.title);
+    if(pendingRatings.has(saveId)) throw new Error("Wait for this recipe’s rating to finish saving, then try again.");
+    const startHash=location.hash;
+    const onStartingPage=()=>form.isConnected&&location.hash===startHash;
+    const submitted={...recipe,id:saveId};
+    const current=recipes.find(item=>item.id===saveId);
+    if(keepRating&&current) submitted.rating=current.rating;
+    pendingRecipeChange=saveId;
     let saved;
-    try { saved=await persistRecipe({...recipe,id:saveId}); }
+    try { saved=await persistRecipe(submitted); }
     catch(error) {
+      let explanation;
       if(error?.recipeSaved) {
         if(error.savedRecipe) rememberSavedRecipe(error.savedRecipe);
-        throw new Error(driveErrorMessage(error));
+        explanation=driveErrorMessage(error);
+      } else {
+        const details=shared ? driveErrorMessage(error) : localSaveErrorMessage(error);
+        const summary=error?.reason==="driveRequestTimeout" ? "Could not confirm the save." : "Could not save the recipe.";
+        explanation=`${summary} ${details}`;
       }
-      const details=shared ? driveErrorMessage(error) : localSaveErrorMessage(error);
-      const summary=error?.reason==="driveRequestTimeout" ? "Could not confirm the save." : "Could not save the recipe.";
-      throw new Error(`${summary} ${details} Your changes are still here.`);
+      if(!onStartingPage()) toast(`“${recipe.title}” — ${explanation}`);
+      throw new Error(explanation+(!error?.recipeSaved&&form.isConnected?" Your changes are still here.":""));
+    } finally {
+      pendingRecipeChange=null;
     }
     rememberSavedRecipe(saved);
     toast(shared ? `${message} to Google Drive.` : `${message} on this device. Connect Drive and save it again to share it.`);
-    if (form.isConnected) {
+    if (onStartingPage()&&isCurrent()) {
       watchDraft();
       location.hash=`#/recipe/${encodeURIComponent(saved.id)}`;
-    } else if (location.hash==="#/" || !location.hash) renderDashboard();
-    return true;
+    } else refreshDashboardIfVisible();
+    return saved;
   }
-  function saveManualRecipe(recipe,form) {
-    return saveAndOpen(recipe,"Recipe saved",form);
+  function saveManualRecipe(recipe,form,options) {
+    return saveAndOpen(recipe,"Recipe saved",form,{...options,keepRating:true});
   }
   function localSaveErrorMessage(error) {
     if(error?.name==="QuotaExceededError") return "This browser is out of storage. Free up some space and try again.";
@@ -1150,6 +1248,11 @@ const App = (() => {
     if(delay<=0) return;
     driveRefreshTimer=setTimeout(()=>requestDriveAccess(false),delay);
   }
+  function refreshViewAfterDriveConnection() {
+    const settingsEdited=document.getElementById("settings-fields")?.dataset?.edited==="true";
+    if(location.hash===renderedHash&&(settingsEdited||draftCheck?.())) return;
+    route();
+  }
   async function completeDriveConnection(response,{silent=false}={}) {
     connectingDrive=true;
     updateDriveButton();
@@ -1172,7 +1275,7 @@ const App = (() => {
     } finally {
       connectingDrive=false;
       updateDriveButton();
-      route();
+      refreshViewAfterDriveConnection();
     }
   }
   async function googleIdentityReady(timeout=5000) {
@@ -1196,8 +1299,8 @@ const App = (() => {
   }
   function requestDriveAccess(interactive) {
     if(connectingDrive) return;
-    if(pendingRatings.size||savingSettings) {
-      if(interactive) toast(savingSettings?"Wait for settings to save, then connect to Google Drive.":"Wait for the rating to save, then connect to Google Drive.");
+    if(pendingRatings.size||savingSettings||pendingRecipeChange!==null) {
+      if(interactive) toast("Wait for the current save to finish, then connect to Google Drive.");
       else setTimeout(()=>requestDriveAccess(false),5000);
       return;
     }
@@ -1229,7 +1332,7 @@ const App = (() => {
         RecipeService.disconnectDrive();
         driveConnected=false;
         applyBackgroundImage("");
-        route();
+        refreshViewAfterDriveConnection();
       }
     };
     const driveScope=window.LECOOOKBOOOK_CONFIG?.googleDriveScope||"https://www.googleapis.com/auth/drive";

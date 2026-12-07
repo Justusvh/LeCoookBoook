@@ -126,7 +126,7 @@ function editor(recipe,config={},options={}) {
   const isDirty=Forms.bindEditor(options.creating?null:recipe,{
     onCancel:options.onCancel,
     onDraftStateChange:dirty=>draftChanges.push(dirty),
-    onSave:async result=>{saved.push(plain(result));return options.onSave ? options.onSave(result) : true;}
+    onSave:async (result,isCurrent,editingId)=>{saved.push(plain(result));return options.onSave ? options.onSave(result,isCurrent,editingId) : true;}
   });
   return {
     api:Forms,settings:CookbookSettings,fields,ingredients,steps,form,saved,isDirty,saveButton,cancelButton,status,emojiTrigger,emojiPreview,emojiEvents,pickerCalls,draftChanges,
@@ -526,7 +526,7 @@ test("new recipes retain the default rating without an editor rating field",asyn
 });
 
 for(const phase of ["photo preparation","persistence"]) {
-  test(`emoji selection cannot open or change a draft during pending ${phase} and recovers after failure`,async()=>{
+  test(`emoji selection stays available during pending ${phase} and survives a failed save`,async()=>{
     let rejectPending;
     const operation=new Promise((resolve,reject)=>{rejectPending=reject;});
     const options=phase==="photo preparation"
@@ -538,27 +538,24 @@ for(const phase of ["photo preparation","persistence"]) {
     fields.title.value="Curry with a new title";
     const submission=form.fire("submit");
     assert.equal(saved.length,phase==="persistence"?1:0);
-    assert.equal(form.inert,phase==="persistence");
-    await emojiTrigger.fire("click");
-    assert.equal(pickerCalls.length,1,"saving blocks opening another picker even before the form is inert");
+    assert.equal(form.inert,false);
     previousPicker.onSelect("👩🏽‍🍳");
-    assert.equal(fields.emoji.value,"🥘");
-    assert.equal(emojiPreview.textContent,"🥘");
-    assert.equal(emojiEvents.length,0,"an already-open picker cannot change an active save");
+    assert.equal(fields.emoji.value,"👩🏽‍🍳");
+    assert.equal(emojiPreview.textContent,"👩🏽‍🍳");
+    assert.deepEqual(emojiEvents.at(-1),{type:"input",bubbles:true});
+    await emojiTrigger.fire("click");
+    assert.equal(pickerCalls.length,2);
+    pickerCalls.at(-1).onSelect("🇳🇿");
     if(saved.length) assert.equal(saved[0].imageEmoji,"🥘");
     rejectPending(new Error("Could not finish saving."));
     await submission;
     assert.equal(isDirty(),true);
-    await emojiTrigger.fire("click");
-    assert.equal(pickerCalls.length,2,"the picker becomes usable after the failed save");
-    pickerCalls.at(-1).onSelect("👩🏽‍🍳");
-    assert.equal(fields.emoji.value,"👩🏽‍🍳");
-    assert.equal(emojiPreview.textContent,"👩🏽‍🍳");
-    assert.deepEqual(emojiEvents.at(-1),{type:"input",bubbles:true});
+    assert.equal(fields.emoji.value,"🇳🇿");
+    assert.equal(emojiPreview.textContent,"🇳🇿");
   });
 }
 
-test("saving shows immediate progress, blocks duplicate saves and restores controls on success",async()=>{
+test("saving shows immediate progress and blocks duplicate saves while Cancel stays usable",async()=>{
   let resolveSave;
   const operation=new Promise(resolve=>{resolveSave=resolve;});
   let cancelled=0;
@@ -571,15 +568,15 @@ test("saving shows immediate progress, blocks duplicate saves and restores contr
   assert.match(saveButton.innerHTML,/save-spinner.*Saving changes/);
   assert.equal(saveButton.getAttribute("aria-busy"),"true");
   assert.equal(saveButton.disabled,true);
-  assert.equal(cancelButton.disabled,true);
-  assert.equal(form.inert,true);
+  assert.equal(cancelButton.disabled,false);
+  assert.equal(form.inert,false);
   assert.equal(status.textContent,"Saving changes…");
   assert.equal(status.getAttribute("role"),"status");
   assert.equal(status.hidden,false);
   await form.fire("submit");
   await cancelButton.fire("click");
   assert.equal(saved.length,1);
-  assert.equal(cancelled,0);
+  assert.equal(cancelled,1);
   resolveSave(true);
   await submission;
   assert.equal(saveButton.innerHTML,"Save Recipe");
@@ -588,6 +585,57 @@ test("saving shows immediate progress, blocks duplicate saves and restores contr
   assert.equal(cancelButton.disabled,false);
   assert.equal(form.inert,false);
   assert.equal(status.hidden,true);
+  assert.equal(isDirty(),false);
+});
+
+test("a background save records only its snapshot and keeps the actual recipe ID for newer edits",async()=>{
+  let resolveSave;
+  const operation=new Promise(resolve=>{resolveSave=resolve;});
+  let current;
+  const editingIds=[];
+  const photoPaths=["cover.webp"];
+  let photoBusy=false,pendingURL=false;
+  const {fields,form,saved,isDirty}=editor(recipe(),{}, {
+    creating:true,
+    photos:{snapshot:()=>[...photoPaths],isBusy:()=>photoBusy,hasPendingURL:()=>pendingURL},
+    onSave:(result,isCurrent,editingId)=>{
+      current=isCurrent;
+      editingIds.push(editingId);
+      return saved.length===1 ? operation : result;
+    }
+  });
+  fields.title.value="Updated curry";
+  const submission=form.fire("submit");
+  assert.equal(current(),true);
+  photoBusy=true;
+  assert.equal(current(),false);
+  photoBusy=false;
+  pendingURL=true;
+  assert.equal(current(),false);
+  pendingURL=false;
+  assert.equal(current(),true);
+  photoPaths.push("second.webp");
+  assert.equal(current(),false);
+  photoPaths.pop();
+  assert.equal(current(),true);
+  photoPaths.push("second.webp");
+  fields.title.value="Newer title";
+  await form.fire("input",{target:fields.title});
+  resolveSave({...saved[0],id:"existing-shared-curry"});
+  await submission;
+  assert.equal(isDirty(),true);
+  assert.equal(fields.title.value,"Newer title");
+  assert.deepEqual(saved[0].image_paths,["cover.webp"]);
+  fields.title.value="Updated curry";
+  photoPaths.pop();
+  assert.equal(isDirty(),false,"returning to the submitted snapshot clears the draft warning");
+  fields.title.value="Newer title";
+  photoPaths.push("second.webp");
+  await form.fire("submit");
+  assert.equal(saved[1].id,"existing-shared-curry");
+  assert.equal(saved[1].title,"Newer title");
+  assert.deepEqual(saved[1].image_paths,["cover.webp","second.webp"]);
+  assert.deepEqual(editingIds,[undefined,"existing-shared-curry"]);
   assert.equal(isDirty(),false);
 });
 
@@ -643,7 +691,7 @@ test("pending photo preparation has progress and a caught failure before persist
   const submission=form.fire("submit");
   assert.match(saveButton.innerHTML,/Saving changes/);
   assert.equal(saveButton.disabled,true);
-  assert.equal(cancelButton.disabled,true);
+  assert.equal(cancelButton.disabled,false);
   assert.equal(saved.length,0);
   await form.fire("submit");
   assert.equal(photoAttempts,1);
@@ -657,6 +705,36 @@ test("pending photo preparation has progress and a caught failure before persist
   assert.equal(saveButton.disabled,false);
   assert.equal(cancelButton.disabled,false);
   assert.equal(form.inert,false);
+});
+
+test("photo preparation adds the submitted URL without absorbing field edits made while waiting",async()=>{
+  let finishPhoto;
+  const ready=new Promise(resolve=>{finishPhoto=resolve;});
+  let pendingURL=true;
+  const photoPaths=[];
+  let submittedCurrent;
+  const {fields,form,saved,isDirty}=editor(recipe(),{}, {
+    photos:{
+      snapshot:()=>[...photoPaths],
+      hasPendingURL:()=>pendingURL,
+      addPendingURL:async()=>{
+        await ready;
+        pendingURL=false;
+        photoPaths.push("https://example.test/curry.jpg");
+        return true;
+      }
+    },
+    onSave:(result,isCurrent)=>{submittedCurrent=isCurrent();return result;}
+  });
+  fields.title.value="Curry with a photo";
+  const submission=form.fire("submit");
+  fields.title.value="More garlic";
+  finishPhoto();
+  await submission;
+  assert.equal(saved[0].title,"Curry with a photo");
+  assert.deepEqual(saved[0].image_paths,["https://example.test/curry.jpg"]);
+  assert.equal(submittedCurrent,false);
+  assert.equal(isDirty(),true);
 });
 
 test("a failed photo check restores the form without persisting or hiding photo validation",async()=>{
