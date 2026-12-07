@@ -30,9 +30,11 @@ The ingredient catalogue keeps each ingredient's preferred measure and optional 
 
 In **Settings → Default units**, choose **Recipe default**, **Metric**, or **Imperial**. The initial **Recipe default** keeps recipe measurements as written; Metric and Imperial apply conversions to recipe ingredients and cooking prep. The preference saves in this browser. You can still swap units on an individual recipe or change the shopping-list switch. Changing Default units resets these overrides to the new default, while preserving recipe data, serving counts, and checked shopping items.
 
-In cooking mode, the opening checklist shows only ingredients with prep notes. **Back** from this opening screen returns to the recipe. Each cooking task has its own panel, with its ingredients and quantities beside it on larger screens and stacked below on mobile. Amounts follow the selected servings and unit system; they show the recipe's ingredient amounts, without assuming how much is used in each step.
+In cooking mode, the opening checklist shows only ingredients with prep notes. **Back** from this opening screen returns to the recipe. On roomy screens, the current step is centered, the timer sits in the upper right, and the step ingredients are anchored in the lower left. On narrow or short screens, the panels stack. Ingredient amounts follow the selected servings and units.
 
-The large timer has its own panel. Click it to start or pause; use **−1 min** and **+1 min** below it to adjust the remaining time, including while it runs. **Screen awake** shows whether the browser is keeping the screen on; hover for help, or click to turn it on or off. If the browser cannot keep the screen awake, the control explains that. **Finish** marks the recipe as cooked and returns to the recipe. Cooking history remains saved on this device.
+Click the timer to start or pause and use **−1 min** or **+1 min** to adjust the countdown. When time runs out, a chime repeats until you select **Stop alarm**, change steps, close cooking mode, or adjust the timer. **Screen awake** shows whether the browser is keeping the screen on. Hover for help or click to turn it on or off. **Finish** marks the recipe as cooked and returns to the recipe. Cooking history remains saved on this device.
+
+Ingredient names stand out in step instructions. In **Settings → Your preferences → Cooking text**, choose colors for instructions and ingredient highlights. The example updates as you make changes, and **Save Settings** remembers your light and dark colors separately in this browser. **Reset** previews the default colors for the current color mode.
 
 Open **Help** from the navigation for a cookbook overview and step-by-step guides to entering a recipe manually or importing one with AI.
 

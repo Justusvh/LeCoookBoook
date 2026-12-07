@@ -11,6 +11,7 @@ const App = (() => {
   const timeOptions=["15","30","45","60"];
   const thresholdFilters=new Set(["time","rating","pots"]);
   const backgrounds=[{file:"default.png",label:"Default"},{file:"christmas.png",label:"Christmas"},{file:"easter.png",label:"Easter"}];
+  const cookingColorProperties={instructions:"--cook-instruction-color",ingredients:"--cook-ingredient-color"};
   let filtersExpanded=false, driveRefreshTimer=null, savingSettings=false, refreshingApp=false;
   let displayedBackgroundFile="";
 
@@ -31,10 +32,11 @@ const App = (() => {
     else await restoreDriveConnection();
   }
   function applyTheme(settings=Inventory.getSettings()) {
-    const theme=settings.theme||"system";
-    const dark=theme==="dark"||(theme==="system"&&matchMedia("(prefers-color-scheme:dark)").matches);
-    document.documentElement.dataset.theme=dark?"dark":"light";
-    applyBackgroundAppearance(settings);
+    const appearance=backgroundAppearance(settings);
+    const theme=appearance.dark?"dark":"light";
+    document.documentElement.dataset.theme=theme;
+    applyBackgroundAppearance(settings,appearance);
+    applyCookingTextColors(settings.cookingTextColors?.[theme]);
     const file=selectedBackgroundFile(settings);
     applyBackgroundImage(RecipeService.appBackgroundImageSource(file),file);
   }
@@ -54,8 +56,7 @@ const App = (() => {
     const dark=theme==="dark"||(theme==="system"&&matchMedia("(prefers-color-scheme:dark)").matches);
     return {dark,saturation:backgroundPercent(settings.backgroundSaturation,150)??(dark?82:88),opacity:backgroundPercent(settings.backgroundOpacity,100)??100};
   }
-  function applyBackgroundAppearance(settings) {
-    const appearance=backgroundAppearance(settings);
+  function applyBackgroundAppearance(settings,appearance) {
     const style=document.documentElement.style;
     for(const [key,value,maximum] of [["--app-bg-saturation",settings.backgroundSaturation,150],["--app-bg-opacity",settings.backgroundOpacity,100]]) {
       const percent=backgroundPercent(value,maximum);
@@ -65,6 +66,14 @@ const App = (() => {
     const fadedLight=!appearance.dark&&(appearance.opacity<=60||selectedBackgroundFile(settings)==="easter.png");
     style.setProperty("--page-heading-color",fadedLight?"var(--text-primary)":"#FFF3DB");
     style.setProperty("--page-heading-shadow",fadedLight?"none":"0 1px 3px #1C1917");
+  }
+  function applyCookingTextColors(colors) {
+    const style=document.documentElement.style;
+    for(const [key,property] of Object.entries(cookingColorProperties)) {
+      const color=colors?.[key];
+      if(typeof color==="string"&&/^#[\da-f]{6}$/i.test(color)) style.setProperty(property,color);
+      else style.removeProperty(property);
+    }
   }
   function applyBackgroundImage(source,file=selectedBackgroundFile()) {
     displayedBackgroundFile=file;
@@ -817,10 +826,18 @@ const App = (() => {
           <h2 id="personal-settings-heading">Your preferences</h2>
           <div class="field"><label for="theme">Color mode</label><select id="theme" class="input">${[["system","System"],["light","Light"],["dark","Dark"]].map(([value,label])=>`<option value="${value}" ${settings.theme===value?"selected":""}>${label}</option>`).join("")}</select></div>
           <section class="background-settings" aria-labelledby="background-settings-heading">
-            <div class="background-slider-heading"><h3 id="background-settings-heading">Background</h3><button type="button" class="button button-ghost" id="reset-background">Reset</button></div>
+            <div class="settings-section-heading"><h3 id="background-settings-heading">Background</h3><button type="button" class="button button-ghost" id="reset-background" aria-label="Reset background">Reset</button></div>
             <div class="background-picker" role="radiogroup" aria-labelledby="background-settings-heading">${backgrounds.map(({file,label})=>`<label class="background-option"><input type="radio" name="background-file" value="${file}" ${selectedBackgroundFile(settings)===file?"checked":""}><img src="backgrounds/${file}" alt="" loading="lazy" width="240" height="104"><span>${label}</span><svg class="background-selected" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 4 4L19 6"/></svg></label>`).join("")}</div>
             <div class="field"><div class="background-range-label"><label for="background-opacity">Visibility</label><output id="background-opacity-value" for="background-opacity">${background.opacity}%</output></div><input class="background-range" id="background-opacity" type="range" min="0" max="100" step="1" value="${background.opacity}" aria-valuetext="${background.opacity}% visibility"></div>
             <div class="field"><div class="background-range-label"><label for="background-saturation">Saturation</label><output id="background-saturation-value" for="background-saturation">${background.saturation}%</output></div><input class="background-range" id="background-saturation" type="range" min="0" max="150" step="1" value="${background.saturation}" aria-valuetext="${background.saturation}% saturation"></div>
+          </section>
+          <section class="cooking-text-settings" aria-labelledby="cooking-text-settings-heading">
+            <div class="settings-section-heading"><h3 id="cooking-text-settings-heading">Cooking text</h3><button type="button" class="button button-ghost" id="reset-cooking-text" aria-label="Reset cooking text colors">Reset</button></div>
+            <div class="cooking-color-fields">
+              <label>Instructions<input type="color" id="cook-color-instructions"></label>
+              <label>Ingredients<input type="color" id="cook-color-ingredients"></label>
+            </div>
+            <p class="cooking-text-preview cook-step-instruction">Stir in the <span class="cook-ingredient-mention">garlic</span> and cook for a minute.</p>
           </section>
           <div class="form-grid settings-defaults">
             <div class="field"><label for="default-unit-system">Default units</label><select id="default-unit-system" class="input">${[["original","Recipe default"],["metric","Metric"],["imperial","Imperial"]].map(([value,label])=>`<option value="${value}" ${RecipeUnits.defaultSystem(settings)===value?"selected":""}>${label}</option>`).join("")}</select></div>
@@ -839,12 +856,20 @@ const App = (() => {
     bindShell();
     bindDevRefresh();
     const backgroundDraft={backgroundFile:normalizeBackgroundFile(settings.backgroundFile),backgroundSaturation:backgroundPercent(settings.backgroundSaturation,150),backgroundOpacity:backgroundPercent(settings.backgroundOpacity,100)};
+    const cookingColors={...settings.cookingTextColors};
+    const colorInputs=Object.entries(cookingColorProperties).map(([key,property])=>({key,property,input:document.getElementById(`cook-color-${key}`)}));
+    const themeInput=document.getElementById("theme");
     const opacitySlider=document.getElementById("background-opacity");
     const saturationSlider=document.getElementById("background-saturation");
-    function previewBackground() {
-      const draft={...settings,...backgroundDraft,theme:document.getElementById("theme").value};
+    function showCookingColorValues() {
+      const styles=getComputedStyle(document.documentElement);
+      for(const {property,input} of colorInputs) input.value=styles.getPropertyValue(property).trim();
+    }
+    function previewAppearance() {
+      const draft={...settings,...backgroundDraft,cookingTextColors:cookingColors,theme:themeInput.value};
       const appearance=backgroundAppearance(draft);
       applyTheme(draft);
+      showCookingColorValues();
       document.querySelectorAll('[name="background-file"]').forEach(input=>{input.checked=input.value===selectedBackgroundFile(draft);});
       for(const [name,value] of [["opacity",appearance.opacity],["saturation",appearance.saturation]]) {
         document.getElementById(`background-${name}`).value=value;
@@ -854,17 +879,28 @@ const App = (() => {
     }
     document.querySelectorAll('[name="background-file"]').forEach(input=>input.addEventListener("change",()=>{
       backgroundDraft.backgroundFile=input.value;
-      previewBackground();
+      previewAppearance();
       void refreshBackgroundImage({...settings,...backgroundDraft});
     }));
-    opacitySlider.addEventListener("input",()=>{backgroundDraft.backgroundOpacity=Number(opacitySlider.value);previewBackground();});
-    saturationSlider.addEventListener("input",()=>{backgroundDraft.backgroundSaturation=Number(saturationSlider.value);previewBackground();});
-    document.getElementById("theme").addEventListener("change",previewBackground);
+    opacitySlider.addEventListener("input",()=>{backgroundDraft.backgroundOpacity=Number(opacitySlider.value);previewAppearance();});
+    saturationSlider.addEventListener("input",()=>{backgroundDraft.backgroundSaturation=Number(saturationSlider.value);previewAppearance();});
+    themeInput.addEventListener("change",previewAppearance);
     document.getElementById("reset-background").addEventListener("click",()=>{
       backgroundDraft.backgroundFile=null;backgroundDraft.backgroundSaturation=null;backgroundDraft.backgroundOpacity=null;
-      previewBackground();
+      previewAppearance();
       void refreshBackgroundImage({...settings,...backgroundDraft});
     });
+    for(const {key,input} of colorInputs) input.addEventListener("input",()=>{
+      const mode=document.documentElement.dataset.theme;
+      cookingColors[mode]={...cookingColors[mode],[key]:input.value};
+      applyCookingTextColors(cookingColors[mode]);
+    });
+    document.getElementById("reset-cooking-text").addEventListener("click",()=>{
+      delete cookingColors[document.documentElement.dataset.theme];
+      applyCookingTextColors();
+      showCookingColorValues();
+    });
+    showCookingColorValues();
     const categoryList=document.getElementById("cookbook-categories");
     const addCategory=document.getElementById("add-category");
     const categoryInputs=()=>[...categoryList.querySelectorAll(".cookbook-category-name")];
@@ -912,8 +948,9 @@ const App = (() => {
         if(!input.reportValidity()) return;
       }
       const previousUnitSystem=RecipeUnits.defaultSystem();
-      const personal={...settings,...backgroundDraft,theme:document.getElementById("theme").value,defaultUnitSystem:document.getElementById("default-unit-system").value,defaultServings:RecipeUnits.servingCount(servingInput.value)};
+      const personal={...settings,...backgroundDraft,cookingTextColors:cookingColors,theme:themeInput.value,defaultUnitSystem:document.getElementById("default-unit-system").value,defaultServings:RecipeUnits.servingCount(servingInput.value)};
       for(const key of ["backgroundFile","backgroundSaturation","backgroundOpacity"]) if(personal[key]===null) delete personal[key];
+      if(!Object.keys(cookingColors).length) delete personal.cookingTextColors;
       const editedOrigins=new Map();
       const knownOrigins=originOptions(originColors);
       document.querySelectorAll(".origin-row").forEach(row=>{

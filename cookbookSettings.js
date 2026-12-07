@@ -4,7 +4,7 @@ const CookbookSettings = (() => {
   const DEFAULT_CATEGORIES = ["Dinner","Breakfast","Starter","Dessert","Drink","Sauce","Bread"];
   const DEFAULT_ORIGINS = {India:"#FF9933",France:"#0055A4",Italy:"#009246"};
   const ORIGIN_PALETTE = ["#0369A1","#047857","#B45309","#BE185D","#6D28D9","#B91C1C","#0F766E","#4338CA"];
-  const PERSONAL_KEYS = ["theme","defaultServings","defaultUnitSystem","recipeServingCounts","recipeUnitSystems","unitSystem","backgroundSaturation","backgroundOpacity","backgroundFile"];
+  const PERSONAL_KEYS = ["theme","defaultServings","defaultUnitSystem","recipeServingCounts","recipeUnitSystems","unitSystem","backgroundSaturation","backgroundOpacity","backgroundFile","cookingTextColors"];
   let memory = null, memoryKey = null;
 
   const clone = value => JSON.parse(JSON.stringify(value));

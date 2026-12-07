@@ -46,6 +46,7 @@ function cooking(durations=[5,2,0],options={}) {
   };
   const {CookMode:api,Inventory}=runInNewContext(dependencies+"\n"+source+"\n({CookMode,Inventory});",{
     document,navigator:{userActivation:{isActive:false},...options.navigator},
+    AudioContext:options.AudioContext,
     localStorage:{getItem:key=>storage.get(key)??null,setItem:(key,value)=>storage.set(key,value)},
     setInterval(callback,delay){assert.equal(delay,1000);intervals.set(++intervalId,callback);return intervalId;},
     clearInterval:id=>intervals.delete(id)
@@ -160,7 +161,7 @@ test("cooking prep retains section order and source indices while omitting group
   assert.doesNotMatch(cooking([0]).html,/advance-prep-notice|prep-section-heading/);
 });
 
-test("step sidebar resolves ingredient IDs and scales and converts recipe amounts without changing recipes",()=>{
+test("the step's ingredient panel resolves IDs and scales and converts recipe amounts without changing recipes",()=>{
   const recipe={
     servings:2,
     ingredients:[
@@ -175,8 +176,8 @@ test("step sidebar resolves ingredient IDs and scales and converts recipe amount
   const before=JSON.stringify(recipe);
   const session=cooking([],{recipe,settings:{defaultServings:4,defaultUnitSystem:"metric"}});
   session.click("cook-next");
-  assert.match(session.html,/cooking-body with-step-sidebar/);
-  assert.match(session.html,/class="cooking-sidebar"/);
+  assert.match(session.html,/class="cooking-body"/);
+  assert.match(session.html,/class="step-ingredient-panel" aria-labelledby="step-ingredients-heading" tabindex="0"/);
   assert.match(session.html,/Ingredients for this step/);
   assert.match(session.html,/Plain flour<\/span><strong class="step-ingredient-quantity">240 g/);
   assert.match(session.html,/Chicken Stock<\/span><strong class="step-ingredient-quantity">473 mL/);
@@ -187,6 +188,41 @@ test("step sidebar resolves ingredient IDs and scales and converts recipe amount
   assert.equal((session.html.match(/Plain flour/g)||[]).length,1);
   assert.doesNotMatch(session.html,/Unused carrots|timer-toggle|class="step-ingredients"/);
   assert.equal(JSON.stringify(recipe),before);
+});
+
+test("linked ingredient mentions highlight whole names while preserving instruction text",()=>{
+  const action="Fold the RED ONIONS into the tomato and crème fraîche.\nAdd sauce (hot) & mild <gently> with salt. Keep the salted Olive Oil separate; the red onion stays raw.";
+  const ingredients=[
+    {id:"red-onion",name:"Red Onion"},{id:"onion",name:"Onion"},
+    {id:"tomatoes",name:"Tomatoes"},{id:"creme",name:"Crème Fraîche"},
+    {id:"sauce",name:"Sauce (hot) & mild"},{id:"salt",name:"Salt"},
+    {id:"oil",name:"Olive Oil"}
+  ];
+  const steps=[{stage:"cook",action,ingredient_ids:["red-onion","onion","tomatoes","creme","sauce","salt","salt"]}];
+  const session=cooking([],{recipe:{ingredients,steps}});
+  session.click("cook-next");
+  const heading=session.html.match(/<h2 class="cook-step-instruction"[^>]*>([\s\S]*?)<\/h2>/)[1];
+  assert.deepEqual([...heading.matchAll(/class="cook-ingredient-mention">([^<]+)<\/span>/g)].map(match=>match[1]),[
+    "RED ONIONS","tomato","crème fraîche","sauce (hot) &amp; mild","salt","red onion"
+  ]);
+  assert.equal(heading.replace(/<\/?span[^>]*>/g,""),action.replace("&","&amp;").replace("<gently>","&lt;gently&gt;"));
+});
+
+test("steps without links use recipe ingredients and legacy actions still include linked names",()=>{
+  const ingredients=[{id:"flour",name:"Plain flour"},{id:"onion",name:"Onion"}];
+  const steps=[
+    {stage:"cook",action:"Dust with flour."},
+    {action:"Add",ingredient_ids:["onion"]},
+    {action:"Add the onion.\nCook until soft.",ingredient_ids:["onion"]}
+  ];
+  const session=cooking([],{recipe:{ingredients,steps}});
+  session.click("cook-next");
+  assert.match(session.html,/Dust with <span class="cook-ingredient-mention">flour<\/span>\.<\/h2>/);
+  session.click("cook-next");
+  assert.match(session.html,/Add <span class="cook-ingredient-mention">Onion<\/span><\/h2>/);
+  session.click("cook-next");
+  assert.match(session.html,/<p class="eyebrow">medium heat<\/p>/);
+  assert.match(session.html,/Add the <span class="cook-ingredient-mention">onion<\/span>\.\nCook until soft\.<\/h2>/);
 });
 
 function deferred() {
@@ -372,11 +408,95 @@ test("a completed countdown stops and clicking restarts with the recipe duration
   session.tick();
   assert.equal(session.text(),"00:00");
   assert.equal(session.intervals.size,0);
-  assert.equal(session.element("timer-toggle").getAttribute("aria-label"),"Start timer");
+  assert.equal(session.element("timer-toggle").getAttribute("aria-label"),"Timer finished. Restart timer");
   assert.equal(session.element("timer-toggle").getAttribute("aria-pressed"),"false");
   session.click("timer-toggle");
   assert.equal(session.text(),"00:01");
   assert.equal(session.intervals.size,1);
+});
+
+function timerAudio() {
+  const calls=[];
+  class AudioContext {
+    sampleRate=8000;
+    state="suspended";
+    destination={};
+    constructor() { calls.push("open"); }
+    async resume() { calls.push("resume");this.state="running"; }
+    async close() { calls.push("close");this.state="closed"; }
+    createBuffer(channels,length,sampleRate) {
+      assert.equal(channels,1);
+      assert.equal(sampleRate,this.sampleRate);
+      const samples=new Float32Array(length);
+      return {getChannelData:()=>samples};
+    }
+    createBufferSource() {
+      const destination=this.destination;
+      return {
+        connect(node){assert.equal(node,destination);},
+        start(){
+          assert.equal(this.loop,true);
+          assert.ok(this.buffer.getChannelData(0).some(sample=>sample!==0));
+          calls.push("play");
+        },
+        stop(){calls.push("stop");},
+        disconnect(){calls.push("disconnect");}
+      };
+    }
+  }
+  return {AudioContext,calls};
+}
+
+test("the countdown starts a repeated audible alarm only on expiry and lets the user silence it",()=>{
+  const audio=timerAudio();
+  const session=cooking([2/60],audio);
+  session.click("cook-next");
+  assert.match(session.html,/id="timer-alarm-stop" hidden/);
+  assert.deepEqual(audio.calls,[]);
+  session.click("timer-toggle");
+  assert.deepEqual(audio.calls,["open","resume"]);
+  session.tick();
+  assert.deepEqual(audio.calls,["open","resume"]);
+  session.tick();
+  assert.deepEqual(audio.calls,["open","resume","play"]);
+  assert.equal(session.element("timer-status").textContent,"Timer finished.");
+  assert.equal(session.element("timer-action").textContent,"Finished");
+  assert.equal(session.element("timer-alarm-stop").hidden,false);
+  session.click("timer-alarm-stop");
+  assert.deepEqual(audio.calls,["open","resume","play","stop","disconnect"]);
+  assert.equal(session.element("timer-status").textContent,"");
+  assert.equal(session.element("timer-alarm-stop").hidden,true);
+  assert.equal(session.element("timer-toggle").focused,true);
+  assert.equal(session.text(),"00:00");
+  assert.equal(session.intervals.size,0);
+});
+
+test("advancing a step or exiting silences an active alarm and exiting releases its audio context",()=>{
+  const audio=timerAudio();
+  const session=cooking([1/60,1/60],audio);
+  session.click("cook-next");
+  session.click("timer-toggle");
+  session.tick();
+  session.click("cook-next");
+  assert.deepEqual(audio.calls,["open","resume","play","stop","disconnect"]);
+  assert.match(session.html,/id="timer-alarm-stop" hidden/);
+  session.click("timer-toggle");
+  session.tick();
+  session.click("cook-close");
+  assert.deepEqual(audio.calls,["open","resume","play","stop","disconnect","play","stop","disconnect","close"]);
+  assert.equal(session.intervals.size,0);
+});
+
+test("timer completion can be acknowledged even without browser audio",()=>{
+  const session=cooking([1/60]);
+  session.click("cook-next");
+  session.click("timer-toggle");
+  session.tick();
+  assert.equal(session.element("timer-status").textContent,"Timer finished.");
+  assert.equal(session.element("timer-alarm-stop").hidden,false);
+  session.click("timer-alarm-stop");
+  assert.equal(session.element("timer-alarm-stop").hidden,true);
+  assert.equal(session.text(),"00:00");
 });
 
 test("changing steps clears the timer and restores each step's recipe duration",()=>{

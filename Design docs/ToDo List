@@ -1,12 +1,5 @@
 ########## General Updates ##############
 
-In cooking mode -
-The clock should be locked to the top right corner.
-The step window should be centered in the middle of the screen.
-The step ingredience should be listed from teh bottom left corner going up.
-The timer should play a sound when finished (be sure it turns off when switching step or pressing stop.
-In the step intructions, give the ingredince a different color to the main text so they stand out. show text color options in the settings with an example that will actively update when changing the colors. The background and text settings should be per user stored in cache. 
-
 Next stuff:
 Making changes freese the navigation and inputs. Change the saving to be async or run in the background (account for people changing inputs mid background save).
 
@@ -17,6 +10,9 @@ Remove the "max pots/pans" limit entirely, it doesn't need that.
 
 ########### Completed Updates ###################
 
+[x] Center the cooking step and anchor the timer at the upper right and the ingredients at the lower left on roomy screens. Stack the panels on smaller screens.
+[x] Play a cooking timer alarm at zero and silence it when stopped, when changing steps, or when exiting cooking mode.
+[x] Highlight ingredient names in cooking instructions and add personal text colors with a live preview and per-browser storage alongside the existing background preferences.
 [x] Match the dashboard's empty results panel to the current theme.
 [x] Show compatible dashboard filter choices, use one threshold for time, rating, and pot count, and label inactive filters as any.
 [x] Add a multiline recipe step editor with instructions above ingredients, heat, and timing. Remove the ingredient field prompt.

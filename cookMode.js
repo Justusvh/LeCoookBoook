@@ -4,7 +4,7 @@ const CookMode = (() => {
   function open(recipe,onExit) {
     close();
     const steps=Array.isArray(recipe.steps)?recipe.steps.filter(Boolean):[];
-    const session={recipe,steps,index:0,prepared:new Set(),onExit,wakeLock:null,wakeRequest:null,wakeRelease:null,wakeStatus:wakeLockSupported()?"off":"unavailable",fullscreen:false};
+    const session={recipe,steps,index:0,prepared:new Set(),onExit,wakeLock:null,wakeRequest:null,wakeRelease:null,wakeStatus:wakeLockSupported()?"off":"unavailable",fullscreen:false,audioContext:null,alarmSource:null,alarm:false};
     state=session;
     remaining=0;
     render();
@@ -148,27 +148,57 @@ const CookMode = (() => {
     if(!ingredients.length) return "";
     const system=RecipeUnits.recipeSystem(state.recipe);
     const scale=RecipeUnits.servingScale(state.recipe);
-    return `<section class="step-ingredient-panel" aria-labelledby="step-ingredients-heading"><h3 id="step-ingredients-heading">Ingredients for this step</h3>
+    return `<section class="step-ingredient-panel" aria-labelledby="step-ingredients-heading" tabindex="0"><h3 id="step-ingredients-heading">Ingredients for this step</h3>
       <p class="step-ingredient-note">Recipe amounts for your selected servings.</p>
       <ul class="step-ingredient-list" role="list">${ingredients.map(({name,ingredient})=>{
         const quantity=ingredient?RecipeUnits.formatRecipeQuantity(ingredient.quantity,system,scale,ingredient):"";
         return `<li><span>${Forms.escapeHtml(name)}</span>${quantity?`<strong class="step-ingredient-quantity">${Forms.escapeHtml(quantity)}</strong>`:""}</li>`;
       }).join("")}</ul></section>`;
   }
+  function ingredientNameVariants(name) {
+    const label=name.trim().replace(/\s+/g," ");
+    if(!/[\p{L}\p{N}]/u.test(label)) return [];
+    if(/(?:tomato|potato|ch|sh|x)es$/i.test(label)) return [label,label.slice(0,-2)];
+    if(/[^aeiou]ies$/i.test(label)) return [label,label.slice(0,-3)+"y"];
+    if(/[^aeiou]y$/i.test(label)) return [label,label.slice(0,-1)+"ies"];
+    if(/(?:tomato|potato|ch|sh|x)$/i.test(label)) return [label,label+"es"];
+    if(/[a-z]s$/i.test(label)&&!/(?:ss|us|is)$/i.test(label)) return [label,label.slice(0,-1)];
+    if(/[a-z]$/i.test(label)&&!/s$/i.test(label)) return [label,label+"s"];
+    return [label];
+  }
+  function highlightIngredients(instruction,ingredients) {
+    const names=new Set();
+    for(const ingredient of ingredients) {
+      if(typeof ingredient?.name!=="string") continue;
+      const {name}=ingredient;
+      const canonical=Inventory.ingredientInfo(name).name;
+      for(const variant of [...ingredientNameVariants(name),...ingredientNameVariants(canonical)]) names.add(variant);
+    }
+    if(!names.size) return Forms.escapeHtml(instruction);
+    const phrases=[...names].sort((a,b)=>b.length-a.length).map(name=>name.replace(/[.*+?^${}()|[\]\\]/g,"\\$&").replace(/ /g,"\\s+"));
+    // Match whole phrases in the original text so escaping cannot change the visible words.
+    const word="[\\p{L}\\p{M}\\p{N}_]";
+    const pattern=new RegExp(`(?<!${word})(${phrases.join("|")})(?!${word})`,"giu");
+    return instruction.split(pattern).map((text,index)=>{
+      const escaped=Forms.escapeHtml(text);
+      return index%2?`<span class="cook-ingredient-mention">${escaped}</span>`:escaped;
+    }).join("");
+  }
   function instruction(step,ingredients) {
     const stage=stages.get(step.stage);
-    const action=step.action||"Cook";
-    const title=stage?action:`${action} ${ingredients.map(item=>item.name).join(", ")||"your ingredients"}`;
+    const action=String(step.action||"Cook");
+    const legacyAction=!stage&&/^\p{L}+(?:-\p{L}+)*$/u.test(action)&&ingredients.length>0;
+    const title=legacyAction?`${action} ${ingredients.map(item=>item.name).join(", ")}`:action;
+    const mentions=ingredients.length?ingredients:Array.isArray(state.recipe.ingredients)?state.recipe.ingredients:[];
     const heat=step.heat==="none"?"No heat":`${step.heat||"medium"} heat`;
     const section=Forms.sectionName(step.section);
-    return `<section class="step-card">${section?`<p class="cook-section-title">${Forms.escapeHtml(section)}</p>`:""}<p class="eyebrow">${Forms.escapeHtml(stage||action)} · ${Forms.escapeHtml(heat)}</p><h2 id="cook-step-heading" tabindex="-1">${Forms.escapeHtml(title)}</h2></section>`;
+    return `<section class="step-card">${section?`<p class="cook-section-title">${Forms.escapeHtml(section)}</p>`:""}<p class="eyebrow">${Forms.escapeHtml(stage?`${stage} · ${heat}`:heat)}</p><h2 class="cook-step-instruction" id="cook-step-heading" tabindex="-1">${highlightIngredients(title,mentions)}</h2></section>`;
   }
   function render() {
     const prep=state.index===0;
     const timed=stepDuration()>0;
     const step=state.steps[state.index-1];
     const ingredients=prep?[]:stepIngredients(step);
-    const sidebar=timed||ingredients.length>0;
     const count=state.steps.length+1;
     document.getElementById("app").insertAdjacentHTML("beforeend",`
       <div class="cooking-overlay" id="cooking-overlay" role="dialog" aria-modal="true" aria-label="Cooking mode">
@@ -176,14 +206,15 @@ const CookMode = (() => {
           <div class="progress-wrap"><div class="progress-text">Step ${state.index+1} of ${count}</div><div class="progress-track"><div class="progress-bar" style="width:${((state.index+1)/count)*100}%"></div></div></div>
           <button type="button" class="screen-awake-toggle" id="screen-toggle" aria-pressed="false"><span aria-hidden="true">☀</span><span id="screen-status" aria-live="polite">Screen awake: Off</span></button>
         </header>
-        <div class="cooking-body${sidebar?" with-step-sidebar":" without-timer"}${prep?" prep-step":""}">
+        <div class="cooking-body${prep?" prep-step":""}">
           ${prep?prepChecklist():instruction(step,ingredients)}
-          ${sidebar?`<aside class="cooking-sidebar" aria-label="Step details">${ingredientPanel(ingredients)}`:""}
           ${timed?`<section class="timer-zone" aria-label="Cooking timer">
             <button type="button" class="timer-circle" id="timer-toggle" aria-label="Start timer" aria-describedby="timer-text" aria-pressed="false"><span id="timer-text">${format(remaining)}</span><span class="timer-action" id="timer-action">Start</span></button>
             <div class="timer-controls"><button type="button" id="timer-minus" aria-label="Subtract one minute">−1 min</button><button type="button" id="timer-plus" aria-label="Add one minute">+1 min</button></div>
+            <p class="sr-only" id="timer-status" role="status"></p>
+            <button type="button" class="button button-ghost timer-alarm-stop" id="timer-alarm-stop" hidden>Stop alarm</button>
           </section>`:""}
-          ${sidebar?"</aside>":""}
+          ${ingredientPanel(ingredients)}
         </div>
         <footer class="cooking-footer"><button class="button button-ghost" id="cook-back">← Back</button><button class="button button-primary" id="cook-next">${state.index===state.steps.length?"Finish":"Next →"}</button></footer>
       </div>`);
@@ -224,39 +255,97 @@ const CookMode = (() => {
     });
     document.getElementById("timer-minus")?.addEventListener("click",()=>adjustTimer(-60));
     document.getElementById("timer-plus")?.addEventListener("click",()=>adjustTimer(60));
+    document.getElementById("timer-alarm-stop")?.addEventListener("click",()=>{
+      stopTimer();
+      document.getElementById("timer-toggle").focus();
+    });
   }
   function updateTimer() {
     const toggle=document.getElementById("timer-toggle");
     if(!toggle) return;
     document.getElementById("timer-text").textContent=format(remaining);
-    document.getElementById("timer-action").textContent=timer?"Pause":"Start";
-    toggle.setAttribute("aria-label",timer?"Pause timer":"Start timer");
+    document.getElementById("timer-action").textContent=timer?"Pause":state.alarm?"Finished":"Start";
+    toggle.setAttribute("aria-label",timer?"Pause timer":state.alarm?"Timer finished. Restart timer":"Start timer");
     toggle.setAttribute("aria-pressed",String(Boolean(timer)));
+    const status=document.getElementById("timer-status");
+    const message=state.alarm?"Timer finished.":"";
+    if(status.textContent!==message) status.textContent=message;
+    document.getElementById("timer-alarm-stop").hidden=!state.alarm;
   }
   function adjustTimer(seconds) {
     remaining=Math.max(0,remaining+seconds);
     if(remaining===0) stopTimer();
-    else updateTimer();
+    else {
+      silenceAlarm(state);
+      updateTimer();
+    }
+  }
+  function enableTimerAudio(session) {
+    const AudioContext=globalThis.AudioContext||globalThis.webkitAudioContext;
+    if(!AudioContext) return;
+    try {
+      session.audioContext??=new AudioContext();
+      if(session.audioContext.state!=="running") session.audioContext.resume().catch(()=>{});
+    } catch {}
+  }
+  function playAlarm(session) {
+    session.alarm=true;
+    const context=session.audioContext;
+    if(!context) return;
+    try {
+      const {sampleRate}=context;
+      const buffer=context.createBuffer(1,Math.round(sampleRate*1.6),sampleRate);
+      const samples=buffer.getChannelData(0);
+      const noteLength=Math.round(sampleRate*.2);
+      // Softly fade each note in and out, then leave a gap before repeating.
+      for(const [offset,frequency] of [[0,660],[.26,880]]) {
+        const start=Math.round(sampleRate*offset);
+        for(let i=0;i<noteLength;i++) {
+          samples[start+i]=.18*Math.sin(2*Math.PI*frequency*i/sampleRate)*Math.sin(Math.PI*i/noteLength);
+        }
+      }
+      const source=context.createBufferSource();
+      source.buffer=buffer;
+      source.loop=true;
+      source.connect(context.destination);
+      source.start();
+      session.alarmSource=source;
+    } catch {}
+  }
+  function silenceAlarm(session) {
+    session.alarm=false;
+    if(!session.alarmSource) return;
+    session.alarmSource.stop();
+    session.alarmSource.disconnect();
+    session.alarmSource=null;
   }
   function startTimer() {
     if(timer)return;
+    silenceAlarm(state);
+    enableTimerAudio(state);
     if(remaining<=0)remaining=stepDuration();
     timer=setInterval(()=>{
       if(remaining>0)remaining--;
-      if(remaining===0)stopTimer();
-      else updateTimer();
+      if(remaining===0) {
+        clearInterval(timer);
+        timer=null;
+        playAlarm(state);
+      }
+      updateTimer();
     },1000);
     updateTimer();
   }
   function stopTimer(){
     if(timer){clearInterval(timer);timer=null;}
+    silenceAlarm(state);
     updateTimer();
   }
   function close() {
     if(!state) return;
     const session=state;
-    state=null;
     stopTimer();
+    state=null;
+    session.audioContext?.close().catch(()=>{});
     releaseWakeLock(session);
     document.getElementById("cooking-overlay")?.remove();
     if(session.fullscreen&&document.fullscreenElement) document.exitFullscreen().catch(()=>{});
