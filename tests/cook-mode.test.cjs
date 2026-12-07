@@ -5,14 +5,16 @@ const {test} = require("node:test");
 const {runInNewContext} = require("node:vm");
 
 const source=readFileSync(join(__dirname,"..","cookMode.js"),"utf8");
+const dependencies=["inventory.js","recipeUnits.js","forms.js"].map(file=>readFileSync(join(__dirname,"..",file),"utf8")).join("\n");
 
-function cooking(durations=[5,2,0]) {
+function cooking(durations=[5,2,0],options={}) {
   const elements=new Map(),rendered=new Set(),intervals=new Map();
-  let intervalId=0,exits=0;
+  const storage=new Map([["lecoookboook.settings.v1",JSON.stringify(options.settings||{})]]);
+  let intervalId=0,exits=0,markup="";
   function node(tagName="div",attributes={},text="") {
     const listeners=new Map(),classes=new Set();
     return {
-      tagName:tagName.toUpperCase(),dataset:{},textContent:text,
+      tagName:tagName.toUpperCase(),dataset:{},textContent:text,disabled:false,
       setAttribute:(name,value)=>{attributes[name]=String(value);},
       getAttribute:name=>attributes[name]??null,
       classList:{toggle(name,force){if(force) classes.add(name);else classes.delete(name);}},
@@ -21,12 +23,14 @@ function cooking(durations=[5,2,0]) {
         if(!listeners.has(type)) listeners.set(type,[]);
         listeners.get(type).push(listener);
       },
-      click(){for(const listener of listeners.get("click")||[]) listener({target:this});},
+      fire(type,event={}) {for(const listener of listeners.get(type)||[]) listener({target:this,...event});},
+      click(){if(!this.disabled) this.fire("click");},
       remove(){for(const id of rendered) elements.delete(id);rendered.clear();}
     };
   }
   const app=node();
   app.insertAdjacentHTML=(position,html)=>{
+    markup=html;
     for(const match of html.matchAll(/<([a-z][a-z0-9-]*)\b([^>]*\bid="([^"]+)"[^>]*)>/gi)) {
       const attributes=Object.fromEntries(Array.from(match[2].matchAll(/([\w-]+)="([^"]*)"/g),item=>[item[1],item[2]]));
       const text=html.slice(match.index+match[0].length).split("<")[0];
@@ -38,20 +42,22 @@ function cooking(durations=[5,2,0]) {
   const document={
     documentElement:{},
     getElementById:id=>elements.get(id)??null,
-    querySelector:()=>null
+    querySelector:selector=>selector===".prep-checklist"?elements.get("prep-checklist")??null:null
   };
-  const api=runInNewContext(source+"\nCookMode;",{
-    document,navigator:{userActivation:{isActive:false}},
-    Forms:{escapeHtml:value=>String(value),ingredientName:()=>""},
-    RecipeUnits:{recipeSystem:()=>"metric",servingScale:()=>1},
+  const {CookMode:api,Inventory}=runInNewContext(dependencies+"\n"+source+"\n({CookMode,Inventory});",{
+    document,navigator:{userActivation:{isActive:false},...options.navigator},
+    localStorage:{getItem:key=>storage.get(key)??null,setItem:(key,value)=>storage.set(key,value)},
     setInterval(callback,delay){assert.equal(delay,1000);intervals.set(++intervalId,callback);return intervalId;},
     clearInterval:id=>intervals.delete(id)
   });
-  const recipe={id:"pasta",ingredients:[],steps:durations.map(duration=>({stage:"cook",action:"Cook the pasta",duration}))};
+  const recipe={id:"pasta",ingredients:[],steps:durations.map(duration=>({stage:"cook",action:"Cook the pasta",duration})),...options.recipe};
   api.open(recipe,()=>{exits++;});
   function element(id){const value=elements.get(id);assert.ok(value,`Expected #${id} to be rendered`);return value;}
   return {
     api,recipe,intervals,element,
+    get html(){return markup;},
+    history:()=>Array.from(Inventory.getCookedHistory()),
+    reopen:nextRecipe=>api.open(nextRecipe,()=>{exits++;}),
     click:id=>element(id).click(),
     text:()=>element("timer-text").textContent,
     tick(seconds=1){for(let second=0;second<seconds;second++) for(const callback of [...intervals.values()]) callback();},
@@ -81,6 +87,236 @@ test("clicking the timer starts, pauses and resumes the same countdown",()=>{
   session.tick();
   assert.equal(session.text(),"04:56");
   assert.equal(session.intervals.size,1);
+});
+
+test("Back on the opening prep screen returns without marking the recipe as cooked",()=>{
+  const session=cooking();
+  assert.doesNotMatch(session.html,/id="cook-back"[^>]*disabled/);
+  session.click("cook-back");
+  assert.equal(session.exits,1);
+  assert.deepEqual(session.history(),[]);
+  assert.throws(()=>session.element("cooking-overlay"),/Expected #cooking-overlay/);
+});
+
+test("prep includes only nonempty prep notes and keeps original ingredient indices and checked items",()=>{
+  const recipe={
+    servings:2,
+    ingredients:[
+      {name:"Minced beef",quantity:"500 g"},
+      {name:"Stock",quantity:"1 cup",prep:"  "},
+      {name:"Onion",quantity:"1",prep:"  Chop finely.  "},
+      {name:"Salt",quantity:"to taste",prep:null}
+    ]
+  };
+  const before=JSON.stringify(recipe);
+  const session=cooking([0],{recipe,settings:{defaultServings:4}});
+  assert.match(session.html,/data-prep-item="2"/);
+  assert.match(session.html,/Chop finely\./);
+  assert.match(session.html,/class="prep-quantity">2<\/span>/);
+  assert.doesNotMatch(session.html,/Minced beef|Stock|Salt|data-prep-item="[013]"/);
+  session.element("prep-checklist").fire("change",{target:{dataset:{prepItem:"2"},checked:true}});
+  session.click("cook-next");
+  session.click("cook-back");
+  assert.match(session.html,/data-prep-item="2" checked/);
+  assert.equal(JSON.stringify(recipe),before);
+});
+
+test("recipes without prep notes have a clear empty state and still reach cooking steps",()=>{
+  const session=cooking([0],{recipe:{ingredients:[{name:"Rice",quantity:"100 g"}]}});
+  assert.match(session.html,/No ingredients need prep\. Continue to the cooking steps\./);
+  assert.doesNotMatch(session.html,/class="prep-checklist"/);
+  session.click("cook-next");
+  assert.match(session.html,/Cook the pasta/);
+  const noSteps=cooking([]);
+  assert.match(noSteps.html,/No ingredient prep notes\./);
+});
+
+test("cooking prep retains section order and source indices while omitting groups without prep",()=>{
+  const recipe={advance_prep:true,advance_prep_note:"Marinate <overnight>",ingredients:[
+    {name:"Chicken",quantity:"500 g",section:"Marinade"},
+    {name:"Onion",quantity:"1",prep:"Chop",section:"Sauce"},
+    {name:"Rice",quantity:"200 g",prep:"Rinse",section:"Rice"},
+    {name:"Garlic",quantity:"2 cloves",prep:"Mince",section:"Sauce"}
+  ],steps:[
+    {section:"Day <before>",stage:"prep",action:"Marinate",ingredient_ids:[],heat:"none",duration:0},
+    {section:"Cook today",stage:"cook",action:"Sear",ingredient_ids:[],heat:"high",duration:5}
+  ]};
+  const before=JSON.stringify(recipe);
+  const session=cooking([],{recipe});
+  assert.deepEqual([...session.html.matchAll(/class="prep-section-heading"><h3>(.*?)<\/h3>/g)].map(match=>match[1]),["Sauce","Rice","Sauce"]);
+  assert.deepEqual([...session.html.matchAll(/data-prep-item="(\d+)"/g)].map(match=>match[1]),["1","2","3"]);
+  assert.match(session.html,/Advance prep required/);
+  assert.match(session.html,/Marinate &lt;overnight&gt;/);
+  assert.doesNotMatch(session.html,/Chicken|Marinade/);
+  session.element("prep-checklist").fire("change",{target:{dataset:{prepItem:"3"},checked:true}});
+  session.click("cook-next");
+  assert.match(session.html,/class="cook-section-title">Day &lt;before&gt;/);
+  session.click("cook-next");
+  assert.match(session.html,/class="cook-section-title">Cook today/);
+  session.click("cook-back");
+  session.click("cook-back");
+  assert.match(session.html,/data-prep-item="3" checked/);
+  assert.equal(JSON.stringify(recipe),before);
+  assert.doesNotMatch(cooking([0]).html,/advance-prep-notice|prep-section-heading/);
+});
+
+test("step sidebar resolves ingredient IDs and scales and converts recipe amounts without changing recipes",()=>{
+  const recipe={
+    servings:2,
+    ingredients:[
+      {id:"flour-custom",name:"Plain flour",quantity:"1 cup"},
+      {name:"Chicken Stock",quantity:"1 cup"},
+      {id:"salt",name:"Salt",quantity:"1 tsp"},
+      {id:"sauce",name:"Sauce <hot>",quantity:"to taste"},
+      {id:"unused",name:"Unused carrots",quantity:"3"}
+    ],
+    steps:[{stage:"cook",action:"Mix <carefully>",ingredient_ids:["flour-custom","chicken-stock","salt","sauce","butter","flour-custom"],heat:"none",duration:0}]
+  };
+  const before=JSON.stringify(recipe);
+  const session=cooking([],{recipe,settings:{defaultServings:4,defaultUnitSystem:"metric"}});
+  session.click("cook-next");
+  assert.match(session.html,/cooking-body with-step-sidebar/);
+  assert.match(session.html,/class="cooking-sidebar"/);
+  assert.match(session.html,/Ingredients for this step/);
+  assert.match(session.html,/Plain flour<\/span><strong class="step-ingredient-quantity">240 g/);
+  assert.match(session.html,/Chicken Stock<\/span><strong class="step-ingredient-quantity">473 mL/);
+  assert.match(session.html,/Salt<\/span><strong class="step-ingredient-quantity">2 tsp/);
+  assert.match(session.html,/Sauce &lt;hot&gt;<\/span><strong class="step-ingredient-quantity">to taste/);
+  assert.match(session.html,/<li><span>Butter<\/span><\/li>/);
+  assert.match(session.html,/Mix &lt;carefully&gt;/);
+  assert.equal((session.html.match(/Plain flour/g)||[]).length,1);
+  assert.doesNotMatch(session.html,/Unused carrots|timer-toggle|class="step-ingredients"/);
+  assert.equal(JSON.stringify(recipe),before);
+});
+
+function deferred() {
+  let resolve,reject;
+  const promise=new Promise((yes,no)=>{resolve=yes;reject=no;});
+  return {promise,resolve,reject};
+}
+function wakeLock() {
+  let onRelease=()=>{};
+  return {
+    released:false,releases:0,
+    addEventListener(type,listener) {assert.equal(type,"release");onRelease=listener;},
+    async release() {this.releases++;this.released=true;onRelease();},
+    externalRelease() {this.released=true;onRelease();}
+  };
+}
+async function settle() {for(let turn=0;turn<5;turn++) await Promise.resolve();}
+
+test("screen-awake control explains unsupported browsers and stays off",()=>{
+  const session=cooking();
+  const button=session.element("screen-toggle");
+  assert.equal(button.dataset.state,"unavailable");
+  assert.equal(button.disabled,true);
+  assert.equal(button.getAttribute("aria-pressed"),"false");
+  assert.match(button.getAttribute("title"),/browser cannot keep the screen awake/);
+  assert.equal(session.element("screen-status").textContent,"Screen awake: Unavailable");
+});
+
+test("screen-awake status follows granted locks, manual toggles, step changes and external releases",async()=>{
+  const request=deferred(),first=wakeLock(),second=wakeLock();
+  let requests=0;
+  const session=cooking([0],{navigator:{wakeLock:{request(type){assert.equal(type,"screen");return ++requests===1?request.promise:Promise.resolve(second);}}}});
+  assert.equal(session.element("screen-toggle").dataset.state,"pending");
+  assert.equal(session.element("screen-toggle").getAttribute("aria-pressed"),"false");
+  request.resolve(first);
+  await settle();
+  assert.equal(session.element("screen-toggle").dataset.state,"on");
+  assert.equal(session.element("screen-toggle").getAttribute("aria-pressed"),"true");
+  assert.equal(session.element("screen-status").textContent,"Screen awake: On");
+  assert.match(session.element("screen-toggle").getAttribute("title"),/Click to turn off/);
+  session.click("cook-next");
+  assert.equal(session.element("screen-toggle").dataset.state,"on");
+  first.externalRelease();
+  assert.equal(session.element("screen-toggle").dataset.state,"off");
+  assert.equal(session.element("screen-toggle").getAttribute("aria-pressed"),"false");
+  session.click("screen-toggle");
+  await settle();
+  assert.equal(session.element("screen-toggle").dataset.state,"on");
+  session.click("screen-toggle");
+  await settle();
+  assert.equal(session.element("screen-toggle").dataset.state,"off");
+  assert.equal(second.releases,1);
+});
+
+test("screen-awake request failures remain off and allow retry, including synchronous API errors",async()=>{
+  const lock=wakeLock();
+  let requests=0;
+  const session=cooking([0],{navigator:{wakeLock:{request(){
+    if(++requests===1) throw new Error("Unavailable now");
+    if(requests===2) return Promise.reject(new Error("Denied"));
+    return Promise.resolve(lock);
+  }}}});
+  assert.equal(session.element("screen-toggle").dataset.state,"error");
+  session.click("screen-toggle");
+  await settle();
+  assert.equal(session.element("screen-toggle").dataset.state,"error");
+  assert.equal(session.element("screen-toggle").getAttribute("aria-pressed"),"false");
+  assert.match(session.element("screen-toggle").getAttribute("title"),/Click to try again/);
+  session.click("screen-toggle");
+  await settle();
+  assert.equal(session.element("screen-toggle").dataset.state,"on");
+  session.click("cook-back");
+  await settle();
+  assert.equal(lock.releases,1);
+});
+
+test("cancelling a pending wake lock releases a late grant without changing a newer lock",async()=>{
+  const pending=deferred(),oldLock=wakeLock(),newLock=wakeLock();
+  let requests=0;
+  const session=cooking([0],{navigator:{wakeLock:{request:()=>++requests===1?pending.promise:Promise.resolve(newLock)}}});
+  session.click("screen-toggle");
+  assert.equal(session.element("screen-toggle").dataset.state,"off");
+  session.click("screen-toggle");
+  await settle();
+  assert.equal(session.element("screen-toggle").dataset.state,"on");
+  pending.resolve(oldLock);
+  await settle();
+  assert.equal(oldLock.releases,1);
+  assert.equal(newLock.releases,0);
+  assert.equal(session.element("screen-toggle").dataset.state,"on");
+});
+
+test("a failed wake-lock release keeps its actual On state and allows another attempt",async()=>{
+  const pending=deferred(),lock=wakeLock();
+  const release=lock.release.bind(lock);
+  let attempts=0;
+  lock.release=()=>++attempts===1?pending.promise:release();
+  const session=cooking([0],{navigator:{wakeLock:{request:()=>Promise.resolve(lock)}}});
+  await settle();
+  session.click("screen-toggle");
+  assert.equal(session.element("screen-toggle").dataset.state,"stopping");
+  assert.equal(session.element("screen-toggle").getAttribute("aria-pressed"),"true");
+  assert.equal(session.element("screen-toggle").disabled,true);
+  pending.reject(new Error("Could not release"));
+  await settle();
+  assert.equal(session.element("screen-toggle").dataset.state,"on");
+  assert.equal(session.element("screen-toggle").getAttribute("aria-pressed"),"true");
+  assert.equal(session.element("screen-toggle").disabled,false);
+  assert.match(session.element("screen-toggle").getAttribute("title"),/still on.*Click to try again/);
+  session.click("screen-toggle");
+  await settle();
+  assert.equal(session.element("screen-toggle").dataset.state,"off");
+  assert.equal(session.element("screen-toggle").getAttribute("aria-pressed"),"false");
+});
+
+test("exiting or replacing a session releases late grants without changing the new session",async()=>{
+  const pending=deferred(),oldLock=wakeLock(),newLock=wakeLock();
+  let requests=0;
+  const session=cooking([0],{navigator:{wakeLock:{request:()=>++requests===1?pending.promise:Promise.resolve(newLock)}}});
+  session.click("cook-back");
+  session.reopen(session.recipe);
+  await settle();
+  assert.equal(session.element("screen-toggle").dataset.state,"on");
+  pending.resolve(oldLock);
+  await settle();
+  assert.equal(oldLock.releases,1);
+  assert.equal(session.element("screen-toggle").dataset.state,"on");
+  session.api.close();
+  await settle();
+  assert.equal(newLock.releases,1);
 });
 
 test("minute adjustments preserve seconds and the running or paused state",()=>{

@@ -354,6 +354,80 @@ test("connected saves send valid Drive multipart data and reload from the recipe
   service.disconnectDrive();
 });
 
+test("sectioned recipe metadata survives local and Drive saves, reloads and category moves",async()=>{
+  const {service,recordedRecipes,uploads}=fakeDrive();
+  const original=recipe("overnight",{category:"Dinner",advance_prep:true,advance_prep_note:"Rest overnight.",
+    ingredients:[{id:"flour",name:"Flour",quantity:"500 g",section:"Dough"},{id:"oil",name:"Olive Oil",quantity:"1 tbsp",section:"Topping"}],
+    steps:[{section:"Day before",stage:"prep",action:"Mix the dough.",ingredient_ids:["flour"],heat:"none",duration:0},
+      {section:"Cooking",stage:"finish",action:"Add the oil.",ingredient_ids:["oil"],heat:"none",duration:0}],
+    recipe_extension:{source:"family"}
+  });
+  const before=JSON.stringify(original);
+  const local=await service.save(original);
+  assert.equal(local.schema_version,3);
+  assert.equal(local.advance_prep_note,"Rest overnight.");
+  await service.initDrive("fixture-token");
+  const shared=await service.save({...local,category:"Bread"});
+  const stored=JSON.parse(recordedRecipes()[0].bytes);
+  assert.equal(stored.category,"Bread");
+  assert.equal(stored.advance_prep,true);
+  assert.deepEqual(stored.ingredients,original.ingredients);
+  assert.deepEqual(stored.steps,original.steps);
+  assert.deepEqual(stored.recipe_extension,original.recipe_extension);
+  const reloaded=(await service.list()).find(item=>item.id===original.id);
+  assert.equal(reloaded.schema_version,3);
+  assert.equal(reloaded.advance_prep_note,original.advance_prep_note);
+  assert.deepEqual(JSON.parse(JSON.stringify(reloaded.ingredients)),original.ingredients);
+  await service.save({...shared,category:"Dinner"});
+  assert.equal(JSON.parse(recordedRecipes()[0].bytes).category,"Dinner");
+  assert.equal(uploads.at(-1).method,"PATCH");
+  assert.equal(JSON.stringify(original),before);
+  service.disconnectDrive();
+});
+
+test("advance-prep timing notes clear on complete saves while partial legacy saves retain them",async()=>{
+  for(const connected of [false,true]) {
+    const {service,recordedRecipes,storage}=fakeDrive();
+    if(connected) await service.initDrive("fixture-token");
+    const original=recipe("advance-note",{advance_prep:true,advance_prep_note:"Rest overnight.",extension:{source:"family"}});
+    const before=JSON.stringify(original);
+    await service.save(original);
+    if(connected) {
+      const cached=JSON.parse(storage.get(cacheKey));
+      delete cached.find(item=>item.id===original.id).advance_prep_note;
+      storage.set(cacheKey,JSON.stringify(cached));
+    }
+    const partial=await service.save({id:original.id,rating:5});
+    assert.equal(partial.advance_prep_note,"Rest overnight.");
+    assert.equal(partial.advance_prep,true);
+    assert.equal(partial.extension.source,"family");
+    const persisted=async()=>connected ? JSON.parse(recordedRecipes()[0].bytes) : service.getCache().find(item=>item.id===original.id);
+    for(const advance_prep_note of [undefined,"","  \n "]) {
+      await service.save({...original});
+      const draft={...original,advance_prep:true};
+      if(advance_prep_note===undefined) delete draft.advance_prep_note;
+      else draft.advance_prep_note=advance_prep_note;
+      const result=await service.save(draft);
+      assert.equal(result.advance_prep,true);
+      assert.equal(Object.hasOwn(result,"advance_prep_note"),false);
+      assert.equal(Object.hasOwn(await persisted(),"advance_prep_note"),false);
+      assert.equal(result.extension.source,"family");
+    }
+    await service.save(original);
+    const off=await service.save({...original,advance_prep:false});
+    assert.equal(off.advance_prep,false);
+    assert.equal(Object.hasOwn(off,"advance_prep_note"),false);
+    assert.equal(Object.hasOwn(await persisted(),"advance_prep_note"),false);
+    assert.equal(JSON.stringify(original),before);
+    if(connected) {
+      const reloaded=(await service.list()).find(item=>item.id===original.id);
+      assert.equal(reloaded.advance_prep,false);
+      assert.equal(Object.hasOwn(reloaded,"advance_prep_note"),false);
+    }
+    service.disconnectDrive();
+  }
+});
+
 test("a failed Drive upload leaves the saved copy intact and a retry updates the same file", async () => {
   const {service,faults,recordedRecipes,uploads} = fakeDrive();
   await service.initDrive("fixture-token");
@@ -546,7 +620,7 @@ test("shared settings load before recipes and replace cached categories without 
   addRecipe(entries,"old-json","legacy",recipe("supper",{category:"supper",extension:{keep:true}}));
   const recipes=await service.initDrive("fixture-token");
   assert.equal(recipes[0].category,"Supper");
-  assert.equal(recipes[0].schema_version,2);
+  assert.equal(recipes[0].schema_version,3);
   assert.equal(recipes[0].extension.keep,true);
   assert.equal(service.getCookbookSettings().maxPotCount,5);
   assert.equal(service.getCookbookSettings().extension.version,7);

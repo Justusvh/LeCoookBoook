@@ -11,7 +11,7 @@ function node(value="",selectors={}) {
   const listeners=new Map();
   const attributes=new Map();
   return {
-    value:String(value??""),dataset:{},isConnected:true,disabled:false,validationMessage:"",innerHTML:"",textContent:"",hidden:false,inert:false,
+    value:String(value??""),dataset:{},isConnected:true,disabled:false,checked:false,validationMessage:"",innerHTML:"",textContent:"",hidden:false,inert:false,
     querySelector:selector=>selectors[selector],
     setAttribute(name,value) { attributes.set(name,String(value)); },
     getAttribute:name=>attributes.get(name)??null,
@@ -31,8 +31,11 @@ function node(value="",selectors={}) {
 function ingredientRow(ingredient) {
   const fields={
     ".ingredient-name":node(ingredient.name),".ingredient-quantity":node(ingredient.quantity),
-    ".ingredient-prep":node(ingredient.prep)
+    ".ingredient-prep":node(ingredient.prep),
+    ".ingredient-section":node(typeof ingredient.section==="string"?ingredient.section.trim().replace(/\s+/g," "):"")
   };
+  fields[".ingredient-name"].matches=selector=>selector.split(",").includes(".ingredient-name");
+  fields[".ingredient-section"].matches=selector=>selector.split(",").includes(".ingredient-section");
   const row=node("",fields);
   row.dataset.id=ingredient.id||"";
   return {row,fields};
@@ -40,8 +43,10 @@ function ingredientRow(ingredient) {
 function stepRow(step) {
   const fields={
     ".step-action":node(step.action),".step-heat":node(step.heat),".step-duration":node(step.duration),
-    ".step-ingredients":node()
+    ".step-ingredients":node(),
+    ".step-section":node(typeof step.section==="string"?step.section.trim().replace(/\s+/g," "):"")
   };
+  fields[".step-section"].matches=selector=>selector.split(",").includes(".step-section");
   fields[".step-ingredients"].dataset.ids=(step.ingredient_ids||[]).join(",");
   const row=node("",fields);
   row.dataset.stage=step.stage||"";
@@ -61,8 +66,11 @@ function editor(recipe,config={},options={}) {
   const fields=Object.fromEntries([
     ["title",recipe.title],["category",recipe.category||"Uncategorized"],["origin",recipe.origin],
     ["cook-time",recipe.cook_time],["servings",recipe.servings],
-    ["meat-type",recipe.meat_type],["pot-count",recipe.pot_count],["emoji",recipe.imageEmoji]
+    ["meat-type",recipe.meat_type],["pot-count",recipe.pot_count],["emoji",recipe.imageEmoji],
+    ["advance-prep",""],["advance-prep-note",recipe.advance_prep_note],["recipe-section-titles",""]
   ].map(([key,value])=>[key,node(value)]));
+  fields["advance-prep"].checked=recipe.advance_prep===true;
+  fields["advance-prep-note"].disabled=!fields["advance-prep"].checked;
   const ingredients=recipe.ingredients.map(ingredientRow);
   const steps=recipe.steps.map(stepRow);
   const ingredientManager=node(),stepBuilder=node();
@@ -85,6 +93,18 @@ function editor(recipe,config={},options={}) {
   const form=node("",selectors);
   form.closest=()=>page;
   form.reportValidity=()=>!fields["pot-count"].validationMessage;
+  const modalRoot=node();
+  let modal,modalOptions,modalMarkup="";
+  Object.defineProperty(modalRoot,"innerHTML",{
+    get:()=>modalMarkup,
+    set(html) {
+      modalMarkup=html;
+      modalOptions=node();
+      modal=node("",{".ingredient-options":modalOptions,"[data-close-selector]":node()});
+      modal.querySelectorAll=()=>[];
+      modal.remove=()=>{modal.isConnected=false;};
+    }
+  });
   const emojiEvents=[],pickerCalls=[],draftChanges=[];
   fields.emoji.dispatchEvent=event=>{
     emojiEvents.push({type:event.type,bubbles:event.bubbles});
@@ -97,7 +117,7 @@ function editor(recipe,config={},options={}) {
   };
   const {Forms,CookbookSettings}=runInNewContext(source+"\n({Forms,CookbookSettings});",{
     localStorage:{getItem:key=>storage.get(key)??null,setItem:(key,value)=>storage.set(key,value)},
-    document:{getElementById:()=>form},
+    document:{getElementById:id=>id==="modal-root"?modalRoot:id==="ingredient-modal"?modal:form},
     Event,EmojiPicker:{open:options=>pickerCalls.push(options)},
     RecipePhotos:{render:()=>"",bind:()=>photos}
   });
@@ -108,7 +128,20 @@ function editor(recipe,config={},options={}) {
     onDraftStateChange:dirty=>draftChanges.push(dirty),
     onSave:async result=>{saved.push(plain(result));return options.onSave ? options.onSave(result) : true;}
   });
-  return {api:Forms,settings:CookbookSettings,fields,ingredients,steps,form,saved,isDirty,saveButton,cancelButton,status,emojiTrigger,emojiPreview,emojiEvents,pickerCalls,draftChanges};
+  return {
+    api:Forms,settings:CookbookSettings,fields,ingredients,steps,form,saved,isDirty,saveButton,cancelButton,status,emojiTrigger,emojiPreview,emojiEvents,pickerCalls,draftChanges,
+    get modalMarkup(){return modalMarkup;},
+    get modalOptionsMarkup(){return modalOptions.innerHTML;},
+    openStepPicker:index=>stepBuilder.fire("click",{target:{closest:()=>steps[index].fields[".step-ingredients"]}}),
+    async chooseIngredient(id) {
+      const option=node();
+      option.dataset.id=id;
+      option.closest=selector=>selector===".ingredient-option"?option:null;
+      option.classList={toggle(){}};
+      await modalOptions.fire("click",{target:option});
+      return option;
+    }
+  };
 }
 
 test("editing a category retains unknown recipe and row metadata after deletions",async()=>{
@@ -162,7 +195,250 @@ test("legacy category values remain selectable and survive an ordinary edit",asy
   fields.title.value="Family curry";
   await form.fire("submit");
   assert.equal(saved[0].category,"Family favourites");
-  assert.equal(saved[0].schema_version,2);
+  assert.equal(saved[0].schema_version,3);
+});
+
+test("section grouping keeps adjacent runs and original row indices without reordering or mutating",()=>{
+  const {api}=editor(recipe());
+  const items=[
+    {name:"Rice"},
+    {name:"Tomato",section:"  Sauce \n ingredients  "},
+    {name:"Garlic",section:"Sauce ingredients"},
+    {name:"Salt",section:" "},
+    {name:"Oil",section:"Sauce ingredients"}
+  ];
+  const before=plain(items);
+  const groups=api.sectionGroups(items);
+  assert.deepEqual(plain(groups).map(({title,items})=>({title,indices:items.map(({index})=>index)})),[
+    {title:"",indices:[0]},
+    {title:"Sauce ingredients",indices:[1,2]},
+    {title:"",indices:[3]},
+    {title:"Sauce ingredients",indices:[4]}
+  ]);
+  assert.equal(groups[1].items[0].item,items[1]);
+  assert.deepEqual(items,before);
+  assert.equal(api.sectionName(" \t Day  before\n cooking "),"Day before cooking");
+  for(const value of [null,undefined,123,{title:"Sauce"},["Sauce"]]) assert.equal(api.sectionName(value),"");
+  assert.deepEqual(plain(api.sectionGroups(null)),[]);
+});
+
+test("ingredient and step section titles roundtrip with advance-prep metadata and preserve recipe details",async()=>{
+  const original=recipe({
+    schema_version:3,author:"cook@example.com",rating:5,future:{revision:1},
+    ingredients:[{id:"rice",name:"Rice",quantity:"150 g",prep:"Rinse",source_note:"Keep"}],
+    steps:[{id:"simmer",stage:"cook",action:"Simmer",ingredient_ids:["rice"],heat:"low",duration:15,uses:{rice:"150 g"}}]
+  });
+  const before=plain(original);
+  const {api,ingredients,steps,fields,form,saved,isDirty,draftChanges}=editor(original);
+  ingredients[0].fields[".ingredient-section"].value="  Sauce   & toppings ";
+  steps[0].fields[".step-section"].value="  Day   before ";
+  fields["advance-prep"].checked=true;
+  await fields["advance-prep"].fire("change");
+  await form.fire("change",{target:fields["advance-prep"]});
+  fields["advance-prep-note"].value="  Marinate overnight  ";
+  await form.fire("input",{target:fields["advance-prep-note"]});
+  assert.equal(fields["advance-prep-note"].disabled,false);
+  assert.equal(isDirty(),true);
+  assert.equal(draftChanges.at(-1),true);
+  await form.fire("submit");
+  const result=saved[0];
+  assert.equal(result.ingredients[0].section,"Sauce & toppings");
+  assert.equal(result.steps[0].section,"Day before");
+  assert.equal(result.advance_prep,true);
+  assert.equal(result.advance_prep_note,"Marinate overnight");
+  assert.equal(result.ingredients[0].id,"rice");
+  assert.equal(result.ingredients[0].source_note,"Keep");
+  assert.equal(result.steps[0].id,"simmer");
+  assert.deepEqual(result.steps[0].ingredient_ids,["rice"]);
+  assert.deepEqual(result.steps[0].uses,{rice:"150 g"});
+  assert.deepEqual(result.future,original.future);
+  assert.equal(result.author,original.author);
+  assert.equal(result.rating,5);
+  assert.deepEqual(result.image_paths,["cover.webp"]);
+  assert.equal(isDirty(),false);
+  assert.deepEqual(original,before);
+  const html=api.renderEditor(result);
+  assert.match(html,/class="input ingredient-section" value="Sauce &amp; toppings" list="recipe-section-titles"/);
+  assert.match(html,/class="input step-section" value="Day before" list="recipe-section-titles"/);
+  assert.match(html,/id="advance-prep" type="checkbox" checked/);
+  assert.match(html,/id="advance-prep-note"[^>]*value="Marinate overnight"/);
+  const reopened=editor(result);
+  await reopened.form.fire("submit");
+  assert.deepEqual(reopened.saved[0],result);
+});
+
+test("clearing section titles and disabling advance prep removes saved labels and timing notes",async()=>{
+  const {ingredients,steps,fields,form,saved,isDirty}=editor(recipe({
+    advance_prep:true,advance_prep_note:"Rest for 8 hours",
+    ingredients:[{name:"Rice",quantity:"150 g",section:"Side"}],
+    steps:[{action:"Simmer",ingredient_ids:[],heat:"low",duration:15,section:"Cooking"}]
+  }));
+  ingredients[0].fields[".ingredient-section"].value="  ";
+  steps[0].fields[".step-section"].value="";
+  fields["advance-prep"].checked=false;
+  await fields["advance-prep"].fire("change");
+  await form.fire("change",{target:fields["advance-prep"]});
+  assert.equal(fields["advance-prep-note"].disabled,true);
+  assert.equal(fields["advance-prep-note"].value,"Rest for 8 hours");
+  assert.equal(isDirty(),true);
+  await form.fire("submit");
+  assert.equal(Object.hasOwn(saved[0].ingredients[0],"section"),false);
+  assert.equal(Object.hasOwn(saved[0].steps[0],"section"),false);
+  assert.equal(saved[0].advance_prep,false);
+  assert.equal(Object.hasOwn(saved[0],"advance_prep_note"),false);
+  assert.equal(isDirty(),false);
+  fields["advance-prep"].checked=true;
+  await fields["advance-prep"].fire("change");
+  fields["advance-prep-note"].value="  ";
+  await form.fire("submit");
+  assert.equal(saved[1].advance_prep,true);
+  assert.equal(Object.hasOwn(saved[1],"advance_prep_note"),false);
+});
+
+test("changing only advance-prep timing marks a draft dirty and clearing it saves without an empty note",async()=>{
+  const {fields,form,saved,isDirty,draftChanges}=editor(recipe({advance_prep:true,advance_prep_note:"Rest overnight"}));
+  assert.equal(isDirty(),false);
+  fields["advance-prep-note"].value="Chill for 4 hours";
+  await form.fire("input",{target:fields["advance-prep-note"]});
+  assert.equal(isDirty(),true);
+  assert.equal(draftChanges.at(-1),true);
+  await form.fire("submit");
+  assert.equal(saved[0].advance_prep_note,"Chill for 4 hours");
+  assert.equal(isDirty(),false);
+  fields["advance-prep-note"].value="";
+  await form.fire("input",{target:fields["advance-prep-note"]});
+  assert.equal(isDirty(),true);
+  await form.fire("submit");
+  assert.equal(saved[1].advance_prep,true);
+  assert.equal(Object.hasOwn(saved[1],"advance_prep_note"),false);
+});
+
+test("typing section titles refreshes shared suggestions and safely escapes custom names",async()=>{
+  const {ingredients,steps,fields,form,isDirty}=editor(recipe());
+  ingredients[0].fields[".ingredient-section"].value='Sauce <hot> & "sweet"';
+  steps[0].fields[".step-section"].value="Day before";
+  await form.fire("input",{target:ingredients[0].fields[".ingredient-section"]});
+  assert.equal(isDirty(),true);
+  assert.match(fields["recipe-section-titles"].innerHTML,/<option value="Sauce &lt;hot&gt; &amp; &quot;sweet&quot;"><\/option>/);
+  assert.match(fields["recipe-section-titles"].innerHTML,/<option value="Day before"><\/option>/);
+  steps[0].fields[".step-section"].value=' Sauce <hot> & "sweet" ';
+  await form.fire("input",{target:steps[0].fields[".step-section"]});
+  assert.equal((fields["recipe-section-titles"].innerHTML.match(/<option /g)||[]).length,1);
+  assert.doesNotMatch(fields["recipe-section-titles"].innerHTML,/Day before/);
+});
+
+test("untouched future section metadata survives ordinary edits and can be explicitly cleared",async()=>{
+  const section={id:"future-section",revision:8};
+  const {fields,ingredients,steps,form,saved,isDirty}=editor(recipe({
+    schema_version:7,
+    ingredients:[{name:"Rice",quantity:"150 g",section}],
+    steps:[{action:"Cook",ingredient_ids:[],heat:"low",duration:10,section:17}]
+  }));
+  fields.title.value="Updated rice";
+  await form.fire("submit");
+  assert.equal(saved[0].schema_version,7);
+  assert.deepEqual(saved[0].ingredients[0].section,section);
+  assert.equal(saved[0].steps[0].section,17);
+  assert.equal(isDirty(),false);
+  await form.fire("input",{target:ingredients[0].fields[".ingredient-section"]});
+  await form.fire("input",{target:steps[0].fields[".step-section"]});
+  assert.equal(isDirty(),true);
+  await form.fire("submit");
+  assert.equal(Object.hasOwn(saved[1].ingredients[0],"section"),false);
+  assert.equal(Object.hasOwn(saved[1].steps[0],"section"),false);
+});
+
+test("step selection distinguishes duplicate manual ingredients by section and keeps stable IDs through renames",async()=>{
+  const session=editor(recipe({ingredients:[],steps:[{action:"Mix",ingredient_ids:[],heat:"none",duration:0}]}));
+  session.ingredients.push(
+    ingredientRow({name:"Oil",quantity:"1 tbsp",section:"Sauce"}),
+    ingredientRow({name:"Oil",quantity:"2 tbsp",section:"Topping"})
+  );
+  await session.openStepPicker(0);
+  assert.match(session.modalMarkup,/Choose step ingredients/);
+  assert.match(session.modalMarkup,/data-id="oil"[^>]*>Oil — Sauce \(1 tbsp\)/);
+  assert.match(session.modalMarkup,/data-id="oil-2"[^>]*>Oil — Topping \(2 tbsp\)/);
+  assert.doesNotMatch(session.modalMarkup,/>Chicken</);
+  const topping=await session.chooseIngredient("oil-2");
+  assert.equal(topping.getAttribute("aria-pressed"),"true");
+  assert.equal(session.steps[0].fields[".step-ingredients"].dataset.ids,"oil-2");
+  assert.match(session.steps[0].fields[".step-ingredients"].textContent,/Oil — Topping \(2 tbsp\)/);
+  await session.chooseIngredient("oil");
+  session.ingredients[1].fields[".ingredient-name"].value="Sesame oil";
+  await session.form.fire("input",{target:session.ingredients[1].fields[".ingredient-name"]});
+  await session.form.fire("submit");
+  assert.deepEqual(session.saved[0].ingredients.map(({id})=>id),["oil","oil-2"]);
+  assert.equal(session.saved[0].ingredients[1].name,"Sesame oil");
+  assert.deepEqual(session.saved[0].steps[0].ingredient_ids,["oil-2","oil"]);
+  const reopened=editor(session.saved[0]);
+  await reopened.openStepPicker(0);
+  assert.match(reopened.modalMarkup,/data-id="oil-2" aria-pressed="true">Sesame oil — Topping \(2 tbsp\)/);
+  await reopened.chooseIngredient("oil");
+  await reopened.form.fire("submit");
+  assert.deepEqual(reopened.saved[0].steps[0].ingredient_ids,["oil-2"]);
+});
+
+test("step picker uses live recipe ingredients with custom IDs and pins selected fallback IDs",async()=>{
+  const session=editor(recipe({
+    ingredients:[{id:"custom-oil",name:"Oil",quantity:"1 tbsp",section:"Sauce"},{name:"Sugar",quantity:"2 tbsp",section:"Finish"}],
+    steps:[{action:"Mix",ingredient_ids:[],heat:"none",duration:0}]
+  }));
+  session.ingredients[0].fields[".ingredient-section"].value="Live sauce";
+  session.ingredients[0].fields[".ingredient-quantity"].value="3 tbsp";
+  await session.openStepPicker(0);
+  assert.match(session.modalMarkup,/data-id="custom-oil"[^>]*>Oil — Live sauce \(3 tbsp\)/);
+  assert.match(session.modalMarkup,/data-id="sugar"[^>]*>Sugar — Finish \(2 tbsp\)/);
+  await session.chooseIngredient("custom-oil");
+  await session.chooseIngredient("sugar");
+  assert.equal(session.ingredients[1].row.dataset.id,"sugar");
+  session.ingredients[1].fields[".ingredient-name"].value="Brown sugar";
+  await session.form.fire("input",{target:session.ingredients[1].fields[".ingredient-name"]});
+  await session.form.fire("submit");
+  assert.equal(session.saved[0].ingredients[0].id,"custom-oil");
+  assert.equal(session.saved[0].ingredients[1].id,"sugar");
+  assert.deepEqual(session.saved[0].steps[0].ingredient_ids,["custom-oil","sugar"]);
+  assert.match(session.steps[0].fields[".step-ingredients"].textContent,/Brown sugar — Finish/);
+});
+
+test("new colliding IDs reserve explicit and unique legacy IDs while unnamed slugs receive safe identities",async()=>{
+  const session=editor(recipe({
+    ingredients:[
+      {id:"oil",name:"Olive oil",quantity:"1 tbsp"},
+      {name:"Oil 2",quantity:"2 tbsp"},
+      {name:"Rice",quantity:"100 g"}
+    ],steps:[]
+  }));
+  session.ingredients.push(ingredientRow({name:"Oil",quantity:"1 tsp"}),ingredientRow({name:"胡椒",quantity:"1 tsp"}));
+  await session.form.fire("submit");
+  const ingredients=session.saved[0].ingredients;
+  assert.equal(ingredients[0].id,"oil");
+  assert.equal(Object.hasOwn(ingredients[1],"id"),false);
+  assert.equal(Object.hasOwn(ingredients[2],"id"),false);
+  assert.equal(ingredients[3].id,"oil-3");
+  assert.equal(ingredients[4].id,"ingredient");
+  assert.equal(new Set(ingredients.map(item=>item.id??session.api.ingredientId(item.name))).size,ingredients.length);
+});
+
+test("renaming a referenced legacy ingredient pins its existing implicit ID",async()=>{
+  const session=editor(recipe({ingredients:[{name:"Rice",quantity:"150 g"}]}));
+  session.ingredients[0].fields[".ingredient-name"].value="Basmati rice";
+  await session.form.fire("input",{target:session.ingredients[0].fields[".ingredient-name"]});
+  await session.form.fire("submit");
+  assert.equal(session.saved[0].ingredients[0].id,"rice");
+  assert.deepEqual(session.saved[0].steps[0].ingredient_ids,["rice"]);
+});
+
+test("ingredient-name ING continues to open the catalogue selector",async()=>{
+  const session=editor(recipe({ingredients:[{name:"",quantity:""}],steps:[]}));
+  const input=session.ingredients[0].fields[".ingredient-name"];
+  input.value="ING";
+  await session.form.fire("input",{target:input});
+  assert.match(session.modalMarkup,/aria-label="Choose ingredients"/);
+  assert.match(session.modalOptionsMarkup,/data-id="tomato"/);
+  await session.chooseIngredient("tomato");
+  assert.equal(input.value,"Tomato");
+  await session.form.fire("submit");
+  assert.equal(session.saved[0].ingredients[0].name,"Tomato");
 });
 
 test("an unchanged legacy pot count above the maximum saves, while a new excessive count does not",async()=>{

@@ -105,10 +105,10 @@ test("cleaned clipboard output still receives recipe schema validation",()=>{
   assert.throws(()=>api.parse(markdownClipboard(invalid)),/ingredient_ids must be an array of IDs from ingredients/);
 });
 
-test("legacy imports gain schema version 2 and a category without trusting supplied identities",()=>{
+test("legacy imports gain schema version 3 and a category without trusting supplied identities",()=>{
   const {parse}=importer();
   const result=parse(recipe({id:"another-recipe",author:"other@example.com",image_paths:["remote.webp"]}));
-  assert.equal(result.schema_version,2);
+  assert.equal(result.schema_version,3);
   assert.equal(result.category,"Uncategorized");
   assert.equal(result.id,"garlic-mushrooms");
   assert.equal(Object.hasOwn(result,"author"),false);
@@ -117,19 +117,21 @@ test("legacy imports gain schema version 2 and a category without trusting suppl
   assert.equal(result.steps[0].stage,"cook");
 });
 
-test("version 1 and 2 imports accept configured categories with their canonical labels",()=>{
+test("version 1, 2 and 3 imports accept configured categories with their canonical labels",()=>{
   const {parse}=importer({categories:["Dinner","Picnic"]});
-  for(const schema_version of [1,2]) {
+  for(const schema_version of [1,2,3]) {
     const result=parse(recipe({schema_version,category:"  picnic  "}));
     assert.equal(result.category,"Picnic");
-    assert.equal(result.schema_version,2);
+    assert.equal(result.schema_version,3);
   }
 });
 
 test("unsupported categories and schema versions fail with actionable errors",()=>{
   const {parse}=importer();
   assert.throws(()=>parse(recipe({category:"Brunch"})),/category must be one of.*Add other categories in cookbook settings first/);
-  assert.throws(()=>parse(recipe({schema_version:3,category:"Dinner"})),/Unsupported schema_version/);
+  for(const schema_version of [0,4,"3",null]) {
+    assert.throws(()=>parse(recipe({schema_version,category:"Dinner"})),/Unsupported schema_version/);
+  }
   assert.throws(()=>parse(recipe({category:7})),/category must be a nonempty string/);
 });
 
@@ -145,7 +147,7 @@ test("the copied prompt and its valid example reflect changed cookbook settings"
   const {api,settings,parse}=importer();
   settings.set({...settings.get(),categories:["Picnic"],maxPotCount:1});
   const prompt=api.getPrompt();
-  assert.match(prompt,/- schema_version: 2\./);
+  assert.match(prompt,/- schema_version: 3\./);
   assert.match(prompt,/- category: exactly one of "Picnic", "Uncategorized"/);
   assert.match(prompt,/- pot_count: integer from 0 to 1/);
   const example=JSON.parse(/Example:\s*\n\x60{3}json\n([\s\S]*?)\n\x60{3}/.exec(prompt)[1]);
@@ -224,4 +226,88 @@ test("category support retains ingredient-reference and stage-order validation",
     {stage:"finish",action:"Serve",ingredient_ids:[],heat:"none",duration:0},
     {stage:"cook",action:"Cook",ingredient_ids:[],heat:"low",duration:1}
   ]})),/out of order/);
+});
+
+test("sectioned imports retain source order, component amounts and explicit ingredient references",()=>{
+  const {parse}=importer();
+  const original=recipe({schema_version:3,advance_prep:true,advance_prep_note:"  Marinate overnight.  ",
+    ingredients:[
+      {id:"oil-marinade",name:"Olive oil",quantity:"2 tbsp",section:"  Marinade \n ingredients  "},
+      {id:"oil-topping",name:"Olive oil",quantity:"1 tsp",section:"Topping"}
+    ],
+    steps:[
+      {section:" Day   before ",stage:"prep",action:"Mix the marinade and leave overnight.",ingredient_ids:["oil-marinade"],heat:"none",duration:0},
+      {section:"Day before",stage:"finish",action:"Cover the marinade.",ingredient_ids:[],heat:"none",duration:0},
+      {section:"Cooking",stage:"prep",action:"Warm the pan.",ingredient_ids:[],heat:"low",duration:0},
+      {section:"Cooking",stage:"finish",action:"Add the topping.",ingredient_ids:["oil-topping"],heat:"none",duration:0}
+    ]
+  });
+  const before=JSON.stringify(original);
+  const result=parse(original);
+  assert.equal(result.advance_prep,true);
+  assert.equal(result.advance_prep_note,"Marinate overnight.");
+  assert.deepEqual(Array.from(result.ingredients,item=>[item.id,item.section,item.quantity]),[
+    ["oil-marinade","Marinade ingredients","2 tbsp"],["oil-topping","Topping","1 tsp"]
+  ]);
+  assert.deepEqual(Array.from(result.steps,item=>item.section),["Day before","Day before","Cooking","Cooking"]);
+  assert.deepEqual(Array.from(result.steps.at(-1).ingredient_ids),["oil-topping"]);
+  assert.equal(JSON.stringify(original),before);
+});
+
+test("stage order restarts only for a different normalized contiguous section and never reorders steps",()=>{
+  const {parse}=importer();
+  const step=(section,stage,action)=>({section,stage,action,ingredient_ids:[],heat:"none",duration:0});
+  const result=parse(recipe({schema_version:3,steps:[
+    step("Day before","finish","Put aside."),step("Cooking","prep","Prepare the pan."),step("Day before","cook","Finish reheating.")
+  ]}));
+  assert.deepEqual(Array.from(result.steps,value=>value.action),["Put aside.","Prepare the pan.","Finish reheating."]);
+  assert.throws(()=>parse(recipe({steps:[step(" Day   before ","finish","Put aside."),step("Day before","prep","Chop.")]})),/out of order.*within each section/);
+  assert.throws(()=>parse(recipe({steps:[step("  ","finish","Serve."),step("","cook","Cook.")]})),/out of order/);
+});
+
+test("optional section titles validate types and omit blank values",()=>{
+  const {parse}=importer();
+  const original=recipe();
+  for(const section of [null,7,true,{},[]]) {
+    assert.throws(()=>parse(recipe({ingredients:[{...original.ingredients[0],section}]})),/Ingredient 1 section must be a string/);
+    assert.throws(()=>parse(recipe({steps:[{...original.steps[0],section}]})),/Step 1 section must be a string/);
+  }
+  const result=parse(recipe({ingredients:[{...original.ingredients[0],section:"  \n "}],steps:[{...original.steps[0],section:" "}]}));
+  assert.equal(Object.hasOwn(result.ingredients[0],"section"),false);
+  assert.equal(Object.hasOwn(result.steps[0],"section"),false);
+});
+
+test("advance-prep imports use strict booleans and do not silently discard timing notes",()=>{
+  const {parse}=importer();
+  assert.equal(parse(recipe()).advance_prep,false);
+  assert.equal(parse(recipe({advance_prep:true})).advance_prep,true);
+  assert.equal(Object.hasOwn(parse(recipe({advance_prep:false,advance_prep_note:"  "})),"advance_prep_note"),false);
+  for(const advance_prep of ["true",1,null,{}]) {
+    assert.throws(()=>parse(recipe({advance_prep})),/advance_prep must be a boolean/);
+  }
+  for(const advance_prep_note of [null,7,{},[]]) {
+    assert.throws(()=>parse(recipe({advance_prep:true,advance_prep_note})),/advance_prep_note must be a string/);
+  }
+  for(const advance_prep of [false,undefined]) {
+    assert.throws(()=>parse(recipe({advance_prep,advance_prep_note:"Chill 4 hours."})),/Set advance_prep to true/);
+  }
+  assert.equal(parse(recipe({steps:[{...recipe().steps[0],section:"Day before"}]})).advance_prep,false);
+});
+
+test("the schema 3 prompt describes source sections, advance timing and independently identified component amounts",()=>{
+  const {api,parse}=importer();
+  const prompt=api.getPrompt();
+  assert.match(prompt,/- advance_prep: a boolean/);
+  assert.match(prompt,/- advance_prep_note: optional string/);
+  assert.match(prompt,/A section title alone does not imply advance prep/);
+  assert.match(prompt,/separate amounts in different sections, retain those rows with unique explicit IDs/);
+  assert.match(prompt,/stages may restart when the section changes/);
+  assert.match(prompt,/checklist of only ingredients with nonblank prep notes/);
+  assert.match(prompt,/Do not invent a waiting time/);
+  const sample=JSON.parse(/Example:\s*\n\x60{3}json\n([\s\S]*?)\n\x60{3}/.exec(prompt)[1]);
+  assert.equal(sample.schema_version,3);
+  assert.equal(sample.advance_prep,false);
+  assert.ok(sample.ingredients.every(item=>item.section));
+  assert.ok(sample.steps.every(item=>item.section));
+  assert.doesNotThrow(()=>parse(sample));
 });

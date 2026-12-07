@@ -88,13 +88,23 @@ const RecipeService = (() => {
     saveLocalRecipeState(state);
     return recipes;
   }
+  function mergeRecipe(existing,recipe,changes=recipe) {
+    const merged={...existing,...recipe};
+    // Keep an explicit note deletion intact through both cache and Drive merges.
+    if(Object.hasOwn(changes,"advance_prep") && typeof changes.advance_prep==="boolean") {
+      const note=changes.advance_prep===true && typeof changes.advance_prep_note==="string" ? changes.advance_prep_note.trim() : "";
+      if(note) merged.advance_prep_note=note;
+      else delete merged.advance_prep_note;
+    }
+    return merged;
+  }
   async function save(recipe) {
     const shared=Boolean(token);
     const recipes=[...getCache()];
     const existing=recipes.find(item=>item.id===recipe.id);
-    const normalized=CookbookSettings.normalizeRecipe({...existing,...recipe});
+    const normalized=CookbookSettings.normalizeRecipe(mergeRecipe(existing,recipe));
     let owned=shared ? withRecipeAuthor(existing ? {...normalized,author:recipe.author||existing.author} : normalized) : normalized;
-    if(shared) owned=await saveToDrive(owned);
+    if(shared) owned=await saveToDrive(owned,recipe);
     const index=recipes.findIndex(r=>r.id===owned.id);
     if(index>=0) recipes[index]=owned; else recipes.unshift(owned);
     try {
@@ -408,12 +418,12 @@ const RecipeService = (() => {
     if(!recipe?.author) return true;
     return Boolean(currentAuthor&&recipe.author===currentAuthor);
   }
-  async function saveToDrive(recipe) {
+  async function saveToDrive(recipe,changes=recipe) {
     const locations=await recipeLocations();
     const existing=locations.find(location=>location.file.recipe.id===recipe.id);
     // Validate the actual shared document too, even when the browser cache has
     // stale author data or the caller omits its author field.
-    if(existing) recipe=withRecipeAuthor({...existing.file.recipe,...recipe,author:existing.file.recipe.author||recipe.author});
+    if(existing) recipe=withRecipeAuthor(mergeRecipe(existing.file.recipe,{...recipe,author:existing.file.recipe.author||recipe.author},changes));
     recipe=CookbookSettings.normalizeRecipe(recipe);
     const settings=CookbookSettings.withOrigin(settingsBaseline||CookbookSettings.normalize({}),recipe.origin);
     if(JSON.stringify(settings.originColors)!==JSON.stringify(settingsBaseline?.originColors)) await saveCookbookSettings(settings);

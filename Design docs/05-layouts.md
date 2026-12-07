@@ -30,6 +30,7 @@
 - Form padding: 32px.
 - Input spacing: 24px vertical between form fields.
 - Category selector sits with recipe metadata and follows the shared cookbook category order.
+- Ingredient and step rows have optional section-title inputs with suggestions shared across the recipe. A separate Requires advance prep checkbox enables an optional timing note. Removing a title clears that row's section; disabling advance prep clears its saved timing note.
 - Card emoji uses a preview button that opens the full searchable emoji picker in a modal, with category navigation, skin-tone choices, and a Use default action. The picker fits mobile screens and follows the selected theme.
 - Ratings remain on the recipe detail page. The editor preserves the existing rating and does not show a rating field.
 
@@ -41,9 +42,13 @@
 
 ### CookingMode Layout
 - Full screen fixed overlay.
-- Centered content: 80vh height.
-- TimerWidget: 128px diameter circle UI with central timer text.
-- Controls: Bottom row with 64px tall buttons (Back, Next).
+- Scrollable content between the fixed header and footer. Separate opaque panels keep tasks, ingredients, and the timer readable over the selected background.
+- Desktop: Task beside a 320px sidebar containing the current step's ingredient amounts and optional timer. Mobile: Panels stack in reading order.
+- TimerWidget: 240px diameter circle on desktop and 216px on mobile, with large central timer text and start/pause plus minute adjustment controls.
+- Header screen-awake control: Visible text and indicator distinguish On, Off, pending, and unavailable states; a tooltip explains the action or limitation.
+- Prep checklist includes only ingredients with prep notes. Back on the opening screen exits to the recipe without marking it cooked.
+- Prep checklist headings follow ingredient sections in their original order. Tasks show the current step section; the opening screen shows the recipe's advance-prep notice when enabled.
+- Controls: Bottom row with 64px tall buttons (Back, Next/Finish).
 
 ### Responsive Reflow Rules
 - Desktop (1280px+): Grid items scale 4 per row, sidebar navigation.

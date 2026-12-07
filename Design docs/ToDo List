@@ -1,32 +1,21 @@
 ########## General Updates ##############
 
-The lock screen on toggle should have info when you highlight it and also have a visual "on" and "off" state.
 The rating should be saved on each recipe but the users should be able to rate the recipe not the recipe creator. Instead of a dropdown they should be 5 starts next to eachother and the user can just select the amount (auto filled from the left - if the user presses the right most start, it shoudl fill all of them).
-
-When you press "back" on the first part of teh cooking process it should back out to the recipe.
-
-For each cooking step, if it requires ingredeince, write the quantity of the ingredient on the side of the window as a list. instead of listing them underneath
 
 Add a Dev button that refreshes that wipes the cache for the page and reloads it to get the latest version. Dont wipe the google link!
 
-Put the cooking task into a box so its easier to read. Same with the timer.
-Make the timer much bigger.
-
-
-########################## Next Recipe Structure Updates ####################
-
-For each ingredience list add "sections", let the user title each section, such as "marinage","Sauce","toppings" etc.
-
-The steps should also have sections so we can split items that need to be preppered a few hours or a day before prep.
-
-Any card that has a step to complete either a day or multiple hours before cooking should have an icon that highlights that on the display card. This should be a toggle in the recipe editor
-
-In the prep state, dont show ingredience items that dont need prepping (you dont need to prep minced meat, but you do chopped vegetables etc.)
-
-Update the import prompt and JSON as ingredient sections, step sections, and advance-prep metadata are added.
 
 ########### Completed Updates ###################
 
+[x] Add named ingredient sections such as Marinade, Sauce, and Toppings, preserving the original row order and quantities.
+[x] Add named step sections such as Day before and Cooking, with section headings in recipe details and cooking mode.
+[x] Add an advance-prep editor toggle and optional timing note, with a clock badge on cards and notices before cooking.
+[x] Update the import prompt and recipe JSON to schema version 3 for sections and advance prep while supporting older imports.
+[x] Show the actual screen-awake on/off state with hover help, pending and unsupported states, and safe cleanup when cooking closes.
+[x] Return to the recipe when Back is pressed on the opening prep screen, including directly opened cooking links.
+[x] Show each cooking step's ingredient list beside the task on desktop, with quantities following selected servings and units; stack the panels on mobile.
+[x] Put cooking tasks and timers in separate readable panels and make the timer much larger.
+[x] Only show ingredients with nonblank prep notes in the opening cooking checklist; retain checkmarks when navigating steps.
 [x] Remove the standalone ingredient listing and stock tracking. Keep ingredient amounts on each recipe.
 [x] Remove the ingredient filter; retain the meat filter.
 [x] Add recipe-generated shopping lists with automatic totals when recipe selections or servings change, a saved checklist, copy, and print.

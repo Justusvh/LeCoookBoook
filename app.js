@@ -314,8 +314,15 @@ const App = (() => {
     return `<span class="${fallbackClass}">${Forms.escapeHtml(recipe.imageEmoji||"🍽️")}</span>`;
   }
   function dietaryLabels(meatType) { return meatType==="Vegan"?["Vegan","Vegetarian"]:[meatType]; }
+  function advancePrepNotice(recipe) {
+    if(recipe.advance_prep!==true) return "";
+    const note=typeof recipe.advance_prep_note==="string"?recipe.advance_prep_note.trim():"";
+    return `<div class="advance-prep-notice" role="note"><strong><span aria-hidden="true">◷</span> Advance prep required</strong><p>${Forms.escapeHtml(note||"Some steps need to be done hours or a day before cooking. Check the step sections before starting.")}</p></div>`;
+  }
   function card(r, origin, originColors) {
-    return `<article class="card recipe-card" data-id="${Forms.escapeHtml(r.id)}"><div class="origin-strip" style="background:${Forms.escapeHtml(originColors[origin]||"#F59E0B")}"></div><div class="card-image">${recipeArtwork(r,"card-placeholder")}</div><div class="card-body"><div class="card-title-row"><h3>${Forms.escapeHtml(r.title)}</h3><span class="rating">★ ${r.rating}</span></div><p class="recipe-category-label">${Forms.escapeHtml(CookbookSettings.categoryName(r.category))}</p><div class="card-meta"><span>${r.cook_time} min</span><span class="card-diets">${Forms.escapeHtml(r.meat_type)}</span></div></div></article>`;
+    const note=typeof r.advance_prep_note==="string"?r.advance_prep_note.trim():"";
+    const badge=r.advance_prep===true?`<span class="advance-prep-badge" title="${Forms.escapeHtml(note||"Prepare some steps hours or a day before cooking.")}"><span aria-hidden="true">◷</span> Advance prep</span>`:"";
+    return `<article class="card recipe-card" data-id="${Forms.escapeHtml(r.id)}"><div class="origin-strip" style="background:${Forms.escapeHtml(originColors[origin]||"#F59E0B")}"></div><div class="card-image">${recipeArtwork(r,"card-placeholder")}${badge}</div><div class="card-body"><div class="card-title-row"><h3>${Forms.escapeHtml(r.title)}</h3><span class="rating">★ ${r.rating}</span></div><p class="recipe-category-label">${Forms.escapeHtml(CookbookSettings.categoryName(r.category))}</p><div class="card-meta"><span>${r.cook_time} min</span><span class="card-diets">${Forms.escapeHtml(r.meat_type)}</span></div></div></article>`;
   }
   function detailStep(step, index, ingredients) {
     const names=(step.ingredient_ids||[]).map(id=>Forms.ingredientName(ingredients,id)).join(", ");
@@ -337,7 +344,20 @@ const App = (() => {
     </div>`;
   }
   function ingredientRows(recipe,system,scale) {
-    return recipe.ingredients.map(ingredient=>detailIngredient(ingredient,system,scale)).join("");
+    const groups=Forms.sectionGroups(recipe.ingredients);
+    const hasSections=groups.some(group=>group.title);
+    return groups.map(group=>{
+      const rows=group.items.map(({item})=>detailIngredient(item,system,scale)).join("");
+      return hasSections?`<section class="recipe-ingredient-section"><h3>${Forms.escapeHtml(group.title||"Other ingredients")}</h3>${rows}</section>`:rows;
+    }).join("");
+  }
+  function detailSteps(recipe) {
+    const groups=Forms.sectionGroups(recipe.steps);
+    const hasSections=groups.some(group=>group.title);
+    return groups.map(group=>{
+      const rows=group.items.map(({item,index})=>detailStep(item,index,recipe.ingredients)).join("");
+      return hasSections?`<section class="recipe-step-section"><h3>${Forms.escapeHtml(group.title||"Other steps")}</h3>${rows}</section>`:rows;
+    }).join("");
   }
   function unitSwapLabel(recipe) {
     const target=RecipeUnits.recipeSwapTarget(recipe);
@@ -519,6 +539,7 @@ const App = (() => {
               <span class="tag">${Forms.escapeHtml(r.pot_count)} ${r.pot_count===1?"pot":"pots"}</span>
               ${renderRecipeRating(r)}
             </div>
+            ${advancePrepNotice(r)}
           </div>
         </div>
         <div class="recipe-cook-action">
@@ -530,7 +551,7 @@ const App = (() => {
         ${renderIngredientCard(r)}
         ${hasSteps?`<section class="card steps-card">
           <h2>Steps</h2>
-          ${r.steps.map((step,index)=>detailStep(step,index,r.ingredients)).join("")}
+          ${detailSteps(r)}
         </section>`:""}
       </div>
     </main>`);
@@ -857,7 +878,10 @@ const App = (() => {
     if(!r){goHome();return;}
     const leaveCooking=()=>{
       if(history.state?.fromRecipeDetail===id) history.back();
-      else goHome();
+      else {
+        history.replaceState({recipeRouteIndex:routeIndex},"",`#/recipe/${encodeURIComponent(id)}`);
+        route();
+      }
     };
     app.replaceChildren();
     CookMode.open(r,leaveCooking);

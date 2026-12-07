@@ -2,7 +2,7 @@
 
 ### RecipeCard
 Represents an individual recipe document stored as a JSON file in Google Drive.
-- **schema_version** (number) — Current recipe schema version 2. Read legacy recipes without a version or category; preserve newer schema versions and unknown metadata when normalizing stored recipes.
+- **schema_version** (number) — Current recipe schema version 3. Read legacy recipes without a version or category; preserve newer stored schema versions and unknown metadata when normalizing. Imports accept unversioned and versions 1–3, rejecting unsupported future versions.
 - **id** (string, required) — Stable recipe identifier, independent of title or category folder location.
 - **title** (string, required) — The name of the recipe.
 - **category** (string) — A shared configured category, with Uncategorized as the fallback for older recipes. Existing unconfigured labels remain readable and editable. Imported categories must match configured choices or Uncategorized.
@@ -12,8 +12,12 @@ Represents an individual recipe document stored as a JSON file in Google Drive.
 - **rating** (number, required) — 1 to 5 integer.
 - **meat_type** (string, required) — e.g., Poultry, Beef, Vegan, Vegetarian. Keep and display the saved single classification. Retain both dietary search terms for Vegan recipes; selecting the Vegetarian filter also selects Vegan by default, with independently adjustable checkboxes.
 - **pot_count** (number, required) — Number of pots/pans required. New recipes and imports use the shared maximum; older recipes retain higher saved values when edited.
-- **ingredients** (array, required) — List of objects with a plain ingredient name, quantity, optional ID, and optional free-text `prep` note. Cooking Mode uses the amounts and prep notes to build the opening checklist. Shopping lists match ingredient names and compatible quantity dimensions.
+- **advance_prep** (boolean, optional) — Only true enables the card's clock indicator and the advance-prep notice on recipe details and the opening cooking screen. Missing legacy values mean off; section titles do not imply this flag.
+- **advance_prep_note** (string, optional) — Source timing and task, e.g. “Marinate overnight.” A nonblank imported note requires advance_prep true. The editor clears the saved note when it is emptied or the toggle is turned off.
+- **ingredients** (array, required) — List of objects with a plain ingredient name, quantity, optional ID, and optional free-text `prep` note. Cooking Mode includes only ingredients with nonblank prep notes in the opening checklist. Per-step ingredient lists resolve explicit or name-derived IDs and display recipe amounts using the selected servings and units; they do not infer split quantities. Shopping lists match ingredient names and compatible quantity dimensions.
 - **steps** (array, required) — Ordered actions with ingredient IDs, heat, duration in minutes, and an optional `stage` of `prep`, `cook`, or `finish`. Set duration to 0 for steps without a timer. Use an empty array when the prep checklist covers the entire recipe.
+- Ingredient and step rows may include **section** (string, optional), a human-readable title such as “Sauce” or “Day before.” Trim and collapse whitespace in authored/imported titles. Adjacent rows with the same title form a section; repeated titles separated by other rows remain separate, preserving order and global step numbering. Blank titles remain unsectioned. Import stage order runs prep → cook → finish within each contiguous section and may restart in a new section. Repeated ingredient names in different components retain separate quantities and unique IDs; shopping totals still combine compatible amounts by ingredient identity.
+- The step ingredient picker lists the current recipe's ingredients with section/quantity labels and explicit IDs. New manual rows with colliding or empty name-derived IDs receive unique stable IDs; selecting an implicit ingredient pins its ID so renaming it preserves step references. Untouched unique legacy ingredients can retain their implicit IDs.
 - **image_paths** (array, required) — List of attached image filenames or image URLs. Device-only recipes can store pasted or uploaded photos inline until saved to Drive.
 
 ### SharedCookbookSettings
@@ -59,7 +63,7 @@ A separate localStorage record stores the unique recipe IDs cooked on this devic
 ## Example Record (RecipeCard)
 ```json
 {
-  "schema_version": 2,
+  "schema_version": 3,
   "id": "recipe-123",
   "title": "Chicken Curry",
   "category": "Dinner",
@@ -68,8 +72,9 @@ A separate localStorage record stores the unique recipe IDs cooked on this devic
   "rating": 5,
   "meat_type": "Poultry",
   "pot_count": 1,
-  "ingredients": [{"name": "Chicken", "quantity": "500g", "prep": "Cut into bite-sized pieces."}],
-  "steps": [{"stage": "cook", "action": "Cook the chicken", "ingredient_ids": ["chicken"], "heat": "medium", "duration": 15}],
+  "advance_prep": false,
+  "ingredients": [{"name": "Chicken", "quantity": "500g", "prep": "Cut into bite-sized pieces.", "section": "Curry"}],
+  "steps": [{"section": "Cooking", "stage": "cook", "action": "Cook the chicken", "ingredient_ids": ["chicken"], "heat": "medium", "duration": 15}],
   "image_paths": ["main.webp"]
 }
 ```

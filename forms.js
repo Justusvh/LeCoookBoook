@@ -11,6 +11,20 @@ function recipeId(value="") {
       ?? id;
   }
   function escapeHtml(value="") { return String(value).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#039;"}[c])); }
+  function sectionName(value) { return typeof value==="string"?value.trim().replace(/\s+/g," "):""; }
+  function sectionGroups(items) {
+    const groups=[];
+    if(!Array.isArray(items)) return groups;
+    items.forEach((item,index)=>{
+      const title=sectionName(item?.section);
+      if(!groups.length||groups.at(-1).title!==title) groups.push({title,items:[]});
+      groups.at(-1).items.push({item,index});
+    });
+    return groups;
+  }
+  function sectionOptions(items) {
+    return [...new Set(items.map(item=>sectionName(item.section)).filter(Boolean))].map(title=>`<option value="${escapeHtml(title)}"></option>`).join("");
+  }
 
   function ingredientSelector(categories) {
     return `<div class="selector-modal" id="ingredient-modal" role="dialog" aria-modal="true" aria-label="Choose ingredients">
@@ -48,6 +62,39 @@ function recipeId(value="") {
     function close(){ modal.remove(); }
     modal.querySelector("[data-close-selector]").addEventListener("click",close);
     modal.addEventListener("click",e=>{if(e.target===modal)close();});
+  }
+  function ingredientLabel(ingredient) {
+    const section=sectionName(ingredient.section);
+    return `${ingredient.name}${section?` — ${section}`:""}${ingredient.quantity?` (${ingredient.quantity})`:""}`;
+  }
+  function stepIngredientLabel(ingredients,id) {
+    const ingredient=ingredients.find(item=>(item.id??ingredientId(item.name))===id);
+    return ingredient?ingredientLabel(ingredient):ingredientName(ingredients,id);
+  }
+  function openStepSelector(ingredients,selectedIds,onChange) {
+    const choices=ingredients.filter(item=>item.name).map(item=>({...item,id:item.id??ingredientId(item.name)}));
+    const chosen=new Set(selectedIds);
+    for(const id of chosen) {
+      if(!choices.some(item=>item.id===id)) choices.push({id,name:ingredientName([],id),missing:true});
+    }
+    document.getElementById("modal-root").innerHTML=`<div class="selector-modal" id="ingredient-modal" role="dialog" aria-modal="true" aria-label="Choose step ingredients">
+      <div class="selector-panel"><div class="selector-head"><h2>Choose step ingredients</h2><button type="button" class="icon-button" data-close-selector aria-label="Close">×</button></div>
+        <p class="section-help">Choose ingredients from this recipe. Section names and amounts distinguish ingredients used in different parts.</p>
+        <div class="ingredient-options">${choices.map(item=>`<button type="button" class="ingredient-option ${chosen.has(item.id)?"selected":""}" data-id="${escapeHtml(item.id)}" aria-pressed="${chosen.has(item.id)}">${escapeHtml(ingredientLabel(item))}${item.missing?" — not in recipe":""}</button>`).join("")||"<p>Add ingredients to the recipe first.</p>"}</div>
+      </div></div>`;
+    const modal=document.getElementById("ingredient-modal");
+    modal.querySelector(".ingredient-options").addEventListener("click",event=>{
+      const button=event.target.closest(".ingredient-option");
+      if(!button) return;
+      const id=button.dataset.id;
+      if(chosen.has(id)) chosen.delete(id); else chosen.add(id);
+      button.classList.toggle("selected",chosen.has(id));
+      button.setAttribute("aria-pressed",String(chosen.has(id)));
+      onChange([...chosen]);
+    });
+    function close() { modal.remove(); }
+    modal.querySelector("[data-close-selector]").addEventListener("click",close);
+    modal.addEventListener("click",event=>{if(event.target===modal) close();});
   }
 
   function renderEditorActions() {
@@ -108,8 +155,14 @@ function recipeId(value="") {
           <div class="field"><label for="pot-count">Pot / pan count</label><input id="pot-count" type="number" min="0" max="${editableMax}" step="1" class="input" value="${escapeHtml(r.pot_count)}" required></div>
           <div class="field"><label for="choose-emoji">Card emoji</label><input id="emoji" type="hidden" value="${escapeHtml(r.imageEmoji||"")}"><button type="button" class="button button-ghost emoji-picker-trigger" id="choose-emoji" aria-haspopup="dialog" aria-label="${escapeHtml(r.imageEmoji?`Choose emoji. Current: ${r.imageEmoji}`:"Choose emoji. Using default.")}"><span data-emoji-preview aria-hidden="true">${escapeHtml(r.imageEmoji||"🍽️")}</span><span>Choose emoji</span></button></div>
         </div>
-        <div class="section-builder"><h2>Ingredients</h2><div id="ingredient-manager">${r.ingredients.map(i=>ingredientManagerRow(i)).join("")}</div><button type="button" class="button button-ghost" data-add-ingredient>＋ Add ingredient</button></div>
-        <div class="section-builder"><h2>Cooking steps</h2><div id="step-builder">${r.steps.map(s=>stepRow(s,r.ingredients)).join("")}</div><button type="button" class="button button-ghost" data-add-step>＋ Add step</button></div>
+        <div class="advance-prep-settings">
+          <label class="advance-prep-toggle" for="advance-prep"><input id="advance-prep" type="checkbox" ${r.advance_prep===true?"checked":""}><span>Requires advance prep</span></label>
+          <p class="section-help" id="advance-prep-help">Turn this on when a step needs to happen several hours or a day before cooking.</p>
+          <div class="field advance-prep-note-field"><label for="advance-prep-note">Advance prep timing (optional)</label><input id="advance-prep-note" class="input" value="${escapeHtml(typeof r.advance_prep_note==="string"?r.advance_prep_note:"")}" placeholder="e.g. Marinate overnight" aria-describedby="advance-prep-help" ${r.advance_prep===true?"":"disabled"}></div>
+        </div>
+        <datalist id="recipe-section-titles">${sectionOptions([...r.ingredients,...r.steps])}</datalist>
+        <div class="section-builder"><h2>Ingredients</h2><p class="section-help">Give adjacent ingredients the same section title to group them, such as Sauce or Toppings. Leave it blank for an untitled section.</p><div id="ingredient-manager">${r.ingredients.map(i=>ingredientManagerRow(i)).join("")}</div><button type="button" class="button button-ghost" data-add-ingredient>＋ Add ingredient</button></div>
+        <div class="section-builder"><h2>Cooking steps</h2><p class="section-help">Give adjacent steps the same section title, such as Day before or Cooking. Steps stay in the order shown.</p><div id="step-builder">${r.steps.map(s=>stepRow(s,r.ingredients)).join("")}</div><button type="button" class="button button-ghost" data-add-step>＋ Add step</button></div>
         <div class="section-builder"><h2>Photos</h2>${RecipePhotos.render("image-input")}</div>
       </form>`;
   }
@@ -118,13 +171,14 @@ function recipeId(value="") {
       <label class="field"><span>Ingredient</span><input class="input ingredient-name" value="${escapeHtml(i.name)}" placeholder="Type or ING" required></label>
       <label class="field"><span>Quantity</span><input class="input ingredient-quantity" value="${escapeHtml(i.quantity)}" placeholder="500 g"></label>
       <label class="field prep-field"><span>Prep note (optional)</span><input class="input ingredient-prep" value="${escapeHtml(i.prep??"")}" placeholder="e.g. finely chopped"></label>
+      <label class="field section-field"><span>Section (optional)</span><input class="input ingredient-section" value="${escapeHtml(sectionName(i.section))}" list="recipe-section-titles" placeholder="e.g. Sauce"></label>
       <button type="button" class="remove-button" data-remove-row aria-label="Remove ingredient">×</button>
     </div>`;
   }
   function stepRow(s={action:"Cook",ingredient_ids:[],heat:"medium",duration:10}, ingredients=[]) {
     const ids=s.ingredient_ids||[];
-    const selected=ids.map(id=>ingredientName(ingredients,id)).join(", ");
-    return `<div class="step-row" data-stage="${escapeHtml(s.stage||"")}"><input class="input step-action" value="${escapeHtml(s.action||"")}" placeholder="Action (ING for ingredients)" required><button type="button" class="button button-ghost step-ingredients" data-ids="${escapeHtml(ids.join(","))}" title="Choose ingredients">${escapeHtml(selected||"Choose ING")}</button><select class="input step-heat"><option value="high" ${s.heat==="high"?"selected":""}>High</option><option value="medium" ${s.heat==="medium"?"selected":""}>Medium</option><option value="low" ${s.heat==="low"?"selected":""}>Low</option><option value="none" ${s.heat==="none"?"selected":""}>No heat</option></select><input class="input step-duration" type="number" min="0" value="${s.duration||0}" placeholder="Min"><button type="button" class="remove-button" data-remove-row aria-label="Remove">×</button></div>`;
+    const selected=ids.map(id=>stepIngredientLabel(ingredients,id)).join(", ");
+    return `<div class="step-row" data-stage="${escapeHtml(s.stage||"")}"><input class="input step-action" value="${escapeHtml(s.action||"")}" placeholder="Action (ING for ingredients)" required><button type="button" class="button button-ghost step-ingredients" data-ids="${escapeHtml(ids.join(","))}" title="Choose ingredients">${escapeHtml(selected||"Choose ING")}</button><select class="input step-heat"><option value="high" ${s.heat==="high"?"selected":""}>High</option><option value="medium" ${s.heat==="medium"?"selected":""}>Medium</option><option value="low" ${s.heat==="low"?"selected":""}>Low</option><option value="none" ${s.heat==="none"?"selected":""}>No heat</option></select><input class="input step-duration" type="number" min="0" value="${s.duration||0}" placeholder="Min"><label class="field section-field"><span>Section (optional)</span><input class="input step-section" value="${escapeHtml(sectionName(s.section))}" list="recipe-section-titles" placeholder="e.g. Day before"></label><button type="button" class="remove-button" data-remove-row aria-label="Remove">×</button></div>`;
   }
   function bindEditor(recipe, {onCancel, onSave, onDraftStateChange} = {}) {
     const form=document.getElementById("recipe-form");
@@ -149,7 +203,30 @@ function recipeId(value="") {
       });
     });
     const ingredientSources=new WeakMap([...ingredientManager.querySelectorAll(".ingredient-manager")].map((row,index)=>[row,recipe?.ingredients?.[index]||{}]));
+    const originalIngredientIds=new Map();
+    for(const ingredient of recipe?.ingredients||[]) {
+      const originalId=ingredient.id??ingredientId(ingredient.name);
+      originalIngredientIds.set(originalId,(originalIngredientIds.get(originalId)||0)+1);
+    }
     const stepSources=new WeakMap([...stepBuilder.querySelectorAll(".step-row")].map((row,index)=>[row,recipe?.steps?.[index]||{}]));
+    const sectionEdits=new WeakSet();
+    const sectionTitles=form.querySelector("#recipe-section-titles");
+    const advancePrep=form.querySelector("#advance-prep");
+    const advancePrepNote=form.querySelector("#advance-prep-note");
+    function updateSectionTitles() {
+      const items=[
+        ...[...ingredientManager.querySelectorAll(".ingredient-manager")].map(row=>({section:row.querySelector(".ingredient-section").value})),
+        ...[...stepBuilder.querySelectorAll(".step-row")].map(row=>({section:row.querySelector(".step-section").value}))
+      ];
+      sectionTitles.innerHTML=sectionOptions(items);
+    }
+    function applySection(item,row,selector) {
+      const input=row.querySelector(selector);
+      const title=sectionName(input.value);
+      if(title) item.section=title;
+      else if(typeof item.section==="string"||sectionEdits.has(input)) delete item.section;
+    }
+    advancePrep.addEventListener("change",()=>{advancePrepNote.disabled=!advancePrep.checked;});
     const potInput=form.querySelector("#pot-count");
     function validatePotCount() {
       const max=CookbookSettings.get().maxPotCount;
@@ -167,20 +244,57 @@ function recipeId(value="") {
       updateDraftState();
     });
 
-    function readDraft() {
-      const field=key=>form.querySelector(`#${key}`).value;
-      const ingredients=[...ingredientManager.querySelectorAll(".ingredient-manager")].map(row=>{
-        const ingredient={...ingredientSources.get(row),name:row.querySelector(".ingredient-name").value.trim(),quantity:row.querySelector(".ingredient-quantity").value.trim()};
+    function readIngredients() {
+      const rows=[...ingredientManager.querySelectorAll(".ingredient-manager")];
+      const values=rows.map(row=>({row,name:row.querySelector(".ingredient-name").value.trim()}));
+      const explicitIds=new Set(rows.map(row=>row.dataset.id).filter(Boolean));
+      const referenced=new Set([...stepBuilder.querySelectorAll(".step-row")].flatMap(row=>(row.querySelector(".step-ingredients").dataset.ids||"").split(",").filter(Boolean)));
+      for(const {row,name} of values) {
+        const source=ingredientSources.get(row);
+        const previous=source?.name?ingredientId(source.name):"";
+        if(!row.dataset.id&&previous&&source.name.trim()!==name&&originalIngredientIds.get(previous)===1&&referenced.has(previous)&&!explicitIds.has(previous)) {
+          row.dataset.id=previous;
+          explicitIds.add(previous);
+        }
+      }
+      const counts=new Map();
+      for(const {row,name} of values) {
+        if(row.dataset.id||!name) continue;
+        const candidate=ingredientId(name);
+        counts.set(candidate,(counts.get(candidate)||0)+1);
+      }
+      const used=new Set(explicitIds);
+      for(const [candidate,count] of counts) if(candidate&&count===1&&!explicitIds.has(candidate)) used.add(candidate);
+      for(const {row,name} of values) {
+        if(row.dataset.id||!name) continue;
+        const candidate=ingredientId(name);
+        if(candidate&&counts.get(candidate)===1&&!explicitIds.has(candidate)) continue;
+        const base=candidate||"ingredient";
+        let unique=base,suffix=2;
+        while(used.has(unique)) unique=`${base}-${suffix++}`;
+        row.dataset.id=unique;
+        used.add(unique);
+      }
+      return values.map(({row,name})=>{
+        const ingredient={...ingredientSources.get(row),name,quantity:row.querySelector(".ingredient-quantity").value.trim()};
         const prep=row.querySelector(".ingredient-prep").value.trim();
         if(prep) ingredient.prep=prep;
         else delete ingredient.prep;
+        applySection(ingredient,row,".ingredient-section");
         if(row.dataset.id) ingredient.id=row.dataset.id;
         return ingredient;
       });
+    }
+    function readDraft() {
+      const field=key=>form.querySelector(`#${key}`).value;
+      const ingredients=readIngredients();
       const steps=[...stepBuilder.querySelectorAll(".step-row")].map(row=>{
-        const ids=(row.querySelector(".step-ingredients").dataset.ids||"").split(",").filter(Boolean);
+        const button=row.querySelector(".step-ingredients");
+        const ids=(button.dataset.ids||"").split(",").filter(Boolean);
+        button.textContent=ids.map(id=>stepIngredientLabel(ingredients,id)).join(", ")||"Choose ING";
         const step={...stepSources.get(row),action:row.querySelector(".step-action").value.trim(),ingredient_ids:ids,heat:row.querySelector(".step-heat").value,duration:Number(row.querySelector(".step-duration").value)||0};
         if(row.dataset.stage) step.stage=row.dataset.stage;
+        applySection(step,row,".step-section");
         return step;
       });
       const draft=CookbookSettings.normalizeRecipe({
@@ -194,10 +308,13 @@ function recipeId(value="") {
         meat_type:field("meat-type"),
         pot_count:field("pot-count")===""?null:Number(field("pot-count")),
         imageEmoji:field("emoji").trim(),
+        advance_prep:advancePrep.checked,
         ingredients,
         steps
       });
       if(!field("servings")) delete draft.servings;
+      if(advancePrep.checked&&advancePrepNote.value.trim()) draft.advance_prep_note=advancePrepNote.value.trim();
+      else delete draft.advance_prep_note;
       return draft;
     }
 
@@ -221,6 +338,10 @@ function recipeId(value="") {
     cancelButton.addEventListener("click",()=>{ if(!saving) onCancel?.(); });
     form.addEventListener("input",event=>{
       const input=event.target;
+      if(input.matches(".ingredient-section,.step-section")) {
+        sectionEdits.add(input);
+        updateSectionTitles();
+      }
       if(input.matches(".ingredient-name") && input.value.trim().toUpperCase()==="ING") {
         openSelector([],true,ids=>{
           const names=ids.map(id=>ingredientName([],id));
@@ -233,25 +354,36 @@ function recipeId(value="") {
     form.addEventListener("change",updateDraftState);
     form.querySelector("[data-add-ingredient]").addEventListener("click",()=>{
       ingredientManager.insertAdjacentHTML("beforeend",ingredientManagerRow());
+      updateSectionTitles();
       updateDraftState();
     });
     form.querySelector("[data-add-step]").addEventListener("click",()=>{
       stepBuilder.insertAdjacentHTML("beforeend",stepRow());
+      updateSectionTitles();
       updateDraftState();
     });
     form.addEventListener("click",event=>{
       const remove=event.target.closest("[data-remove-row]");
       if(remove) {
         remove.closest(".ingredient-manager,.step-row").remove();
+        updateSectionTitles();
         updateDraftState();
       }
     });
     stepBuilder.addEventListener("click",event=>{
       const button=event.target.closest(".step-ingredients");
-      if(!button)return;
-      openSelector((button.dataset.ids||"").split(",").filter(Boolean),true,ids=>{
+      if(!button||saving||!form.isConnected)return;
+      const ingredients=readIngredients();
+      const rows=[...ingredientManager.querySelectorAll(".ingredient-manager")];
+      openStepSelector(ingredients,(button.dataset.ids||"").split(",").filter(Boolean),ids=>{
+        if(saving||!form.isConnected||!button.isConnected) return;
+        const selected=new Set(ids);
+        ingredients.forEach((ingredient,index)=>{
+          const ingredientKey=ingredient.id??ingredientId(ingredient.name);
+          if(selected.has(ingredientKey)&&rows[index].isConnected) rows[index].dataset.id=ingredientKey;
+        });
         button.dataset.ids=ids.join(",");
-        button.textContent=ids.map(id=>ingredientName(recipe?.ingredients,id)).join(", ")||"Choose ING";
+        button.textContent=ids.map(id=>stepIngredientLabel(ingredients,id)).join(", ")||"Choose ING";
         updateDraftState();
       });
     });
@@ -294,5 +426,5 @@ function recipeId(value="") {
     });
     return hasUnsavedChanges;
   }
-  return {renderEditor,renderEditorActions,bindEditor,bindSaveFeedback,openSelector,escapeHtml,recipeId,ingredientId,ingredientName,meatTypes};
+  return {renderEditor,renderEditorActions,bindEditor,bindSaveFeedback,openSelector,escapeHtml,recipeId,ingredientId,ingredientName,sectionName,sectionGroups,meatTypes};
 })();

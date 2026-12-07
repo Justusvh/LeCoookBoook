@@ -99,7 +99,7 @@ test("recipe normalization keeps IDs, photos, authors and future fields across l
   const {settings} = cookbook();
   const original = {id:"curry",title:"Curry",author:"alice",image_paths:["photo.webp"],ingredients:[{id:"onion",name:"Onion",quantity:"2",futureIngredientFlag:true}],steps:[{action:"Cook",ingredient_ids:["onion"]}],futureRecipeField:{source:"family"}};
   const normalized = settings.normalizeRecipe(original);
-  assert.equal(normalized.schema_version,2);
+  assert.equal(normalized.schema_version,3);
   assert.equal(normalized.category,"Uncategorized");
   const {schema_version,category,...retained} = plain(normalized);
   assert.deepEqual(retained,original);
@@ -108,6 +108,28 @@ test("recipe normalization keeps IDs, photos, authors and future fields across l
   assert.equal(original.category,undefined);
   assert.equal(settings.normalizeRecipe({...original,schema_version:7,category:"dinner"}).schema_version,7);
   assert.equal(settings.normalizeRecipe({...original,category:"dinner"}).category,"Dinner");
+});
+
+test("recipe schema upgrades preserve section and advance metadata without changing storage or future fields",()=>{
+  const {settings,writes}=cookbook();
+  const original={id:"overnight",schema_version:2,advance_prep:true,advance_prep_note:"Rest overnight.",
+    ingredients:[{id:"dough",name:"Flour",quantity:"500 g",section:"Dough",extension:{source:"family"}}],
+    steps:[{section:"Day before",action:"Mix and leave overnight.",extension:{version:9}}],
+    section_extension:{order:["Day before","Cooking"]}
+  };
+  const before=plain(original);
+  const result=settings.normalizeRecipe(original);
+  assert.equal(result.schema_version,3);
+  const {schema_version,category,...retained}=plain(result);
+  const {schema_version:oldVersion,...expected}=before;
+  assert.deepEqual(retained,expected);
+  assert.deepEqual(writes,[]);
+  result.ingredients[0].section="Changed copy";
+  result.section_extension.order.push("Finish");
+  assert.deepEqual(original,before);
+  assert.equal(settings.normalizeRecipe({...original,schema_version:8}).schema_version,8);
+  const legacySection={...original,ingredients:[{name:"Flour",section:{future_kind:"nested"}}]};
+  assert.deepEqual(plain(settings.normalizeRecipe(legacySection).ingredients[0].section),{future_kind:"nested"});
 });
 
 test("new origin colors are assigned once and transport candidates do not mutate saved settings",() => {

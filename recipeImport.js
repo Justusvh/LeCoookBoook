@@ -2,7 +2,7 @@ const RecipeImport = (() => {
   const stages = ["prep", "cook", "finish"];
   const heatLevels = ["none", "low", "medium", "high"];
   const example = {
-    schema_version: 2,
+    schema_version: 3,
     title: "Lemon Chickpeas with Rice",
     category: "Dinner",
     origin: "Mediterranean",
@@ -12,18 +12,19 @@ const RecipeImport = (() => {
     meat_type: "Vegan",
     pot_count: 2,
     imageEmoji: "🍋",
+    advance_prep: false,
     ingredients: [
-      {name: "Rice", quantity: "150 g", prep: "Rinse under cold water."},
-      {name: "Water", quantity: "300 mL"},
-      {name: "Onion", quantity: "1", prep: "Finely dice."},
-      {name: "Chickpeas", quantity: "1 can (400 g)", prep: "Drain and rinse."},
-      {name: "Olive oil", quantity: "1 tbsp"},
-      {name: "Lemon", quantity: "1", prep: "Juice the lemon."}
+      {name: "Rice", quantity: "150 g", prep: "Rinse under cold water.", section: "Rice"},
+      {name: "Water", quantity: "300 mL", section: "Rice"},
+      {name: "Onion", quantity: "1", prep: "Finely dice.", section: "Chickpeas"},
+      {name: "Chickpeas", quantity: "1 can (400 g)", prep: "Drain and rinse.", section: "Chickpeas"},
+      {name: "Olive oil", quantity: "1 tbsp", section: "Chickpeas"},
+      {name: "Lemon", quantity: "1", prep: "Juice the lemon.", section: "Chickpeas"}
     ],
     steps: [
-      {stage: "cook", action: "Bring the rice and water to a boil, then cover and simmer on low for about 15 minutes. Move on to the chickpeas while the rice cooks.", ingredient_ids: ["rice", "water"], heat: "low", duration: 0},
-      {stage: "cook", action: "Heat the oil, soften the onion, then stir in the chickpeas and cook until hot. Check that the rice is tender before plating.", ingredient_ids: ["olive-oil", "onion", "chickpeas", "rice"], heat: "medium", duration: 10},
-      {stage: "finish", action: "Fluff the cooked rice, spoon the chickpeas over it, and finish with lemon juice.", ingredient_ids: ["rice", "chickpeas", "lemon"], heat: "none", duration: 0}
+      {section: "Cooking", stage: "cook", action: "Bring the rice and water to a boil, then cover and simmer on low for about 15 minutes. Move on to the chickpeas while the rice cooks.", ingredient_ids: ["rice", "water"], heat: "low", duration: 0},
+      {section: "Cooking", stage: "cook", action: "Heat the oil, soften the onion, then stir in the chickpeas and cook until hot. Check that the rice is tender before plating.", ingredient_ids: ["olive-oil", "onion", "chickpeas", "rice"], heat: "medium", duration: 10},
+      {section: "Serving", stage: "finish", action: "Fluff the cooked rice, spoon the chickpeas over it, and finish with lemon juice.", ingredient_ids: ["rice", "chickpeas", "lemon"], heat: "none", duration: 0}
     ]
   };
   function getPrompt() {
@@ -34,14 +35,14 @@ const RecipeImport = (() => {
     const sample=maxPots>=example.pot_count ? {...example,category} : {
       ...example,category,title:"Lemon Chickpea Salad",cook_time:10,pot_count:0,
       ingredients:example.ingredients.filter(ingredient=>!["Rice","Water"].includes(ingredient.name)),
-      steps:[{stage:"finish",action:"Combine the chickpeas, onion, oil, and lemon juice and serve.",ingredient_ids:["chickpeas","onion","olive-oil","lemon"],heat:"none",duration:0}]
+      steps:[{section:"Assembly",stage:"finish",action:"Combine the chickpeas, onion, oil, and lemon juice and serve.",ingredient_ids:["chickpeas","onion","olive-oil","lemon"],heat:"none",duration:0}]
     };
     return `Convert the recipe I provide into one JSON object for Le CoookBoook. I may provide recipe website links, text, photos, screenshots, or a mix of these. Read all the material and combine it with any changes I request. If a key ingredient, amount, or instruction is unreadable or missing, ask me to clarify before generating the JSON. When you have the details, return exactly one fenced code block labeled json containing a valid JSON object with double quotes. The user will use the code block's Copy button to import it. Do not wrap the object in quotation marks, serialize it as a JSON string, or add Markdown escaping or HTML entities. Use normal JSON escapes inside string values when needed. Do not add commentary, comments, or any text outside the code block.
 
 For website links: Open the provided recipe page if you can. Use the recipe card for the ingredient quantities, servings, and method. Use relevant notes for timing, preparation, or substitutions, and ignore ads, comments, and unrelated recipes. If you cannot open the link or the full card is missing, ask me to paste the ingredient list and method or attach screenshots. Do not invent missing details from the URL or page title.
 
 Fields
-- schema_version: 2.
+- schema_version: 3.
 - title: a nonempty string for the recipe name.
 - category: exactly one of ${categories.map(name=>JSON.stringify(name)).join(", ")}. Choose the best fit, or "Uncategorized" when it is unclear.
 - origin: one full country name in English, with standard capitalization (for example "United States", "United Kingdom", or "South Korea"). Use "United States" for USA, US, and United States of America. Do not use abbreviations, country codes, nationality adjectives, or alternate spellings. If the recipe is attributed to a broader region, use its standard English name (for example "Mediterranean"). Use "Unspecified" if the origin is unknown.
@@ -51,8 +52,10 @@ Fields
 - meat_type: one of ${Forms.meatTypes.join(", ")}.
 - pot_count: integer from 0 to ${maxPots}. Count the pots and pans needed, including those for sides. If the recipe needs more than ${maxPots}, ask the user to raise the cookbook's maximum pot count before importing. Do not understate the count.
 - imageEmoji: optional string containing one emoji. Leave out id and image_paths. The app creates an ID and lets the user attach photos before saving.
-- ingredients: a nonempty array of objects with name (a nonempty string), quantity (a string with units, or "to taste"), and optional prep (free text such as "Finely chop", "Rinse and drain", or "Bring to room temperature"). Keep the name as the plain ingredient, e.g. "Onion", and put its preparation in prep. Omit prep if it can be used as is. Include sides, oil, water, and garnishes when used. List an ingredient once with its total quantity. Its step ID is its lowercase name with runs of characters outside a-z and 0-9 replaced by hyphens, with hyphens removed from the ends. If that ID is empty or would duplicate another one, add a unique explicit id to the ingredient using lowercase letters, digits, and single separating hyphens.
-- steps: an array in execution order, or [] if the prep checklist covers the entire recipe. Each step has stage ("prep", "cook", or "finish"), action (one clear, complete instruction), ingredient_ids (an array of matching ingredient IDs, or [] if none), heat ("none", "low", "medium", or "high"), and duration (whole minutes, or 0 if no timer is needed).
+- advance_prep: a boolean. Set true only when the source requires work several hours or a day before cooking, such as an overnight marinade or dough rest. Otherwise use false. A section title alone does not imply advance prep.
+- advance_prep_note: optional string describing the source's required lead time and task, for example "Marinate overnight" or "Chill at least 4 hours before cooking". Include a nonblank note only with advance_prep true. Do not invent a waiting time or convert a required advance task into an optional suggestion.
+- ingredients: a nonempty array of objects with name (a nonempty string), quantity (a string with units, or "to taste"), optional section (a short user-facing title such as "Marinade", "Sauce", or "Toppings"), and optional prep (free text such as "Finely chop", "Rinse and drain", or "Bring to room temperature"). Keep the name as the plain ingredient, e.g. "Onion", and put its preparation in prep. Omit prep if it can be used as is. Include sides, oil, water, and garnishes when used. Keep the source's component amounts together in adjacent rows with the same section title; leave section out for an unsectioned recipe. Each row's step ID is its lowercase name with runs of characters outside a-z and 0-9 replaced by hyphens, with hyphens removed from the ends. If that ID is empty or would duplicate another row, add a unique explicit id using lowercase letters, digits, and single separating hyphens. When an ingredient has separate amounts in different sections, retain those rows with unique explicit IDs instead of losing their component assignments.
+- steps: an array in execution order, or [] if the prep checklist covers the entire recipe. Each step has optional section (a short title such as "Day before", "Cooking", or "Assembly"), stage ("prep", "cook", or "finish"), action (one clear, complete instruction), ingredient_ids (an array of matching ingredient IDs, or [] if none), heat ("none", "low", "medium", or "high"), and duration (whole minutes, or 0 if no timer is needed). Keep each section's steps adjacent and preserve execution order, including advance tasks before same-day cooking. Within each contiguous section use prep, then cook, then finish; stages may restart when the section changes. Do not reorder steps merely to collect matching section names.
 
 Recipe quantities
 - Preserve source teaspoon and tablespoon amounts as tsp and tbsp for both solids and liquids, including small amounts of spices, baking powder, and oil. For example, keep "1/2 tsp black pepper" and "1 tbsp olive oil" rather than replacing them with grams or mL. Do not invent spoon equivalents when the source supplies only a weight or metric volume.
@@ -63,7 +66,7 @@ Recipe quantities
 - Use these same quantities in prep notes and step instructions whenever they mention a measured quantity, including preserved tsp and tbsp. Do not leave a conflicting amount in an instruction after converting the ingredient list.
 
 How to order the steps
-1. Prep: The app automatically starts with a checklist of ingredients, amounts, and prep notes. Put simple chopping, peeling, rinsing, and draining in the ingredient's prep field. Add "prep" steps for tasks that need separate instructions, timing, or a specific order. If an ingredient is used in different ways, name each amount and purpose in the step, for example "Dice half the onion for the sauce and slice the other half for the topping." Do not repeat simple checklist notes as steps. Use duration 0 for tasks like chopping that do not need a countdown, and a positive duration for a timed wait, such as a 30-minute marinade.
+1. Prep: The app automatically starts with a checklist of only ingredients with nonblank prep notes, including their amounts. Put simple chopping, peeling, rinsing, and draining in the ingredient's prep field. Add "prep" steps for tasks that need separate instructions, timing, or a specific order. Use a step section such as "Day before" for advance tasks, set advance_prep true, and summarize the source lead time in advance_prep_note. If an ingredient is used in different ways, name each amount and purpose in the step, for example "Dice half the onion for the sauce and slice the other half for the topping." Do not repeat simple checklist notes as steps. Use duration 0 for tasks like chopping that do not need a countdown, and a positive duration for a timed wait, such as a 30-minute marinade. For waits of several hours or overnight, retain the lead time in the action and advance note even when no long timer is useful.
 2. Cook: Plan backward from serving time. Put rice, pasta, and other sides into this stage and start them early enough to be ready with the main dish. State when to start a second task while another is cooking and when to check each component for doneness. Include preheating, cooking, and necessary resting. Put each timer on the step where its countdown starts. Skip this stage for a no-cook recipe.
 3. Finish: Only assemble, garnish, and serve once all components are ready. Never introduce a side dish that still needs to cook here. Skip any stage with no work.
 
@@ -81,6 +84,12 @@ Recipe to convert:
       throw new Error(`${field} must be a nonempty string.`);
     }
     return value.trim();
+  }
+
+  function optionalText(value, field, singleLine=false) {
+    if(value === undefined) return "";
+    if(typeof value !== "string") throw new Error(`${field} must be a string when provided.`);
+    return singleLine ? value.trim().replace(/\s+/g," ") : value.trim();
   }
 
   function integer(value, field, min, max = Number.MAX_SAFE_INTEGER) {
@@ -162,8 +171,8 @@ Recipe to convert:
     if (!data || typeof data !== "object" || Array.isArray(data)) {
       throw new Error("Import one recipe at a time as a JSON object.");
     }
-    if(data.schema_version!==undefined && data.schema_version!==1 && data.schema_version!==2) {
-      throw new Error("Unsupported schema_version. Import a recipe using schema version 1 or 2.");
+    if(data.schema_version!==undefined && ![1,2,3].includes(data.schema_version)) {
+      throw new Error("Unsupported schema_version. Import a recipe using schema version 1, 2, or 3.");
     }
 
     const title = requiredText(data.title, "title");
@@ -177,6 +186,14 @@ Recipe to convert:
     const servings = data.servings === undefined ? undefined : integer(data.servings, "servings", 1);
     const rating = integer(data.rating, "rating", 1, 5);
     const pot_count = integer(data.pot_count, "pot_count", 0, CookbookSettings.get().maxPotCount);
+    if(data.advance_prep!==undefined && typeof data.advance_prep!=="boolean") {
+      throw new Error("advance_prep must be a boolean when provided.");
+    }
+    const advance_prep = data.advance_prep === true;
+    const advance_prep_note = optionalText(data.advance_prep_note,"advance_prep_note");
+    if(advance_prep_note && !advance_prep) {
+      throw new Error("Set advance_prep to true when providing an advance_prep_note.");
+    }
     if (!Forms.meatTypes.includes(data.meat_type)) {
       throw new Error(`meat_type must be one of ${Forms.meatTypes.join(", ")}.`);
     }
@@ -203,10 +220,11 @@ Recipe to convert:
       }
       ids.add(id);
       const prep = ingredient.prep?.trim();
-      return {id, name, quantity: ingredient.quantity.trim(), ...(prep ? {prep} : {})};
+      const section = optionalText(ingredient.section,`${field} section`,true);
+      return {id, name, quantity: ingredient.quantity.trim(), ...(prep ? {prep} : {}), ...(section ? {section} : {})};
     });
 
-    let lastStage = -1;
+    let lastStage = -1, lastSection = "";
     const steps = data.steps.map((step, index) => {
       const field = `Step ${index + 1}`;
       const action = requiredText(step?.action, `${field} action`);
@@ -217,11 +235,14 @@ Recipe to convert:
         throw new Error(`${field} ingredient_ids must be an array of IDs from ingredients.`);
       }
       const duration = integer(step.duration, `${field} duration`, 0);
-      const result = {action, ingredient_ids: [...new Set(step.ingredient_ids)], heat: step.heat, duration};
+      const section = optionalText(step.section,`${field} section`,true);
+      if(section !== lastSection) lastStage = -1;
+      lastSection = section;
+      const result = {action, ingredient_ids: [...new Set(step.ingredient_ids)], heat: step.heat, duration, ...(section ? {section} : {})};
       if (step.stage !== undefined) {
         const order = stages.indexOf(step.stage);
         if (order === -1) throw new Error(`${field} stage must be prep, cook, or finish.`);
-        if (order < lastStage) throw new Error(`${field} is out of order. Use prep, then cook, then finish.`);
+        if (order < lastStage) throw new Error(`${field} is out of order. Use prep, then cook, then finish within each section.`);
         lastStage = order;
         result.stage = step.stage;
       }
@@ -232,8 +253,9 @@ Recipe to convert:
       throw new Error("imageEmoji must be a string.");
     }
     return {
-      schema_version: 2, id: Forms.recipeId(title), title, category, origin, cook_time, rating, meat_type: data.meat_type, pot_count,
+      schema_version: 3, id: Forms.recipeId(title), title, category, origin, cook_time, rating, meat_type: data.meat_type, pot_count,
       ...(servings !== undefined ? {servings} : {}),
+      advance_prep, ...(advance_prep_note ? {advance_prep_note} : {}),
       ingredients, steps, image_paths: [], imageEmoji: data.imageEmoji?.trim() || ""
     };
   }

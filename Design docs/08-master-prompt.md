@@ -127,7 +127,7 @@ Out of Scope: Social networking features, automated grocery ordering, nutritiona
 
 ### RecipeCard
 Represents an individual recipe document stored as a JSON file in Google Drive.
-- **schema_version** (number) — Current recipe schema version 2. Read legacy recipes without a version or category; preserve newer schema versions and unknown metadata when normalizing stored recipes.
+- **schema_version** (number) — Current recipe schema version 3. Read legacy recipes without a version or category; preserve newer stored schema versions and unknown metadata when normalizing. Imports accept unversioned and versions 1–3, rejecting unsupported future versions.
 - **id** (string, required) — Stable recipe identifier, independent of title or category folder location.
 - **title** (string, required) — The name of the recipe.
 - **category** (string) — A shared configured category, with Uncategorized as the fallback for older recipes. Existing unconfigured labels remain readable and editable. Imported categories must match configured choices or Uncategorized.
@@ -137,8 +137,12 @@ Represents an individual recipe document stored as a JSON file in Google Drive.
 - **rating** (number, required) — 1 to 5 integer.
 - **meat_type** (string, required) — e.g., Poultry, Beef, Vegan, Vegetarian. Keep and display the saved single classification. Retain both dietary search terms for Vegan recipes; selecting the Vegetarian filter also selects Vegan by default, with independently adjustable checkboxes.
 - **pot_count** (number, required) — Number of pots/pans required. New recipes and imports use the shared maximum; older recipes retain higher saved values when edited.
-- **ingredients** (array, required) — List of objects with a plain ingredient name, quantity, optional ID, and optional free-text `prep` note. Cooking Mode uses the amounts and prep notes to build the opening checklist. Shopping lists match ingredient names and compatible quantity dimensions.
+- **advance_prep** (boolean, optional) — Only true enables the card's clock indicator and the advance-prep notice on recipe details and the opening cooking screen. Missing legacy values mean off; section titles do not imply this flag.
+- **advance_prep_note** (string, optional) — Source timing and task, e.g. “Marinate overnight.” A nonblank imported note requires advance_prep true. The editor clears the saved note when it is emptied or the toggle is turned off.
+- **ingredients** (array, required) — List of objects with a plain ingredient name, quantity, optional ID, and optional free-text `prep` note. Cooking Mode includes only ingredients with nonblank prep notes in the opening checklist. Per-step ingredient lists resolve explicit or name-derived IDs and display recipe amounts using the selected servings and units; they do not infer split quantities. Shopping lists match ingredient names and compatible quantity dimensions.
 - **steps** (array, required) — Ordered actions with ingredient IDs, heat, duration in minutes, and an optional `stage` of `prep`, `cook`, or `finish`. Set duration to 0 for steps without a timer. Use an empty array when the prep checklist covers the entire recipe.
+- Ingredient and step rows may include **section** (string, optional), a human-readable title such as “Sauce” or “Day before.” Trim and collapse whitespace in authored/imported titles. Adjacent rows with the same title form a section; repeated titles separated by other rows remain separate, preserving order and global step numbering. Blank titles remain unsectioned. Import stage order runs prep → cook → finish within each contiguous section and may restart in a new section. Repeated ingredient names in different components retain separate quantities and unique IDs; shopping totals still combine compatible amounts by ingredient identity.
+- The step ingredient picker lists the current recipe's ingredients with section/quantity labels and explicit IDs. New manual rows with colliding or empty name-derived IDs receive unique stable IDs; selecting an implicit ingredient pins its ID so renaming it preserves step references. Untouched unique legacy ingredients can retain their implicit IDs.
 - **image_paths** (array, required) — List of attached image filenames or image URLs. Device-only recipes can store pasted or uploaded photos inline until saved to Drive.
 
 ### SharedCookbookSettings
@@ -184,7 +188,7 @@ A separate localStorage record stores the unique recipe IDs cooked on this devic
 ## Example Record (RecipeCard)
 ```json
 {
-  "schema_version": 2,
+  "schema_version": 3,
   "id": "recipe-123",
   "title": "Chicken Curry",
   "category": "Dinner",
@@ -193,8 +197,9 @@ A separate localStorage record stores the unique recipe IDs cooked on this devic
   "rating": 5,
   "meat_type": "Poultry",
   "pot_count": 1,
-  "ingredients": [{"name": "Chicken", "quantity": "500g", "prep": "Cut into bite-sized pieces."}],
-  "steps": [{"stage": "cook", "action": "Cook the chicken", "ingredient_ids": ["chicken"], "heat": "medium", "duration": 15}],
+  "advance_prep": false,
+  "ingredients": [{"name": "Chicken", "quantity": "500g", "prep": "Cut into bite-sized pieces.", "section": "Curry"}],
+  "steps": [{"section": "Cooking", "stage": "cook", "action": "Cook the chicken", "ingredient_ids": ["chicken"], "heat": "medium", "duration": 15}],
   "image_paths": ["main.webp"]
 }
 ```
@@ -304,6 +309,7 @@ Le CoookBoook is playful, organized, and approachable, using a vibrant palette a
 - Form padding: 32px.
 - Input spacing: 24px vertical between form fields.
 - Category selector sits with recipe metadata and follows the shared cookbook category order.
+- Ingredient and step rows have optional section-title inputs with suggestions shared across the recipe. A separate Requires advance prep checkbox enables an optional timing note. Removing a title clears that row's section; disabling advance prep clears its saved timing note.
 - Card emoji uses a preview button that opens the full searchable emoji picker in a modal, with category navigation, skin-tone choices, and a Use default action. The picker fits mobile screens and follows the selected theme.
 - Ratings remain on the recipe detail page. The editor preserves the existing rating and does not show a rating field.
 
@@ -315,9 +321,13 @@ Le CoookBoook is playful, organized, and approachable, using a vibrant palette a
 
 ### CookingMode Layout
 - Full screen fixed overlay.
-- Centered content: 80vh height.
-- TimerWidget: 128px diameter circle UI with central timer text.
-- Controls: Bottom row with 64px tall buttons (Back, Next).
+- Scrollable content between the fixed header and footer. Separate opaque panels keep tasks, ingredients, and the timer readable over the selected background.
+- Desktop: Task beside a 320px sidebar containing the current step's ingredient amounts and optional timer. Mobile: Panels stack in reading order.
+- TimerWidget: 240px diameter circle on desktop and 216px on mobile, with large central timer text and start/pause plus minute adjustment controls.
+- Header screen-awake control: Visible text and indicator distinguish On, Off, pending, and unavailable states; a tooltip explains the action or limitation.
+- Prep checklist includes only ingredients with prep notes. Back on the opening screen exits to the recipe without marking it cooked.
+- Prep checklist headings follow ingredient sections in their original order. Tasks show the current step section; the opening screen shows the recipe's advance-prep notice when enabled.
+- Controls: Bottom row with 64px tall buttons (Back, Next/Finish).
 
 ### Responsive Reflow Rules
 - Desktop (1280px+): Grid items scale 4 per row, sidebar navigation.
@@ -329,8 +339,8 @@ Le CoookBoook is playful, organized, and approachable, using a vibrant palette a
 # 6. Interactions & states
 
 ## Interaction Flows
-1. Adding a Recipe: User opens Add Recipe, chooses a category, and enters the title, origin, time, and ingredients. Card emoji opens a locally bundled full picker with search, category navigation, skin-tone choices, and Use default. Selecting an emoji updates the editor preview; closing or pressing Escape returns focus to the trigger. Navigation closes the picker so delayed selections cannot change a different recipe. Ratings are managed on the recipe detail page; the editor preserves an existing rating. The import prompt includes schema version 2, shared categories, and the configured pot limit. It preserves source tsp/tbsp for solids and liquids, including in prep notes and instructions, and prefers source metric amounts for larger measurements. Larger solid volumes convert to mass only with reliable ingredient-specific equivalents; known liquids use metric volumes. Unknown equivalents retain the original cup or spoon measurement without invented density or unnecessary clarification. The prompt does not invent spoon equivalents from source weights. Legacy imports without a category use Uncategorized. Step inputs use "ING" to open ingredient selection.
-2. Cooking Mode: The user selects a recipe, starts cooking, and works through the prep checklist and steps. Finish saves the recipe in cooking history and returns directly to the recipe.
+1. Adding a Recipe: User opens Add Recipe, chooses a category, and enters the title, origin, time, and ingredients. Card emoji opens a locally bundled full picker with search, category navigation, skin-tone choices, and Use default. Selecting an emoji updates the editor preview; closing or pressing Escape returns focus to the trigger. Navigation closes the picker so delayed selections cannot change a different recipe. Ratings are managed on the recipe detail page; the editor preserves an existing rating. The import prompt includes schema version 3, shared categories, and the configured pot limit. It preserves source tsp/tbsp for solids and liquids, including in prep notes and instructions, and prefers source metric amounts for larger measurements. Larger solid volumes convert to mass only with reliable ingredient-specific equivalents; known liquids use metric volumes. Unknown equivalents retain the original cup or spoon measurement without invented density or unnecessary clarification. The prompt does not invent spoon equivalents from source weights. Legacy imports without a category use Uncategorized. Step inputs use "ING" to open ingredient selection.
+2. Cooking Mode: The user selects a recipe, starts cooking, and works through a checklist of ingredients with prep notes, followed by the cooking steps. Back from the checklist returns to the recipe without recording completion. Each task has a separate panel; an adjacent ingredient list shows recipe quantities scaled to the current servings and units, and stacks below on mobile. Timed steps have a large timer panel with start/pause and minute adjustments. Screen awake shows the actual browser lock state, with hover help and an explicit unavailable state if unsupported. Finish saves the recipe in cooking history and returns directly to the recipe, including when cooking was opened via a direct link.
 3. Shopping List: Users select one or more recipes and set servings. The combined ingredient checklist recalculates and saves immediately whenever a selection or serving count changes. They can also add a recipe directly from its detail page using its current servings. The first click confirms Added ✓ and stays on the recipe. Clicking Added ✓ opens the list if the recipe snapshot and servings already match; changing either makes the next click add or update those amounts first. Revisited recipes recognize an existing matching addition. Compatible quantities combine; descriptive amounts, ranges, package sizes, and incompatible measures keep their meaning. Users check off items, copy or print the list, or clear the plan. Selections and checked items save in the browser.
 4. Shopping Units: The list follows Settings default units, using metric for Recipe default, retaining small dry spoon amounts. The top-right Metric / Imperial switch immediately changes the checklist, source amounts, copy, and print; its setting persists in this browser. Counts and unknown text remain unchanged, and recognized weights inside package descriptions convert. Switching units preserves checked items and the original shared recipes.
 5. Default Units: Users choose Recipe default, Metric, or Imperial in Settings. Recipe default is the initial preference and shows original recipe measurements; explicit Metric or Imperial applies to recipe ingredients and cooking prep. A manual recipe swap or shopping-list switch can override the default. Changing the global default clears temporary recipe swaps and resets list units to the new preference, using metric for Recipe default, while preserving recipes, servings, and checked items.
@@ -340,6 +350,7 @@ Le CoookBoook is playful, organized, and approachable, using a vibrant palette a
 9. Dashboard Filters: All six dropdowns allow multiple selections. Match any selected option within a group and every active group; empty groups impose no restriction. Time and pot count retain upper limits, while ratings retain minimum-star limits.
 10. Ingredient-Aware Conversion: Recipe ingredients and cooking prep retain source tsp/tbsp in every unit mode. Larger measures use exact catalogue weight references for known solids and volume for known liquids; a US cup of plain/all-purpose flour can display approximately 120 g while a cup of stock displays approximately 237 mL. Shopping totals made entirely from dry spoons retain spoons below ¼ US cup (4 tbsp), then use weight when a reliable reference exists; explicit weight contributions keep combined totals in weight units. Dry or unknown ingredients lacking a reference retain volume measures. Original recipes remain unchanged and available through the unit controls.
 11. Background Appearance: In Settings → Your preferences → Background, users choose Default, Christmas, or Easter from a visual radio grid. Visibility (0–100%) fades the image into the theme background and Saturation (0–150%) adjusts color, with 0% grayscale and 100% original color. Image, slider, and theme changes preview immediately. Leaving Settings without saving restores the saved selection and appearance. Reset previews the configured background (currently Default), 100% visibility, and theme-default saturation (88% light, 82% dark); Save Settings persists the choice or reset only in this browser. App and cooking backgrounds use the selected built-in image or its matching Drive override without changing image files or shared settings.
+12. Recipe Sections and Advance Prep: Type a section title on ingredient or step rows, reusing suggestions to group adjacent rows. Preserve row order and global step numbers when displaying sections; show the current step's section in cooking mode and group only ingredients with prep notes in its checklist. Requires advance prep enables a clock badge and a notice with optional source timing. Clearing the note or disabling the flag removes the stored note. Schema 3 JSON supports these fields and distinct component ingredient amounts; legacy imports remain supported. Section names alone never enable advance prep.
 
 ## Screen States
 ### Recipe Dashboard
@@ -388,15 +399,20 @@ Le CoookBoook is playful, organized, and approachable, using a vibrant palette a
 ## Phase 3: Cooking Mode & Shopping Lists
 - File: inventory.js (Ingredient lookup, settings, origin helpers, and local cooking history).
 - File: shoppingList.js (Recipe selection, serving scaling, combined checklist, saved Metric / Imperial display, persistence, copy, and print).
-- File: cookMode.js (Fullscreen logic, timer, and state machine).
+- File: cookMode.js (Fullscreen logic, screen-awake status, prep-only checklist, step ingredient amounts, large timer, and state machine).
 - Criteria: "Cook" activates fullscreen and Finish saves history and returns directly. Shopping list automatically recalculates and saves compatible amounts whenever selected recipes or servings change, and keeps checked items across reloads when their amounts are unchanged.
 
 ## Phase 4: Shared Cookbook Structure & Categories
 - File: cookbookSettings.js (Versioned shared settings, folder-scoped browser cache, category normalization, and origin color registration).
-- Files: forms.js and recipeImport.js (Category selection and schema version 2 imports, with shared pot limits and preserved existing metadata).
+- Files: forms.js and recipeImport.js (Category selection and recipe imports, with shared pot limits and preserved existing metadata).
 - Files: recipeService.js and app.js (Shared settings transport, safe explicit-save category relocation, mixed legacy/nested reads, grouped dashboard, category filter, and separated shared/personal Settings).
 - Criteria: A category change survives save/reload while keeping recipe IDs and photos. Reading older layouts does not move them. Connected settings saves detect conflicting remote changes and do not include personal preferences.
-- Next phase: Named ingredient and step sections, advance-prep timing, step-specific quantities, cooking usability, and viewer ratings remain open.
+
+## Phase 5: Recipe Sections & Advance Prep
+- Files: forms.js, cookbookSettings.js, recipeImport.js, and recipeService.js (Recipe schema 3, optional row section titles, advance-prep flag/note, legacy imports, and complete saves that clear removed notes).
+- Files: app.js and cookMode.js (Order-preserving section headings, global step numbering, advance-prep card badge and notices, and current cooking section).
+- Criteria: Sections and advance timing survive save, reload, and category moves with IDs, photos, authors, ratings, and unknown metadata preserved. Clearing titles/notes or disabling the flag persists. Shopping totals combine compatible amounts across sections. Older recipes retain their layout, without enabling advance prep implicitly.
+- Next phase: Step-specific quantity allocation, viewer ratings, and developer cache refresh remain open.
 
 ## QA Checklist
 1. Authenticate with Google Drive.
@@ -406,7 +422,7 @@ Le CoookBoook is playful, organized, and approachable, using a vibrant palette a
    Switch between metric and imperial, reload, and confirm the saved system applies to checklist amounts, source amounts, copy, and print. Check that repeated switching preserves quantities and checked items, and that original recipe data is unchanged.
    Change Default units in Settings through Recipe default, Metric, and Imperial. Verify recipe ingredients and cooking prep follow it, list units reset to the new default (metric for Recipe default), temporary recipe swaps reset, and servings and checked items are preserved across the change and reload.
 5. Launch Cooking Mode and verify "Next/Back" navigation.
-6. Test timer start/stop/reset.
+6. Test timer start/pause/resume and minute adjustments while running and paused.
 7. Verify image upload works in the recipe card.
 8. Ensure all touch targets are at least 44px.
 9. Test empty state display.
@@ -416,8 +432,10 @@ Le CoookBoook is playful, organized, and approachable, using a vibrant palette a
 13. Connect two clients to shared settings, change categories/colors/pot limits, and check remote conflict handling. Confirm theme, servings, and units stay personal, caches are isolated by configured folder, and invalid or future shared schemas do not overwrite saved data.
 14. Check that the Recipes/Edit toolbar has no shared background box, selecting Vegetarian also checks Vegan, and either checkbox can then be adjusted independently. Verify Vegan alone shows only Vegan recipes, cards and detail pages show only the saved classification, and the saved meat_type is unchanged. Check multiple selections within each filter, combinations across filters, clear-selection actions, and the existing time/rating/pot limits.
 15. Add a recipe to the shopping list and verify the first click stays on the recipe with Added ✓, the next matching click opens the list, and changed servings update the addition first.
-16. Compare flour cups with stock cups in recipe ingredients, cooking prep, and shopping totals: metric results should use approximate mass for known flour and volume for stock. Verify source tsp/tbsp survive Metric/Imperial and serving changes in recipes and prep. Check that dry spoon-only shopping totals stay spoons below ¼ US cup (4 tbsp), known larger totals use weight, explicit weights merge correctly, and dry/unknown ingredients without references keep volume measures. Verify unit switches preserve checkmarks, original recipes remain unchanged, and import guidance preserves spoon measures while preferring source metric amounts for larger quantities.
+16. Compare recognized flour cups with stock cups in recipe ingredients, cooking prep, and shopping totals: metric results should use approximate mass for known flour and volume for stock. Verify unknown densities remain volumes, original values remain available, and import guidance prefers source metric amounts.
 17. Preview each background choice and slider extremes in both themes, then leave Settings without saving and verify the saved selection returns. Save, reload, and confirm the personal choice persists; Reset should return the configured image and theme-default sliders. Check matching Drive overrides, cooking mode, mobile layout, and heading contrast, including Easter's transparent background.
+18. Open cooking from the recipe and from a direct link. Back from the first checklist should return to that recipe without recording completion. Only ingredients with nonblank prep notes appear; checkmarks survive Next/Back. Compare the step sidebar amounts with the selected servings and unit system, including explicit ingredient IDs, legacy name-derived IDs, and missing quantities. Check desktop side-by-side panels, stacked mobile panels, the larger timer, and both themes. Toggle Screen awake on/off, deny a request, release the lock, and exit while a request is pending; verify the status stays accurate and a late lock is released.
+19. Create ingredient sections Sauce/Rice/Sauce and step sections Day before/Cooking. Verify separate contiguous runs, unchanged order, global step numbering, scaled quantities, and selected prep checkmarks. Enable advance prep with a timing note, save and reload, and check the card, recipe, and cooking notice. Clear the note while enabled, then disable the flag and save again; neither should restore the old note. Import schema 3 with duplicate ingredient names in separate components using unique IDs, verify stage resets at section changes and shopping totals, and confirm legacy imports and unsupported-version validation. Check the editor, detail, and cooking layouts at narrow phone widths in both themes.
 
 ---
 

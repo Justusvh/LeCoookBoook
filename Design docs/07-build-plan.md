@@ -12,15 +12,20 @@
 ## Phase 3: Cooking Mode & Shopping Lists
 - File: inventory.js (Ingredient lookup, settings, origin helpers, and local cooking history).
 - File: shoppingList.js (Recipe selection, serving scaling, combined checklist, saved Metric / Imperial display, persistence, copy, and print).
-- File: cookMode.js (Fullscreen logic, timer, and state machine).
+- File: cookMode.js (Fullscreen logic, screen-awake status, prep-only checklist, step ingredient amounts, large timer, and state machine).
 - Criteria: "Cook" activates fullscreen and Finish saves history and returns directly. Shopping list automatically recalculates and saves compatible amounts whenever selected recipes or servings change, and keeps checked items across reloads when their amounts are unchanged.
 
 ## Phase 4: Shared Cookbook Structure & Categories
 - File: cookbookSettings.js (Versioned shared settings, folder-scoped browser cache, category normalization, and origin color registration).
-- Files: forms.js and recipeImport.js (Category selection and schema version 2 imports, with shared pot limits and preserved existing metadata).
+- Files: forms.js and recipeImport.js (Category selection and recipe imports, with shared pot limits and preserved existing metadata).
 - Files: recipeService.js and app.js (Shared settings transport, safe explicit-save category relocation, mixed legacy/nested reads, grouped dashboard, category filter, and separated shared/personal Settings).
 - Criteria: A category change survives save/reload while keeping recipe IDs and photos. Reading older layouts does not move them. Connected settings saves detect conflicting remote changes and do not include personal preferences.
-- Next phase: Named ingredient and step sections, advance-prep timing, step-specific quantities, cooking usability, and viewer ratings remain open.
+
+## Phase 5: Recipe Sections & Advance Prep
+- Files: forms.js, cookbookSettings.js, recipeImport.js, and recipeService.js (Recipe schema 3, optional row section titles, advance-prep flag/note, legacy imports, and complete saves that clear removed notes).
+- Files: app.js and cookMode.js (Order-preserving section headings, global step numbering, advance-prep card badge and notices, and current cooking section).
+- Criteria: Sections and advance timing survive save, reload, and category moves with IDs, photos, authors, ratings, and unknown metadata preserved. Clearing titles/notes or disabling the flag persists. Shopping totals combine compatible amounts across sections. Older recipes retain their layout, without enabling advance prep implicitly.
+- Next phase: Step-specific quantity allocation, viewer ratings, and developer cache refresh remain open.
 
 ## QA Checklist
 1. Authenticate with Google Drive.
@@ -30,7 +35,7 @@
    Switch between metric and imperial, reload, and confirm the saved system applies to checklist amounts, source amounts, copy, and print. Check that repeated switching preserves quantities and checked items, and that original recipe data is unchanged.
    Change Default units in Settings through Recipe default, Metric, and Imperial. Verify recipe ingredients and cooking prep follow it, list units reset to the new default (metric for Recipe default), temporary recipe swaps reset, and servings and checked items are preserved across the change and reload.
 5. Launch Cooking Mode and verify "Next/Back" navigation.
-6. Test timer start/stop/reset.
+6. Test timer start/pause/resume and minute adjustments while running and paused.
 7. Verify image upload works in the recipe card.
 8. Ensure all touch targets are at least 44px.
 9. Test empty state display.
@@ -42,3 +47,5 @@
 15. Add a recipe to the shopping list and verify the first click stays on the recipe with Added ✓, the next matching click opens the list, and changed servings update the addition first.
 16. Compare recognized flour cups with stock cups in recipe ingredients, cooking prep, and shopping totals: metric results should use approximate mass for known flour and volume for stock. Verify unknown densities remain volumes, original values remain available, and import guidance prefers source metric amounts.
 17. Preview each background choice and slider extremes in both themes, then leave Settings without saving and verify the saved selection returns. Save, reload, and confirm the personal choice persists; Reset should return the configured image and theme-default sliders. Check matching Drive overrides, cooking mode, mobile layout, and heading contrast, including Easter's transparent background.
+18. Open cooking from the recipe and from a direct link. Back from the first checklist should return to that recipe without recording completion. Only ingredients with nonblank prep notes appear; checkmarks survive Next/Back. Compare the step sidebar amounts with the selected servings and unit system, including explicit ingredient IDs, legacy name-derived IDs, and missing quantities. Check desktop side-by-side panels, stacked mobile panels, the larger timer, and both themes. Toggle Screen awake on/off, deny a request, release the lock, and exit while a request is pending; verify the status stays accurate and a late lock is released.
+19. Create ingredient sections Sauce/Rice/Sauce and step sections Day before/Cooking. Verify separate contiguous runs, unchanged order, global step numbering, scaled quantities, and selected prep checkmarks. Enable advance prep with a timing note, save and reload, and check the card, recipe, and cooking notice. Clear the note while enabled, then disable the flag and save again; neither should restore the old note. Import schema 3 with duplicate ingredient names in separate components using unique IDs, verify stage resets at section changes and shopping totals, and confirm legacy imports and unsupported-version validation. Check the editor, detail, and cooking layouts at narrow phone widths in both themes.

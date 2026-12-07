@@ -123,7 +123,7 @@ const CookbookSettings = (() => {
   }
   function normalizeRecipe(recipe) {
     if(!object(recipe)) throw new TypeError("A recipe must be a JSON object.");
-    const version = Number.isSafeInteger(recipe.schema_version) && recipe.schema_version > 2 ? recipe.schema_version : 2;
+    const version = Number.isSafeInteger(recipe.schema_version) && recipe.schema_version > 3 ? recipe.schema_version : 3;
     return {...clone(recipe),schema_version:version,category:categoryName(recipe.category)};
   }
   function withOrigin(settings,value) {

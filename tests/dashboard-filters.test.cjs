@@ -4,11 +4,11 @@ const {join} = require("node:path");
 const {test} = require("node:test");
 const {runInNewContext} = require("node:vm");
 
-const dependencies = ["inventory.js","cookbookSettings.js","forms.js"]
+const dependencies = ["inventory.js","cookbookSettings.js","recipeUnits.js","forms.js"]
   .map(file => readFileSync(join(__dirname,"..",file),"utf8")).join("\n");
 const appSource = readFileSync(join(__dirname,"..","app.js"),"utf8");
 const instrumented = appSource.replace("return {init,toast};",
-  "return {renderDashboard,card,dietaryLabels,updateFilterSelection,getFilter:()=>filter,setRecipes:value=>{recipes=value;}};");
+  "return {renderDashboard,card,dietaryLabels,ingredientRows,detailSteps,advancePrepNotice,updateFilterSelection,getFilter:()=>filter,setRecipes:value=>{recipes=value;}};");
 const plain = value => JSON.parse(JSON.stringify(value));
 
 function recipe(id,fields = {}) {
@@ -63,6 +63,60 @@ test("recipe cards show one vegan label without rewriting their classification",
   assert.doesNotMatch(metadata,/Vegetarian/);
   assert.deepEqual(original,before);
   assert.deepEqual(plain(api.dietaryLabels("Vegan")),["Vegan","Vegetarian"]);
+});
+
+test("advance-prep cards require an explicit toggle and escape their timing note",()=>{
+  const {api}=dashboard();
+  const marked=recipe("overnight",{advance_prep:true,advance_prep_note:'Marinate <overnight> "covered"'});
+  const before=plain(marked);
+  const html=api.card(marked,"Italy",{});
+  assert.match(html,/class="advance-prep-badge"/);
+  assert.match(html,/title="Marinate &lt;overnight&gt; &quot;covered&quot;"/);
+  assert.match(api.advancePrepNotice(marked),/Advance prep required/);
+  assert.match(api.advancePrepNotice(marked),/Marinate &lt;overnight&gt;/);
+  for(const advance_prep of [undefined,false,"true",1]) {
+    const unmarked={...marked,advance_prep,steps:[{section:"Day before"}]};
+    assert.doesNotMatch(api.card(unmarked,"Italy",{}),/advance-prep-badge/);
+    assert.equal(api.advancePrepNotice(unmarked),"");
+  }
+  assert.deepEqual(marked,before);
+});
+
+test("ingredient section runs preserve order, converted amounts and legacy layouts",()=>{
+  const {api}=dashboard();
+  const original=recipe("sections",{ingredients:[
+    {name:"Rice",quantity:"100 g",section:"Sauce <hot>"},
+    {name:"Onion",quantity:"1",section:"Rice"},
+    {name:"Garlic",quantity:"2 cloves",section:"Sauce <hot>"},
+    {name:"Salt",quantity:"to taste"}
+  ]});
+  const before=plain(original);
+  const html=api.ingredientRows(original,"metric",2);
+  assert.deepEqual([...html.matchAll(/<h3>(.*?)<\/h3>/g)].map(match=>match[1]),["Sauce &lt;hot&gt;","Rice","Sauce &lt;hot&gt;","Other ingredients"]);
+  assert.ok(html.indexOf("Rice</span>")<html.indexOf("Onion</span>"));
+  assert.ok(html.indexOf("Onion</span>")<html.indexOf("Garlic</span>"));
+  assert.match(html,/200 g/);
+  assert.match(html,/4 cloves/);
+  assert.deepEqual(original,before);
+  const legacy=api.ingredientRows({...original,ingredients:[{name:"Rice",quantity:"100 g"}]},"original",1);
+  assert.doesNotMatch(legacy,/recipe-ingredient-section|<h3>/);
+});
+
+test("step section runs keep global numbering and repeat titles without moving steps",()=>{
+  const {api}=dashboard();
+  const original=recipe("steps",{ingredients:[],steps:[
+    {section:"Day before",action:"Marinate",ingredient_ids:[]},
+    {section:"Cook today",action:"Sear",ingredient_ids:[]},
+    {section:"Cook today",action:"Rest",ingredient_ids:[]},
+    {section:"Day before",action:"Written order <retained>",ingredient_ids:[]}
+  ]});
+  const before=plain(original);
+  const html=api.detailSteps(original);
+  assert.deepEqual([...html.matchAll(/<h3>(.*?)<\/h3>/g)].map(match=>match[1]),["Day before","Cook today","Day before"]);
+  assert.deepEqual([...html.matchAll(/class="step-number">(\d+)/g)].map(match=>match[1]),["1","2","3","4"]);
+  assert.ok(html.indexOf("Marinate")<html.indexOf("Sear"));
+  assert.ok(html.indexOf("Rest")<html.indexOf("Written order &lt;retained&gt;"));
+  assert.deepEqual(original,before);
 });
 
 test("multiple categories form a union and dietary selections intersect that union",() => {

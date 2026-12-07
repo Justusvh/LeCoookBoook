@@ -2,8 +2,9 @@ const CookMode = (() => {
   const stages = new Map([["prep","Prep"],["cook","Cook"],["finish","Finish"]]);
   let timer=null, remaining=0, state=null;
   function open(recipe,onExit) {
+    close();
     const steps=Array.isArray(recipe.steps)?recipe.steps.filter(Boolean):[];
-    const session={recipe,steps,index:0,prepared:new Set(),onExit,wakeLock:null,fullscreen:false};
+    const session={recipe,steps,index:0,prepared:new Set(),onExit,wakeLock:null,wakeRequest:null,wakeRelease:null,wakeStatus:wakeLockSupported()?"off":"unavailable",fullscreen:false};
     state=session;
     remaining=0;
     render();
@@ -19,20 +20,86 @@ const CookMode = (() => {
       else if(!state) await document.exitFullscreen();
     } catch {}
   }
+  function wakeLockSupported() { return typeof navigator.wakeLock?.request==="function"; }
+  function updateWakeLock(session) {
+    if(state!==session) return;
+    const button=document.getElementById("screen-toggle");
+    if(!button) return;
+    const status=session.wakeStatus;
+    const label={on:"On",off:"Off",pending:"Starting…",stopping:"Stopping…",unavailable:"Unavailable",error:"Off"}[status];
+    const help={
+      on:"Screen awake is on. Keep the screen from locking while cooking. Click to turn off.",
+      off:"Screen awake is off. Your screen may lock. Click to keep it awake while cooking.",
+      pending:"Requesting screen awake. Click to cancel.",
+      stopping:"Turning screen awake off.",
+      unavailable:"This browser cannot keep the screen awake. Your screen may lock while cooking.",
+      error:"Could not keep the screen awake. Your screen may lock. Click to try again."
+    }[status];
+    const description=session.wakeReleaseError&&status==="on"?"Could not turn screen awake off. It is still on. Click to try again.":help;
+    button.dataset.state=status;
+    button.disabled=status==="unavailable"||status==="stopping";
+    button.setAttribute("aria-pressed",String(Boolean(session.wakeLock)));
+    button.setAttribute("title",description);
+    button.setAttribute("aria-label",`Keep screen awake: ${label}. ${description}`);
+    document.getElementById("screen-status").textContent=`Screen awake: ${label}`;
+  }
   async function requestWakeLock(session) {
-    if(!navigator.wakeLock||session.wakeLock) return;
-    const request=navigator.wakeLock.request("screen");
-    session.wakeLock=request;
-    const clearRequest=()=>{if(session.wakeLock===request) session.wakeLock=null;};
+    if(state!==session||!wakeLockSupported()||session.wakeLock||session.wakeRequest||session.wakeRelease) return;
+    const request={};
+    session.wakeRequest=request;
+    session.wakeReleaseError=false;
+    session.wakeStatus="pending";
+    updateWakeLock(session);
     try {
-      const lock=await request;
-      lock.addEventListener("release",clearRequest,{once:true});
-    } catch { clearRequest(); }
+      const lock=await navigator.wakeLock.request("screen");
+      if(state!==session||session.wakeRequest!==request) {
+        try { await lock.release(); } catch {}
+        return;
+      }
+      session.wakeRequest=null;
+      session.wakeLock=lock.released?null:lock;
+      session.wakeStatus=session.wakeLock?"on":"off";
+      lock.addEventListener("release",()=>{
+        if(session.wakeLock!==lock) return;
+        session.wakeLock=null;
+        session.wakeRelease=null;
+        session.wakeStatus="off";
+        updateWakeLock(session);
+      },{once:true});
+      updateWakeLock(session);
+    } catch {
+      if(session.wakeRequest!==request) return;
+      session.wakeRequest=null;
+      session.wakeStatus="error";
+      updateWakeLock(session);
+    }
   }
   async function releaseWakeLock(session) {
-    const request=session.wakeLock;
-    session.wakeLock=null;
-    try { const lock=await request; await lock?.release(); } catch {}
+    if(session.wakeRelease) return;
+    const lock=session.wakeLock;
+    session.wakeRequest=null;
+    session.wakeReleaseError=false;
+    session.wakeStatus=lock?"stopping":wakeLockSupported()?"off":"unavailable";
+    updateWakeLock(session);
+    if(!lock) return;
+    const release={};
+    session.wakeRelease=release;
+    try {
+      await lock.release();
+      if(session.wakeLock===lock) {
+        session.wakeLock=null;
+        session.wakeStatus="off";
+      }
+    } catch {
+      if(session.wakeLock===lock) {
+        session.wakeLock=lock.released?null:lock;
+        session.wakeStatus=session.wakeLock?"on":"off";
+        session.wakeReleaseError=Boolean(session.wakeLock);
+      }
+    } finally {
+      if(session.wakeRelease===release) session.wakeRelease=null;
+      updateWakeLock(session);
+    }
   }
   function format(seconds) {
     const m=Math.floor(seconds/60), s=seconds%60;
@@ -46,48 +113,82 @@ const CookMode = (() => {
     const ingredients=Array.isArray(state.recipe.ingredients)?state.recipe.ingredients:[];
     const system=RecipeUnits.recipeSystem(state.recipe);
     const scale=RecipeUnits.servingScale(state.recipe);
-    const rows=ingredients.map((ingredient,index)=>{
-      const prep=typeof ingredient.prep==="string"?ingredient.prep.trim():"";
-      const quantity=RecipeUnits.formatRecipeQuantity(ingredient.quantity,system,scale,ingredient);
-      return `<li><label class="prep-ingredient">
-        <input type="checkbox" data-prep-item="${index}" ${state.prepared.has(index)?"checked":""}>
-        <span><strong>${Forms.escapeHtml(ingredient.name)}</strong>${quantity?` <span class="prep-quantity">${Forms.escapeHtml(quantity)}</span>`:""}${prep?`<span class="prep-note">${Forms.escapeHtml(prep)}</span>`:""}</span>
-      </label></li>`;
+    const groups=Forms.sectionGroups(ingredients);
+    const hasSections=groups.some(group=>group.title&&group.items.some(({item})=>typeof item.prep==="string"&&item.prep.trim()));
+    const rows=groups.map(group=>{
+      const items=group.items.map(({item:ingredient,index})=>{
+        const prep=typeof ingredient.prep==="string"?ingredient.prep.trim():"";
+        if(!prep) return "";
+        const quantity=RecipeUnits.formatRecipeQuantity(ingredient.quantity,system,scale,ingredient);
+        return `<li><label class="prep-ingredient">
+          <input type="checkbox" data-prep-item="${index}" ${state.prepared.has(index)?"checked":""}>
+          <span><strong>${Forms.escapeHtml(ingredient.name)}</strong>${quantity?` <span class="prep-quantity">${Forms.escapeHtml(quantity)}</span>`:""}${prep?`<span class="prep-note">${Forms.escapeHtml(prep)}</span>`:""}</span>
+        </label></li>`;
+      }).join("");
+      if(!items) return "";
+      const heading=hasSections?`<li class="prep-section-heading"><h3>${Forms.escapeHtml(group.title||"Other ingredients")}</h3></li>`:"";
+      return heading+items;
     }).join("");
+    const note=typeof state.recipe.advance_prep_note==="string"?state.recipe.advance_prep_note.trim():"";
+    const advance=state.recipe.advance_prep===true?`<div class="advance-prep-notice" role="note"><strong><span aria-hidden="true">◷</span> Advance prep required</strong><p>${Forms.escapeHtml(note||"Some steps need to be done hours or a day before cooking. Check the step sections before starting.")}</p></div>`:"";
     return `<section class="step-card"><p class="eyebrow">Prep</p><h2 id="cook-step-heading" tabindex="-1">Prepare ingredients</h2>
-      ${rows?`<ul class="prep-checklist" role="list">${rows}</ul>`:"<p>No ingredients to prepare.</p>"}
+      ${advance}
+      ${rows?`<ul class="prep-checklist" id="prep-checklist" role="list">${rows}</ul>`:`<p>${state.steps.length?"No ingredients need prep. Continue to the cooking steps.":"No ingredient prep notes."}</p>`}
     </section>`;
   }
-  function instruction(step) {
-    const ingredients=(step.ingredient_ids||[]).map(id=>Forms.ingredientName(state.recipe.ingredients,id));
+  function stepIngredients(step) {
+    const recipeIngredients=Array.isArray(state.recipe.ingredients)?state.recipe.ingredients:[];
+    const ids=Array.isArray(step.ingredient_ids)?[...new Set(step.ingredient_ids)]:[];
+    return ids.map(id=>{
+      const ingredient=recipeIngredients.find(item=>(item.id??Forms.ingredientId(item.name))===id);
+      return {name:ingredient?.name??Forms.ingredientName(recipeIngredients,id),ingredient};
+    });
+  }
+  function ingredientPanel(ingredients) {
+    if(!ingredients.length) return "";
+    const system=RecipeUnits.recipeSystem(state.recipe);
+    const scale=RecipeUnits.servingScale(state.recipe);
+    return `<section class="step-ingredient-panel" aria-labelledby="step-ingredients-heading"><h3 id="step-ingredients-heading">Ingredients for this step</h3>
+      <p class="step-ingredient-note">Recipe amounts for your selected servings.</p>
+      <ul class="step-ingredient-list" role="list">${ingredients.map(({name,ingredient})=>{
+        const quantity=ingredient?RecipeUnits.formatRecipeQuantity(ingredient.quantity,system,scale,ingredient):"";
+        return `<li><span>${Forms.escapeHtml(name)}</span>${quantity?`<strong class="step-ingredient-quantity">${Forms.escapeHtml(quantity)}</strong>`:""}</li>`;
+      }).join("")}</ul></section>`;
+  }
+  function instruction(step,ingredients) {
     const stage=stages.get(step.stage);
     const action=step.action||"Cook";
-    const title=stage?action:`${action} ${ingredients.join(", ")||"your ingredients"}`;
+    const title=stage?action:`${action} ${ingredients.map(item=>item.name).join(", ")||"your ingredients"}`;
     const heat=step.heat==="none"?"No heat":`${step.heat||"medium"} heat`;
-    return `<section class="step-card"><p class="eyebrow">${Forms.escapeHtml(stage||action)} · ${Forms.escapeHtml(heat)}</p><h2 id="cook-step-heading" tabindex="-1">${Forms.escapeHtml(title)}</h2>
-      <div class="step-ingredients">${ingredients.map(name=>`<span class="tag">${Forms.escapeHtml(name)}</span>`).join("")}</div>
-    </section>`;
+    const section=Forms.sectionName(step.section);
+    return `<section class="step-card">${section?`<p class="cook-section-title">${Forms.escapeHtml(section)}</p>`:""}<p class="eyebrow">${Forms.escapeHtml(stage||action)} · ${Forms.escapeHtml(heat)}</p><h2 id="cook-step-heading" tabindex="-1">${Forms.escapeHtml(title)}</h2></section>`;
   }
   function render() {
     const prep=state.index===0;
     const timed=stepDuration()>0;
+    const step=state.steps[state.index-1];
+    const ingredients=prep?[]:stepIngredients(step);
+    const sidebar=timed||ingredients.length>0;
     const count=state.steps.length+1;
     document.getElementById("app").insertAdjacentHTML("beforeend",`
       <div class="cooking-overlay" id="cooking-overlay" role="dialog" aria-modal="true" aria-label="Cooking mode">
         <header class="cooking-header"><button class="icon-button" id="cook-close" aria-label="Exit cooking mode">←</button>
           <div class="progress-wrap"><div class="progress-text">Step ${state.index+1} of ${count}</div><div class="progress-track"><div class="progress-bar" style="width:${((state.index+1)/count)*100}%"></div></div></div>
-          <button class="icon-button" id="screen-toggle" aria-label="Toggle screen awake">☀</button>
+          <button type="button" class="screen-awake-toggle" id="screen-toggle" aria-pressed="false"><span aria-hidden="true">☀</span><span id="screen-status" aria-live="polite">Screen awake: Off</span></button>
         </header>
-        <div class="cooking-body${timed?"":" without-timer"}${prep?" prep-step":""}">
-          ${prep?prepChecklist():instruction(state.steps[state.index-1])}
+        <div class="cooking-body${sidebar?" with-step-sidebar":" without-timer"}${prep?" prep-step":""}">
+          ${prep?prepChecklist():instruction(step,ingredients)}
+          ${sidebar?`<aside class="cooking-sidebar" aria-label="Step details">${ingredientPanel(ingredients)}`:""}
           ${timed?`<section class="timer-zone" aria-label="Cooking timer">
             <button type="button" class="timer-circle" id="timer-toggle" aria-label="Start timer" aria-describedby="timer-text" aria-pressed="false"><span id="timer-text">${format(remaining)}</span><span class="timer-action" id="timer-action">Start</span></button>
             <div class="timer-controls"><button type="button" id="timer-minus" aria-label="Subtract one minute">−1 min</button><button type="button" id="timer-plus" aria-label="Add one minute">+1 min</button></div>
           </section>`:""}
+          ${sidebar?"</aside>":""}
         </div>
-        <footer class="cooking-footer"><button class="button button-ghost" id="cook-back" ${prep?"disabled":""}>← Back</button><button class="button button-primary" id="cook-next">${state.index===state.steps.length?"Finish":"Next →"}</button></footer>
+        <footer class="cooking-footer"><button class="button button-ghost" id="cook-back">← Back</button><button class="button button-primary" id="cook-next">${state.index===state.steps.length?"Finish":"Next →"}</button></footer>
       </div>`);
     bind();
+    updateWakeLock(state);
     document.getElementById("cook-step-heading").focus();
   }
   function goToStep(index) {
@@ -100,11 +201,12 @@ const CookMode = (() => {
   function bind() {
     document.getElementById("cook-close").addEventListener("click",leave);
     document.getElementById("screen-toggle").addEventListener("click",()=>{
-      if(state.wakeLock) releaseWakeLock(state);
+      if(state.wakeLock||state.wakeRequest) releaseWakeLock(state);
       else requestWakeLock(state);
     });
     document.getElementById("cook-back").addEventListener("click",()=>{
       if(state.index>0) goToStep(state.index-1);
+      else leave();
     });
     document.getElementById("cook-next").addEventListener("click",()=>{
       if(state.index===state.steps.length) finish();

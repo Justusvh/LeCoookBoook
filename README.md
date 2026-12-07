@@ -8,6 +8,12 @@ Recipes are grouped by category on the dashboard and can be filtered by category
 
 In the recipe editor, **Card emoji → Choose emoji** opens the full picker with search, categories, and skin-tone choices. The picker and emoji data are bundled locally; **Use default** clears a custom choice. Ratings are managed on the recipe detail page, and editing a recipe preserves its existing rating.
 
+Use **Section (optional)** on ingredient and step rows to name components such as Sauce or Toppings, or timing groups such as Day before and Cooking. Adjacent rows with the same title form a section; the app preserves the written order, including repeated section titles. Suggestions reuse titles already entered in the recipe. Sections appear in recipe details and the cooking prep checklist, and cooking steps show their current section. Recipes without sections retain their usual layout.
+
+**Choose ING** on a cooking step lists the recipe's current ingredients with their sections and amounts, so the same ingredient can be selected separately for Sauce and Toppings. Those ingredient links stay attached when you rename an ingredient; shopping totals still combine compatible amounts across sections.
+
+Turn on **Requires advance prep** when a step needs to happen several hours or a day before cooking, and optionally describe the lead time, such as “Marinate overnight.” A clock badge highlights these recipes on the dashboard; the recipe and opening cooking screen show the timing note. Turning the toggle off removes the indicator and saved timing note. Section titles alone do not turn it on. The import prompt now uses recipe schema version 3 with these fields; older unversioned, version 1, and version 2 JSON still imports.
+
 All six filter dropdowns support multiple selections. Recipes can match any selected option within a filter and must match every active filter group. Time and pot count use **Up to** limits; ratings use minimum stars. Selecting a time also checks all lower time options; each checkbox can still be adjusted afterward.
 
 Selecting **Vegetarian** also checks **Vegan** by default. You can then adjust either checkbox independently: Vegetarian alone shows Vegetarian recipes, and Vegan alone shows Vegan recipes. Cards and recipe details display only the saved classification (**Vegan** for Vegan recipes), while vegetarian search still includes Vegan recipes.
@@ -22,7 +28,9 @@ The ingredient catalogue keeps each ingredient's preferred measure and optional 
 
 In **Settings → Default units**, choose **Recipe default**, **Metric**, or **Imperial**. The initial **Recipe default** keeps recipe measurements as written; Metric and Imperial apply conversions to recipe ingredients and cooking prep. The preference saves in this browser. You can still swap units on an individual recipe or change the shopping-list switch. Changing Default units resets these overrides to the new default, while preserving recipe data, serving counts, and checked shopping items.
 
-In cooking mode, click the timer to start or pause it. Use **−1 min** and **+1 min** below it to adjust the remaining time, including while the timer runs. **Finish** marks the recipe as cooked and returns to the recipe. Cooking history remains saved on this device.
+In cooking mode, the opening checklist shows only ingredients with prep notes. **Back** from this opening screen returns to the recipe. Each cooking task has its own panel, with its ingredients and quantities beside it on larger screens and stacked below on mobile. Amounts follow the selected servings and unit system; they show the recipe's ingredient amounts, without assuming how much is used in each step.
+
+The large timer has its own panel. Click it to start or pause; use **−1 min** and **+1 min** below it to adjust the remaining time, including while it runs. **Screen awake** shows whether the browser is keeping the screen on; hover for help, or click to turn it on or off. If the browser cannot keep the screen awake, the control explains that. **Finish** marks the recipe as cooked and returns to the recipe. Cooking history remains saved on this device.
 
 ## Local preview
 
