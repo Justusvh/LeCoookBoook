@@ -1,3 +1,22 @@
+The following is all about improvment for the recipe editor:
+
+In the recipe editor let the user drag adn drop order change the ingredience list.
+The prop notes are hard to read when editing because the field is too short. Switch the "prep Note" with the "Section"
+Add an "are you sure" prompt when deleting a step or ingredient.
+
+When listing the ingredience under the step, dont say which section they are from, just the ingredient.
+In the ingredience list add "Tags" to an ingredient. this tag can optionally be used in teh recipe and will still get picked up as an ingredient and highlighted. (example - Garlic cloves > garlic, Red chilli > chilli, Serloin steak > beef or steak)
+
+Add an optional replacment field to each ingredient. This will be used for things like replacing meat with veg.
+
+Add the option to minimise the ingredience list.
+Add a "spicy" tag. any recipies tagged as spicy show a chill emoji on their recipe card in teh main browser.
+Add a "Human" tag. Any recipe tagged human should have an emoji on them too to indicate this recipe has been written or tested by a human. a human tag can be manually applied by the admin.
+
+In the settings, add a list of Perminent ingredience (items that will always be highlighted in text even if not on their ingredience list. Add "Salt" & "Pepper" to that list.
+
+The timer needs to be able to handle seconds too (such as whisk for 30 seconds).
+
 ########### Completed Updates ###################
 
 [x] Let the configured Google Drive folder owner edit and delete shared recipes while preserving author attribution.
