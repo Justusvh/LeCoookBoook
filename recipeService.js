@@ -123,6 +123,63 @@ const RecipeService = (() => {
     }
     return owned;
   }
+  async function rate(id,rating) {
+    if(typeof id!=="string"||!id.trim()) throw new TypeError("Choose a recipe to rate.");
+    if(!Number.isInteger(rating)||rating<1||rating>5) throw new RangeError("Choose a whole number from 1 to 5 stars.");
+    const session=driveSession,sessionToken=token,sessionRoot=rootFolderId;
+    const shared=Boolean(sessionToken)&&!localRecipeState().ids.has(id);
+    const assertSession=savedRecipe=>{
+      if(session===driveSession&&sessionToken===token&&sessionRoot===rootFolderId) return;
+      const error=new Error("The Google Drive connection changed before the rating finished. Reload the cookbook to check the saved rating.");
+      error.reason="driveSessionChanged";
+      if(savedRecipe) { error.recipeSaved=true;error.savedRecipe=savedRecipe; }
+      throw error;
+    };
+    const notFound=()=>{
+      const error=new Error("Could not find this recipe. Reload the cookbook and try again.");
+      error.reason="recipeNotFound";
+      error.status=404;
+      return error;
+    };
+    let updated;
+    if(shared) {
+      const location=(await recipeLocations()).find(location=>location.file.recipe.id===id);
+      assertSession();
+      if(!location) throw notFound();
+      // Re-read the selected file after locating it; a cached recipe may be stale.
+      const latest=await driveJson(`files/${encodeURIComponent(location.file.id)}?alt=media&supportsAllDrives=true`);
+      assertSession();
+      if(latest?.id!==id||typeof latest.title!=="string") throw notFound();
+      updated={...latest,rating};
+      if(latest.rating!==rating) {
+        const blob=new Blob([JSON.stringify(updated,null,2)],{type:"application/json"});
+        await uploadDriveFile({name:location.file.name,mimeType:"application/json"},blob,location.file.id);
+        assertSession(updated);
+      }
+    } else {
+      const existing=getCache().find(recipe=>recipe.id===id);
+      if(!existing) throw notFound();
+      updated={...existing,rating};
+    }
+    const recipes=[...getCache()];
+    const index=recipes.findIndex(recipe=>recipe.id===id);
+    if(index>=0) recipes[index]=updated; else recipes.unshift(updated);
+    try {
+      setCache(recipes);
+      const state=localRecipeState();
+      if(shared) state.ids.delete(id); else state.ids.add(id);
+      saveLocalRecipeState(state);
+    } catch(cause) {
+      if(!shared) throw cause;
+      const error=new Error("The rating was saved to Google Drive, but its browser copy could not be updated. Check browser storage and reload the cookbook.");
+      error.recipeSaved=true;
+      error.reason="recipeCacheWriteFailed";
+      error.savedRecipe=updated;
+      error.cause=cause;
+      throw error;
+    }
+    return updated;
+  }
   async function remove(id) {
     if(token) await deleteFromDrive(id);
     releaseRecipeImages(id);
@@ -569,7 +626,7 @@ const RecipeService = (() => {
     }
   }
   return {
-    list,save,remove,initDrive,disconnectDrive,getCache,imageSource,
+    list,save,rate,remove,initDrive,disconnectDrive,getCache,imageSource,
     isRecipeAuthor,getAuthor:()=>currentAuthor,loadAppBackgroundImage,appBackgroundImageSource,
     getCookbookSettings,saveCookbookSettings
   };

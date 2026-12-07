@@ -134,7 +134,7 @@ Represents an individual recipe document stored as a JSON file in Google Drive.
 - **origin** (string, required) — Country of origin for color-coding.
 - **cook_time** (number, required) — Total time in minutes.
 - **servings** (number, optional) — Original number of people the ingredient amounts serve. User adjustments change displayed amounts without changing the saved recipe.
-- **rating** (number, required) — 1 to 5 integer.
+- **rating** (number, required) — Last saved integer from 1 to 5. Viewers select five stars filled from the left on recipe details. Connected shared recipes use a dedicated rating-only update against the latest remote JSON; disconnected and device-only recipes save locally. Ratings preserve author and all other fields. Browser controls show progress, roll back failures, and support arrow keys/Home/End.
 - **meat_type** (string, required) — e.g., Poultry, Beef, Vegan, Vegetarian. Keep and display the saved single classification. Retain both dietary search terms for Vegan recipes; selecting the Vegetarian filter also selects Vegan by default, with independently adjustable checkboxes.
 - **pot_count** (number, required) — Number of pots/pans required. New recipes and imports use the shared maximum; older recipes retain higher saved values when edited.
 - **advance_prep** (boolean, optional) — Only true enables the card's clock indicator and the advance-prep notice on recipe details and the opening cooking screen. Missing legacy values mean off; section titles do not imply this flag.
@@ -183,7 +183,7 @@ A separate localStorage record stores the unique recipe IDs cooked on this devic
 - RecipeCard is the source of truth for shared recipes. Shopping lists and cooking history are specific to the browser instance. Deleting a recipe removes its ID from local cooking history; saved shopping snapshots retain the information needed for the planned shop.
 
 ## Permissions
-- Cookbook settings require Drive edit access when connected. Authored recipe edits, moves, and deletion remain restricted to the author; legacy unowned recipes retain existing compatibility behavior.
+- Cookbook settings require Drive edit access when connected. Authored recipe edits, moves, and deletion remain restricted to the author; legacy unowned recipes retain existing compatibility behavior. A dedicated rating-only operation is available to any connected cookbook viewer with Drive write access; it does not authorize other recipe changes.
 
 ## Example Record (RecipeCard)
 ```json
@@ -271,7 +271,7 @@ Le CoookBoook is playful, organized, and approachable, using a vibrant palette a
 - Inputs: Height 48px, border 1px var(--border), padding 0 12px, border-radius var(--radius-md).
 - Cards: Background var(--surface), border 1px solid var(--border), shadow var(--shadow-sm), radius var(--radius-lg).
 - Focus: Outline 2px solid var(--primary), offset 2px.
-- Accessibility: Minimum 44x44px touch targets. Contrast ratio > 4.5:1.
+- Accessibility: Minimum 44x44px touch targets, with the selected compact recipe-rating controls using 30x32px buttons. Contrast ratio > 4.5:1.
 
 ---
 
@@ -293,6 +293,7 @@ Le CoookBoook is playful, organized, and approachable, using a vibrant palette a
 
 ### RecipeDetail Layout
 - Header: Transparent toolbar with back arrow/Recipes left and author Edit action right. Individual button surfaces retain contrast without a shared background box.
+- Rating: Five compact adjacent star buttons on recipe details, filled from the left through the selected rating. All viewers can rate, with keyboard selection, one tab stop, and disabled controls while a save is pending. The recipe header wraps to fit narrow screens.
 - Layout: 2 column layout on desktop (50/50), 1 column stack on tablet/mobile.
 - Left column: Image gallery and basic info.
 - Right column: Ingredients with serving controls and Add to shopping list action, followed by steps.
@@ -318,6 +319,7 @@ Le CoookBoook is playful, organized, and approachable, using a vibrant palette a
 - Cookbook includes a category list, maximum pot count, and origin colors. Personal preferences include appearance, default servings, and default units.
 - Background sits under Your preferences with a visual radio grid for Default, Christmas, and Easter, followed by Visibility (0–100%) and Saturation (0–150%) sliders, current percentage labels, and Reset. Image and appearance choices preview immediately; Save Settings stores them only in this browser. The grid wraps to fit mobile widths and keeps labels visible.
 - Categories use individual name rows with a remove icon and an Add category button, matching the origin controls. Add and remove actions take effect when Save Settings is pressed; duplicate, empty, invalid, and reserved names receive field validation.
+- Developer appears under personal preferences with Dev: Refresh app, progress, and a retryable error. Refresh reloads current app files while preserving all saved browser data and Google authorization.
 
 ### CookingMode Layout
 - Full screen fixed overlay.
@@ -351,6 +353,8 @@ Le CoookBoook is playful, organized, and approachable, using a vibrant palette a
 10. Ingredient-Aware Conversion: Recipe ingredients and cooking prep retain source tsp/tbsp in every unit mode. Larger measures use exact catalogue weight references for known solids and volume for known liquids; a US cup of plain/all-purpose flour can display approximately 120 g while a cup of stock displays approximately 237 mL. Shopping totals made entirely from dry spoons retain spoons below ¼ US cup (4 tbsp), then use weight when a reliable reference exists; explicit weight contributions keep combined totals in weight units. Dry or unknown ingredients lacking a reference retain volume measures. Original recipes remain unchanged and available through the unit controls.
 11. Background Appearance: In Settings → Your preferences → Background, users choose Default, Christmas, or Easter from a visual radio grid. Visibility (0–100%) fades the image into the theme background and Saturation (0–150%) adjusts color, with 0% grayscale and 100% original color. Image, slider, and theme changes preview immediately. Leaving Settings without saving restores the saved selection and appearance. Reset previews the configured background (currently Default), 100% visibility, and theme-default saturation (88% light, 82% dark); Save Settings persists the choice or reset only in this browser. App and cooking backgrounds use the selected built-in image or its matching Drive override without changing image files or shared settings.
 12. Recipe Sections and Advance Prep: Type a section title on ingredient or step rows, reusing suggestions to group adjacent rows. Preserve row order and global step numbers when displaying sections; show the current step's section in cooking mode and group only ingredients with prep notes in its checklist. Requires advance prep enables a clock badge and a notice with optional source timing. Clearing the note or disabling the flag removes the stored note. Schema 3 JSON supports these fields and distinct component ingredient amounts; legacy imports remain supported. Section names alone never enable advance prep.
+13. Viewer Ratings: Select a star to set the recipe's last saved rating, filling all stars to its left. Viewers can also use arrow keys, Home, and End. Show the selected value immediately and disable duplicate saves while pending; restore the previous value on failure. Connected rating-only saves preserve remote authorship and metadata, and general recipe edits/deletion remain author-only. Returning to the dashboard shows the updated rating.
+14. Developer Refresh: From Settings, Dev: Refresh app downloads fresh HTML and current local scripts/styles, refreshes loaded local assets, clears only app-scoped CacheStorage requests, and reloads the current query/route with a fresh cache key. It never clears localStorage, sessionStorage, Google authorization, preferences, recipes, shopping lists, or history. Keep the page open and show a retryable error if required files cannot be refreshed. Block refresh during a pending save or Drive connection; suppress automatic navigation if the user has left the page during the refresh.
 
 ## Screen States
 ### Recipe Dashboard
@@ -412,7 +416,12 @@ Le CoookBoook is playful, organized, and approachable, using a vibrant palette a
 - Files: forms.js, cookbookSettings.js, recipeImport.js, and recipeService.js (Recipe schema 3, optional row section titles, advance-prep flag/note, legacy imports, and complete saves that clear removed notes).
 - Files: app.js and cookMode.js (Order-preserving section headings, global step numbering, advance-prep card badge and notices, and current cooking section).
 - Criteria: Sections and advance timing survive save, reload, and category moves with IDs, photos, authors, ratings, and unknown metadata preserved. Clearing titles/notes or disabling the flag persists. Shopping totals combine compatible amounts across sections. Older recipes retain their layout, without enabling advance prep implicitly.
-- Next phase: Step-specific quantity allocation, viewer ratings, and developer cache refresh remain open.
+
+## Phase 6: Viewer Ratings & Developer Refresh
+- Files: recipeService.js and app.js (Five-star viewer ratings, a rating-only Drive operation, pending/error feedback, keyboard controls, session guards, and preserved author restrictions).
+- File: devRefresh.js (Fresh app HTML and assets, app-scoped cache cleanup, current-route reload, and preserved browser data/OAuth).
+- Criteria: A non-author viewer can save a rating without changing the author or recipe content. Failed rating writes restore the previous stars. Dev refresh loads the latest version and preserves Drive sign-in and all saved user data; failures can be retried on the current page.
+- Remaining design extension: Step-specific quantity allocation. The current todo list is complete.
 
 ## QA Checklist
 1. Authenticate with Google Drive.
@@ -436,6 +445,7 @@ Le CoookBoook is playful, organized, and approachable, using a vibrant palette a
 17. Preview each background choice and slider extremes in both themes, then leave Settings without saving and verify the saved selection returns. Save, reload, and confirm the personal choice persists; Reset should return the configured image and theme-default sliders. Check matching Drive overrides, cooking mode, mobile layout, and heading contrast, including Easter's transparent background.
 18. Open cooking from the recipe and from a direct link. Back from the first checklist should return to that recipe without recording completion. Only ingredients with nonblank prep notes appear; checkmarks survive Next/Back. Compare the step sidebar amounts with the selected servings and unit system, including explicit ingredient IDs, legacy name-derived IDs, and missing quantities. Check desktop side-by-side panels, stacked mobile panels, the larger timer, and both themes. Toggle Screen awake on/off, deny a request, release the lock, and exit while a request is pending; verify the status stays accurate and a late lock is released.
 19. Create ingredient sections Sauce/Rice/Sauce and step sections Day before/Cooking. Verify separate contiguous runs, unchanged order, global step numbering, scaled quantities, and selected prep checkmarks. Enable advance prep with a timing note, save and reload, and check the card, recipe, and cooking notice. Clear the note while enabled, then disable the flag and save again; neither should restore the old note. Import schema 3 with duplicate ingredient names in separate components using unique IDs, verify stage resets at section changes and shopping totals, and confirm legacy imports and unsupported-version validation. Check the editor, detail, and cooking layouts at narrow phone widths in both themes.
+20. As a non-author viewer, click five stars and then two, use arrow keys/Home/End, and check pending-state duplicate blocking, failure rollback, reload persistence, and unchanged author/content. Navigate away during a pending save and switch Drive sessions; completion must not overwrite another collection's display. Test connected shared and device-only recipes. For Dev refresh, record OAuth and saved browser data, test an asset download failure and retry, then verify fresh app files, the preserved query/route and storage, and a restored Drive connection. Check compact stars and refresh controls on narrow screens in both themes.
 
 ---
 

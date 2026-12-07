@@ -521,6 +521,142 @@ test("shared recipe JSON includes a stable author and only that author can modif
   );
 });
 
+test("local ratings preserve the recipe and author, persist, and track the device-only copy",async()=>{
+  const {service,storage,uploads}=fakeDrive();
+  const original=recipe("local-rated",{author:"another@example.com",advance_prep:true,advance_prep_note:"Rest overnight.",extension:{version:9}});
+  storage.set(cacheKey,JSON.stringify([original]));
+  const updated=await service.rate(original.id,5);
+  assert.equal(updated.rating,5);
+  assert.equal(updated.author,original.author);
+  assert.equal(updated.advance_prep_note,original.advance_prep_note);
+  assert.deepEqual(JSON.parse(JSON.stringify(updated.extension)),original.extension);
+  assert.equal(service.getCache()[0].rating,5);
+  assert.equal((await service.list())[0].rating,5);
+  assert.deepEqual(JSON.parse(storage.get("lecoookboook.local-recipes.v1")).ids,[original.id]);
+  assert.equal(original.rating,3);
+  assert.deepEqual(uploads,[]);
+});
+
+test("ratings reject invalid scores and absent recipe IDs without creating recipes or changing storage",async()=>{
+  const {service,storage,uploads}=fakeDrive();
+  const original=recipe("rated");
+  storage.set(cacheKey,JSON.stringify([original]));
+  const before=JSON.stringify([...storage]);
+  for(const rating of [0,6,2.5,"4",null,NaN,Infinity,{}]) {
+    await assert.rejects(service.rate(original.id,rating),/whole number from 1 to 5/);
+  }
+  for(const id of ["",null,42,"   "]) await assert.rejects(service.rate(id,4),/Choose a recipe/);
+  await assert.rejects(service.rate("missing",4),error=>error.status===404&&error.reason==="recipeNotFound");
+  assert.equal(JSON.stringify([...storage]),before);
+  assert.deepEqual(uploads,[]);
+});
+
+test("connected device-only ratings stay local until the recipe is explicitly shared",async()=>{
+  const {service,storage,uploads,recordedRecipes}=fakeDrive();
+  const original=await service.save(recipe("device-only",{author:"another@example.com"}));
+  await service.initDrive("fixture-token");
+  const count=uploads.length;
+  const updated=await service.rate(original.id,4);
+  assert.equal(updated.rating,4);
+  assert.equal(updated.author,original.author);
+  assert.equal(uploads.length,count);
+  assert.equal(recordedRecipes().length,0);
+  assert.deepEqual(JSON.parse(storage.get("lecoookboook.local-recipes.v1")).ids,[original.id]);
+  assert.equal((await service.list()).find(recipe=>recipe.id===original.id).rating,4);
+});
+
+test("a viewer can rate another author's latest shared recipe without moving files or changing any other fields",async()=>{
+  const {service,entries,uploads,storage,requests}=fakeDrive();
+  addFolder(entries,"legacy-rated","old-layout");
+  const original=recipe("rated",{title:"Old title",author:"another@example.com",schema_version:2,category:"Dinner"});
+  addRecipe(entries,"rated-json","legacy-rated",original,"legacy-name.json");
+  await service.initDrive("fixture-token");
+  const file=entries.get("rated-json");
+  const latest={...original,title:"Changed by the author",schema_version:9,category:"Bread",advance_prep:true,advance_prep_note:"Rest overnight.",
+    ingredients:[{id:"flour",name:"Flour",quantity:"500 g",section:"Dough",future_flag:true}],
+    steps:[{section:"Day before",action:"Mix and leave overnight.",ingredient_ids:["flour"],duration:0,heat:"none"}],
+    image_paths:["existing-photo.webp"],future_metadata:{revision:7}
+  };
+  file.bytes=JSON.stringify(latest);
+  const foldersBefore=JSON.stringify([...entries.values()].filter(entry=>entry.mimeType===folderType));
+  const uploadCount=uploads.length,requestCount=requests.length;
+  const updated=await service.rate(original.id,5);
+  assert.deepEqual(JSON.parse(file.bytes),{...latest,rating:5});
+  assert.deepEqual(JSON.parse(JSON.stringify(updated)),{...latest,rating:5});
+  assert.equal(updated.author,"another@example.com");
+  assert.equal(file.name,"legacy-name.json");
+  assert.deepEqual(file.parents,["legacy-rated"]);
+  assert.equal(JSON.stringify([...entries.values()].filter(entry=>entry.mimeType===folderType)),foldersBefore);
+  assert.equal(uploads.length,uploadCount+1);
+  assert.equal(uploads.at(-1).method,"PATCH");
+  assert.equal(uploads.at(-1).name,"legacy-name.json");
+  assert.equal(requests.slice(requestCount).filter(url=>url.includes("/upload/")).length,1);
+  assert.equal(service.getCache().find(recipe=>recipe.id===original.id).title,latest.title);
+  assert.equal(JSON.parse(storage.get("lecoookboook.local-recipes.v1")).ids.includes(original.id),false);
+  assert.equal((await service.list()).find(recipe=>recipe.id===original.id).rating,5);
+  await assert.rejects(service.save({...updated,title:"Not allowed"}),error=>error.reason==="recipeOwnedByAnotherAuthor");
+  await assert.rejects(service.remove(original.id),error=>error.reason==="recipeOwnedByAnotherAuthor");
+});
+
+test("shared rating errors leave remote and cached copies intact, and missing remote IDs never create files",async()=>{
+  const {service,entries,uploads,storage,faults}=fakeDrive();
+  addFolder(entries,"rated-folder","rated");
+  addRecipe(entries,"rated-json","rated-folder",recipe("rated",{author:"another@example.com"}));
+  await service.initDrive("fixture-token");
+  const cached=storage.get(cacheKey),remote=entries.get("rated-json").bytes;
+  const count=uploads.length;
+  await assert.rejects(service.rate("missing",4),error=>error.reason==="recipeNotFound");
+  assert.equal(uploads.length,count);
+  faults.upload="recipe.json";
+  await assert.rejects(service.rate("rated",4),error=>error.status===403&&error.reason==="insufficientFilePermissions");
+  assert.equal(entries.get("rated-json").bytes,remote);
+  assert.equal(storage.get(cacheKey),cached);
+  faults.upload=null;
+  assert.equal((await service.rate("rated",4)).rating,4);
+});
+
+test("shared rating cache failures report the completed remote write with the saved recipe",async()=>{
+  for(const key of [cacheKey,"lecoookboook.local-recipes.v1"]) {
+    const {service,entries,context}=fakeDrive();
+    addFolder(entries,"rated-folder","rated");
+    addRecipe(entries,"rated-json","rated-folder",recipe("rated",{author:"another@example.com"}));
+    await service.initDrive("fixture-token");
+    const write=context.localStorage.setItem;
+    const cause=Object.assign(new Error("Storage full"),{name:"QuotaExceededError"});
+    context.localStorage.setItem=(target,value)=>{if(target===key) throw cause;write(target,value);};
+    await assert.rejects(service.rate("rated",5),error=>error.recipeSaved===true&&error.reason==="recipeCacheWriteFailed"&&
+      error.cause===cause&&error.savedRecipe.rating===5&&error.savedRecipe.author==="another@example.com");
+    assert.equal(JSON.parse(entries.get("rated-json").bytes).rating,5);
+  }
+});
+
+test("pending ratings cannot replace a reconnected session's cache before or after a remote write",async()=>{
+  for(const phase of ["read","upload"]) {
+    const {service,entries,faults,storage}=fakeDrive();
+    addFolder(entries,"rated-folder","rated");
+    addRecipe(entries,"rated-json","rated-folder",recipe("rated",{author:"another@example.com"}));
+    await service.initDrive("fixture-token");
+    let unblock,reached;
+    const gate=new Promise(resolve=>unblock=resolve),waiting=new Promise(resolve=>reached=resolve);
+    let mediaReads=0;
+    faults.beforeRequest=async endpoint=>{
+      const selected=endpoint.pathname.endsWith("/rated-json");
+      const atRead=selected&&endpoint.searchParams.get("alt")==="media"&&++mediaReads===2;
+      const atUpload=selected&&endpoint.pathname.includes("/upload/");
+      if(phase==="read"?atRead:atUpload) { reached();await gate; }
+    };
+    const pending=service.rate("rated",5);
+    await waiting;
+    faults.beforeRequest=null;
+    await service.initDrive("fixture-token");
+    const freshCache=storage.get(cacheKey);
+    unblock();
+    await assert.rejects(pending,error=>error.reason==="driveSessionChanged"&&Boolean(error.recipeSaved)===(phase==="upload"));
+    assert.equal(storage.get(cacheKey),freshCache);
+    assert.equal(JSON.parse(entries.get("rated-json").bytes).rating,phase==="upload"?5:3);
+  }
+});
+
 test("shared saves reject overwriting an existing recipe id owned by another author", async () => {
   const {service,storage} = fakeDrive();
   await service.initDrive("fixture-token");

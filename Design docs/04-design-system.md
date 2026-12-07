@@ -51,4 +51,4 @@ Le CoookBoook is playful, organized, and approachable, using a vibrant palette a
 - Inputs: Height 48px, border 1px var(--border), padding 0 12px, border-radius var(--radius-md).
 - Cards: Background var(--surface), border 1px solid var(--border), shadow var(--shadow-sm), radius var(--radius-lg).
 - Focus: Outline 2px solid var(--primary), offset 2px.
-- Accessibility: Minimum 44x44px touch targets. Contrast ratio > 4.5:1.
+- Accessibility: Minimum 44x44px touch targets, with the selected compact recipe-rating controls using 30x32px buttons. Contrast ratio > 4.5:1.

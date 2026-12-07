@@ -10,7 +10,7 @@ const App = (() => {
   const countries=["India","France","Italy","Japan","Mexico","Spain","Thailand","United States"];
   const timeOptions=["15","30","45","60"];
   const backgrounds=[{file:"default.png",label:"Default"},{file:"christmas.png",label:"Christmas"},{file:"easter.png",label:"Easter"}];
-  let filtersExpanded=false, driveRefreshTimer=null, savingSettings=false;
+  let filtersExpanded=false, driveRefreshTimer=null, savingSettings=false, refreshingApp=false;
   let displayedBackgroundFile="";
 
   function originOptions(colors) {
@@ -452,61 +452,76 @@ const App = (() => {
     return Number.isInteger(rating)&&rating>=1&&rating<=5 ? String(rating) : "";
   }
   function renderRecipeRating(recipe) {
-    const current=recipeRatingValue(recipe);
-    const canModify=canModifyRecipe(recipe);
-    const choices=[1,2,3,4,5].map(rating=>
-      `<option value="${rating}" ${String(rating)===current?"selected":""}>${rating} / 5</option>`
-    ).join("");
-    return `<label class="recipe-rating-control">
-      <span aria-hidden="true">★</span>
-      <select id="recipe-rating" aria-label="Recipe rating" title="${canModify?"Change recipe rating":"Only the author can modify this recipe"}" data-recipe-id="${Forms.escapeHtml(recipe.id)}" ${pendingRatings.has(recipe.id)||!canModify?"disabled":""}>
-        <option value="" disabled ${current?"":"selected"}>Rate recipe</option>
-        ${choices}
-      </select>
-    </label>`;
+    const current=Number(recipeRatingValue(recipe));
+    const busy=pendingRatings.has(recipe.id);
+    return `<div class="recipe-rating-control" id="recipe-rating" role="radiogroup" aria-label="Recipe rating" aria-busy="${busy}" data-recipe-id="${Forms.escapeHtml(recipe.id)}">
+      ${[1,2,3,4,5].map(rating=>`<button type="button" class="recipe-rating-star" role="radio" data-rating="${rating}" data-filled="${rating<=current}" aria-checked="${rating===current}" aria-label="Rate ${rating} out of 5 stars" title="Rate ${rating} out of 5 stars" tabindex="${rating===(current||1)?0:-1}" ${busy?"disabled":""}>${rating<=current?"★":"☆"}</button>`).join("")}
+      <span class="sr-only" id="recipe-rating-status" aria-live="polite">${busy?"Saving rating…":current?`${current} out of 5 stars`:"Not rated"}</span>
+    </div>`;
   }
   function setRatingControls(recipe, busy) {
-    const select=document.getElementById("recipe-rating");
-    if(select?.dataset.recipeId!==recipe.id) return;
-    select.value=recipeRatingValue(recipe);
-    select.disabled=busy||!canModifyRecipe(recipe);
+    const group=document.getElementById("recipe-rating");
+    if(group?.dataset.recipeId!==recipe.id) return;
+    const current=Number(recipeRatingValue(recipe));
+    group.setAttribute("aria-busy",String(busy));
+    group.querySelectorAll("[data-rating]").forEach(button=>{
+      const rating=Number(button.dataset.rating);
+      button.dataset.filled=String(rating<=current);
+      button.textContent=rating<=current?"★":"☆";
+      button.setAttribute("aria-checked",String(rating===current));
+      button.tabIndex=rating===(current||1)?0:-1;
+      button.disabled=busy;
+    });
+    document.getElementById("recipe-rating-status").textContent=busy?"Saving rating…":current?`${current} out of 5 stars`:"Not rated";
     const edit=document.getElementById("edit-detail");
     if(edit) edit.disabled=busy;
   }
   function bindRecipeRating(id) {
-    const select=document.getElementById("recipe-rating");
-    select.addEventListener("change",async()=>{
+    const group=document.getElementById("recipe-rating");
+    const buttons=[...group.querySelectorAll("[data-rating]")];
+    async function rate(rating,button) {
       const recipe=recipes.find(item=>item.id===id);
       if(!recipe) return;
-      if(!canModifyRecipe(recipe)) {
-        toast("Only the author of a recipe can modify it.");
-        setRatingControls(recipe,false);
-        return;
-      }
-      const rating=Number(select.value);
-      select.value=recipeRatingValue(recipe);
-      if(pendingRatings.has(id)||rating<1||rating>5||!Number.isInteger(rating)||String(rating)===select.value) return;
+      if(pendingRatings.has(id)||rating<1||rating>5||!Number.isInteger(rating)||String(rating)===recipeRatingValue(recipe)) return;
       if(connectingDrive) { toast("Wait for Google Drive to finish connecting, then try again."); return; }
-      const restoreFocus=document.activeElement===select;
+      if(refreshingApp) return;
+      const restoreFocus=document.activeElement===button;
       pendingRatings.add(id);
-      setRatingControls(recipe,true);
+      setRatingControls({...recipe,rating},true);
       let updated=recipe;
       try {
-        updated=await RecipeService.save({...recipe,rating});
+        updated=await RecipeService.rate(id,rating);
         recipes=recipes.map(item=>item.id===id ? updated : item);
-        toast(driveConnected?"Rating saved to Google Drive.":"Rating saved on this device.");
+        toast("Rating saved.");
         if(!location.hash||location.hash==="#/") {
           const searchFocused=document.activeElement?.id==="search";
           renderDashboard();
           if(searchFocused) document.getElementById("search").focus();
         }
       } catch(error) {
-        toast(driveConnected ? `Could not save your rating. ${driveErrorMessage(error)}` : "Could not save your rating. Try again.");
+        if(error.recipeSaved&&error.savedRecipe&&error.reason!=="driveSessionChanged") {
+          updated=error.savedRecipe;
+          recipes=recipes.map(item=>item.id===id ? updated : item);
+          toast("Rating saved to Google Drive, but the browser copy could not be updated. Reload the cookbook.");
+        } else toast(error.reason==="driveSessionChanged"?error.message:driveConnected ? `Could not save your rating. ${driveErrorMessage(error)}` : "Could not save your rating. Try again.");
       } finally {
         pendingRatings.delete(id);
-        setRatingControls(updated,false);
-        if(restoreFocus&&select.isConnected&&document.activeElement===document.body) select.focus();
+        setRatingControls(recipes.find(item=>item.id===id)||updated,false);
+        if(restoreFocus&&button.isConnected&&document.activeElement===document.body) button.focus();
       }
+    }
+    buttons.forEach(button=>{
+      button.addEventListener("click",()=>rate(Number(button.dataset.rating),button));
+      button.addEventListener("keydown",event=>{
+        const key=event.key;
+        if(!["ArrowLeft","ArrowRight","ArrowUp","ArrowDown","Home","End"].includes(key)) return;
+        event.preventDefault();
+        if(pendingRatings.has(id)||button.disabled) return;
+        const index=Number(button.dataset.rating)-1;
+        const next=key==="Home"?0:key==="End"?4:(index+(["ArrowRight","ArrowUp"].includes(key)?1:4))%5;
+        buttons[next].focus();
+        void rate(next+1,buttons[next]);
+      });
     });
   }
   function renderDetail(id) {
@@ -748,10 +763,17 @@ const App = (() => {
             <div class="field"><label for="default-target-servings">Default servings</label><input id="default-target-servings" class="input" type="number" min="1" step="1" value="${RecipeUnits.servingCount(settings.defaultServings)||""}" placeholder="Recipe default" title="Leave blank to use each recipe’s serving count"></div>
           </div>
           <h3>Google Drive</h3><p class="small">${configuredFolder?"Folder configured: "+Forms.escapeHtml(configuredFolder):"No Google Drive folder configured."}</p><p class="small">${configuredClient?(driveConnected?"Connected. New saves go to Google Drive.":"Connect Drive to save recipes to the shared folder."):"OAuth Web Client ID is not configured in config.js."}</p>
+          <section class="dev-settings" aria-labelledby="dev-settings-heading">
+            <h3 id="dev-settings-heading">Developer</h3>
+            <p class="small">Reload the latest app files. Saved recipes, preferences, shopping lists, and your Drive sign-in are kept. Save any settings changes first.</p>
+            <button type="button" class="button button-ghost" id="dev-refresh">Dev: Refresh app</button>
+            <p class="dev-refresh-status" id="dev-refresh-status" role="status" aria-live="polite" hidden></p>
+          </section>
         </section>
       </div>
     </main>`);
     bindShell();
+    bindDevRefresh();
     const backgroundDraft={backgroundFile:normalizeBackgroundFile(settings.backgroundFile),backgroundSaturation:backgroundPercent(settings.backgroundSaturation,150),backgroundOpacity:backgroundPercent(settings.backgroundOpacity,100)};
     const opacitySlider=document.getElementById("background-opacity");
     const saturationSlider=document.getElementById("background-saturation");
@@ -866,6 +888,44 @@ const App = (() => {
         savingSettings=false;updateDriveButton();
         if(location.hash==="#/settings"&&(settingsSaved||!button.isConnected)) renderSettings();
         else if(button.isConnected) { button.disabled=false;button.textContent="Save Settings";fields.inert=false; }
+      }
+    });
+  }
+  function bindDevRefresh() {
+    const button=document.getElementById("dev-refresh");
+    const status=document.getElementById("dev-refresh-status");
+    button.addEventListener("click",async()=>{
+      if(refreshingApp||button.disabled) return;
+      if(savingSettings||pendingRatings.size||connectingDrive) {
+        toast("Wait for the current save or Drive connection to finish, then refresh the app.");
+        return;
+      }
+      const startHash=location.hash;
+      refreshingApp=true;
+      button.disabled=true;
+      button.setAttribute("aria-busy","true");
+      button.textContent="Refreshing app…";
+      status.setAttribute("role","status");
+      status.textContent="Loading the latest app files…";
+      status.hidden=false;
+      app.inert=true;
+      try {
+        await DevRefresh.refresh({navigate:url=>{
+          if(button.isConnected&&location.hash===startHash) location.replace(url);
+        }});
+      } catch(error) {
+        if(status.isConnected) {
+          status.setAttribute("role","alert");
+          status.textContent=`Could not refresh the app. ${error?.message||"Check your connection and try again."}`;
+        } else toast("Could not refresh the app. Check your connection and try again.");
+      } finally {
+        refreshingApp=false;
+        app.inert=false;
+        if(button.isConnected) {
+          button.disabled=false;
+          button.removeAttribute("aria-busy");
+          button.textContent="Dev: Refresh app";
+        }
       }
     });
   }

@@ -14,6 +14,7 @@
 
 ### RecipeDetail Layout
 - Header: Transparent toolbar with back arrow/Recipes left and author Edit action right. Individual button surfaces retain contrast without a shared background box.
+- Rating: Five compact adjacent star buttons on recipe details, filled from the left through the selected rating. All viewers can rate, with keyboard selection, one tab stop, and disabled controls while a save is pending. The recipe header wraps to fit narrow screens.
 - Layout: 2 column layout on desktop (50/50), 1 column stack on tablet/mobile.
 - Left column: Image gallery and basic info.
 - Right column: Ingredients with serving controls and Add to shopping list action, followed by steps.
@@ -39,6 +40,7 @@
 - Cookbook includes a category list, maximum pot count, and origin colors. Personal preferences include appearance, default servings, and default units.
 - Background sits under Your preferences with a visual radio grid for Default, Christmas, and Easter, followed by Visibility (0–100%) and Saturation (0–150%) sliders, current percentage labels, and Reset. Image and appearance choices preview immediately; Save Settings stores them only in this browser. The grid wraps to fit mobile widths and keeps labels visible.
 - Categories use individual name rows with a remove icon and an Add category button, matching the origin controls. Add and remove actions take effect when Save Settings is pressed; duplicate, empty, invalid, and reserved names receive field validation.
+- Developer appears under personal preferences with Dev: Refresh app, progress, and a retryable error. Refresh reloads current app files while preserving all saved browser data and Google authorization.
 
 ### CookingMode Layout
 - Full screen fixed overlay.

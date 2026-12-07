@@ -9,7 +9,7 @@ Represents an individual recipe document stored as a JSON file in Google Drive.
 - **origin** (string, required) — Country of origin for color-coding.
 - **cook_time** (number, required) — Total time in minutes.
 - **servings** (number, optional) — Original number of people the ingredient amounts serve. User adjustments change displayed amounts without changing the saved recipe.
-- **rating** (number, required) — 1 to 5 integer.
+- **rating** (number, required) — Last saved integer from 1 to 5. Viewers select five stars filled from the left on recipe details. Connected shared recipes use a dedicated rating-only update against the latest remote JSON; disconnected and device-only recipes save locally. Ratings preserve author and all other fields. Browser controls show progress, roll back failures, and support arrow keys/Home/End.
 - **meat_type** (string, required) — e.g., Poultry, Beef, Vegan, Vegetarian. Keep and display the saved single classification. Retain both dietary search terms for Vegan recipes; selecting the Vegetarian filter also selects Vegan by default, with independently adjustable checkboxes.
 - **pot_count** (number, required) — Number of pots/pans required. New recipes and imports use the shared maximum; older recipes retain higher saved values when edited.
 - **advance_prep** (boolean, optional) — Only true enables the card's clock indicator and the advance-prep notice on recipe details and the opening cooking screen. Missing legacy values mean off; section titles do not imply this flag.
@@ -58,7 +58,7 @@ A separate localStorage record stores the unique recipe IDs cooked on this devic
 - RecipeCard is the source of truth for shared recipes. Shopping lists and cooking history are specific to the browser instance. Deleting a recipe removes its ID from local cooking history; saved shopping snapshots retain the information needed for the planned shop.
 
 ## Permissions
-- Cookbook settings require Drive edit access when connected. Authored recipe edits, moves, and deletion remain restricted to the author; legacy unowned recipes retain existing compatibility behavior.
+- Cookbook settings require Drive edit access when connected. Authored recipe edits, moves, and deletion remain restricted to the author; legacy unowned recipes retain existing compatibility behavior. A dedicated rating-only operation is available to any connected cookbook viewer with Drive write access; it does not authorize other recipe changes.
 
 ## Example Record (RecipeCard)
 ```json

@@ -8,6 +8,8 @@ Recipes are grouped by category on the dashboard and can be filtered by category
 
 In the recipe editor, **Card emoji → Choose emoji** opens the full picker with search, categories, and skin-tone choices. The picker and emoji data are bundled locally; **Use default** clears a custom choice. Ratings are managed on the recipe detail page, and editing a recipe preserves its existing rating.
 
+Select one of the five stars on a recipe to save its rating; stars fill from the left. Any cookbook viewer can rate a recipe, while Edit and Delete stay restricted to its author. Arrow keys, Home, and End also select a rating. Each recipe stores the last saved rating. Connected shared recipes save the rating to Drive; disconnected ratings and device-only recipes stay in this browser. Rating saves update only that field and preserve the recipe's author, ingredients, sections, and photos. Failed saves restore the previous stars.
+
 Use **Section (optional)** on ingredient and step rows to name components such as Sauce or Toppings, or timing groups such as Day before and Cooking. Adjacent rows with the same title form a section; the app preserves the written order, including repeated section titles. Suggestions reuse titles already entered in the recipe. Sections appear in recipe details and the cooking prep checklist, and cooking steps show their current section. Recipes without sections retain their usual layout.
 
 **Choose ING** on a cooking step lists the recipe's current ingredients with their sections and amounts, so the same ingredient can be selected separately for Sauce and Toppings. Those ingredient links stay attached when you rename an ingredient; shopping totals still combine compatible amounts across sections.
@@ -37,6 +39,8 @@ The large timer has its own panel. Click it to start or pause; use **−1 min** 
 Serve this folder with a static HTTP server on port 8000, then open `http://localhost:8000`. The shopping utility is available directly at `http://localhost:8000/#/shopping-list`. In VS Code, open the preview URL using the integrated browser or Simple Browser to keep it in an editor tab.
 
 The bottom-left version badge identifies the loaded build. Local source shows `v0.1.0-dev`; published builds show `v0.1.<deployment-run-number>` and a short commit ID. Hover for the build time, or click the published badge to open its exact commit.
+
+**Settings → Developer → Dev: Refresh app** fetches the latest app page, scripts, and styles, refreshes loaded local assets, and reloads the current route. It preserves Google Drive authorization, recipes, preferences, shopping lists, and cooking history. Save settings changes before refreshing. A failed refresh stays on the page with an error so you can retry.
 
 ## Deploy to GitHub Pages
 

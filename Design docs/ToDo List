@@ -1,12 +1,12 @@
 ########## General Updates ##############
 
-The rating should be saved on each recipe but the users should be able to rate the recipe not the recipe creator. Instead of a dropdown they should be 5 starts next to eachother and the user can just select the amount (auto filled from the left - if the user presses the right most start, it shoudl fill all of them).
-
-Add a Dev button that refreshes that wipes the cache for the page and reloads it to get the latest version. Dont wipe the google link!
+No open items remain on the current todo list.
 
 
 ########### Completed Updates ###################
 
+[x] Let viewers save recipe ratings using five adjacent stars that fill from the left, while retaining author restrictions on edits and deletion.
+[x] Add Dev: Refresh app in Settings to refresh app files and reload while preserving Google Drive sign-in and saved browser data.
 [x] Add named ingredient sections such as Marinade, Sauce, and Toppings, preserving the original row order and quantities.
 [x] Add named step sections such as Day before and Cooking, with section headings in recipe details and cooking mode.
 [x] Add an advance-prep editor toggle and optional timing note, with a clock badge on cards and notices before cooking.
