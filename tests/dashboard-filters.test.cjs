@@ -1,0 +1,188 @@
+const assert = require("node:assert/strict");
+const {readFileSync} = require("node:fs");
+const {join} = require("node:path");
+const {test} = require("node:test");
+const {runInNewContext} = require("node:vm");
+
+const dependencies = ["inventory.js","cookbookSettings.js","forms.js"]
+  .map(file => readFileSync(join(__dirname,"..",file),"utf8")).join("\n");
+const appSource = readFileSync(join(__dirname,"..","app.js"),"utf8");
+const instrumented = appSource.replace("return {init,toast};",
+  "return {renderDashboard,card,dietaryLabels,updateFilterSelection,getFilter:()=>filter,setRecipes:value=>{recipes=value;}};");
+const plain = value => JSON.parse(JSON.stringify(value));
+
+function recipe(id,fields = {}) {
+  return {id,title:id,category:"Dinner",origin:"Italy",meat_type:"Vegetarian",cook_time:30,rating:4,pot_count:1,...fields};
+}
+function samples() {
+  return [
+    recipe("vegetarian-dinner"),
+    recipe("vegan-sauce",{category:"Sauce",origin:"USA",meat_type:"Vegan",cook_time:15,rating:5,pot_count:0}),
+    recipe("beef-dinner",{origin:"American",meat_type:"Beef",cook_time:45,rating:3,pot_count:2}),
+    recipe("fish-starter",{category:"Starter",origin:"Japan",meat_type:"Fish",cook_time:60,rating:2,pot_count:3}),
+    recipe("vegan-dinner",{origin:"France",meat_type:"Vegan"})
+  ];
+}
+function dashboard(recipes = samples()) {
+  const nodes = new Map(),storage = new Map();
+  const node = () => {
+    const listeners = new Map();
+    return {
+      innerHTML:"",dataset:{},addEventListener:(type,listener)=>listeners.set(type,listener),
+      fire(type) { return listeners.get(type)?.({target:this}); },
+      setAttribute(){},focus(){},querySelector(){return null;},querySelectorAll(){return [];}
+    };
+  };
+  const document = {
+    getElementById(id) { if(!nodes.has(id)) nodes.set(id,node()); return nodes.get(id); },
+    querySelectorAll:() => [],querySelector:() => null,activeElement:null
+  };
+  const api = runInNewContext(`${dependencies}\n${instrumented}\nApp;`,{
+    document,window:{addEventListener(){}},location:{hash:"#/"},Intl,
+    localStorage:{getItem:key=>storage.get(key)??null,setItem:(key,value)=>storage.set(key,value)},
+    RecipeService:{getCookbookSettings:()=>({maxPotCount:3})},
+    RecipePhotos:{cover:()=>""}
+  });
+  api.setRecipes(recipes);
+  return {
+    api,recipes,
+    select(key,value,checked = true) { api.updateFilterSelection(key,String(value),checked); },
+    click(id) { document.getElementById(id).fire("click"); },
+    render() { api.renderDashboard(); return document.getElementById("app").innerHTML; },
+    ids() { return [...this.render().matchAll(/<article\b[^>]*\bdata-id="([^"]*)"/g)].map(match=>match[1]).sort(); }
+  };
+}
+
+test("recipe cards show one vegan label without rewriting their classification",() => {
+  const original = recipe("buffalo-sauce",{category:"Sauce",meat_type:"Vegan"});
+  const before = plain(original);
+  const {api} = dashboard([original]);
+  const html = api.card(original,"Italy",{Italy:"#009246"});
+  const metadata = html.match(/<div class="card-meta">([\s\S]*)<\/div><\/div><\/article>/)[1];
+  assert.equal((metadata.match(/Vegan/g)||[]).length,1);
+  assert.doesNotMatch(metadata,/Vegetarian/);
+  assert.deepEqual(original,before);
+  assert.deepEqual(plain(api.dietaryLabels("Vegan")),["Vegan","Vegetarian"]);
+});
+
+test("multiple categories form a union and dietary selections intersect that union",() => {
+  const page = dashboard();
+  page.select("category","dinner");
+  page.select("category","Sauce");
+  assert.deepEqual(page.ids(),["beef-dinner","vegan-dinner","vegan-sauce","vegetarian-dinner"]);
+  page.select("meat","Vegetarian");
+  assert.deepEqual(page.ids(),["vegan-dinner","vegan-sauce","vegetarian-dinner"]);
+  page.select("category","Sauce",false);
+  assert.deepEqual(page.ids(),["vegan-dinner","vegetarian-dinner"]);
+});
+
+test("vegetarian defaults to vegan too and each checkbox can then be removed independently",() => {
+  const page = dashboard();
+  page.select("meat","Vegetarian");
+  assert.deepEqual(plain(page.api.getFilter().meat).sort(),["Vegan","Vegetarian"]);
+  page.select("meat","Vegan",false);
+  assert.deepEqual(page.ids(),["vegetarian-dinner"]);
+  page.select("meat","Vegan");
+  page.select("meat","Vegetarian",false);
+  assert.deepEqual(plain(page.api.getFilter().meat),["Vegan"]);
+  assert.deepEqual(page.ids(),["vegan-dinner","vegan-sauce"]);
+  page.select("meat","Vegan",false);
+  assert.equal(page.ids().length,samples().length);
+});
+
+test("vegan-only selections stay specific while vegetarian search finds both classifications",() => {
+  const page = dashboard();
+  page.select("meat","Vegan");
+  assert.deepEqual(page.ids(),["vegan-dinner","vegan-sauce"]);
+  page.select("meat","Vegan",false);
+  page.api.getFilter().search = "vegetarian";
+  assert.deepEqual(page.ids(),["vegan-dinner","vegan-sauce","vegetarian-dinner"]);
+  page.api.getFilter().search = "vegan";
+  assert.deepEqual(page.ids(),["vegan-dinner","vegan-sauce"]);
+});
+
+test("multiple origins match normalized aliases and combine with other groups",() => {
+  const page = dashboard();
+  page.select("origin","United States");
+  page.select("origin","Italy");
+  assert.deepEqual(page.ids(),["beef-dinner","vegan-sauce","vegetarian-dinner"]);
+  page.select("category","Dinner");
+  assert.deepEqual(page.ids(),["beef-dinner","vegetarian-dinner"]);
+  page.select("origin","United States",false);
+  assert.deepEqual(page.ids(),["vegetarian-dinner"]);
+});
+
+test("numeric selections preserve inclusive maximum and minimum comparisons",() => {
+  const page = dashboard();
+  page.select("time",15);
+  page.select("time",30);
+  assert.deepEqual(page.ids(),["vegan-dinner","vegan-sauce","vegetarian-dinner"]);
+  page.select("rating",4);
+  page.select("rating",5);
+  page.select("rating",4,false);
+  assert.deepEqual(page.ids(),["vegan-sauce"]);
+  page.select("rating",4);
+  page.select("pots",0);
+  page.select("pots",1);
+  assert.deepEqual(page.ids(),["vegan-dinner","vegan-sauce","vegetarian-dinner"]);
+  page.select("pots",1,false);
+  assert.deepEqual(page.ids(),["vegan-sauce"]);
+  page.select("time",30,false);
+  assert.deepEqual(page.ids(),["vegan-sauce"]);
+});
+
+test("selecting a time checks all lower limits and leaves individual deselection available",() => {
+  const page = dashboard();
+  const selected = () => plain(page.api.getFilter().time).sort((a,b)=>Number(a)-Number(b));
+  const checkedOptions = () => Object.fromEntries([...page.render().matchAll(/<input\b[^>]*data-filter-option="time"[^>]*>/g)]
+    .map(([input])=>[input.match(/\bvalue="([^"]*)"/)[1],/\bchecked(?:\s|>)/.test(input)]));
+
+  page.select("time",45);
+  assert.deepEqual(selected(),["15","30","45"]);
+  assert.deepEqual(checkedOptions(),{"15":true,"30":true,"45":true,"60":false});
+
+  page.select("time",15,false);
+  assert.deepEqual(selected(),["30","45"]);
+  page.select("time",15);
+  assert.deepEqual(selected(),["15","30","45"]);
+  page.select("time",45,false);
+  assert.deepEqual(selected(),["15","30"]);
+  assert.deepEqual(checkedOptions(),{"15":true,"30":true,"45":false,"60":false});
+
+  page.select("time",15,false);
+  assert.deepEqual(selected(),["30"]);
+  page.select("time",60);
+  assert.deepEqual(selected(),["15","30","45","60"]);
+  assert.deepEqual(checkedOptions(),{"15":true,"30":true,"45":true,"60":true});
+});
+
+test("the clear filters control resets all selections while retaining the search",() => {
+  const page = dashboard();
+  page.select("category","Sauce");
+  page.select("meat","Vegetarian");
+  page.select("origin","United States");
+  page.select("time",15);
+  page.select("rating",5);
+  page.select("pots",0);
+  page.api.getFilter().search = "vegetarian";
+  assert.deepEqual(page.ids(),["vegan-sauce"]);
+  page.click("clear-filters");
+  assert.equal(page.api.getFilter().search,"vegetarian");
+  for(const key of ["category","meat","origin","time","rating","pots"]) {
+    assert.deepEqual(plain(page.api.getFilter()[key]),[]);
+  }
+  assert.deepEqual(page.ids(),["vegan-dinner","vegan-sauce","vegetarian-dinner"]);
+});
+
+test("custom categories are escaped and uncategorized recipes remain selectable",() => {
+  const category = 'Family & "friends" <favourites>';
+  const page = dashboard([recipe("custom",{category}),recipe("legacy",{category:undefined})]);
+  const html = page.render();
+  assert.ok(html.includes("Family &amp; &quot;friends&quot; &lt;favourites&gt;"));
+  assert.ok(!html.includes(category));
+  page.select("category",category);
+  assert.deepEqual(page.ids(),["custom"]);
+  page.select("category",category,false);
+  page.select("category","Uncategorized");
+  assert.deepEqual(page.ids(),["legacy"]);
+});

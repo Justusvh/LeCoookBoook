@@ -42,6 +42,7 @@ Update the import prompt and JSON as ingredient sections, step sections, and adv
 [x] Restrict authored-recipe Edit controls and mutations to the author.
 [x] Show borders on recipe cards and center their cover photos.
 [x] Remove the shared Recipes/Edit toolbar background while keeping individual button contrast.
-[x] Show Vegan recipes as both Vegan and Vegetarian; include both in Vegetarian results while keeping the Vegan filter specific and saved classifications unchanged.
+[x] Show only Vegan for Vegan recipes while retaining their saved classification and vegetarian search matches; selecting Vegetarian also checks Vegan by default, with independently adjustable checkboxes.
+[x] Convert all six dashboard filters to checkbox dropdowns with multiple selections, matching any selected option within each group and every active group; preserve time/rating/pot limits and provide clear-selection actions.
 [x] Keep the first recipe-to-shopping-list addition on the recipe with Added ✓; a second matching click opens the list, and changed ingredients or servings update the addition first.
 [x] Use curated ingredient-specific mass equivalents for recognized solids and volume for liquids or unknown densities; update import guidance to prefer source metric amounts and preserve original recipe quantities.

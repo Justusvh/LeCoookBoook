@@ -10,7 +10,7 @@ Represents an individual recipe document stored as a JSON file in Google Drive.
 - **cook_time** (number, required) — Total time in minutes.
 - **servings** (number, optional) — Original number of people the ingredient amounts serve. User adjustments change displayed amounts without changing the saved recipe.
 - **rating** (number, required) — 1 to 5 integer.
-- **meat_type** (string, required) — e.g., Poultry, Beef, Vegan, Vegetarian. Keep the saved single classification; derive the additional Vegetarian label and filter membership for Vegan recipes at display time.
+- **meat_type** (string, required) — e.g., Poultry, Beef, Vegan, Vegetarian. Keep and display the saved single classification. Retain both dietary search terms for Vegan recipes; selecting the Vegetarian filter also selects Vegan by default, with independently adjustable checkboxes.
 - **pot_count** (number, required) — Number of pots/pans required. New recipes and imports use the shared maximum; older recipes retain higher saved values when edited.
 - **ingredients** (array, required) — List of objects with a plain ingredient name, quantity, optional ID, and optional free-text `prep` note. Cooking Mode uses the amounts and prep notes to build the opening checklist. Shopping lists match ingredient names and compatible quantity dimensions.
 - **steps** (array, required) — Ordered actions with ingredient IDs, heat, duration in minutes, and an optional `stage` of `prep`, `cook`, or `finish`. Set duration to 0 for steps without a timer. Use an empty array when the prep checklist covers the entire recipe.
@@ -22,7 +22,7 @@ Stored in cookbook-settings.json in the configured Drive root, with a browser ca
 - **categories** — Ordered list of names. Defaults: Dinner, Breakfast, Starter, Dessert, Drink, Sauce, Bread. Uncategorized is a reserved fallback added to UI choices; legacy custom recipe labels are retained.
 - **originColors** — Canonical country/region names mapped to six-digit hex colors. Registering a new origin assigns and saves a random palette color without changing existing colors.
 - **maxPotCount** — Whole number from 1 to 100; default 3. Governs new editor/import values and dashboard filter choices.
-- Unknown shared fields are preserved. Personal theme, default servings, default units, and recipe serving overrides are excluded from shared settings.
+- Unknown shared fields are preserved. Personal theme, background selection/appearance, default servings, default units, and recipe serving overrides are excluded from shared settings.
 - Connected writes re-read remote settings and check changes against the loaded baseline to avoid silently replacing another editor's changes. Write failures are reported before the UI claims success.
 
 ### LocalShoppingList
@@ -35,6 +35,8 @@ Stored in browser localStorage, separately from shared recipes and settings.
 - The saved shopping-list unit system follows Default units unless manually changed using the list switch. Recipe default falls back to metric (g/kg and mL/L) for the combined list. Imperial view uses oz/lb and imperial fl oz/pints, with the same system applied to checklist amounts, source amounts, copy, and print. Changing this display setting preserves checked items and the original shared recipe quantities.
 
 ### LocalSettings
+- **backgroundFile** optionally stores one of the three built-in image filenames. An absent value uses the configured background, currently Default (`default.png`); a matching selected filename on Drive overrides the built-in image while connected.
+- **backgroundSaturation** (0–150%) and **backgroundOpacity** (Visibility, 0–100%) store personal appearance overrides. Missing overrides use theme-default saturation (88% light, 82% dark) and 100% visibility; zero is valid. Reset clears the saved selection and slider overrides when Save Settings succeeds.
 - **defaultUnitSystem** stores the browser preference: Recipe default, Metric, or Imperial. An absent preference starts at Recipe default, which displays recipe measurements as written.
 - Metric or Imperial converts recipe ingredients and cooking prep. Per-recipe swaps temporarily override this preference; changing Default units clears those swaps and resets the shopping list to the new default, with metric as its fallback for Recipe default.
 - Default-unit changes preserve original recipe quantities, serving counts, and checked shopping items.

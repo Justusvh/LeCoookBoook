@@ -1,0 +1,2 @@
+# Preserve upstream asset bytes and recorded hashes across platform checkouts.
+emoji-picker-element*/** -text

@@ -24,8 +24,9 @@ function cookbook({storage = new Map(),folder = "family-a"} = {}) {
 }
 
 test("shared defaults seed legacy origin colors without publishing personal preferences",() => {
-  const storage = new Map([[personalKey,JSON.stringify({theme:"dark",defaultServings:6,defaultUnitSystem:"imperial",originColors:{USA:"#123456"}})]]);
-  const {settings,writes} = cookbook({storage});
+  const personal = JSON.stringify({theme:"dark",defaultServings:6,defaultUnitSystem:"imperial",backgroundSaturation:0,backgroundOpacity:0,backgroundFile:"christmas.png",originColors:{USA:"#123456"}});
+  const storage = new Map([[personalKey,personal]]);
+  const {settings,inventory,writes} = cookbook({storage});
   const value = settings.get();
   assert.deepEqual(plain(value.categories),["Dinner","Breakfast","Starter","Dessert","Drink","Sauce","Bread"]);
   assert.equal(value.schema_version,1);
@@ -34,6 +35,13 @@ test("shared defaults seed legacy origin colors without publishing personal pref
   assert.equal(value.theme,undefined);
   assert.equal(value.defaultServings,undefined);
   assert.equal(value.defaultUnitSystem,undefined);
+  assert.equal(value.backgroundSaturation,undefined);
+  assert.equal(value.backgroundOpacity,undefined);
+  assert.equal(value.backgroundFile,undefined);
+  assert.equal(inventory.getSettings().backgroundSaturation,0);
+  assert.equal(inventory.getSettings().backgroundOpacity,0);
+  assert.equal(inventory.getSettings().backgroundFile,"christmas.png");
+  assert.equal(storage.get(personalKey),personal);
   assert.deepEqual(writes,[]);
   const remote = settings.normalize({schema_version:1});
   assert.equal(remote.originColors["United States"],undefined,"legacy browser colors seed new settings only");
@@ -59,12 +67,15 @@ test("settings are cached independently by shared Drive folder and returned snap
 
 test("normalization validates shared data, preserves unknown globals, and excludes personal fields",() => {
   const {settings} = cookbook();
-  const normalized = settings.normalize({schema_version:1,categories:[" dinner ","DINNER","Lunch","uncategorized"],originColors:{USA:"#abcdef"},maxPotCount:5,futureSetting:{enabled:true},theme:"dark",recipeServingCounts:{pasta:8}});
+  const normalized = settings.normalize({schema_version:1,categories:[" dinner ","DINNER","Lunch","uncategorized"],originColors:{USA:"#abcdef"},maxPotCount:5,futureSetting:{enabled:true},theme:"dark",recipeServingCounts:{pasta:8},backgroundSaturation:0,backgroundOpacity:0,backgroundFile:"easter.png"});
   assert.deepEqual(plain(normalized.categories),["dinner","Lunch"]);
   assert.deepEqual(plain(normalized.originColors),{"United States":"#ABCDEF"});
   assert.deepEqual(plain(normalized.futureSetting),{enabled:true});
   assert.equal(normalized.theme,undefined);
   assert.equal(normalized.recipeServingCounts,undefined);
+  assert.equal(normalized.backgroundSaturation,undefined);
+  assert.equal(normalized.backgroundOpacity,undefined);
+  assert.equal(normalized.backgroundFile,undefined);
   for(const categories of [["A/B"],["A\\B"],["A／B"],["A＼B"],["A\nB"],[""],["a".repeat(81)],"Dinner"]) {
     assert.throws(() => settings.normalize({categories}),/Category|categories/);
   }

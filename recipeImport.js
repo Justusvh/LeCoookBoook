@@ -27,6 +27,7 @@ const RecipeImport = (() => {
     ]
   };
   function getPrompt() {
+    const fence = "```";
     const categories=CookbookSettings.categories();
     const maxPots=CookbookSettings.get().maxPotCount;
     const category=categories.includes("Dinner")?"Dinner":categories.find(name=>name!=="Uncategorized")||"Uncategorized";
@@ -35,7 +36,7 @@ const RecipeImport = (() => {
       ingredients:example.ingredients.filter(ingredient=>!["Rice","Water"].includes(ingredient.name)),
       steps:[{stage:"finish",action:"Combine the chickpeas, onion, oil, and lemon juice and serve.",ingredient_ids:["chickpeas","onion","olive-oil","lemon"],heat:"none",duration:0}]
     };
-    return `Convert the recipe I provide into one JSON object for Le CoookBoook. I may provide recipe website links, text, photos, screenshots, or a mix of these. Read all the material and combine it with any changes I request. If a key ingredient, amount, or instruction is unreadable or missing, ask me to clarify before generating the JSON. When you have the details, return only valid JSON with double quotes, no Markdown fences or comments.
+    return `Convert the recipe I provide into one JSON object for Le CoookBoook. I may provide recipe website links, text, photos, screenshots, or a mix of these. Read all the material and combine it with any changes I request. If a key ingredient, amount, or instruction is unreadable or missing, ask me to clarify before generating the JSON. When you have the details, return exactly one fenced code block labeled json containing a valid JSON object with double quotes. The user will use the code block's Copy button to import it. Do not wrap the object in quotation marks, serialize it as a JSON string, or add Markdown escaping or HTML entities. Use normal JSON escapes inside string values when needed. Do not add commentary, comments, or any text outside the code block.
 
 For website links: Open the provided recipe page if you can. Use the recipe card for the ingredient quantities, servings, and method. Use relevant notes for timing, preparation, or substitutions, and ignore ads, comments, and unrelated recipes. If you cannot open the link or the full card is missing, ask me to paste the ingredient list and method or attach screenshots. Do not invent missing details from the URL or page title.
 
@@ -66,7 +67,9 @@ How to order the steps
 3. Finish: Only assemble, garnish, and serve once all components are ready. Never introduce a side dish that still needs to cook here. Skip any stage with no work.
 
 Example:
+${fence}json
 ${JSON.stringify(sample, null, 2)}
+${fence}
 
 Recipe to convert:
 [Add a recipe website URL, paste the recipe text, and/or attach photos or screenshots.]`;
@@ -87,15 +90,74 @@ Recipe to convert:
     return value;
   }
 
-  function parse(source) {
-    const raw = source.trim();
-    const fenced = /^\x60{3}(?:json)?[^\S\r\n]*\r?\n([\s\S]*?)\r?\n\x60{3}$/i.exec(raw);
-    let data;
-    try {
-      data = JSON.parse(fenced ? fenced[1] : raw);
-    } catch {
-      throw new Error("Paste valid recipe JSON or choose a .json file.");
+  // Repair copied formatting only outside JSON strings, preserving recipe text.
+  function cleanCopiedJSON(source) {
+    let text = source;
+    if (text.startsWith('"') && text.endsWith('"')) {
+      const inner = text.slice(1, -1).trim();
+      if (/^\\*\{/.test(inner) && /\}\\*$/.test(inner)) text = inner;
     }
+    const whitespaceEntity = /^(?:&#(?:x0*(?:20|a0|9|a|d)|0*(?:32|160|9|10|13));|&nbsp;)/i;
+    let result = "";
+    let inString = false;
+    let escaped = false;
+    for (let index = 0; index < text.length; index++) {
+      const character = text[index];
+      if (inString) {
+        result += character;
+        if (escaped) escaped = false;
+        else if (character === "\\") escaped = true;
+        else if (character === '"') inString = false;
+        continue;
+      }
+      if (character === '"') {
+        inString = true;
+      } else if (character === "\\") {
+        let next = index + 1;
+        while (text[next] === "\\") next++;
+        if (/[\s{}\[\],:]/.test(text[next] || "") || (text[next] === "&" && whitespaceEntity.test(text.slice(next)))) {
+          index = next - 1;
+          continue;
+        }
+      } else if (character === "&") {
+        const entity = whitespaceEntity.exec(text.slice(index));
+        if (entity) {
+          result += " ";
+          index += entity[0].length - 1;
+          continue;
+        }
+      } else if (/\s/.test(character) && !/[ \t\r\n]/.test(character)) {
+        result += " ";
+        continue;
+      }
+      result += character;
+    }
+    return result.trim();
+  }
+
+  function readCopiedJSON(source) {
+    let text = source.trim();
+    // Bound repeated wrappers/encoding; every accepted result still needs validation.
+    for (let attempt = 0; attempt < 6; attempt++) {
+      const fenced = /^\x60{3}(?:json)?[^\S\r\n]*\r?\n([\s\S]*?)\r?\n\x60{3}$/i.exec(text);
+      if (fenced) text = fenced[1].trim();
+      let data;
+      try {
+        data = JSON.parse(text);
+      } catch {
+        const cleaned = cleanCopiedJSON(text);
+        if (cleaned === text) break;
+        text = cleaned;
+        continue;
+      }
+      if (typeof data !== "string") return data;
+      text = data.trim();
+    }
+    throw new Error("Could not read the recipe JSON. Copy the complete JSON using the code block's Copy button, or choose a .json file.");
+  }
+
+  function parse(source) {
+    const data = readCopiedJSON(source);
     if (!data || typeof data !== "object" || Array.isArray(data)) {
       throw new Error("Import one recipe at a time as a JSON object.");
     }
@@ -197,7 +259,7 @@ Recipe to convert:
         </section>
         <section class="import-stage" id="recipe-import-output" hidden>
           <h2>Bring your recipe back</h2>
-          <p>Send your AI the prompt and the recipe link, text, or photos. Then copy the entire JSON block it returns and come back here.</p>
+          <p>Send your AI the prompt and the recipe link, text, or photos. Use the JSON code block's Copy button to copy the complete recipe, then come back here.</p>
           <div class="import-stage-actions">
             <button type="button" class="button button-primary import-main-action" id="paste-recipe-output">Paste output</button>
             <button type="button" class="button button-ghost" id="import-back-to-prompt">Back to prompt</button>
@@ -214,7 +276,7 @@ Recipe to convert:
               <input id="import-recipe-file" type="file" accept=".json,application/json" aria-label="Choose a recipe JSON file">
               <button type="submit" class="button button-primary">Import recipe</button>
             </div>
-            <p class="import-status" id="import-recipe-status" role="status"></p>
+            <p class="import-status recipe-save-status" id="import-recipe-status" role="status" aria-live="polite" aria-atomic="true" hidden></p>
           </form>
         </section>
     </div>`;
@@ -224,6 +286,7 @@ Recipe to convert:
     let prompt=getPrompt();
     const copy = document.getElementById("copy-recipe-prompt");
     const paste = document.getElementById("paste-recipe-output");
+    const back = document.getElementById("import-back-to-prompt");
     const copyStep = document.getElementById("recipe-import-copy");
     const outputStep = document.getElementById("recipe-import-output");
     const [copyProgress, outputProgress] = document.querySelectorAll(".import-progress li");
@@ -236,6 +299,7 @@ Recipe to convert:
     const file = document.getElementById("import-recipe-file");
     const status = document.getElementById("import-recipe-status");
     const submit = form.querySelector('button[type="submit"]');
+    const feedback = Forms.bindSaveFeedback(submit, status);
     const photoPicker = form.querySelector("[data-recipe-photos]");
     let draft;
     let working = false;
@@ -245,6 +309,11 @@ Recipe to convert:
     });
 
     function show(message, error = false) {
+      status.hidden = !message;
+      if (error) status.dataset.state = "error";
+      else delete status.dataset.state;
+      status.setAttribute("role", error ? "alert" : "status");
+      status.setAttribute("aria-live", error ? "assertive" : "polite");
       status.textContent = message;
       status.classList.toggle("error", error);
     }
@@ -265,13 +334,14 @@ Recipe to convert:
       json.focus();
     }
 
-    function setBusy(busy) {
+    function setBusy(busy, preparingPhotos = false) {
       working = busy;
       paste.disabled = busy;
+      back.disabled = busy;
       submit.disabled = busy || photos.isBusy();
       file.disabled = busy;
       json.readOnly = busy;
-      photoPicker.inert = busy || photos.isBusy();
+      photoPicker.inert = (busy && !preparingPhotos) || photos.isBusy();
     }
 
     copy.addEventListener("click", async () => {
@@ -298,7 +368,9 @@ Recipe to convert:
         copy.disabled = false;
       }
     });
-    document.getElementById("import-back-to-prompt").addEventListener("click", () => setOutputStep(false));
+    back.addEventListener("click", () => {
+      if (!working) setOutputStep(false);
+    });
     continueButton.addEventListener("click", () => setOutputStep(true));
     document.getElementById("import-skip-prompt").addEventListener("click", () => {
       setOutputStep(true);
@@ -349,7 +421,7 @@ Recipe to convert:
 
     form.addEventListener("submit", async event => {
       event.preventDefault();
-      if (submit.disabled) return;
+      if (working || submit.disabled) return;
       show("");
       try {
         if (draft?.source !== json.value) draft = {source: json.value, recipe: parse(json.value)};
@@ -358,15 +430,18 @@ Recipe to convert:
         json.focus();
         return;
       }
-      if (photos.hasPendingURL() && !await photos.addPendingURL()) return;
-      if (!form.isConnected) return;
-      setBusy(true);
+      setBusy(true, true);
+      feedback.start();
       try {
+        if (photos.hasPendingURL() && !await photos.addPendingURL()) return;
+        if (!form.isConnected) return;
+        setBusy(true);
         await save({...draft.recipe, image_paths: photos.snapshot()});
       } catch (error) {
-        show(error.message, true);
+        feedback.fail(error);
       } finally {
         setBusy(false);
+        feedback.finish();
       }
     });
     return () => Boolean(json.value.trim() || file.files.length || photos.isBusy() || photos.hasPendingURL() || photos.snapshot().length);

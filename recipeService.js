@@ -3,6 +3,7 @@ const RecipeService = (() => {
   const LOCAL_RECIPES_KEY = "lecoookboook.local-recipes.v1";
   const SETTINGS_FILE = "cookbook-settings.json";
   const FOLDER_TYPE = "application/vnd.google-apps.folder";
+  const DRIVE_REQUEST_TIMEOUT = 60000;
   const photoExtensions = {
     "image/webp":"webp", "image/jpeg":"jpg", "image/png":"png", "image/gif":"gif", "image/avif":"avif"
   };
@@ -11,7 +12,8 @@ const RecipeService = (() => {
   let currentAuthor = null;
   let settingsFileId = null, settingsBaseline = null;
   const imageURLs = new Map();
-  let backgroundImageURL = "";
+  const backgroundImageURLs = new Map(), backgroundLoads = new Map();
+  let driveSession = 0;
 
   const seed = [
     {id:"seed-chicken-curry",title:"Chicken Curry",origin:"India",cook_time:45,servings:4,rating:5,meat_type:"Poultry",pot_count:1,
@@ -95,10 +97,20 @@ const RecipeService = (() => {
     if(shared) owned=await saveToDrive(owned);
     const index=recipes.findIndex(r=>r.id===owned.id);
     if(index>=0) recipes[index]=owned; else recipes.unshift(owned);
-    setCache(recipes);
-    const state=localRecipeState();
-    if(shared) state.ids.delete(owned.id); else state.ids.add(owned.id);
-    saveLocalRecipeState(state);
+    try {
+      setCache(recipes);
+      const state=localRecipeState();
+      if(shared) state.ids.delete(owned.id); else state.ids.add(owned.id);
+      saveLocalRecipeState(state);
+    } catch(cause) {
+      if(!shared) throw cause;
+      const error=new Error("The recipe was saved to Google Drive, but its browser copy could not be updated. Check browser storage and reload the cookbook.");
+      error.recipeSaved=true;
+      error.reason="recipeCacheWriteFailed";
+      error.savedRecipe=owned;
+      error.cause=cause;
+      throw error;
+    }
     return owned;
   }
   async function remove(id) {
@@ -130,6 +142,7 @@ const RecipeService = (() => {
     }
   }
   function disconnectDrive() {
+    driveSession++;
     token=null;
     rootFolderId=null;
     currentAuthor=null;
@@ -146,12 +159,16 @@ const RecipeService = (() => {
     imageURLs.delete(recipeId);
   }
   function releaseBackgroundImage() {
-    if(!backgroundImageURL) return;
-    URL.revokeObjectURL(backgroundImageURL);
-    backgroundImageURL="";
+    for(const url of backgroundImageURLs.values()) URL.revokeObjectURL(url);
+    backgroundImageURLs.clear();
+    backgroundLoads.clear();
   }
-  function appBackgroundImageSource() {
-    return backgroundImageURL;
+  function backgroundFilename(file) {
+    const name=file===undefined?(window.LECOOOKBOOOK_CONFIG?.appBackgroundFile||"default.png"):file;
+    return typeof name==="string"&&name.trim()&&!/[\\/\u0000-\u001f]/.test(name)?name:"";
+  }
+  function appBackgroundImageSource(file) {
+    return backgroundImageURLs.get(backgroundFilename(file))||"";
   }
   function queryValue(value) {
     return String(value).replace(/\\/g,"\\\\").replace(/'/g,"\\'");
@@ -299,6 +316,22 @@ const RecipeService = (() => {
     }
     return locations;
   }
+  async function driveRequest(url, options, readResponse) {
+    const controller=new AbortController();
+    const timeout=setTimeout(()=>controller.abort(),DRIVE_REQUEST_TIMEOUT);
+    try {
+      const response=await fetch(url,{...options,signal:controller.signal});
+      return await readResponse(response);
+    } catch(cause) {
+      if(!controller.signal.aborted) throw cause;
+      const error=new Error("Google Drive did not respond in time. Check your connection and whether the recipe was saved before trying again.");
+      error.reason="driveRequestTimeout";
+      error.cause=cause;
+      throw error;
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
   async function uploadDriveFile(metadata, media, fileId) {
     const metadataPart=new Blob([JSON.stringify(metadata)],{type:"application/json; charset=UTF-8"});
     const boundary=`lecoookboook-${crypto.randomUUID()}`;
@@ -309,45 +342,47 @@ const RecipeService = (() => {
       `\r\n--${boundary}--\r\n`
     ],{type:contentType});
     const path=fileId?`/${encodeURIComponent(fileId)}`:"";
-    const response=await fetch(`https://www.googleapis.com/upload/drive/v3/files${path}?uploadType=multipart&supportsAllDrives=true`,{
+    return driveRequest(`https://www.googleapis.com/upload/drive/v3/files${path}?uploadType=multipart&supportsAllDrives=true`,{
       method:fileId?"PATCH":"POST",
       headers:{Authorization:`Bearer ${token}`,"Content-Type":contentType},
       body
+    },async response=>{
+      if(!response.ok) {
+        let reason;
+        try { reason=(await response.json()).error?.errors?.[0]?.reason; } catch {}
+        const error=new Error(`Could not save ${metadata.name} to Google Drive (${response.status}${reason?`: ${reason}`:""}).`);
+        error.status=response.status;
+        error.reason=reason;
+        throw error;
+      }
+      return await response.json();
     });
-    if(!response.ok) {
-      let reason;
-      try { reason=(await response.json()).error?.errors?.[0]?.reason; } catch {}
-      const error=new Error(`Could not save ${metadata.name} to Google Drive (${response.status}${reason?`: ${reason}`:""}).`);
-      error.status=response.status;
-      error.reason=reason;
-      throw error;
-    }
-    return await response.json();
   }
   async function driveJson(path,{method="GET",body}={}) {
-    const response=await fetch(`https://www.googleapis.com/drive/v3/${path}`,{
+    return driveRequest(`https://www.googleapis.com/drive/v3/${path}`,{
       method,
       headers:{
         Authorization:`Bearer ${token}`,
         ...(body?{"Content-Type":"application/json"}:{})
       },
       ...(body?{body:JSON.stringify(body)}:{})
+    },async response=>{
+      let result;
+      const text=await response.text();
+      if(text) {
+        try { result=JSON.parse(text); } catch { result=null; }
+      }
+      if(!response.ok) {
+        const detail=result?.error;
+        const reason=detail?.errors?.[0]?.reason;
+        const error=new Error(detail?.message||`Google Drive request failed (${response.status}).`);
+        error.status=response.status;
+        error.reason=reason;
+        error.result=result;
+        throw error;
+      }
+      return result||{};
     });
-    let result;
-    const text=await response.text();
-    if(text) {
-      try { result=JSON.parse(text); } catch { result=null; }
-    }
-    if(!response.ok) {
-      const detail=result?.error;
-      const reason=detail?.errors?.[0]?.reason;
-      const error=new Error(detail?.message||`Google Drive request failed (${response.status}).`);
-      error.status=response.status;
-      error.reason=reason;
-      error.result=result;
-      throw error;
-    }
-    return result||{};
   }
   async function loadDriveAuthor() {
     const response=await fetch("https://www.googleapis.com/oauth2/v3/userinfo",{
@@ -421,6 +456,7 @@ const RecipeService = (() => {
         await driveJson(`files/${encodeURIComponent(folderId)}?${params}`,{method:"PATCH",body:{name:recipeStorageName(recipe)}});
       } catch(error) {
         error.recipeSaved=true;
+        error.savedRecipe=driveRecipe;
         error.message=`The recipe JSON was saved, but its folder could not be moved or renamed. It is still available at its previous location. Save again to finish organizing it. ${error.message}`;
         throw error;
       }
@@ -452,26 +488,32 @@ const RecipeService = (() => {
     releaseRecipeImages(recipe.id);
     imageURLs.set(recipe.id,downloaded);
   }
-  async function loadAppBackgroundImage() {
-    releaseBackgroundImage();
-    if(!token || !rootFolderId) return "";
-    const [backgroundsFolder]=await listFolders(rootFolderId,"backgrounds");
-    if(!backgroundsFolder) return "";
-    const [defaultFile]=await listFiles(`name='default.png' and '${queryValue(backgroundsFolder.id)}' in parents and trashed=false`,"id");
-    if(!defaultFile) return "";
-    const sessionToken=token;
-    const response=await fetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(defaultFile.id)}?alt=media&supportsAllDrives=true`,{
-      headers:{Authorization:`Bearer ${sessionToken}`}
-    });
-    if(!response.ok) return "";
-    const blob=await response.blob();
-    const objectURL=URL.createObjectURL(blob);
-    if(token!==sessionToken) {
-      URL.revokeObjectURL(objectURL);
-      return "";
-    }
-    backgroundImageURL=objectURL;
-    return backgroundImageURL;
+  async function loadAppBackgroundImage(file) {
+    const filename=backgroundFilename(file);
+    if(!filename||!token||!rootFolderId) return "";
+    if(backgroundImageURLs.has(filename)) return backgroundImageURLs.get(filename);
+    if(backgroundLoads.has(filename)) return backgroundLoads.get(filename);
+    const session=driveSession,sessionToken=token,sessionRoot=rootFolderId;
+    const active=()=>driveSession===session&&token===sessionToken&&rootFolderId===sessionRoot;
+    const request=(async()=>{
+      const [backgroundsFolder]=await listFolders(sessionRoot,"backgrounds");
+      if(!active()||!backgroundsFolder) return "";
+      const [imageFile]=await listFiles(`name='${queryValue(filename)}' and '${queryValue(backgroundsFolder.id)}' in parents and trashed=false`,"id");
+      if(!active()||!imageFile) return "";
+      const response=await fetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(imageFile.id)}?alt=media&supportsAllDrives=true`,{
+        headers:{Authorization:`Bearer ${sessionToken}`}
+      });
+      if(!active()||!response.ok) return "";
+      const blob=await response.blob();
+      if(!active()||!blob.size||!blob.type.startsWith("image/")||blob.type==="image/svg+xml") return "";
+      const objectURL=URL.createObjectURL(blob);
+      if(!active()) { URL.revokeObjectURL(objectURL); return ""; }
+      backgroundImageURLs.set(filename,objectURL);
+      return objectURL;
+    })();
+    backgroundLoads.set(filename,request);
+    try { return await request; }
+    finally { if(backgroundLoads.get(filename)===request) backgroundLoads.delete(filename); }
   }
   async function listFromDrive() {
     const recipes=[];

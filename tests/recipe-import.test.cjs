@@ -25,6 +25,86 @@ function recipe(fields={}) {
   };
 }
 
+function markdownClipboard(source, whitespace="&#x20;") {
+  const lines=source.split("\n");
+  return '"'+lines.map((line,index)=>
+    (index ? "\\"+whitespace+line : line)+(index<lines.length-1 ? "\\".repeat(3) : "")
+  ).join("\n")+'"';
+}
+
+test("plain and fenced recipe JSON still import unchanged",()=>{
+  const {api}=importer();
+  const plain=JSON.stringify(recipe(),null,2);
+  const expected=JSON.stringify(api.parse(plain));
+  for(const copied of [plain,"  "+plain+"\n",`\x60\x60\x60json\n${plain}\n\x60\x60\x60`,`\x60\x60\x60\r\n${plain}\r\n\x60\x60\x60`]) {
+    assert.equal(JSON.stringify(api.parse(copied)),expected);
+  }
+});
+
+test("recipe JSON copied as a JSON string or with extra outer quotes is unwrapped",()=>{
+  const {api}=importer();
+  const plain=JSON.stringify(recipe(),null,2);
+  const expected=JSON.stringify(api.parse(plain));
+  for(const copied of [JSON.stringify(plain),JSON.stringify(JSON.stringify(plain)),'"'+plain+'"']) {
+    assert.equal(JSON.stringify(api.parse(copied)),expected);
+  }
+});
+
+test("Markdown clipboard line breaks and escaped whitespace import a complete recipe",()=>{
+  const {api}=importer();
+  const plain=JSON.stringify(recipe({schema_version:2,title:"Creamed Spinach",category:"Dinner",origin:"Unspecified",cook_time:25,servings:8}),null,2);
+  const expected=JSON.stringify(api.parse(plain));
+  for(const whitespace of ["&#x20;","&#32;"," "]) {
+    assert.equal(JSON.stringify(api.parse(markdownClipboard(plain,whitespace))),expected);
+  }
+  for(const suffix of ["\\","\\\\","\\\\\\"]) {
+    assert.equal(JSON.stringify(api.parse(plain.replace(/\n/g,suffix+"\n"))),expected);
+  }
+});
+
+test("Markdown escapes around JSON punctuation are cleaned",()=>{
+  const {api}=importer();
+  const plain=JSON.stringify(recipe(),null,2);
+  const expected=JSON.stringify(api.parse(plain));
+  assert.equal(JSON.stringify(api.parse(plain.replace(/[{}\[\],:]/g,"\\$&"))),expected);
+});
+
+test("cleanup preserves literal recipe text, entities and legitimate JSON escapes",()=>{
+  const {api}=importer();
+  const plain=JSON.stringify(recipe({
+    title:'Chef "Ada" &amp; mushrooms',
+    ingredients:[{id:"mushrooms",name:"Mushrooms",quantity:"200 g",prep:'Keep &#x20;, &#32;, &quot;, *bold* and \\_ as written.'}],
+    steps:[{stage:"cook",action:'Read C:\\Recipes\\spinach.txt; say "done".\nUse the marked \\n line.',ingredient_ids:["mushrooms"],heat:"medium",duration:5}]
+  }),null,2);
+  const expected=JSON.stringify(api.parse(plain));
+  for(const copied of [plain,JSON.stringify(plain),markdownClipboard(plain)]) {
+    assert.equal(JSON.stringify(api.parse(copied)),expected);
+  }
+});
+
+test("cleanup rejects incomplete, malformed or ambiguous recipe JSON",()=>{
+  const {api}=importer();
+  const plain=JSON.stringify(recipe(),null,2);
+  for(const copied of [
+    plain.slice(0,-1),
+    markdownClipboard(plain.slice(0,-1)),
+    plain.replace(/\n}$/,",\n}"),
+    plain+"\n"+plain,
+    `\x60\x60\x60json\n${plain}\n\x60\x60\x60\n\x60\x60\x60json\n${plain}\n\x60\x60\x60`
+  ]) {
+    assert.throws(()=>api.parse(copied),/JSON/i);
+  }
+  for(const copied of ["[]",JSON.stringify("[]"),"null","42",JSON.stringify("just a sentence")]) {
+    assert.throws(()=>api.parse(copied),/JSON object|recipe JSON/i);
+  }
+});
+
+test("cleaned clipboard output still receives recipe schema validation",()=>{
+  const {api}=importer();
+  const invalid=JSON.stringify(recipe({steps:[{action:"Cook",ingredient_ids:["missing"],heat:"low",duration:1}]}),null,2);
+  assert.throws(()=>api.parse(markdownClipboard(invalid)),/ingredient_ids must be an array of IDs from ingredients/);
+});
+
 test("legacy imports gain schema version 2 and a category without trusting supplied identities",()=>{
   const {parse}=importer();
   const result=parse(recipe({id:"another-recipe",author:"other@example.com",image_paths:["remote.webp"]}));
@@ -68,11 +148,22 @@ test("the copied prompt and its valid example reflect changed cookbook settings"
   assert.match(prompt,/- schema_version: 2\./);
   assert.match(prompt,/- category: exactly one of "Picnic", "Uncategorized"/);
   assert.match(prompt,/- pot_count: integer from 0 to 1/);
-  const example=JSON.parse(/Example:\s*\n([\s\S]*?)\n\s*Recipe to convert:/.exec(prompt)[1]);
+  const example=JSON.parse(/Example:\s*\n\x60{3}json\n([\s\S]*?)\n\x60{3}/.exec(prompt)[1]);
   assert.equal(example.category,"Picnic");
   assert.equal(example.pot_count,0);
   assert.equal(parse(example).title,"Lemon Chickpea Salad");
   assert.equal(example.ingredients.find(ingredient=>ingredient.name==="Olive oil").quantity,"15 mL");
+});
+
+test("the prompt requests an easily copied JSON code block without encoded wrapping",()=>{
+  const {api}=importer();
+  const prompt=api.getPrompt();
+  assert.match(prompt,/exactly one fenced code block labeled json/);
+  assert.match(prompt,/code block[’']s Copy button/);
+  assert.match(prompt,/Do not wrap the object in quotation marks, serialize it as a JSON string, or add Markdown escaping or HTML entities/);
+  assert.doesNotMatch(prompt,/no Markdown fences/);
+  const example=/Example:\s*\n(\x60{3}json\n[\s\S]*?\n\x60{3})/.exec(prompt)[1];
+  assert.doesNotThrow(()=>api.parse(example));
 });
 
 test("the prompt distinguishes solid mass from liquid volume and prioritizes source metric amounts",()=>{
@@ -96,7 +187,7 @@ test("the prompt keeps counts and package sizes while both examples use metric m
     assert.match(prompt,/Preserve useful counts such as eggs, onions, cloves, cans, and pinches/);
     assert.match(prompt,/keep "to taste"/);
     assert.match(prompt,/"1 can \(400 g\)" or "1 bottle \(500 mL\)"/);
-    const example=JSON.parse(/Example:\s*\n([\s\S]*?)\n\s*Recipe to convert:/.exec(prompt)[1]);
+    const example=JSON.parse(/Example:\s*\n\x60{3}json\n([\s\S]*?)\n\x60{3}/.exec(prompt)[1]);
     assert.doesNotThrow(()=>parse(example));
     assert.equal(example.ingredients.find(ingredient=>ingredient.name==="Chickpeas").quantity,"1 can (400 g)");
     for(const ingredient of example.ingredients) assert.doesNotMatch(ingredient.quantity,/\b(?:cups?|tbsp|tsp|oz|lb)\b/i);

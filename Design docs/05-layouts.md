@@ -6,6 +6,7 @@
 
 ### Dashboard Layout
 - FilterBar: Horizontal row at top, 16px gap between filters.
+- Filter dropdowns: Checkboxes support multiple selections with clear-selection actions. Match any selected option within each filter and every active filter group. Time and pot count show Up to limits; ratings show minimum stars.
 - Grid: 4 columns (desktop), 3 columns (tablet), 1 column (mobile).
 - Grid Gap: 24px.
 - Card dimensions: Min-height 300px, responsive width to container.
@@ -29,10 +30,13 @@
 - Form padding: 32px.
 - Input spacing: 24px vertical between form fields.
 - Category selector sits with recipe metadata and follows the shared cookbook category order.
+- Card emoji uses a preview button that opens the full searchable emoji picker in a modal, with category navigation, skin-tone choices, and a Use default action. The picker fits mobile screens and follows the selected theme.
+- Ratings remain on the recipe detail page. The editor preserves the existing rating and does not show a rating field.
 
 ### Settings Layout
 - Shared Cookbook controls and Your preferences occupy separate cards, with a clear indication of Drive-shared versus device-only saving.
 - Cookbook includes a category list, maximum pot count, and origin colors. Personal preferences include appearance, default servings, and default units.
+- Background sits under Your preferences with a visual radio grid for Default, Christmas, and Easter, followed by Visibility (0–100%) and Saturation (0–150%) sliders, current percentage labels, and Reset. Image and appearance choices preview immediately; Save Settings stores them only in this browser. The grid wraps to fit mobile widths and keeps labels visible.
 - Categories use individual name rows with a remove icon and an Add category button, matching the origin controls. Add and remove actions take effect when Save Settings is pressed; duplicate, empty, invalid, and reserved names receive field validation.
 
 ### CookingMode Layout

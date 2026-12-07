@@ -56,13 +56,48 @@ function recipeId(value="") {
       <button type="submit" form="recipe-form" class="button button-primary" data-save-recipe>Save Recipe</button>
     </div>`;
   }
+  function bindSaveFeedback(button, status) {
+    const idleMarkup=button.innerHTML;
+    const idleBusy=button.getAttribute("aria-busy");
+    return {
+      start() {
+        button.innerHTML='<span class="save-spinner" aria-hidden="true"></span><span>Saving changes…</span>';
+        button.setAttribute("aria-busy","true");
+        status.dataset.state="saving";
+        status.setAttribute("role","status");
+        status.setAttribute("aria-live","polite");
+        status.textContent="Saving changes…";
+        status.hidden=false;
+      },
+      finish() {
+        button.innerHTML=idleMarkup;
+        if(idleBusy===null) button.removeAttribute("aria-busy");
+        else button.setAttribute("aria-busy",idleBusy);
+        if(status.dataset.state==="saving") {
+          status.hidden=true;
+          status.textContent="";
+          delete status.dataset.state;
+        }
+      },
+      fail(error) {
+        status.dataset.state="error";
+        status.setAttribute("role","alert");
+        status.setAttribute("aria-live","assertive");
+        status.textContent=typeof error?.message==="string"&&error.message.trim()
+          ? error.message : "Could not save the recipe. Your changes are still here. Try again.";
+        status.hidden=false;
+        status.scrollIntoView?.({block:"nearest"});
+      }
+    };
+  }
   function renderEditor(recipe=null, originNames=[]) {
     const maxPots=CookbookSettings.get().maxPotCount;
     const r=recipe||{title:"",origin:"",cook_time:30,rating:3,meat_type:"Vegetarian",pot_count:Math.min(1,maxPots),ingredients:[{name:"",quantity:""}],steps:[{action:"Cook",ingredient_ids:[],heat:"medium",duration:10,method:""}],image_paths:[],imageEmoji:""};
     const origin=Inventory.originName(r.origin,originNames);
     const category=CookbookSettings.categoryName(r.category);
     const editableMax=Number.isSafeInteger(r.pot_count)?Math.max(maxPots,r.pot_count):maxPots;
-    return `<form class="card editor-card" id="recipe-form">
+    return `<p class="recipe-save-status" id="recipe-save-status" role="status" aria-live="polite" aria-atomic="true" hidden></p>
+      <form class="card editor-card" id="recipe-form">
         <div class="field"><label for="title">Recipe name</label><input id="title" class="input" value="${escapeHtml(r.title)}" required placeholder="Grandma's soup"></div>
         <div class="form-grid">
           <div class="field"><label for="origin">Country / origin</label><input id="origin" class="input" value="${escapeHtml(origin)}" list="origin-list" required><datalist id="origin-list">${originNames.map(name=>`<option value="${escapeHtml(name)}"></option>`).join("")}</datalist></div>
@@ -70,9 +105,8 @@ function recipeId(value="") {
           <div class="field"><label for="meat-type">Meat type</label><select id="meat-type" class="input">${meatTypes.map(v=>`<option ${v===r.meat_type?"selected":""}>${v}</option>`).join("")}</select></div>
           <div class="field"><label for="cook-time">Cook time (minutes)</label><input id="cook-time" type="number" min="1" class="input" value="${r.cook_time}" required></div>
           <div class="field"><label for="servings">Servings (optional)</label><input id="servings" type="number" min="1" max="${Number.MAX_SAFE_INTEGER}" step="1" class="input" value="${escapeHtml(r.servings??"")}" placeholder="e.g. 4"></div>
-          <div class="field"><label for="rating">Rating</label><select id="rating" class="input">${[1,2,3,4,5].map(n=>`<option ${n===r.rating?"selected":""}>${n}</option>`).join("")}</select></div>
           <div class="field"><label for="pot-count">Pot / pan count</label><input id="pot-count" type="number" min="0" max="${editableMax}" step="1" class="input" value="${escapeHtml(r.pot_count)}" required></div>
-          <div class="field"><label for="emoji">Card emoji</label><input id="emoji" class="input" maxlength="2" value="${escapeHtml(r.imageEmoji||"")}" placeholder="🍲"></div>
+          <div class="field"><label for="choose-emoji">Card emoji</label><input id="emoji" type="hidden" value="${escapeHtml(r.imageEmoji||"")}"><button type="button" class="button button-ghost emoji-picker-trigger" id="choose-emoji" aria-haspopup="dialog" aria-label="${escapeHtml(r.imageEmoji?`Choose emoji. Current: ${r.imageEmoji}`:"Choose emoji. Using default.")}"><span data-emoji-preview aria-hidden="true">${escapeHtml(r.imageEmoji||"🍽️")}</span><span>Choose emoji</span></button></div>
         </div>
         <div class="section-builder"><h2>Ingredients</h2><div id="ingredient-manager">${r.ingredients.map(i=>ingredientManagerRow(i)).join("")}</div><button type="button" class="button button-ghost" data-add-ingredient>＋ Add ingredient</button></div>
         <div class="section-builder"><h2>Cooking steps</h2><div id="step-builder">${r.steps.map(s=>stepRow(s,r.ingredients)).join("")}</div><button type="button" class="button button-ghost" data-add-step>＋ Add step</button></div>
@@ -96,8 +130,24 @@ function recipeId(value="") {
     const form=document.getElementById("recipe-form");
     const editor=form.closest(".recipe-editor-page");
     const saveButton=editor.querySelector("[data-save-recipe]");
+    const cancelButton=editor.querySelector("[data-back]");
+    const feedback=bindSaveFeedback(saveButton,editor.querySelector("#recipe-save-status"));
     const ingredientManager=form.querySelector("#ingredient-manager");
     const stepBuilder=form.querySelector("#step-builder");
+    const emojiInput=form.querySelector("#emoji");
+    const emojiTrigger=form.querySelector("#choose-emoji");
+    emojiTrigger.addEventListener("click",()=>{
+      if(saving||!form.isConnected) return;
+      EmojiPicker.open({
+        trigger:emojiTrigger,value:emojiInput.value,onSelect:value=>{
+          if(saving||!form.isConnected) return;
+          emojiInput.value=value;
+          emojiTrigger.querySelector("[data-emoji-preview]").textContent=value||"🍽️";
+        emojiTrigger.setAttribute("aria-label",value?`Choose emoji. Current: ${value}`:"Choose emoji. Using default.");
+          emojiInput.dispatchEvent(new Event("input",{bubbles:true}));
+        }
+      });
+    });
     const ingredientSources=new WeakMap([...ingredientManager.querySelectorAll(".ingredient-manager")].map((row,index)=>[row,recipe?.ingredients?.[index]||{}]));
     const stepSources=new WeakMap([...stepBuilder.querySelectorAll(".step-row")].map((row,index)=>[row,recipe?.steps?.[index]||{}]));
     const potInput=form.querySelector("#pot-count");
@@ -140,7 +190,7 @@ function recipeId(value="") {
         origin:field("origin").trim(),
         cook_time:Number(field("cook-time")),
         ...(field("servings") ? {servings:Number(field("servings"))} : {}),
-        rating:Number(field("rating")),
+        rating:recipe&&Object.hasOwn(recipe,"rating")?recipe.rating:3,
         meat_type:field("meat-type"),
         pot_count:field("pot-count")===""?null:Number(field("pot-count")),
         imageEmoji:field("emoji").trim(),
@@ -168,7 +218,7 @@ function recipeId(value="") {
       }
     }
 
-    editor.querySelector("[data-back]").addEventListener("click",()=>onCancel?.());
+    cancelButton.addEventListener("click",()=>{ if(!saving) onCancel?.(); });
     form.addEventListener("input",event=>{
       const input=event.target;
       if(input.matches(".ingredient-name") && input.value.trim().toUpperCase()==="ING") {
@@ -210,33 +260,39 @@ function recipeId(value="") {
       if(saving||photos.isBusy()||!onSave)return;
       validatePotCount();
       if(!form.reportValidity()) return;
-      if(photos.hasPendingURL() && !await photos.addPendingURL()) return;
-      if(!form.isConnected)return;
-      const draft=readDraft();
-      id??=recipeId(draft.title);
-      const out={
-        ...draft,
-        id,
-        ingredients:draft.ingredients.filter(ingredient=>ingredient.name),
-        steps:draft.steps.filter(step=>step.action),
-        image_paths:photos.snapshot()
-      };
       saving=true;
-      form.inert=true;
       saveButton.disabled=true;
+      cancelButton.disabled=true;
+      feedback.start();
       try {
+        if(photos.hasPendingURL() && !await photos.addPendingURL()) return;
+        if(!form.isConnected)return;
+        form.inert=true;
+        const draft=readDraft();
+        id??=recipeId(draft.title);
+        const out={
+          ...draft,
+          id,
+          ingredients:draft.ingredients.filter(ingredient=>ingredient.name),
+          steps:draft.steps.filter(step=>step.action),
+          image_paths:photos.snapshot()
+        };
         if(await onSave(out)===true) {
           savedDraft=JSON.stringify(draft);
           savedPhotos=photos.snapshot();
           updateDraftState();
         }
+      } catch(error) {
+        feedback.fail(error);
       } finally {
         saving=false;
         form.inert=false;
         saveButton.disabled=photos.isBusy();
+        cancelButton.disabled=false;
+        feedback.finish();
       }
     });
     return hasUnsavedChanges;
   }
-  return {renderEditor,renderEditorActions,bindEditor,openSelector,escapeHtml,recipeId,ingredientId,ingredientName,meatTypes};
+  return {renderEditor,renderEditorActions,bindEditor,bindSaveFeedback,openSelector,escapeHtml,recipeId,ingredientId,ingredientName,meatTypes};
 })();

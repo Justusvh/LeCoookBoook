@@ -47,12 +47,17 @@ function unpackUpload(headers, body) {
   };
 }
 
-function fakeDrive() {
+function fakeDrive(timers={setTimeout,clearTimeout}) {
   const storage = new Map();
   const entries = new Map([[rootId, {id:rootId, name:"Family", mimeType:folderType, capabilities:{canAddChildren:true}}]]);
   const uploads = [];
+  const requests = [], objectURLs = {created:[],revoked:[]};
   let nextId = 0;
-  const faults = {root: null, list: null, upload: null, move:null};
+  const faults = {root: null, list: null, upload: null, move:null,beforeRequest:null};
+  class FixtureURL extends URL {
+    static createObjectURL(blob) { const url=URL.createObjectURL(blob); objectURLs.created.push(url); return url; }
+    static revokeObjectURL(url) { objectURLs.revoked.push(url); URL.revokeObjectURL(url); }
+  }
   function add(entry) {
     const file = {...entry, id: `drive-${++nextId}`};
     entries.set(file.id, file);
@@ -71,6 +76,8 @@ function fakeDrive() {
     assert.equal(endpoint.hostname, "www.googleapis.com");
     assert.equal(options.headers.Authorization, "Bearer fixture-token");
     assert.equal(endpoint.searchParams.get("supportsAllDrives"), "true");
+    requests.push(url);
+    if(faults.beforeRequest) await faults.beforeRequest(endpoint,options);
     const id = endpoint.pathname.split("/").at(-1);
     if (endpoint.pathname.startsWith("/drive/v3/files")) {
       if (!options.method || options.method === "GET") {
@@ -139,14 +146,128 @@ function fakeDrive() {
   const context = vm.createContext({
     window:{LECOOOKBOOOK_CONFIG:{googleDriveFolderId:rootId}},
     localStorage:{getItem:key=>storage.get(key)??null,setItem:(key,value)=>storage.set(key,value)},
-    fetch,Blob,URL,URLSearchParams,crypto:webcrypto,console,Intl
+    fetch,Blob,URL:FixtureURL,URLSearchParams,crypto:webcrypto,console,Intl,AbortController,
+    setTimeout:timers.setTimeout,clearTimeout:timers.clearTimeout
   });
   vm.runInContext(`${inventorySource}\n${cookbookSettingsSource}\n${source}\nglobalThis.testService = RecipeService;`,context,{filename:"recipeService.js"});
   const recordedRecipes = () => [...entries.values()].filter(file=>
     file.mimeType==="application/json" && String(file.name||"").endsWith(".json") && file.name!=="cookbook-settings.json" && !file.trashed
   );
-  return {service:context.testService, entries, uploads, storage, faults, recordedRecipes,context};
+  return {service:context.testService, entries, uploads, storage, faults, recordedRecipes,context,requests,objectURLs};
 }
+
+function requestTimers() {
+  const active=new Map();
+  let nextId=0;
+  return {
+    active,
+    setTimeout(callback,delay) {
+      assert.equal(delay,60000);
+      const id=++nextId;
+      active.set(id,callback);
+      return id;
+    },
+    clearTimeout(id) { active.delete(id); },
+    expire() {
+      assert.equal(active.size,1);
+      active.values().next().value();
+    }
+  };
+}
+function untilAborted(signal) {
+  return new Promise((resolve,reject)=>{
+    if(signal.aborted) reject(signal.reason);
+    else signal.addEventListener("abort",()=>reject(signal.reason),{once:true});
+  });
+}
+
+test("stalled Drive save requests abort with a useful timeout and can be retried",async()=>{
+  const timers=requestTimers();
+  const {service,faults,requests,recordedRecipes}=fakeDrive(timers);
+  await service.initDrive("fixture-token");
+  assert.equal(timers.active.size,0,"Successful requests must release their timers");
+  let signal;
+  faults.beforeRequest=(endpoint,options)=>{
+    signal=options.signal;
+    return untilAborted(signal);
+  };
+  const before=requests.length;
+  const saving=service.save(recipe("stalled"));
+  assert.ok(signal,"The request must receive a real abort signal");
+  timers.expire();
+  await assert.rejects(saving,error=>error.reason==="driveRequestTimeout"&&/whether the recipe was saved/.test(error.message));
+  assert.equal(signal.aborted,true);
+  assert.equal(requests.length,before+1,"A timeout must not trigger an automatic retry");
+  assert.equal(recordedRecipes().length,0);
+  assert.equal(timers.active.size,0);
+  faults.beforeRequest=null;
+  await service.save(recipe("stalled"));
+  assert.equal(recordedRecipes().length,1);
+  assert.equal(timers.active.size,0);
+  faults.list=new Error("Network unavailable");
+  await assert.rejects(service.save(recipe("offline")),/Network unavailable/);
+  assert.equal(timers.active.size,0,"Rejected requests must also release their timers");
+});
+
+test("Drive timeouts also cover reading metadata and upload response bodies",async()=>{
+  for(const phase of ["metadata","upload"]) {
+    const timers=requestTimers();
+    const {service,context,recordedRecipes}=fakeDrive(timers);
+    await service.initDrive("fixture-token");
+    const originalFetch=context.fetch;
+    let responseReady;
+    const reached=new Promise(resolve=>responseReady=resolve);
+    let signal;
+    context.fetch=async(url,options)=>{
+      const response=await originalFetch(url,options);
+      const upload=url.startsWith("https://www.googleapis.com/upload/");
+      if(upload!==(phase==="upload")) return response;
+      signal=options.signal;
+      return {
+        ok:response.ok,status:response.status,
+        [upload?"json":"text"]:()=>{
+          responseReady();
+          return untilAborted(signal);
+        }
+      };
+    };
+    const saving=service.save(recipe(`stalled-${phase}`));
+    await reached;
+    assert.equal(signal.aborted,false);
+    timers.expire();
+    await assert.rejects(saving,error=>error.reason==="driveRequestTimeout");
+    assert.equal(signal.aborted,true);
+    assert.equal(timers.active.size,0);
+    if(phase==="upload") assert.equal(recordedRecipes().length,1,"A timed-out response may follow a completed remote write");
+  }
+});
+
+test("cache write failures accurately report when a recipe was already saved to Drive",async()=>{
+  for(const key of [cacheKey,"lecoookboook.local-recipes.v1"]) {
+    const {service,context,recordedRecipes}=fakeDrive();
+    await service.initDrive("fixture-token");
+    const originalWrite=context.localStorage.setItem;
+    const cause=Object.assign(new Error("Storage full"),{name:"QuotaExceededError"});
+    context.localStorage.setItem=(target,value)=>{
+      if(target===key) throw cause;
+      originalWrite(target,value);
+    };
+    await assert.rejects(service.save(recipe("saved-remotely")),error=>
+      error.recipeSaved===true&&error.reason==="recipeCacheWriteFailed"&&
+      error.savedRecipe.id==="saved-remotely"&&error.cause===cause&&/saved to Google Drive/.test(error.message)
+    );
+    assert.equal(recordedRecipes().length,1);
+    assert.equal(JSON.parse(recordedRecipes()[0].bytes).id,"saved-remotely");
+  }
+});
+
+test("local-only storage failures retain their cause without claiming a Drive save",async()=>{
+  const {service,context,recordedRecipes}=fakeDrive();
+  const cause=Object.assign(new Error("Storage full"),{name:"QuotaExceededError"});
+  context.localStorage.setItem=()=>{throw cause;};
+  await assert.rejects(service.save(recipe("local")),error=>error===cause&&!error.recipeSaved);
+  assert.equal(recordedRecipes().length,0);
+});
 
 test("shared Drive storage requests the full Drive scope", () => {
   assert.match(configSource,/googleDriveScope:\s*"https:\/\/www\.googleapis\.com\/auth\/drive"/);
@@ -570,7 +691,10 @@ test("a failed folder move still leaves the newly saved recipe reachable at its 
   addRecipe(entries,"old-json","old-folder",recipe("old",{author:"fixture@example.com"}));
   await service.initDrive("fixture-token");
   faults.move=true;
-  await assert.rejects(service.save(recipe("old",{category:"Dinner",rating:5})),error=>error.status===403&&error.recipeSaved===true&&/JSON was saved/.test(error.message));
+  await assert.rejects(service.save(recipe("old",{category:"Dinner",rating:5})),error=>
+    error.status===403&&error.recipeSaved===true&&error.savedRecipe.id==="old"&&
+    error.savedRecipe.rating===5&&/JSON was saved/.test(error.message)
+  );
   assert.deepEqual(entries.get("old-folder").parents,[rootId]);
   const reloaded=(await service.list()).find(item=>item.id==="old");
   assert.equal(reloaded.rating,5);
@@ -642,4 +766,132 @@ test("saving or deleting a mixed legacy folder never moves or hides another reci
   assert.ok(!entries.get("mixed-folder").trashed);
   assert.ok(!child.trashed);
   assert.deepEqual(Array.from(await service.list(),item=>item.id),["child"]);
+});
+
+function deferred() {
+  let resolve;
+  const promise=new Promise(done=>{resolve=done;});
+  return {promise,resolve};
+}
+function addBackgrounds(entries) {
+  addFolder(entries,"backgrounds-folder","backgrounds");
+  for(const name of ["default.png","christmas.png","easter.png"]) {
+    entries.set(name,{id:name,name,mimeType:"image/png",parents:["backgrounds-folder"],bytes:Buffer.from(name)});
+  }
+}
+
+test("Drive backgrounds use the requested filename and cache only its matching image",async()=>{
+  const {service,entries,context,requests,objectURLs}=fakeDrive();
+  addBackgrounds(entries);
+  context.window.LECOOOKBOOOK_CONFIG.appBackgroundFile="christmas.png";
+  await service.initDrive("fixture-token");
+  const christmas=await service.loadAppBackgroundImage();
+  assert.equal(await (await fetch(christmas)).text(),"christmas.png");
+  assert.equal(service.appBackgroundImageSource(),christmas);
+  assert.equal(service.appBackgroundImageSource("default.png"),"");
+  const standard=await service.loadAppBackgroundImage("default.png");
+  assert.equal(await (await fetch(standard)).text(),"default.png");
+  assert.notEqual(christmas,standard);
+  assert.equal(service.appBackgroundImageSource("christmas.png"),christmas);
+  assert.equal(service.appBackgroundImageSource("default.png"),standard);
+  assert.equal(await service.loadAppBackgroundImage("christmas.png"),christmas);
+  const media=requests.filter(url=>new URL(url).searchParams.get("alt")==="media");
+  assert.equal(media.filter(url=>new URL(url).pathname.endsWith("/christmas.png")).length,1);
+  const queries=requests.map(url=>new URL(url).searchParams.get("q")||"");
+  assert.ok(queries.some(query=>query.includes("name='christmas.png'")));
+  assert.ok(queries.some(query=>query.includes("name='default.png'")));
+  service.disconnectDrive();
+  assert.equal(service.appBackgroundImageSource("christmas.png"),"");
+  assert.deepEqual(objectURLs.revoked.sort(),[christmas,standard].sort());
+  await assert.rejects(fetch(christmas));
+});
+
+test("concurrent background loads stay isolated when a different image finishes first",async()=>{
+  const {service,entries,faults,requests,objectURLs}=fakeDrive();
+  addBackgrounds(entries);
+  await service.initDrive("fixture-token");
+  const started=deferred(),release=deferred();
+  faults.beforeRequest=async endpoint=>{
+    if(endpoint.pathname.endsWith("/christmas.png")&&endpoint.searchParams.get("alt")==="media") { started.resolve(); await release.promise; }
+  };
+  const first=service.loadAppBackgroundImage("christmas.png");
+  const duplicate=service.loadAppBackgroundImage("christmas.png");
+  await started.promise;
+  const easter=await service.loadAppBackgroundImage("easter.png");
+  assert.equal(await (await fetch(easter)).text(),"easter.png");
+  assert.equal(service.appBackgroundImageSource("christmas.png"),"");
+  release.resolve();
+  const christmas=await first;
+  assert.equal(await duplicate,christmas);
+  assert.equal(await (await fetch(christmas)).text(),"christmas.png");
+  assert.equal(service.appBackgroundImageSource("easter.png"),easter);
+  assert.equal(service.appBackgroundImageSource("christmas.png"),christmas);
+  assert.equal(requests.filter(url=>new URL(url).pathname.endsWith("/christmas.png")).length,1);
+  assert.equal(objectURLs.created.length,2);
+  service.disconnectDrive();
+  assert.equal(objectURLs.revoked.length,2);
+});
+
+test("missing, empty or non-image backgrounds return no source instead of another cached image",async()=>{
+  const {service,entries,objectURLs}=fakeDrive();
+  addBackgrounds(entries);
+  entries.get("easter.png").bytes=Buffer.alloc(0);
+  entries.get("default.png").mimeType="text/plain";
+  await service.initDrive("fixture-token");
+  const christmas=await service.loadAppBackgroundImage("christmas.png");
+  assert.equal(await service.loadAppBackgroundImage("missing.png"),"");
+  assert.equal(await service.loadAppBackgroundImage("easter.png"),"");
+  assert.equal(await service.loadAppBackgroundImage("default.png"),"");
+  assert.equal(await service.loadAppBackgroundImage(""),"");
+  assert.equal(await service.loadAppBackgroundImage("../christmas.png"),"");
+  assert.equal(service.appBackgroundImageSource("missing.png"),"");
+  assert.equal(service.appBackgroundImageSource("easter.png"),"");
+  assert.equal(service.appBackgroundImageSource("christmas.png"),christmas);
+  assert.equal(objectURLs.created.length,1);
+  service.disconnectDrive();
+});
+
+test("disconnect during folder lookup stops a background request before downloading media",async()=>{
+  const {service,entries,faults,requests,objectURLs}=fakeDrive();
+  addBackgrounds(entries);
+  await service.initDrive("fixture-token");
+  const started=deferred(),release=deferred();
+  faults.beforeRequest=async endpoint=>{
+    if(endpoint.searchParams.get("q")?.includes("name='backgrounds'")) { started.resolve(); await release.promise; }
+  };
+  const loading=service.loadAppBackgroundImage("christmas.png");
+  await started.promise;
+  service.disconnectDrive();
+  release.resolve();
+  assert.equal(await loading,"");
+  assert.equal(service.appBackgroundImageSource("christmas.png"),"");
+  assert.ok(!requests.some(url=>new URL(url).pathname.endsWith("/christmas.png")));
+  assert.equal(objectURLs.created.length,0);
+});
+
+test("a stale image cannot repopulate the cache after reconnecting with the same token",async()=>{
+  const {service,entries,faults,objectURLs}=fakeDrive();
+  addBackgrounds(entries);
+  await service.initDrive("fixture-token");
+  const started=deferred(),release=deferred();
+  let paused=false;
+  faults.beforeRequest=async endpoint=>{
+    if(!paused&&endpoint.pathname.endsWith("/christmas.png")&&endpoint.searchParams.get("alt")==="media") {
+      paused=true;started.resolve();await release.promise;
+    }
+  };
+  const stale=service.loadAppBackgroundImage("christmas.png");
+  await started.promise;
+  service.disconnectDrive();
+  await service.initDrive("fixture-token");
+  entries.get("christmas.png").bytes=Buffer.from("new session image");
+  const current=await service.loadAppBackgroundImage("christmas.png");
+  release.resolve();
+  assert.equal(await stale,"");
+  assert.equal(service.appBackgroundImageSource("christmas.png"),current);
+  assert.equal(await (await fetch(current)).text(),"new session image");
+  assert.equal(objectURLs.created.length,1);
+  assert.equal(objectURLs.revoked.length,0);
+  service.disconnectDrive();
+  assert.deepEqual(objectURLs.revoked,[current]);
 });

@@ -46,7 +46,7 @@ Out of Scope: Social networking features, automated grocery ordering, nutritiona
 - Recipe Editor: Form interface to create or update a JSON recipe card.
 - Cooking Mode: Full-screen interface displaying individual steps, timers, and progress indicators.
 - Shopping List: Recipe selection, servings, combined ingredient checklist, copy, and print.
-- Settings: Shared Cookbook categories, origin colors, and maximum pot count, separated from personal theme, default servings, and default units (Recipe default, Metric, or Imperial).
+- Settings: Shared Cookbook categories, origin colors, and maximum pot count, separated from personal theme, background selection/appearance, default servings, and default units (Recipe default, Metric, or Imperial).
 
 ## Success Criteria
 
@@ -55,7 +55,7 @@ Out of Scope: Social networking features, automated grocery ordering, nutritiona
 - Shared cookbook settings load from cookbook-settings.json; browser preferences stay personal. Connected settings saves detect conflicting remote changes.
 - Cooking mode correctly bundles steps and provides functioning timers.
 - Shopping lists scale selected recipes and combine compatible amounts without losing descriptive quantities. They follow the saved default units, using metric when Recipe default is selected. A saved Metric / Imperial switch changes the list display, copy, and print without changing shared recipe data.
-- Vegetarian filtering includes Vegan recipes, while Vegan filtering remains specific to Vegan recipes. Vegan recipes show both labels without rewriting their saved classification.
+- All six dashboard filters allow multiple selections, matching any selected option within each filter and every active filter group. Selecting Vegetarian also selects Vegan by default; either checkbox can then be adjusted independently. Recipes display only their saved classification, so Vegan recipes show only Vegan while retaining vegetarian search matches.
 - Ingredient-aware conversion uses curated mass equivalents for recognized solids; liquids and unknown ingredient densities remain volumes. Original saved quantities and the original-units option remain available.
 - Interface remains fully functional when offline after initial load, provided user has cached assets.
 - Device screen remains active during the execution of the Cooking Mode.
@@ -74,9 +74,10 @@ Out of Scope: Social networking features, automated grocery ordering, nutritiona
 
 ### Dashboard
 - Header: Logo, SearchBar, FilterBar (Category, Time, Rating, Origin, Meat, PotCount), LayoutToggle (Grid/List).
+- Filters: Checkbox dropdowns allow multiple selections, matching any selected option within each group and every active group. Time and pot count use Up to limits; ratings use minimum stars.
 - Main: Category sections with headings and horizontal separators, each containing a RecipeGrid. Empty categories are hidden. Existing custom recipe categories remain visible even if removed from the configured choices.
 - RecipeCard: Displays recipe image, title, category, rating, and origin color strip. Reads from local Drive-sync cache.
-- Dietary labels: Vegan recipes also display Vegetarian. Vegetarian filtering/search includes both classifications; the Vegan filter includes only Vegan recipes.
+- Dietary labels: Recipes display only their saved classification, so Vegan recipes show only Vegan. Selecting Vegetarian also selects Vegan by default; either checkbox remains independently adjustable. Vegan alone matches only Vegan recipes, and vegetarian search includes both classifications.
 
 ### RecipeDetail
 - Header: Transparent toolbar for Recipes/Back and author Edit controls. Individual button surfaces remain for legibility; there is no shared background box.
@@ -102,7 +103,7 @@ Out of Scope: Social networking features, automated grocery ordering, nutritiona
 
 ### Settings
 - Cookbook: Editable category list, origin colors, and maximum pot count, stored in the shared Drive root when connected and on this device otherwise.
-- Your preferences: Theme, default servings, and default units, stored only in this browser.
+- Your preferences: Theme, background selection/appearance, default servings, and default units, stored only in this browser. Background offers a visual radio picker for Default, Christmas, and Easter, plus live-preview Visibility/Saturation sliders and Reset.
 - Default units: Recipe default, Metric, or Imperial, saved for this browser. Recipe default is the initial preference and shows recipe measurements as written; Metric and Imperial convert recipe ingredients and cooking prep.
 - A changed default clears temporary recipe swaps and resets the shopping-list units to the new preference, with metric as the fallback for Recipe default. Recipes, serving counts, and checked shopping items are preserved.
 
@@ -134,7 +135,7 @@ Represents an individual recipe document stored as a JSON file in Google Drive.
 - **cook_time** (number, required) — Total time in minutes.
 - **servings** (number, optional) — Original number of people the ingredient amounts serve. User adjustments change displayed amounts without changing the saved recipe.
 - **rating** (number, required) — 1 to 5 integer.
-- **meat_type** (string, required) — e.g., Poultry, Beef, Vegan, Vegetarian. Keep the saved single classification; derive the additional Vegetarian label and filter membership for Vegan recipes at display time.
+- **meat_type** (string, required) — e.g., Poultry, Beef, Vegan, Vegetarian. Keep and display the saved single classification. Retain both dietary search terms for Vegan recipes; selecting the Vegetarian filter also selects Vegan by default, with independently adjustable checkboxes.
 - **pot_count** (number, required) — Number of pots/pans required. New recipes and imports use the shared maximum; older recipes retain higher saved values when edited.
 - **ingredients** (array, required) — List of objects with a plain ingredient name, quantity, optional ID, and optional free-text `prep` note. Cooking Mode uses the amounts and prep notes to build the opening checklist. Shopping lists match ingredient names and compatible quantity dimensions.
 - **steps** (array, required) — Ordered actions with ingredient IDs, heat, duration in minutes, and an optional `stage` of `prep`, `cook`, or `finish`. Set duration to 0 for steps without a timer. Use an empty array when the prep checklist covers the entire recipe.
@@ -146,7 +147,7 @@ Stored in cookbook-settings.json in the configured Drive root, with a browser ca
 - **categories** — Ordered list of names. Defaults: Dinner, Breakfast, Starter, Dessert, Drink, Sauce, Bread. Uncategorized is a reserved fallback added to UI choices; legacy custom recipe labels are retained.
 - **originColors** — Canonical country/region names mapped to six-digit hex colors. Registering a new origin assigns and saves a random palette color without changing existing colors.
 - **maxPotCount** — Whole number from 1 to 100; default 3. Governs new editor/import values and dashboard filter choices.
-- Unknown shared fields are preserved. Personal theme, default servings, default units, and recipe serving overrides are excluded from shared settings.
+- Unknown shared fields are preserved. Personal theme, background selection/appearance, default servings, default units, and recipe serving overrides are excluded from shared settings.
 - Connected writes re-read remote settings and check changes against the loaded baseline to avoid silently replacing another editor's changes. Write failures are reported before the UI claims success.
 
 ### LocalShoppingList
@@ -159,6 +160,8 @@ Stored in browser localStorage, separately from shared recipes and settings.
 - The saved shopping-list unit system follows Default units unless manually changed using the list switch. Recipe default falls back to metric (g/kg and mL/L) for the combined list. Imperial view uses oz/lb and imperial fl oz/pints, with the same system applied to checklist amounts, source amounts, copy, and print. Changing this display setting preserves checked items and the original shared recipe quantities.
 
 ### LocalSettings
+- **backgroundFile** optionally stores one of the three built-in image filenames. An absent value uses the configured background, currently Default (`default.png`); a matching selected filename on Drive overrides the built-in image while connected.
+- **backgroundSaturation** (0–150%) and **backgroundOpacity** (Visibility, 0–100%) store personal appearance overrides. Missing overrides use theme-default saturation (88% light, 82% dark) and 100% visibility; zero is valid. Reset clears the saved selection and slider overrides when Save Settings succeeds.
 - **defaultUnitSystem** stores the browser preference: Recipe default, Metric, or Imperial. An absent preference starts at Recipe default, which displays recipe measurements as written.
 - Metric or Imperial converts recipe ingredients and cooking prep. Per-recipe swaps temporarily override this preference; changing Default units clears those swaps and resets the shopping list to the new default, with metric as its fallback for Recipe default.
 - Default-unit changes preserve original recipe quantities, serving counts, and checked shopping items.
@@ -271,6 +274,7 @@ Le CoookBoook is playful, organized, and approachable, using a vibrant palette a
 
 ### Dashboard Layout
 - FilterBar: Horizontal row at top, 16px gap between filters.
+- Filter dropdowns: Checkboxes support multiple selections with clear-selection actions. Match any selected option within each filter and every active filter group. Time and pot count show Up to limits; ratings show minimum stars.
 - Grid: 4 columns (desktop), 3 columns (tablet), 1 column (mobile).
 - Grid Gap: 24px.
 - Card dimensions: Min-height 300px, responsive width to container.
@@ -294,10 +298,13 @@ Le CoookBoook is playful, organized, and approachable, using a vibrant palette a
 - Form padding: 32px.
 - Input spacing: 24px vertical between form fields.
 - Category selector sits with recipe metadata and follows the shared cookbook category order.
+- Card emoji uses a preview button that opens the full searchable emoji picker in a modal, with category navigation, skin-tone choices, and a Use default action. The picker fits mobile screens and follows the selected theme.
+- Ratings remain on the recipe detail page. The editor preserves the existing rating and does not show a rating field.
 
 ### Settings Layout
 - Shared Cookbook controls and Your preferences occupy separate cards, with a clear indication of Drive-shared versus device-only saving.
 - Cookbook includes a category list, maximum pot count, and origin colors. Personal preferences include appearance, default servings, and default units.
+- Background sits under Your preferences with a visual radio grid for Default, Christmas, and Easter, followed by Visibility (0–100%) and Saturation (0–150%) sliders, current percentage labels, and Reset. Image and appearance choices preview immediately; Save Settings stores them only in this browser. The grid wraps to fit mobile widths and keeps labels visible.
 - Categories use individual name rows with a remove icon and an Add category button, matching the origin controls. Add and remove actions take effect when Save Settings is pressed; duplicate, empty, invalid, and reserved names receive field validation.
 
 ### CookingMode Layout
@@ -316,15 +323,17 @@ Le CoookBoook is playful, organized, and approachable, using a vibrant palette a
 # 6. Interactions & states
 
 ## Interaction Flows
-1. Adding a Recipe: User opens Add Recipe, chooses a category, and enters the title, origin, time, rating, and ingredients. The import prompt includes schema version 2, shared categories, and the configured pot limit. It prefers metric amounts supplied by the source, ingredient-specific mass equivalents for solids, and metric volumes for liquids; it does not apply water density to every cup measure. Legacy imports without a category use Uncategorized. Step inputs use "ING" to open ingredient selection.
+1. Adding a Recipe: User opens Add Recipe, chooses a category, and enters the title, origin, time, and ingredients. Card emoji opens a locally bundled full picker with search, category navigation, skin-tone choices, and Use default. Selecting an emoji updates the editor preview; closing or pressing Escape returns focus to the trigger. Navigation closes the picker so delayed selections cannot change a different recipe. Ratings are managed on the recipe detail page; the editor preserves an existing rating. The import prompt includes schema version 2, shared categories, and the configured pot limit. It prefers metric amounts supplied by the source, ingredient-specific mass equivalents for solids, and metric volumes for liquids; it does not apply water density to every cup measure. Legacy imports without a category use Uncategorized. Step inputs use "ING" to open ingredient selection.
 2. Cooking Mode: The user selects a recipe, starts cooking, and works through the prep checklist and steps. Finish saves the recipe in cooking history and returns directly to the recipe.
 3. Shopping List: Users select one or more recipes and set servings. The combined ingredient checklist recalculates and saves immediately whenever a selection or serving count changes. They can also add a recipe directly from its detail page using its current servings. The first click confirms Added ✓ and stays on the recipe. Clicking Added ✓ opens the list if the recipe snapshot and servings already match; changing either makes the next click add or update those amounts first. Revisited recipes recognize an existing matching addition. Compatible quantities combine; descriptive amounts, ranges, package sizes, and incompatible measures keep their meaning. Users check off items, copy or print the list, or clear the plan. Selections and checked items save in the browser.
 4. Shopping Units: The list follows Settings default units, using metric for Recipe default, including converted spoon amounts. The top-right Metric / Imperial switch immediately changes the checklist, source amounts, copy, and print; its setting persists in this browser. Counts and unknown text remain unchanged, and recognized weights inside package descriptions convert. Switching units preserves checked items and the original shared recipes.
 5. Default Units: Users choose Recipe default, Metric, or Imperial in Settings. Recipe default is the initial preference and shows original recipe measurements; explicit Metric or Imperial applies to recipe ingredients and cooking prep. A manual recipe swap or shopping-list switch can override the default. Changing the global default clears temporary recipe swaps and resets list units to the new preference, using metric for Recipe default, while preserving recipes, servings, and checked items.
 6. Cookbook Settings: Users edit categories, origin colors, and the pot limit separately from personal preferences. Connected saves check the latest Drive file against their loaded baseline; conflicting changes are reported instead of silently overwritten. New origins receive a saved random color.
 7. Category Changes: The dashboard groups recipes and offers a category filter. On an explicit author save, a changed category moves the existing recipe folder and keeps recipe/photo IDs. Connecting or browsing reads legacy and categorized layouts without moving data.
-8. Dietary Filtering: Vegetarian includes Vegetarian and Vegan recipes; Vegan includes only Vegan recipes. Vegan cards and detail pages show both labels, with the original meat_type stored unchanged.
-9. Ingredient-Aware Conversion: Recipe ingredients, cooking prep, and shopping lists use curated known-ingredient mass equivalents for recognized solids and volume for liquids or unknown densities. A US cup of plain/all-purpose flour can display approximately 120 g while a cup of stock displays approximately 237 mL. The original recipe values remain available through the existing unit controls.
+8. Dietary Filtering: Selecting Vegetarian also checks Vegan by default. Each checkbox can then be adjusted independently, so Vegetarian alone matches Vegetarian recipes and Vegan alone matches Vegan recipes. Cards and detail pages display only the saved classification, so Vegan recipes show only Vegan, with the original meat_type stored unchanged. Vegetarian search still includes Vegan recipes.
+9. Dashboard Filters: All six dropdowns allow multiple selections. Match any selected option within a group and every active group; empty groups impose no restriction. Time and pot count retain upper limits, while ratings retain minimum-star limits.
+10. Ingredient-Aware Conversion: Recipe ingredients, cooking prep, and shopping lists use curated known-ingredient mass equivalents for recognized solids and volume for liquids or unknown densities. A US cup of plain/all-purpose flour can display approximately 120 g while a cup of stock displays approximately 237 mL. The original recipe values remain available through the existing unit controls.
+11. Background Appearance: In Settings → Your preferences → Background, users choose Default, Christmas, or Easter from a visual radio grid. Visibility (0–100%) fades the image into the theme background and Saturation (0–150%) adjusts color, with 0% grayscale and 100% original color. Image, slider, and theme changes preview immediately. Leaving Settings without saving restores the saved selection and appearance. Reset previews the configured background (currently Default), 100% visibility, and theme-default saturation (88% light, 82% dark); Save Settings persists the choice or reset only in this browser. App and cooking backgrounds use the selected built-in image or its matching Drive override without changing image files or shared settings.
 
 ## Screen States
 ### Recipe Dashboard
@@ -399,9 +408,10 @@ Le CoookBoook is playful, organized, and approachable, using a vibrant palette a
 11. Change a recipe category, reload, and confirm the editor, card, category grouping, and filter agree. Verify imports follow shared category choices and preserve legacy Uncategorized recipes.
 12. Load flat legacy and nested categorized recipes together. Save one authorized recipe to change its category, and verify only that folder moves while its ID and photos remain intact.
 13. Connect two clients to shared settings, change categories/colors/pot limits, and check remote conflict handling. Confirm theme, servings, and units stay personal, caches are isolated by configured folder, and invalid or future shared schemas do not overwrite saved data.
-14. Check that the Recipes/Edit toolbar has no shared background box, Vegetarian results include Vegan recipes, and the Vegan filter remains specific. Confirm the saved meat_type is unchanged.
+14. Check that the Recipes/Edit toolbar has no shared background box, selecting Vegetarian also checks Vegan, and either checkbox can then be adjusted independently. Verify Vegan alone shows only Vegan recipes, cards and detail pages show only the saved classification, and the saved meat_type is unchanged. Check multiple selections within each filter, combinations across filters, clear-selection actions, and the existing time/rating/pot limits.
 15. Add a recipe to the shopping list and verify the first click stays on the recipe with Added ✓, the next matching click opens the list, and changed servings update the addition first.
 16. Compare recognized flour cups with stock cups in recipe ingredients, cooking prep, and shopping totals: metric results should use approximate mass for known flour and volume for stock. Verify unknown densities remain volumes, original values remain available, and import guidance prefers source metric amounts.
+17. Preview each background choice and slider extremes in both themes, then leave Settings without saving and verify the saved selection returns. Save, reload, and confirm the personal choice persists; Reset should return the configured image and theme-default sliders. Check matching Drive overrides, cooking mode, mobile layout, and heading contrast, including Easter's transparent background.
 
 ---
 

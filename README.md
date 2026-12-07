@@ -6,9 +6,13 @@ Run the regression tests with `node --test` on Node.js 22 or newer. The Drive te
 
 Recipes are grouped by category on the dashboard and can be filtered by category. Choose a category in the editor or include it in imported recipe JSON. The starting categories are Dinner, Breakfast, Starter, Dessert, Drink, Sauce, and Bread; older recipes without a category appear under **Uncategorized**. Existing custom categories remain visible when reading older recipes.
 
-The **Vegetarian** filter includes Vegan recipes, while **Vegan** shows only Vegan recipes. Vegan recipes display both labels without changing their saved classification.
+In the recipe editor, **Card emoji → Choose emoji** opens the full picker with search, categories, and skin-tone choices. The picker and emoji data are bundled locally; **Use default** clears a custom choice. Ratings are managed on the recipe detail page, and editing a recipe preserves its existing rating.
 
-**Settings → Cookbook** controls categories, origin colors, and the maximum pot count (1–100). These settings share a root `cookbook-settings.json` file when Drive is connected. New origins receive a saved random palette color. The shared cache is scoped to the configured Drive folder, and connected saves check for conflicting remote changes before writing. Without Drive, cookbook changes save on this device. **Your preferences** keeps theme, default servings, and default units personal to this browser.
+All six filter dropdowns support multiple selections. Recipes can match any selected option within a filter and must match every active filter group. Time and pot count use **Up to** limits; ratings use minimum stars. Selecting a time also checks all lower time options; each checkbox can still be adjusted afterward.
+
+Selecting **Vegetarian** also checks **Vegan** by default. You can then adjust either checkbox independently: Vegetarian alone shows Vegetarian recipes, and Vegan alone shows Vegan recipes. Cards and recipe details display only the saved classification (**Vegan** for Vegan recipes), while vegetarian search still includes Vegan recipes.
+
+**Settings → Cookbook** controls categories, origin colors, and the maximum pot count (1–100). These settings share a root `cookbook-settings.json` file when Drive is connected. New origins receive a saved random palette color. The shared cache is scoped to the configured Drive folder, and connected saves check for conflicting remote changes before writing. Without Drive, cookbook changes save on this device. **Your preferences** keeps theme, background appearance, default servings, and default units personal to this browser.
 
 Open **Shopping list** to select recipes and choose servings. The combined ingredient checklist recalculates and saves automatically whenever you change a selection or serving count. You can also use **Add to shopping list** on a recipe to use its currently selected servings. The first click confirms **Added ✓** and keeps you on the recipe. Clicking **Added ✓** again opens the list when that recipe and its servings are already included; changing the recipe or servings makes the next click update the addition. This state is also recognized when you revisit a recipe.
 
@@ -24,9 +28,13 @@ In **Settings → Default units**, choose **Recipe default**, **Metric**, or **I
 
 Serve this folder with a static HTTP server on port 8000, then open `http://localhost:8000`. The shopping utility is available directly at `http://localhost:8000/#/shopping-list`. In VS Code, open the preview URL using the integrated browser or Simple Browser to keep it in an editor tab.
 
+The bottom-left version badge identifies the loaded build. Local source shows `v0.1.0-dev`; published builds show `v0.1.<deployment-run-number>` and a short commit ID. Hover for the build time, or click the published badge to open its exact commit.
+
 ## Deploy to GitHub Pages
 
 This repository includes a GitHub Actions workflow at `.github/workflows/static.yml` that deploys the site on every push to `main`.
+
+Before uploading the site, the workflow runs `node scripts/stamp-version.cjs` to generate `version.js` from the workflow run number and commit SHA. Every push starts a new run, so the version advances automatically; manual deployments also advance it. Matching cache versions are applied to local scripts and styles. Reload an open tab to load a newer build. Workflow reruns keep their version number and use a separate attempt cache key.
 
 ### 1) Push this project to GitHub
 
@@ -87,6 +95,8 @@ Select **Connect Drive** in the app before saving to the shared collection. A co
 
 After the first successful connection, the browser remembers the short-lived Google access token on that device and restores Drive automatically when the app is reopened. The app silently renews the token before it expires while Google still has an authorized sign-in for the browser. Because browser OAuth does not provide a permanent refresh token, a new connection may still be required if the Google authorization is revoked, the browser sign-in changes, or its site data is cleared.
 
-The app ships with a tiled default background at `backgrounds/default.png`. If the root Drive folder also contains `backgrounds/default.png`, that Drive image overrides the built-in one while Drive is connected.
+Choose **Default**, **Christmas**, or **Easter** from the visual picker in **Settings → Your preferences → Background**. The selection saves only in this browser. Until a personal choice is saved, the app uses `appBackgroundFile` in `config.js`, currently `default.png`. Built-in images live in `backgrounds/`. Default uses the bright original artwork; lower Saturation to soften its colors. A matching filename in the shared Drive `backgrounds` folder overrides the selected built-in image while connected; when it is absent, the selected built-in image remains visible.
+
+**Visibility** (0–100%) fades the image into the theme background: 0% hides it and 100% shows it fully. **Saturation** (0–150%) runs from grayscale through original color at 100% to boosted color at 150%. Image choices and sliders preview immediately; **Save Settings** saves the selection and appearance only in this browser, and leaving Settings without saving restores the saved background. **Reset** previews the configured background plus theme defaults—100% visibility and 88% saturation in light mode or 82% in dark mode—then Save Settings keeps the reset. These controls apply to the page and cooking mode without changing image files or shared cookbook settings.
 
 Google Drive edit access and permission for the OAuth app are separate. The configured shared-folder workflow uses Google's full `drive` scope because the app needs access to a folder and files that it did not create. The account must still be shared on the folder with edit access. In Google Auth Platform's **Data Access** page, ensure the Google Drive scope is declared for the OAuth consent screen.

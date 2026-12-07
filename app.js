@@ -1,6 +1,6 @@
 const App = (() => {
   const app=document.getElementById("app");
-  let recipes=[], layout="grid", driveConnected=false, connectingDrive=false, filter={search:"",category:"",time:"",rating:"",origin:"",meat:"",pots:""};
+  let recipes=[], layout="grid", driveConnected=false, connectingDrive=false, filter={search:"",category:[],time:[],rating:[],origin:[],meat:[],pots:[]};
   let draftCheck=null, renderedHash=null, routeIndex=0, cookActionObserver=null;
   const pendingRatings=new Set();
   const DRIVE_OAUTH_STATE_KEY="lecoookboook.drive-oauth-state.v1";
@@ -8,7 +8,10 @@ const App = (() => {
   const DRIVE_REFRESH_SAFETY_WINDOW=60000;
   const discardMessage="You have unsaved recipe changes. Leave without saving?";
   const countries=["India","France","Italy","Japan","Mexico","Spain","Thailand","United States"];
+  const timeOptions=["15","30","45","60"];
+  const backgrounds=[{file:"default.png",label:"Default"},{file:"christmas.png",label:"Christmas"},{file:"easter.png",label:"Easter"}];
   let filtersExpanded=false, driveRefreshTimer=null, savingSettings=false;
+  let displayedBackgroundFile="";
 
   function originOptions(colors) {
     const options = new Map(countries.map(name => [Inventory.originKey(name), name]));
@@ -19,7 +22,6 @@ const App = (() => {
   async function init() {
     bindGlobal();
     applyTheme();
-    applyBackgroundImage(RecipeService.appBackgroundImageSource());
     recipes=RecipeService.getCache();
     const redirected=consumeDriveRedirect();
     route();
@@ -27,21 +29,70 @@ const App = (() => {
     else if(redirected?.access_token) await completeDriveConnection(redirected);
     else await restoreDriveConnection();
   }
-  function applyTheme() {
-    const theme=Inventory.getSettings().theme||"system";
+  function applyTheme(settings=Inventory.getSettings()) {
+    const theme=settings.theme||"system";
     const dark=theme==="dark"||(theme==="system"&&matchMedia("(prefers-color-scheme:dark)").matches);
     document.documentElement.dataset.theme=dark?"dark":"light";
+    applyBackgroundAppearance(settings);
+    const file=selectedBackgroundFile(settings);
+    applyBackgroundImage(RecipeService.appBackgroundImageSource(file),file);
   }
-  function applyBackgroundImage(source) {
-    if(source) {
-      document.documentElement.style.setProperty("--app-bg-image",`url("${source}")`);
-      return;
+  function normalizeBackgroundFile(file) {
+    const filename=file==="default-bright.png"?"default.png":file;
+    return backgrounds.some(background=>background.file===filename)?filename:null;
+  }
+  function selectedBackgroundFile(settings=Inventory.getSettings()) {
+    const configured=window.LECOOOKBOOOK_CONFIG?.appBackgroundFile;
+    return normalizeBackgroundFile(settings.backgroundFile)||normalizeBackgroundFile(configured)||"default.png";
+  }
+  function backgroundPercent(value,maximum) {
+    return typeof value==="number"&&Number.isFinite(value)?Math.round(Math.max(0,Math.min(maximum,value))):null;
+  }
+  function backgroundAppearance(settings) {
+    const theme=settings.theme||"system";
+    const dark=theme==="dark"||(theme==="system"&&matchMedia("(prefers-color-scheme:dark)").matches);
+    return {dark,saturation:backgroundPercent(settings.backgroundSaturation,150)??(dark?82:88),opacity:backgroundPercent(settings.backgroundOpacity,100)??100};
+  }
+  function applyBackgroundAppearance(settings) {
+    const appearance=backgroundAppearance(settings);
+    const style=document.documentElement.style;
+    for(const [key,value,maximum] of [["--app-bg-saturation",settings.backgroundSaturation,150],["--app-bg-opacity",settings.backgroundOpacity,100]]) {
+      const percent=backgroundPercent(value,maximum);
+      if(percent===null) style.removeProperty(key);
+      else style.setProperty(key,String(percent/100));
     }
-    document.documentElement.style.removeProperty("--app-bg-image");
+    const fadedLight=!appearance.dark&&(appearance.opacity<=60||selectedBackgroundFile(settings)==="easter.png");
+    style.setProperty("--page-heading-color",fadedLight?"var(--text-primary)":"#FFF3DB");
+    style.setProperty("--page-heading-shadow",fadedLight?"none":"0 1px 3px #1C1917");
+  }
+  function applyBackgroundImage(source,file=selectedBackgroundFile()) {
+    displayedBackgroundFile=file;
+    const imageSource=source||`backgrounds/${encodeURIComponent(file)}`;
+    document.documentElement.style.setProperty("--app-bg-image",`url("${imageSource}")`);
+  }
+  async function refreshBackgroundImage(settings=Inventory.getSettings()) {
+    const file=selectedBackgroundFile(settings);
+    applyBackgroundImage(RecipeService.appBackgroundImageSource(file),file);
+    if(!driveConnected) return;
+    try { await RecipeService.loadAppBackgroundImage(file); } catch { /* Keep the built-in background available offline. */ }
+    if(displayedBackgroundFile===file) applyBackgroundImage(RecipeService.appBackgroundImageSource(file),file);
   }
   function bindGlobal() {
     window.addEventListener("hashchange",route);
-    document.addEventListener("keydown",e=>{if(e.key==="Escape")document.querySelector(".selector-modal")?.remove();});
+    document.addEventListener("keydown",e=>{
+      if(e.key!=="Escape") return;
+      document.querySelector(".selector-modal")?.remove();
+      document.querySelectorAll(".filter-multiselect[open]").forEach(menu=>{
+        menu.open=false;
+        menu.querySelector("summary").focus();
+      });
+    });
+    document.addEventListener("click",event=>{
+      if(!event.target.isConnected) return;
+      document.querySelectorAll(".filter-multiselect[open]").forEach(menu=>{
+        if(!menu.contains(event.target)) menu.open=false;
+      });
+    });
   }
   function warnBeforeUnload(event) {
     if (!draftCheck?.()) return;
@@ -118,6 +169,8 @@ const App = (() => {
       return;
     }
 
+    applyTheme();
+    EmojiPicker.close();
     watchDraft();
     document.querySelector(".selector-modal")?.remove();
     cookActionObserver?.disconnect();
@@ -151,26 +204,23 @@ const App = (() => {
     const cookbook=RecipeService.getCookbookSettings();
     const categories=CookbookSettings.categories(recipes);
     const potCounts=[...new Set([...Array.from({length:cookbook.maxPotCount+1},(_,index)=>index),...recipes.map(recipe=>recipe.pot_count).filter(value=>Number.isSafeInteger(value)&&value>=0)])].sort((a,b)=>a-b);
-    if(filter.category) {
-      const selectedCategory=CookbookSettings.categoryName(filter.category);
-      filter.category=categories.includes(selectedCategory)?selectedCategory:"";
-    }
-    if(filter.pots&&!potCounts.includes(Number(filter.pots))) filter.pots="";
+    filter.category=[...new Set(filter.category.map(value=>CookbookSettings.categoryName(value)).filter(value=>categories.includes(value)))];
+    filter.pots=filter.pots.filter(value=>potCounts.includes(Number(value)));
     const originColors=Inventory.originColors(recipes);
     const originNames=originOptions(originColors);
-    const selectedOrigin=Inventory.originKey(filter.origin);
-    const activeFilters=Object.entries(filter).filter(([key,value])=>key!=="search"&&value).length;
+    const selectedOrigins=new Set(filter.origin.map(value=>Inventory.originKey(value)));
+    const activeFilters=Object.entries(filter).filter(([key,value])=>key!=="search"&&value.length).length;
     const filtered=recipes.filter(r=>{
       const q=filter.search.toLowerCase();
       const origin=Inventory.originName(r.origin,originNames);
       const category=CookbookSettings.categoryName(r.category);
       if(q&&!`${r.title} ${r.origin} ${origin} ${dietaryLabels(r.meat_type).join(" ")} ${category}`.toLowerCase().includes(q))return false;
-      if(filter.category&&category!==CookbookSettings.categoryName(filter.category))return false;
-      if(filter.time&&r.cook_time>Number(filter.time))return false;
-      if(filter.rating&&r.rating<Number(filter.rating))return false;
-      if(selectedOrigin&&Inventory.originKey(origin)!==selectedOrigin)return false;
-      if(filter.meat&&!dietaryLabels(r.meat_type).includes(filter.meat))return false;
-      if(filter.pots&&r.pot_count>Number(filter.pots))return false;
+      if(filter.category.length&&!filter.category.includes(category))return false;
+      if(filter.time.length&&!filter.time.some(value=>r.cook_time<=Number(value)))return false;
+      if(filter.rating.length&&!filter.rating.some(value=>r.rating>=Number(value)))return false;
+      if(selectedOrigins.size&&!selectedOrigins.has(Inventory.originKey(origin)))return false;
+      if(filter.meat.length&&!filter.meat.includes(r.meat_type))return false;
+      if(filter.pots.length&&!filter.pots.some(value=>r.pot_count<=Number(value)))return false;
       return true;
     });
     const groups=categories.map(category=>({category,recipes:filtered.filter(recipe=>CookbookSettings.categoryName(recipe.category)===category)})).filter(group=>group.recipes.length);
@@ -182,12 +232,15 @@ const App = (() => {
       <div class="recipe-search">
         <div class="search-toolbar">
           <div class="search"><span class="search-icon" aria-hidden="true">⌕</span><input id="search" class="input" aria-label="Search recipes" placeholder="Search recipes…" value="${Forms.escapeHtml(filter.search)}"></div>
-          <button type="button" class="button button-ghost filter-toggle" id="toggle-filters" aria-controls="recipe-filters" aria-expanded="${filtersExpanded}">Filters${activeFilters ? ` (${activeFilters})` : ""}</button>
+          <div class="filter-actions">
+            <button type="button" class="button button-ghost filter-toggle" id="toggle-filters" aria-controls="recipe-filters" aria-expanded="${filtersExpanded}">Filters${activeFilters ? ` (${activeFilters})` : ""}</button>
+            <button type="button" class="button button-ghost filter-reset" id="clear-filters" ${activeFilters?"":"disabled"}>Clear filters</button>
+          </div>
           <div class="layout-toggle"><button id="grid-layout" class="${layout==="grid"?"active":""}" aria-label="Grid view">▦</button><button id="list-layout" class="${layout==="list"?"active":""}" aria-label="List view">☷</button></div>
         </div>
         <div class="filter-options" id="recipe-filters" role="group" aria-label="Recipe filters" ${filtersExpanded?"":"hidden"}>
           ${filterSelect("category","Category",categories)}
-          ${filterSelect("time","Time",["15","30","45","60"],"minutes")}
+          ${filterSelect("time","Time",timeOptions,"minutes")}
           ${filterSelect("rating","Rating",["3","4","5"],"stars")}
           ${filterSelect("origin","Origin",originNames)}
           ${filterSelect("meat","Meat",Forms.meatTypes)}
@@ -204,19 +257,56 @@ const App = (() => {
       filtersExpanded=!filtersExpanded;
       filterToggle.setAttribute("aria-expanded",String(filtersExpanded));
       document.getElementById("recipe-filters").hidden=!filtersExpanded;
+      if(!filtersExpanded) document.querySelectorAll(".filter-multiselect[open]").forEach(menu=>{menu.open=false;});
     });
-    document.querySelectorAll("[data-filter]").forEach(select=>select.addEventListener("change",()=>{
-      const key=select.dataset.filter;
-      filter[key]=select.value;
+    document.querySelectorAll("[data-filter-option]").forEach(input=>input.addEventListener("change",()=>{
+      const key=input.dataset.filterOption;
+      const value=input.value;
+      const scrollTop=input.closest(".filter-menu").scrollTop;
+      updateFilterSelection(key,value,input.checked);
       renderDashboard();
-      document.querySelector(`[data-filter="${key}"]`).focus();
+      const menu=document.querySelector(`[data-filter="${key}"]`);
+      menu.open=true;
+      [...menu.querySelectorAll("[data-filter-option]")].find(option=>option.value===value)?.focus({preventScroll:true});
+      menu.querySelector(".filter-menu").scrollTop=scrollTop;
     }));
+    document.querySelectorAll("[data-clear-filter]").forEach(button=>button.addEventListener("click",()=>{
+      const key=button.dataset.clearFilter;
+      filter[key]=[];
+      renderDashboard();
+      const menu=document.querySelector(`[data-filter="${key}"]`);
+      menu.open=true;
+      menu.querySelector("summary").focus({preventScroll:true});
+    }));
+    document.getElementById("clear-filters").addEventListener("click",()=>{
+      Object.keys(filter).filter(key=>key!=="search").forEach(key=>{filter[key]=[];});
+      renderDashboard();
+      document.getElementById("toggle-filters").focus();
+    });
     document.getElementById("grid-layout").addEventListener("click",()=>{layout="grid";renderDashboard();});
     document.getElementById("list-layout").addEventListener("click",()=>{layout="list";renderDashboard();});
     document.querySelectorAll(".recipe-card").forEach(c=>c.addEventListener("click",()=>location.hash=`#/recipe/${encodeURIComponent(c.dataset.id)}`));
   }
+  function updateFilterSelection(key,value,checked) {
+    const selected=new Set(filter[key]);
+    if(checked) {
+      selected.add(value);
+      if(key==="time") timeOptions.filter(option=>Number(option)<Number(value)).forEach(option=>selected.add(option));
+      if(key==="meat"&&value==="Vegetarian") selected.add("Vegan");
+    } else selected.delete(value);
+    filter[key]=key==="time"?[...selected].sort((a,b)=>Number(a)-Number(b)):[...selected];
+  }
+  function filterOptionLabel(key,value,suffix="") {
+    if(key==="time") return `Up to ${value} minutes`;
+    if(key==="rating") return `${value}+ stars`;
+    if(key==="pots") return `Up to ${value} ${Number(value)===1?"pot":"pots"}`;
+    return `${value}${suffix?" "+suffix:""}`;
+  }
   function filterSelect(key,label,options,suffix="") {
-    return `<select class="input filter-select" data-filter="${key}" aria-label="${label}"><option value="">${label}</option>${options.map(v=>`<option value="${Forms.escapeHtml(v)}" ${filter[key]==String(v)?"selected":""}>${Forms.escapeHtml(v)}${suffix?" "+suffix:""}</option>`).join("")}</select>`;
+    const selected=filter[key];
+    const summary=selected.length===1?`${label}: ${filterOptionLabel(key,selected[0],suffix)}`:selected.length?`${label} (${selected.length})`:label;
+    const title=selected.length?`${label}: ${selected.map(value=>filterOptionLabel(key,value,suffix)).join(", ")}`:label;
+    return `<details class="filter-select filter-multiselect" data-filter="${key}"><summary class="input filter-summary" title="${Forms.escapeHtml(title)}"><span class="filter-summary-text">${Forms.escapeHtml(summary)}</span></summary><div class="filter-menu"><fieldset class="filter-choices"><legend class="sr-only">${Forms.escapeHtml(label)}</legend>${options.map(value=>`<label class="filter-choice"><input type="checkbox" data-filter-option="${key}" value="${Forms.escapeHtml(value)}" ${selected.includes(String(value))?"checked":""}><span>${Forms.escapeHtml(filterOptionLabel(key,value,suffix))}</span></label>`).join("")}</fieldset><button type="button" class="filter-clear" data-clear-filter="${key}" ${selected.length?"":"disabled"}>Clear selection</button></div></details>`;
   }
   function recipeArtwork(recipe,fallbackClass) {
     const source=RecipePhotos.cover(recipe);
@@ -225,7 +315,7 @@ const App = (() => {
   }
   function dietaryLabels(meatType) { return meatType==="Vegan"?["Vegan","Vegetarian"]:[meatType]; }
   function card(r, origin, originColors) {
-    return `<article class="card recipe-card" data-id="${Forms.escapeHtml(r.id)}"><div class="origin-strip" style="background:${Forms.escapeHtml(originColors[origin]||"#F59E0B")}"></div><div class="card-image">${recipeArtwork(r,"card-placeholder")}</div><div class="card-body"><div class="card-title-row"><h3>${Forms.escapeHtml(r.title)}</h3><span class="rating">★ ${r.rating}</span></div><p class="recipe-category-label">${Forms.escapeHtml(CookbookSettings.categoryName(r.category))}</p><div class="card-meta"><span>${r.cook_time} min</span><span class="card-diets">${dietaryLabels(r.meat_type).map(label=>`<span>${Forms.escapeHtml(label)}</span>`).join("")}</span></div></div></article>`;
+    return `<article class="card recipe-card" data-id="${Forms.escapeHtml(r.id)}"><div class="origin-strip" style="background:${Forms.escapeHtml(originColors[origin]||"#F59E0B")}"></div><div class="card-image">${recipeArtwork(r,"card-placeholder")}</div><div class="card-body"><div class="card-title-row"><h3>${Forms.escapeHtml(r.title)}</h3><span class="rating">★ ${r.rating}</span></div><p class="recipe-category-label">${Forms.escapeHtml(CookbookSettings.categoryName(r.category))}</p><div class="card-meta"><span>${r.cook_time} min</span><span class="card-diets">${Forms.escapeHtml(r.meat_type)}</span></div></div></article>`;
   }
   function detailStep(step, index, ingredients) {
     const names=(step.ingredient_ids||[]).map(id=>Forms.ingredientName(ingredients,id)).join(", ");
@@ -425,7 +515,7 @@ const App = (() => {
               <span class="tag">${Forms.escapeHtml(CookbookSettings.categoryName(r.category))}</span>
               <span class="tag">${Forms.escapeHtml(r.cook_time)} min</span>
               <span class="tag" style="border-left:4px solid ${Forms.escapeHtml(originColors[origin]||"#F59E0B")}">${Forms.escapeHtml(origin)}</span>
-              ${dietaryLabels(r.meat_type).map(label=>`<span class="tag">${Forms.escapeHtml(label)}</span>`).join("")}
+              <span class="tag">${Forms.escapeHtml(r.meat_type)}</span>
               <span class="tag">${Forms.escapeHtml(r.pot_count)} ${r.pot_count===1?"pot":"pots"}</span>
               ${renderRecipeRating(r)}
             </div>
@@ -603,6 +693,7 @@ const App = (() => {
   }
   function renderSettings() {
     const settings=Inventory.getSettings();
+    const background=backgroundAppearance(settings);
     const cookbook=RecipeService.getCookbookSettings();
     const originColors=Inventory.originColors(recipes);
     const configuredFolder=window.LECOOOKBOOOK_CONFIG?.googleDriveFolderId||"";
@@ -625,6 +716,12 @@ const App = (() => {
         <section class="card settings-card" aria-labelledby="personal-settings-heading">
           <h2 id="personal-settings-heading">Your preferences</h2>
           <div class="field"><label for="theme">Color mode</label><select id="theme" class="input">${[["system","System"],["light","Light"],["dark","Dark"]].map(([value,label])=>`<option value="${value}" ${settings.theme===value?"selected":""}>${label}</option>`).join("")}</select></div>
+          <section class="background-settings" aria-labelledby="background-settings-heading">
+            <div class="background-slider-heading"><h3 id="background-settings-heading">Background</h3><button type="button" class="button button-ghost" id="reset-background">Reset</button></div>
+            <div class="background-picker" role="radiogroup" aria-labelledby="background-settings-heading">${backgrounds.map(({file,label})=>`<label class="background-option"><input type="radio" name="background-file" value="${file}" ${selectedBackgroundFile(settings)===file?"checked":""}><img src="backgrounds/${file}" alt="" loading="lazy" width="240" height="104"><span>${label}</span><svg class="background-selected" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 4 4L19 6"/></svg></label>`).join("")}</div>
+            <div class="field"><div class="background-range-label"><label for="background-opacity">Visibility</label><output id="background-opacity-value" for="background-opacity">${background.opacity}%</output></div><input class="background-range" id="background-opacity" type="range" min="0" max="100" step="1" value="${background.opacity}" aria-valuetext="${background.opacity}% visibility"></div>
+            <div class="field"><div class="background-range-label"><label for="background-saturation">Saturation</label><output id="background-saturation-value" for="background-saturation">${background.saturation}%</output></div><input class="background-range" id="background-saturation" type="range" min="0" max="150" step="1" value="${background.saturation}" aria-valuetext="${background.saturation}% saturation"></div>
+          </section>
           <div class="field"><label for="default-unit-system">Default units</label><select id="default-unit-system" class="input">${[["original","Recipe default"],["metric","Metric"],["imperial","Imperial"]].map(([value,label])=>`<option value="${value}" ${RecipeUnits.defaultSystem(settings)===value?"selected":""}>${label}</option>`).join("")}</select></div>
           <div class="field"><label for="default-target-servings">Default servings</label><input id="default-target-servings" class="input" type="number" min="1" step="1" value="${RecipeUnits.servingCount(settings.defaultServings)||""}" placeholder="Use each recipe’s serving count"></div>
           <h3>Google Drive</h3><p class="small">${configuredFolder?"Folder configured: "+Forms.escapeHtml(configuredFolder):"No Google Drive folder configured."}</p><p class="small">${configuredClient?(driveConnected?"Connected. New saves go to Google Drive.":"Connect Drive to save recipes to the shared folder."):"OAuth Web Client ID is not configured in config.js."}</p>
@@ -632,6 +729,33 @@ const App = (() => {
       </div>
     </main>`);
     bindShell();
+    const backgroundDraft={backgroundFile:normalizeBackgroundFile(settings.backgroundFile),backgroundSaturation:backgroundPercent(settings.backgroundSaturation,150),backgroundOpacity:backgroundPercent(settings.backgroundOpacity,100)};
+    const opacitySlider=document.getElementById("background-opacity");
+    const saturationSlider=document.getElementById("background-saturation");
+    function previewBackground() {
+      const draft={...settings,...backgroundDraft,theme:document.getElementById("theme").value};
+      const appearance=backgroundAppearance(draft);
+      applyTheme(draft);
+      document.querySelectorAll('[name="background-file"]').forEach(input=>{input.checked=input.value===selectedBackgroundFile(draft);});
+      for(const [name,value] of [["opacity",appearance.opacity],["saturation",appearance.saturation]]) {
+        document.getElementById(`background-${name}`).value=value;
+        document.getElementById(`background-${name}-value`).value=`${value}%`;
+        document.getElementById(`background-${name}`).setAttribute("aria-valuetext",`${value}% ${name==="opacity"?"visibility":"saturation"}`);
+      }
+    }
+    document.querySelectorAll('[name="background-file"]').forEach(input=>input.addEventListener("change",()=>{
+      backgroundDraft.backgroundFile=input.value;
+      previewBackground();
+      void refreshBackgroundImage({...settings,...backgroundDraft});
+    }));
+    opacitySlider.addEventListener("input",()=>{backgroundDraft.backgroundOpacity=Number(opacitySlider.value);previewBackground();});
+    saturationSlider.addEventListener("input",()=>{backgroundDraft.backgroundSaturation=Number(saturationSlider.value);previewBackground();});
+    document.getElementById("theme").addEventListener("change",previewBackground);
+    document.getElementById("reset-background").addEventListener("click",()=>{
+      backgroundDraft.backgroundFile=null;backgroundDraft.backgroundSaturation=null;backgroundDraft.backgroundOpacity=null;
+      previewBackground();
+      void refreshBackgroundImage({...settings,...backgroundDraft});
+    });
     const categoryList=document.getElementById("cookbook-categories");
     const addCategory=document.getElementById("add-category");
     const categoryInputs=()=>[...categoryList.querySelectorAll(".cookbook-category-name")];
@@ -679,7 +803,8 @@ const App = (() => {
         if(!input.reportValidity()) return;
       }
       const previousUnitSystem=RecipeUnits.defaultSystem();
-      const personal={...settings,theme:document.getElementById("theme").value,defaultUnitSystem:document.getElementById("default-unit-system").value,defaultServings:RecipeUnits.servingCount(servingInput.value)};
+      const personal={...settings,...backgroundDraft,theme:document.getElementById("theme").value,defaultUnitSystem:document.getElementById("default-unit-system").value,defaultServings:RecipeUnits.servingCount(servingInput.value)};
+      for(const key of ["backgroundFile","backgroundSaturation","backgroundOpacity"]) if(personal[key]===null) delete personal[key];
       const editedOrigins=new Map();
       const knownOrigins=originOptions(originColors);
       document.querySelectorAll(".origin-row").forEach(row=>{
@@ -743,6 +868,10 @@ const App = (() => {
     catch(error) { console.warn("Could not save the color for this origin.",error); }
     return saved;
   }
+  function rememberSavedRecipe(saved) {
+    if (recipes.some(item=>item.id===saved.id)) recipes=recipes.map(item=>item.id===saved.id?saved:item);
+    else recipes=[saved,...recipes];
+  }
   async function saveAndOpen(recipe,message,form) {
     if(connectingDrive) throw new Error("Wait for Google Drive to finish connecting, then save again.");
     const conflict=recipeConflict(recipe);
@@ -753,14 +882,14 @@ const App = (() => {
     try { saved=await persistRecipe({...recipe,id:saveId}); }
     catch(error) {
       if(error?.recipeSaved) {
-        await refreshRecipes(false);
+        if(error.savedRecipe) rememberSavedRecipe(error.savedRecipe);
         throw new Error(driveErrorMessage(error));
       }
-      const details=shared ? driveErrorMessage(error) : "Try again.";
-      throw new Error(`Could not save the recipe. ${details}`);
+      const details=shared ? driveErrorMessage(error) : localSaveErrorMessage(error);
+      const summary=error?.reason==="driveRequestTimeout" ? "Could not confirm the save." : "Could not save the recipe.";
+      throw new Error(`${summary} ${details} Your changes are still here.`);
     }
-    if (recipes.some(item=>item.id===saved.id)) recipes=recipes.map(item=>item.id===saved.id?saved:item);
-    else recipes=[saved,...recipes];
+    rememberSavedRecipe(saved);
     toast(shared ? `${message} to Google Drive.` : `${message} on this device. Connect Drive and save it again to share it.`);
     if (form.isConnected) {
       watchDraft();
@@ -768,17 +897,28 @@ const App = (() => {
     } else if (location.hash==="#/" || !location.hash) renderDashboard();
     return true;
   }
-  async function saveManualRecipe(recipe,form) {
-    try { return await saveAndOpen(recipe,"Recipe saved",form); }
-    catch(error) { toast(error.message); return false; }
+  function saveManualRecipe(recipe,form) {
+    return saveAndOpen(recipe,"Recipe saved",form);
+  }
+  function localSaveErrorMessage(error) {
+    if(error?.name==="QuotaExceededError") return "This browser is out of storage. Free up some space and try again.";
+    if(error?.name==="SecurityError") return "This browser is blocking site storage. Allow storage for this site and try again.";
+    return error?.message || "Try again.";
   }
   function driveErrorMessage(error) {
+    if(error?.recipeSaved && error.reason==="recipeCacheWriteFailed") return "The recipe was saved to Google Drive, but this browser could not update its local copy. Check that site storage is allowed and has free space, then reload.";
     if(error?.recipeSaved) return "The recipe was saved, but its folder could not be moved to the category. It is still available in its previous folder. Save again to finish organizing it.";
     const status=Number(error?.status??error?.result?.error?.code);
     const reason=error?.reason??error?.result?.error?.errors?.[0]?.reason;
+    if(reason==="driveRequestTimeout") return "Google Drive did not respond in time. Check your connection and whether the recipe was saved before trying again.";
     if(status===401) return "Your Google Drive session expired. Connect Drive again and retry.";
+    if(reason==="recipeOwnedByAnotherAuthor") return "Only the author of this recipe can save changes. Sign in with the author's Google account.";
     if(reason==="appNotAuthorizedToFile") return "This app hasn’t been granted access to the shared recipe folder.";
+    if(reason==="storageQuotaExceeded") return "Google Drive is out of storage. Free up space and try again.";
+    if(status===429||reason==="rateLimitExceeded"||reason==="userRateLimitExceeded") return "Google Drive is busy. Wait a moment and try again.";
+    if(status>=500) return "Google Drive is temporarily unavailable. Try again in a moment.";
     if(status===403||status===404) return "Check that the signed-in Google account can edit the shared recipe folder and that the app has access to it.";
+    if(error?.name==="TypeError"&&/fetch|network|load/i.test(error.message||"")) return "Could not reach Google Drive. Check your internet connection and try again.";
     return error instanceof Error ? error.message : "Google Drive could not complete the request. Try again.";
   }
   function consumeDriveRedirect() {
@@ -831,7 +971,7 @@ const App = (() => {
       driveConnected=true;
       if(!DriveOAuthCache.save(response)&&!silent) toast("Connected, but this browser could not remember the Drive session.");
       scheduleDriveRefresh(response);
-      applyBackgroundImage(await RecipeService.loadAppBackgroundImage());
+      await refreshBackgroundImage();
       if(!silent) toast("Connected to Google Drive");
       return true;
     } catch(error) {

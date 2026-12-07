@@ -8,9 +8,10 @@
 
 ### Dashboard
 - Header: Logo, SearchBar, FilterBar (Category, Time, Rating, Origin, Meat, PotCount), LayoutToggle (Grid/List).
+- Filters: Checkbox dropdowns allow multiple selections, matching any selected option within each group and every active group. Time and pot count use Up to limits; ratings use minimum stars.
 - Main: Category sections with headings and horizontal separators, each containing a RecipeGrid. Empty categories are hidden. Existing custom recipe categories remain visible even if removed from the configured choices.
 - RecipeCard: Displays recipe image, title, category, rating, and origin color strip. Reads from local Drive-sync cache.
-- Dietary labels: Vegan recipes also display Vegetarian. Vegetarian filtering/search includes both classifications; the Vegan filter includes only Vegan recipes.
+- Dietary labels: Recipes display only their saved classification, so Vegan recipes show only Vegan. Selecting Vegetarian also selects Vegan by default; either checkbox remains independently adjustable. Vegan alone matches only Vegan recipes, and vegetarian search includes both classifications.
 
 ### RecipeDetail
 - Header: Transparent toolbar for Recipes/Back and author Edit controls. Individual button surfaces remain for legibility; there is no shared background box.
@@ -36,7 +37,7 @@
 
 ### Settings
 - Cookbook: Editable category list, origin colors, and maximum pot count, stored in the shared Drive root when connected and on this device otherwise.
-- Your preferences: Theme, default servings, and default units, stored only in this browser.
+- Your preferences: Theme, background selection/appearance, default servings, and default units, stored only in this browser. Background offers a visual radio picker for Default, Christmas, and Easter, plus live-preview Visibility/Saturation sliders and Reset.
 - Default units: Recipe default, Metric, or Imperial, saved for this browser. Recipe default is the initial preference and shows recipe measurements as written; Metric and Imperial convert recipe ingredients and cooking prep.
 - A changed default clears temporary recipe swaps and resets the shopping-list units to the new preference, with metric as the fallback for Recipe default. Recipes, serving counts, and checked shopping items are preserved.
 
