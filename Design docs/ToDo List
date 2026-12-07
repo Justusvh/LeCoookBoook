@@ -1,6 +1,39 @@
 ########## General Updates ##############
 
-No open items remain on the current todo list.
+In cooking mode -
+The clock should be locked to the top right corner.
+The step window should be centered in the middle of the screen.
+The step ingredience should be listed from teh bottom left corner going up.
+The timer should play a sound when finished (be sure it turns off when switching step or pressing stop.
+In the step intructions, give the ingredince a different color to the main text so they stand out. show text color options in the settings with an example that will actively update when changing the colors. The background and text settings should be per user stored in cache. 
+
+Next stuff:
+When there are no recipes in the filter it shows a bright white window with the button "Add Recipe". It shouldn't be bright white, it should match the rest of the theme.
+Making changes freese the navigation and inputs. Change the saving to be async or run in the background (account for people changing inputs mid background save).
+
+Filtering:
+You should not be able to see a filter option that results in no items shown.
+Remove the multi selection from time, rating and pot count. for time and pot when you select one it is up too and including the number, change the title of the dropdown to reflect "up to ...".  for the rating, the ratings of the filtered meals must be "at or above" the number, again the title shoudl refelct that.
+For filters with no selection, also reflect that in the title of the dropdown for example "Pot Count (any)"
+
+In edit mode - 
+Remove "Type or ING" for the ingredient field prompt.
+The adding step is hard to do - there should be ample room to write multiple lines. Rearange it so vertically its The step intructions then the ingredience, then the temperature and timings.
+
+Admin stuff -
+Allow the owner of the google drive file to have admin privilages on all recipes.
+Make some options in the settings only visible to the admin: Categories, Origin Colors (change "origin" globably to "cuisine").
+Remove the "max pots/pans" limit entirely, it doesn't need that.
+
+Shopping list:
+Use the image proved for the title just like "Recipe" on the other page, same with Settings
+Remove the "choosen recipes" list, instead have a search bar where you can search and add them to a list of selected ones where you can edit the quantities.
+
+
+New stuff:
+
+Add a tab up top that is called "Help". when someone presses that it should show a new page with a read me, and a full explinations on how to add new recipes manually and with ai.
+
 
 
 ########### Completed Updates ###################
