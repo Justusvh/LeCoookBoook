@@ -164,7 +164,7 @@ const App = (() => {
     });
     app.innerHTML=shell(`<main class="main dashboard-page">
       <header class="dashboard-head">
-        <h1>Your recipes</h1>
+        <h1 class="dashboard-title"><img src="assets/recipes-title.png" alt="Recipes"></h1>
         <button class="button button-primary" id="add-recipe"><span aria-hidden="true">＋</span> Add Recipe</button>
       </header>
       <div class="recipe-search">
