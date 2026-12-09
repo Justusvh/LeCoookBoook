@@ -14,6 +14,17 @@ Add a "Human" tag. Any recipe tagged human should have an emoji on them too to i
 In the settings, add a list of Perminent ingredience (items that will always be highlighted in text even if not on their ingredience list. Add "Salt" & "Pepper" to that list.
 
 The timer needs to be able to handle seconds too (such as whisk for 30 seconds).
+Remove the "Heat" section.
+
+When saving a recipe it shoudl save in thebackground and back me straight back out to the normal recipe view
+
+
+in the recipe:
+Add the ingredience highlights to the steps shown there too.
+Remove the "Cook", "heat" and ingredience line thats grey in the steps.
+When you select one of the ingredience it should highlight the stup it is used in. (Idealy for pc/mac users it should already subtly highlight the step on mouse over).
+
+it should group ingreience by their sections.
 
 ########### Completed Updates ###################
 
