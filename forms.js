@@ -1,5 +1,6 @@
 const Forms = (() => {
   const meatTypes = ["Poultry", "Beef", "Pork", "Fish", "Vegetarian", "Vegan"];
+  const stepStages = new Map([["prep","Prep"],["cook","Cook"],["finish","Finish"]]);
 function recipeId(value="") {
   const slug=String(value).trim().toLowerCase().replace(/[^a-z0-9]+/g,"-").replace(/^-|-$/g,"");
   return slug || "recipe";
@@ -11,6 +12,71 @@ function recipeId(value="") {
       ?? id;
   }
   function escapeHtml(value="") { return String(value).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#039;"}[c])); }
+  function stepIngredients(step,ingredients) {
+    const items=Array.isArray(ingredients)?ingredients:[];
+    const ids=Array.isArray(step.ingredient_ids)?new Set(step.ingredient_ids):[];
+    return [...ids].map(id=>{
+      const ingredient=items.find(item=>(item.id??ingredientId(item.name))===id);
+      return {name:ingredient?.name??ingredientName([],id),ingredient};
+    });
+  }
+  function stepStageLabel(stage) { return stepStages.get(stage); }
+  function stepInstruction(step,ingredients,{expandShortActions=false}={}) {
+    const action=String(step.action||"Cook");
+    const shortAction=/^\p{L}+(?:-\p{L}+)*$/u.test(action)&&ingredients.length>0;
+    return shortAction&&(expandShortActions||!stepStageLabel(step.stage))
+      ? `${action} ${ingredients.map(item=>item.name).join(", ")}` : action;
+  }
+  function ingredientNameVariants(name) {
+    const label=name.trim().replace(/\s+/g," ");
+    if(!/[\p{L}\p{N}]/u.test(label)) return [];
+    if(/(?:tomato|potato|ch|sh|x)es$/i.test(label)) return [label,label.slice(0,-2)];
+    if(/[^aeiou]ies$/i.test(label)) return [label,label.slice(0,-3)+"y"];
+    if(/[^aeiou]y$/i.test(label)) return [label,label.slice(0,-1)+"ies"];
+    if(/(?:tomato|potato|ch|sh|x)$/i.test(label)) return [label,label+"es"];
+    if(/[a-z]s$/i.test(label)&&!/(?:ss|us|is)$/i.test(label)) return [label,label.slice(0,-1)];
+    if(/[a-z]$/i.test(label)&&!/s$/i.test(label)) return [label,label+"s"];
+    return [label];
+  }
+  function ingredientPhrases(ingredients) {
+    const names=new Set();
+    for(const ingredient of ingredients) {
+      if(typeof ingredient?.name!=="string") continue;
+      const {name}=ingredient;
+      const canonical=Inventory.ingredientInfo(name).name;
+      for(const variant of [...ingredientNameVariants(name),...ingredientNameVariants(canonical)]) names.add(variant);
+    }
+    return [...names].sort((a,b)=>b.length-a.length).map(name=>name.replace(/[.*+?^${}()|[\]\\]/g,"\\$&").replace(/ /g,"\\s+"));
+  }
+  function ingredientMentionParts(instruction,ingredients) {
+    const phrases=ingredientPhrases(ingredients);
+    if(!phrases.length) return [instruction];
+    // Match whole phrases in the original text so escaping cannot change the visible words.
+    const word="[\\p{L}\\p{M}\\p{N}_]";
+    return instruction.split(new RegExp(`(?<!${word})(${phrases.join("|")})(?!${word})`,"giu"));
+  }
+  function highlightIngredients(instruction,ingredients) {
+    return ingredientMentionParts(instruction,ingredients).map((text,index)=>{
+      const escaped=escapeHtml(text);
+      return index%2?`<span class="cook-ingredient-mention">${escaped}</span>`:escaped;
+    }).join("");
+  }
+  function mentionedIngredients(instruction,ingredients,linked) {
+    const mentions=ingredientMentionParts(instruction,ingredients).filter((text,index)=>index%2);
+    const used=new Set(linked);
+    if(!mentions.length) return used;
+    const patterns=ingredients.flatMap(ingredient=>{
+      const phrases=ingredientPhrases([ingredient]);
+      return phrases.length?[{ingredient,pattern:new RegExp(`^(?:${phrases.join("|")})$`,"iu")}]:[];
+    });
+    for(const mention of mentions) {
+      const matches=patterns.filter(({pattern})=>pattern.test(mention)).map(({ingredient})=>ingredient);
+      const linkedMatches=matches.filter(ingredient=>linked.has(ingredient));
+      // When names are ambiguous, honor the step's saved ingredient links.
+      for(const ingredient of linkedMatches.length?linkedMatches:matches) used.add(ingredient);
+    }
+    return used;
+  }
   function sectionName(value) { return typeof value==="string"?value.trim().replace(/\s+/g," "):""; }
   function sectionGroups(items) {
     const groups=[];
@@ -444,5 +510,5 @@ function recipeId(value="") {
     });
     return hasUnsavedChanges;
   }
-  return {renderEditor,renderEditorActions,bindEditor,bindSaveFeedback,openSelector,escapeHtml,recipeId,ingredientId,ingredientName,sectionName,sectionGroups,meatTypes};
+  return {renderEditor,renderEditorActions,bindEditor,bindSaveFeedback,openSelector,escapeHtml,recipeId,ingredientId,ingredientName,stepIngredients,stepStageLabel,stepInstruction,highlightIngredients,mentionedIngredients,sectionName,sectionGroups,meatTypes};
 })();

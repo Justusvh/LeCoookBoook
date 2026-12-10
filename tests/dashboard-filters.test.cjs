@@ -89,7 +89,7 @@ test("advance-prep cards require an explicit toggle and escape their timing note
   assert.deepEqual(marked,before);
 });
 
-test("ingredient section runs preserve order, converted amounts and legacy layouts",()=>{
+test("recipe details collect ingredients by section and preserve row quantities",()=>{
   const {api}=dashboard();
   const original=recipe("sections",{ingredients:[
     {name:"Rice",quantity:"100 g",section:"Sauce <hot>"},
@@ -99,9 +99,8 @@ test("ingredient section runs preserve order, converted amounts and legacy layou
   ]});
   const before=plain(original);
   const html=api.ingredientRows(original,"metric",2);
-  assert.deepEqual([...html.matchAll(/<h3>(.*?)<\/h3>/g)].map(match=>match[1]),["Sauce &lt;hot&gt;","Rice","Sauce &lt;hot&gt;","Other ingredients"]);
-  assert.ok(html.indexOf("Rice</span>")<html.indexOf("Onion</span>"));
-  assert.ok(html.indexOf("Onion</span>")<html.indexOf("Garlic</span>"));
+  assert.deepEqual([...html.matchAll(/<h3>(.*?)<\/h3>/g)].map(match=>match[1]),["Sauce &lt;hot&gt;","Rice","Other ingredients"]);
+  assert.deepEqual([...html.matchAll(/data-ingredient-index="(\d+)"/g)].map(match=>Number(match[1])),[0,2,1,3]);
   assert.match(html,/200 g/);
   assert.match(html,/4 cloves/);
   assert.deepEqual(original,before);
@@ -118,12 +117,37 @@ test("step section runs keep global numbering and repeat titles without moving s
     {section:"Day before",action:"Written order <retained>",ingredient_ids:[]}
   ]});
   const before=plain(original);
-  const html=api.detailSteps(original);
+  const {html}=api.detailSteps(original);
   assert.deepEqual([...html.matchAll(/<h3>(.*?)<\/h3>/g)].map(match=>match[1]),["Day before","Cook today","Day before"]);
   assert.deepEqual([...html.matchAll(/class="step-number">(\d+)/g)].map(match=>match[1]),["1","2","3","4"]);
   assert.ok(html.indexOf("Marinate")<html.indexOf("Sear"));
   assert.ok(html.indexOf("Rest")<html.indexOf("Written order &lt;retained&gt;"));
   assert.deepEqual(original,before);
+});
+
+test("recipe instructions highlight ingredient names and keep legacy step instructions readable",()=>{
+  const {api}=dashboard();
+  const original=recipe("mentions",{ingredients:[
+    {id:"garlic-sauce",name:"Garlic",section:"Sauce"},
+    {id:"garlic-topping",name:"Garlic",section:"Topping"},
+    {id:"garlic-powder",name:"Garlic powder",section:"Sauce"},
+    {name:"Salt"}
+  ],steps:[
+    {stage:"cook",action:"Stir in the garlic.\n<Keep stirring> and add salt.",ingredient_ids:["garlic-topping"],heat:"high",duration:2},
+    {action:"Add garlic powder and salt.",ingredient_ids:[]},
+    {action:"Simmer",ingredient_ids:["garlic-sauce"],heat:"low"},
+    {stage:"cook",action:"Fry",ingredient_ids:["garlic-powder"]}
+  ]});
+  const {html,ingredientSteps}=api.detailSteps(original);
+  assert.match(html,/Stir in the <span class="cook-ingredient-mention">garlic<\/span>\.\n&lt;Keep stirring&gt;/);
+  assert.match(html,/recipe-step-duration">2 min/);
+  assert.match(html,/Simmer <span class="cook-ingredient-mention">Garlic<\/span>/);
+  assert.match(html,/Fry <span class="cook-ingredient-mention">Garlic powder<\/span>/);
+  assert.doesNotMatch(html,/step-meta|high|low|>Cook</);
+  assert.deepEqual(original.ingredients.map(item=>plain(ingredientSteps.get(item))),[[3],[1],[2,4],[1,2]]);
+  const rows=api.ingredientRows(original,"original",1,ingredientSteps);
+  assert.deepEqual([...rows.matchAll(/aria-controls="([^"]+)"/g)].map(match=>match[1]),
+    ["recipe-step-3","recipe-step-2 recipe-step-4","recipe-step-1","recipe-step-1 recipe-step-2"]);
 });
 
 test("multiple categories form a union and dietary selections intersect that union",() => {

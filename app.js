@@ -372,53 +372,73 @@ const App = (() => {
     const badge=r.advance_prep===true?`<span class="advance-prep-badge" title="${Forms.escapeHtml(note||"Prepare some steps hours or a day before cooking.")}"><span aria-hidden="true">◷</span> Advance prep</span>`:"";
     return `<article class="card recipe-card" data-id="${Forms.escapeHtml(r.id)}"><div class="cuisine-strip" style="background:${Forms.escapeHtml(cuisineColors[cuisine]||"#F59E0B")}"></div><div class="card-image">${recipeArtwork(r,"card-placeholder")}${badge}</div><div class="card-body"><div class="card-title-row"><h3>${Forms.escapeHtml(r.title)}</h3><span class="rating">★ ${r.rating}</span></div><p class="recipe-category-label">${Forms.escapeHtml(CookbookSettings.categoryName(r.category))}</p><div class="card-meta"><span>${r.cook_time} min</span><span class="card-diets">${Forms.escapeHtml(r.meat_type)}</span></div></div></article>`;
   }
-  function detailStep(step, index, ingredients) {
-    const names=(step.ingredient_ids||[]).map(id=>Forms.ingredientName(ingredients,id)).join(", ");
-    const stage=step.stage ? step.stage[0].toUpperCase()+step.stage.slice(1) : "";
-    const heat=step.heat==="none" ? "No heat" : step.heat;
-    const meta=[stage,names,heat,step.duration ? `${step.duration} min` : ""].filter(Boolean).join(" · ");
-    return `<div class="step-item"><div class="step-number">${index+1}</div><div><strong>${Forms.escapeHtml(step.action)}</strong><p class="step-meta">${Forms.escapeHtml(meta)}</p></div></div>`;
+  function detailStep(step,index,action,ingredients) {
+    const number=index+1;
+    const duration=step.duration?` <span class="recipe-step-duration">${Forms.escapeHtml(step.duration)} min</span>`:"";
+    return `<div class="step-item" id="recipe-step-${number}"><div class="step-number">${number}</div><div><strong class="recipe-step-instruction cook-step-instruction">${Forms.highlightIngredients(action,ingredients)}</strong>${duration}</div></div>`;
   }
-  function detailIngredient(ingredient,system,scale) {
+  function detailIngredient(ingredient,index,system,scale,steps) {
     const name=Forms.escapeHtml(ingredient.name);
+    const label=steps?.length
+      ? `<button type="button" class="ingredient-step-toggle" aria-pressed="false" aria-controls="${steps.map(number=>`recipe-step-${number}`).join(" ")}" aria-label="${name}, ${steps.length===1?"step":"steps"} ${steps.join(", ")}">${name}</button>`
+      : `<span>${name}</span>`;
     const prep=ingredient.prep ? `<small class="ingredient-prep">${Forms.escapeHtml(ingredient.prep)}</small>` : "";
     return `<div class="ingredient-row">
-      <div class="ingredient-description"><span>${name}</span>${prep}</div>
+      <div class="ingredient-description">${label}${prep}</div>
       <div class="ingredient-details">
         <div class="ingredient-quantities">
-          <strong class="ingredient-amount">${Forms.escapeHtml(RecipeUnits.formatRecipeQuantity(ingredient.quantity,system,scale,ingredient))}</strong>
+          <strong class="ingredient-amount" data-ingredient-index="${index}">${Forms.escapeHtml(RecipeUnits.formatRecipeQuantity(ingredient.quantity,system,scale,ingredient))}</strong>
         </div>
       </div>
     </div>`;
   }
-  function ingredientRows(recipe,system,scale) {
-    const groups=Forms.sectionGroups(recipe.ingredients);
-    const hasSections=groups.some(group=>group.title);
-    return groups.map(group=>{
-      const rows=group.items.map(({item})=>detailIngredient(item,system,scale)).join("");
-      return hasSections?`<section class="recipe-ingredient-section"><h3>${Forms.escapeHtml(group.title||"Other ingredients")}</h3>${rows}</section>`:rows;
+  function ingredientRows(recipe,system,scale,ingredientSteps=new Map()) {
+    const groups=new Map();
+    const ingredients=Array.isArray(recipe.ingredients)?recipe.ingredients:[];
+    ingredients.forEach((ingredient,index)=>{
+      const section=Forms.sectionName(ingredient.section);
+      const row=detailIngredient(ingredient,index,system,scale,ingredientSteps.get(ingredient));
+      groups.set(section,(groups.get(section)||"")+row);
+    });
+    const hasSections=[...groups.keys()].some(Boolean);
+    return [...groups].map(([title,rows])=>{
+      return hasSections?`<section class="recipe-ingredient-section"><h3>${Forms.escapeHtml(title||"Other ingredients")}</h3>${rows}</section>`:rows;
     }).join("");
   }
   function detailSteps(recipe) {
+    const ingredients=Array.isArray(recipe.ingredients)?recipe.ingredients:[];
+    const ingredientSteps=new Map();
     const groups=Forms.sectionGroups(recipe.steps);
     const hasSections=groups.some(group=>group.title);
-    return groups.map(group=>{
-      const rows=group.items.map(({item,index})=>detailStep(item,index,recipe.ingredients)).join("");
+    const html=groups.map(group=>{
+      const rows=group.items.map(({item,index})=>{
+        const linked=Forms.stepIngredients(item,ingredients);
+        const action=Forms.stepInstruction(item,linked,{expandShortActions:true});
+        const knownLinks=new Set(linked.map(({ingredient})=>ingredient).filter(Boolean));
+        const used=Forms.mentionedIngredients(action,ingredients,knownLinks);
+        for(const ingredient of used) {
+          if(!ingredientSteps.has(ingredient)) ingredientSteps.set(ingredient,[]);
+          ingredientSteps.get(ingredient).push(index+1);
+        }
+        const mentions=[...ingredients,...linked.filter(({ingredient})=>!ingredient)];
+        return detailStep(item,index,action,mentions);
+      }).join("");
       return hasSections?`<section class="recipe-step-section"><h3>${Forms.escapeHtml(group.title||"Other steps")}</h3>${rows}</section>`:rows;
     }).join("");
+    return {html,ingredientSteps};
   }
   function unitSwapLabel(recipe) {
     const target=RecipeUnits.recipeSwapTarget(recipe);
     return target==="metric" ? "Show metric units" : target==="imperial" ? "Show imperial units" : "Show original units";
   }
-  function renderIngredientCard(recipe) {
+  function renderIngredientCard(recipe,ingredientSteps) {
     const settings=Inventory.getSettings();
     const alternate=RecipeUnits.recipeSwapTarget(recipe);
     const system=RecipeUnits.recipeSystem(recipe);
     const servings=RecipeUnits.recipeServings(recipe,settings);
     const scale=RecipeUnits.servingScale(recipe,settings);
     const note=recipeQuantityNote(servings,scale,system);
-    const rows=ingredientRows(recipe,system,scale);
+    const rows=ingredientRows(recipe,system,scale,ingredientSteps);
     return `<div class="card ingredients-card">
       <div class="ingredients-heading">
         <div class="ingredients-title-row">
@@ -451,6 +471,7 @@ const App = (() => {
     const note=document.getElementById("recipe-units-note");
     const ingredientList=document.getElementById("recipe-ingredient-list");
     const shoppingButton=document.getElementById("add-shopping-list");
+    const amounts=ingredientList.querySelectorAll("[data-ingredient-index]");
     function updateAmounts() {
       const settings=Inventory.getSettings();
       const system=RecipeUnits.recipeSystem(recipe);
@@ -463,7 +484,10 @@ const App = (() => {
         servingInput.value=servings;
         resetServings.hidden=!RecipeUnits.servingOverride(recipe.id,settings);
       }
-      ingredientList.innerHTML=ingredientRows(recipe,system,scale);
+      amounts.forEach(amount=>{
+        const ingredient=recipe.ingredients[Number(amount.dataset.ingredientIndex)];
+        amount.textContent=RecipeUnits.formatRecipeQuantity(ingredient.quantity,system,scale,ingredient);
+      });
       syncShoppingButton(shoppingButton,ShoppingList.hasRecipe(recipe,servings));
     }
     swap?.addEventListener("click",()=>{
@@ -488,6 +512,47 @@ const App = (() => {
       servingInput.focus();
     });
     syncShoppingButton(shoppingButton,ShoppingList.hasRecipe(recipe));
+  }
+  function bindIngredientSteps() {
+    const buttons=document.querySelectorAll(".ingredient-step-toggle");
+    const steps=document.querySelectorAll(".steps-card .step-item");
+    let selected=null,hovered=null,focused=null;
+    function updateHighlights() {
+      const preview=(hovered||focused)?.getAttribute("aria-controls").split(" ")||[];
+      const selection=selected?.getAttribute("aria-controls").split(" ")||[];
+      steps.forEach(step=>{
+        step.classList.toggle("is-ingredient-preview",preview.includes(step.id));
+        step.classList.toggle("is-ingredient-selected",selection.includes(step.id));
+      });
+    }
+    buttons.forEach(button=>{
+      button.addEventListener("pointerenter",event=>{
+        if(event.pointerType!=="mouse") return;
+        hovered=button;
+        updateHighlights();
+      });
+      button.addEventListener("pointerleave",()=>{
+        if(hovered!==button) return;
+        hovered=null;
+        updateHighlights();
+      });
+      button.addEventListener("focus",()=>{
+        if(!button.matches(":focus-visible")) return;
+        focused=button;
+        updateHighlights();
+      });
+      button.addEventListener("blur",()=>{
+        if(focused!==button) return;
+        focused=null;
+        updateHighlights();
+      });
+      button.addEventListener("click",()=>{
+        selected?.setAttribute("aria-pressed","false");
+        selected=selected===button?null:button;
+        selected?.setAttribute("aria-pressed","true");
+        updateHighlights();
+      });
+    });
   }
   function syncShoppingButton(button,added) {
     button.innerHTML=added?'Added <span aria-hidden="true">✓</span>':"Add to shopping list";
@@ -581,7 +646,7 @@ const App = (() => {
     const cuisine=Inventory.originName(r.origin,Object.keys(cuisineColors));
     const potCount=recipePotCount(r);
     const photo=RecipePhotos.cover(r);
-    const hasSteps=r.steps?.length>0;
+    const steps=detailSteps(r);
     app.innerHTML=shell(`<main class="main recipe-detail-page">
       <div class="detail-header">
         <button class="button button-ghost recipe-back" id="back-detail" aria-label="Back to recipes">
@@ -612,17 +677,18 @@ const App = (() => {
         </div>
         ${photo?`<div class="gallery">${recipeArtwork(r,"recipe-mark")}</div>`:""}
       </header>
-      <div class="recipe-detail-content${hasSteps?"":" prep-only"}">
-        ${renderIngredientCard(r)}
-        ${hasSteps?`<section class="card steps-card">
+      <div class="recipe-detail-content${steps.html?"":" prep-only"}">
+        ${renderIngredientCard(r,steps.ingredientSteps)}
+        ${steps.html?`<section class="card steps-card">
           <h2>Steps</h2>
-          ${detailSteps(r)}
+          ${steps.html}
         </section>`:""}
       </div>
     </main>`);
     bindShell();
     bindRecipeRating(id);
     bindRecipeUnits(r);
+    bindIngredientSteps();
     document.getElementById("add-shopping-list").addEventListener("click",event=>{
       try {
         if(ShoppingList.hasRecipe(r)) { navigate("#/shopping-list"); return; }

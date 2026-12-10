@@ -1,5 +1,4 @@
 const CookMode = (() => {
-  const stages = new Map([["prep","Prep"],["cook","Cook"],["finish","Finish"]]);
   let timer=null, remaining=0, state=null;
   function open(recipe,onExit) {
     close();
@@ -136,14 +135,6 @@ const CookMode = (() => {
       ${rows?`<ul class="prep-checklist" id="prep-checklist" role="list">${rows}</ul>`:`<p>${state.steps.length?"No ingredients need prep. Continue to the cooking steps.":"No ingredient prep notes."}</p>`}
     </section>`;
   }
-  function stepIngredients(step) {
-    const recipeIngredients=Array.isArray(state.recipe.ingredients)?state.recipe.ingredients:[];
-    const ids=Array.isArray(step.ingredient_ids)?[...new Set(step.ingredient_ids)]:[];
-    return ids.map(id=>{
-      const ingredient=recipeIngredients.find(item=>(item.id??Forms.ingredientId(item.name))===id);
-      return {name:ingredient?.name??Forms.ingredientName(recipeIngredients,id),ingredient};
-    });
-  }
   function ingredientPanel(ingredients) {
     if(!ingredients.length) return "";
     const system=RecipeUnits.recipeSystem(state.recipe);
@@ -155,50 +146,19 @@ const CookMode = (() => {
         return `<li><span>${Forms.escapeHtml(name)}</span>${quantity?`<strong class="step-ingredient-quantity">${Forms.escapeHtml(quantity)}</strong>`:""}</li>`;
       }).join("")}</ul></section>`;
   }
-  function ingredientNameVariants(name) {
-    const label=name.trim().replace(/\s+/g," ");
-    if(!/[\p{L}\p{N}]/u.test(label)) return [];
-    if(/(?:tomato|potato|ch|sh|x)es$/i.test(label)) return [label,label.slice(0,-2)];
-    if(/[^aeiou]ies$/i.test(label)) return [label,label.slice(0,-3)+"y"];
-    if(/[^aeiou]y$/i.test(label)) return [label,label.slice(0,-1)+"ies"];
-    if(/(?:tomato|potato|ch|sh|x)$/i.test(label)) return [label,label+"es"];
-    if(/[a-z]s$/i.test(label)&&!/(?:ss|us|is)$/i.test(label)) return [label,label.slice(0,-1)];
-    if(/[a-z]$/i.test(label)&&!/s$/i.test(label)) return [label,label+"s"];
-    return [label];
-  }
-  function highlightIngredients(instruction,ingredients) {
-    const names=new Set();
-    for(const ingredient of ingredients) {
-      if(typeof ingredient?.name!=="string") continue;
-      const {name}=ingredient;
-      const canonical=Inventory.ingredientInfo(name).name;
-      for(const variant of [...ingredientNameVariants(name),...ingredientNameVariants(canonical)]) names.add(variant);
-    }
-    if(!names.size) return Forms.escapeHtml(instruction);
-    const phrases=[...names].sort((a,b)=>b.length-a.length).map(name=>name.replace(/[.*+?^${}()|[\]\\]/g,"\\$&").replace(/ /g,"\\s+"));
-    // Match whole phrases in the original text so escaping cannot change the visible words.
-    const word="[\\p{L}\\p{M}\\p{N}_]";
-    const pattern=new RegExp(`(?<!${word})(${phrases.join("|")})(?!${word})`,"giu");
-    return instruction.split(pattern).map((text,index)=>{
-      const escaped=Forms.escapeHtml(text);
-      return index%2?`<span class="cook-ingredient-mention">${escaped}</span>`:escaped;
-    }).join("");
-  }
   function instruction(step,ingredients) {
-    const stage=stages.get(step.stage);
-    const action=String(step.action||"Cook");
-    const legacyAction=!stage&&/^\p{L}+(?:-\p{L}+)*$/u.test(action)&&ingredients.length>0;
-    const title=legacyAction?`${action} ${ingredients.map(item=>item.name).join(", ")}`:action;
+    const stage=Forms.stepStageLabel(step.stage);
+    const title=Forms.stepInstruction(step,ingredients);
     const mentions=ingredients.length?ingredients:Array.isArray(state.recipe.ingredients)?state.recipe.ingredients:[];
     const heat=step.heat==="none"?"No heat":`${step.heat||"medium"} heat`;
     const section=Forms.sectionName(step.section);
-    return `<section class="step-card">${section?`<p class="cook-section-title">${Forms.escapeHtml(section)}</p>`:""}<p class="eyebrow">${Forms.escapeHtml(stage?`${stage} · ${heat}`:heat)}</p><h2 class="cook-step-instruction" id="cook-step-heading" tabindex="-1">${highlightIngredients(title,mentions)}</h2></section>`;
+    return `<section class="step-card">${section?`<p class="cook-section-title">${Forms.escapeHtml(section)}</p>`:""}<p class="eyebrow">${Forms.escapeHtml(stage?`${stage} · ${heat}`:heat)}</p><h2 class="cook-step-instruction" id="cook-step-heading" tabindex="-1">${Forms.highlightIngredients(title,mentions)}</h2></section>`;
   }
   function render() {
     const prep=state.index===0;
     const timed=stepDuration()>0;
     const step=state.steps[state.index-1];
-    const ingredients=prep?[]:stepIngredients(step);
+    const ingredients=prep?[]:Forms.stepIngredients(step,state.recipe.ingredients);
     const count=state.steps.length+1;
     document.getElementById("app").insertAdjacentHTML("beforeend",`
       <div class="cooking-overlay" id="cooking-overlay" role="dialog" aria-modal="true" aria-label="Cooking mode">
