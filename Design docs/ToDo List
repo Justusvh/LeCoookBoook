@@ -1,13 +1,7 @@
 The following is all about improvment for the recipe editor:
 
-In the recipe editor let the user drag adn drop order change the ingredience list.
-The prop notes are hard to read when editing because the field is too short. Switch the "prep Note" with the "Section"
-Add an "are you sure" prompt when deleting a step or ingredient.
-
-When listing the ingredience under the step, dont say which section they are from, just the ingredient.
 In the ingredience list add "Tags" to an ingredient. this tag can optionally be used in teh recipe and will still get picked up as an ingredient and highlighted. (example - Garlic cloves > garlic, Red chilli > chilli, Serloin steak > beef or steak)
 
-Add the option to minimise the ingredience list.
 Add a "spicy" tag. any recipies tagged as spicy show a chill emoji on their recipe card in teh main browser.
 Add a "Human" tag. Any recipe tagged human should have an emoji on them too to indicate this recipe has been written or tested by a human. a human tag can be manually applied by the admin.
 
@@ -21,6 +15,11 @@ When saving a recipe it shoudl save in thebackground and back me straight back o
 
 ########### Completed Updates ###################
 
+[x] Reorder ingredient rows in the editor by dragging or using the move buttons. Preserve linked step ingredients when rows move.
+[x] Move Section alongside the ingredient and quantity fields and give Prep note a larger multiline field.
+[x] Confirm before removing an ingredient or step from a recipe draft.
+[x] Show ingredient names in each step's editor summary, with sections and quantities still available in the chooser.
+[x] Collapse or expand the Ingredients section in the recipe editor.
 [x] Highlight ingredient names in recipe instructions and show step durations inline. Remove the separate stage, heat, and ingredient summary from the recipe view.
 [x] Preview related recipe steps with mouse hover or keyboard focus. Select an ingredient to keep its steps highlighted.
 [x] Group recipe-view ingredients under one heading per section, preserving their order within each section.

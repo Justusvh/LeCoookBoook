@@ -16,6 +16,7 @@ function node(value="",selectors={}) {
     setAttribute(name,value) { attributes.set(name,String(value)); },
     getAttribute:name=>attributes.get(name)??null,
     removeAttribute(name) { attributes.delete(name); },
+    focus() { this.focused=true; },
     scrollIntoView() { this.scrolledIntoView=true; },
     addEventListener(type,listener) {
       if(!listeners.has(type)) listeners.set(type,[]);
@@ -28,6 +29,11 @@ function node(value="",selectors={}) {
     matches:()=>false
   };
 }
+function rowControl(row,selector,rowSelector) {
+  const control=node();
+  control.closest=query=>query===selector?control:query.split(",").includes(rowSelector)?row:null;
+  return control;
+}
 function ingredientRow(ingredient) {
   const fields={
     ".ingredient-name":node(ingredient.name),".ingredient-quantity":node(ingredient.quantity),
@@ -38,6 +44,22 @@ function ingredientRow(ingredient) {
   fields[".ingredient-section"].matches=selector=>selector.split(",").includes(".ingredient-section");
   const row=node("",fields);
   row.dataset.id=ingredient.id||"";
+  row.matches=selector=>selector===".ingredient-manager";
+  row.closest=selector=>row.matches(selector)?row:null;
+  row.getBoundingClientRect=()=>({top:0,height:100});
+  const classes=new Set();
+  row.classList={
+    add:(...names)=>names.forEach(name=>classes.add(name)),
+    remove:(...names)=>names.forEach(name=>classes.delete(name)),
+    contains:name=>classes.has(name)
+  };
+  fields["[data-ingredient-drag]"]=rowControl(row,"[data-ingredient-drag]",".ingredient-manager");
+  fields["[data-remove-row]"]=rowControl(row,"[data-remove-row]",".ingredient-manager");
+  for(const direction of ["up","down"]) {
+    const button=rowControl(row,"[data-move-ingredient]",".ingredient-manager");
+    button.dataset.moveIngredient=direction;
+    fields[`[data-move-ingredient="${direction}"]`]=button;
+  }
   return {row,fields};
 }
 function stepRow(step) {
@@ -50,7 +72,29 @@ function stepRow(step) {
   fields[".step-ingredients"].dataset.ids=(step.ingredient_ids||[]).join(",");
   const row=node("",fields);
   row.dataset.stage=step.stage||"";
+  row.matches=selector=>selector===".step-row";
+  fields["[data-remove-row]"]=rowControl(row,"[data-remove-row]",".step-row");
   return {row,fields};
+}
+function rowList(entries) {
+  const manager=node();
+  const rowIndex=row=>entries.findIndex(item=>item.row===row);
+  manager.insertBefore=(row,reference)=>{
+    if(row===reference) return;
+    const [entry]=entries.splice(rowIndex(row),1);
+    entries.splice(reference?rowIndex(reference):entries.length,0,entry);
+  };
+  manager.querySelectorAll=()=>entries.map(({row})=>row);
+  for(const {row} of entries) {
+    Object.defineProperties(row,{
+      previousElementSibling:{get:()=>entries[rowIndex(row)-1]?.row??null},
+      nextElementSibling:{get:()=>entries[rowIndex(row)+1]?.row??null}
+    });
+    row.before=other=>manager.insertBefore(other,row);
+    row.after=other=>manager.insertBefore(other,row.nextElementSibling);
+    row.remove=()=>{entries.splice(rowIndex(row),1);};
+  }
+  return manager;
 }
 function recipe(fields={}) {
   return {
@@ -73,9 +117,9 @@ function editor(recipe,config={},options={}) {
   fields["advance-prep-note"].disabled=!fields["advance-prep"].checked;
   const ingredients=recipe.ingredients.map(ingredientRow);
   const steps=recipe.steps.map(stepRow);
-  const ingredientManager=node(),stepBuilder=node();
-  ingredientManager.querySelectorAll=()=>ingredients.map(item=>item.row);
-  stepBuilder.querySelectorAll=()=>steps.map(item=>item.row);
+  const ingredientManager=rowList(ingredients),stepBuilder=rowList(steps);
+  const ingredientEditor=node();
+  ingredientEditor.open=true;
   const saveButton=node();
   const emojiPreview=node();
   emojiPreview.textContent=recipe.imageEmoji||"🍽️";
@@ -86,7 +130,7 @@ function editor(recipe,config={},options={}) {
   const page=node("",{"[data-save-recipe]":saveButton,"[data-back]":cancelButton,"#recipe-save-status":status});
   const selectors=Object.fromEntries(Object.entries(fields).map(([key,value])=>[`#${key}`,value]));
   Object.assign(selectors,{
-    "#ingredient-manager":ingredientManager,"#step-builder":stepBuilder,
+    "#ingredient-editor":ingredientEditor,"#ingredient-manager":ingredientManager,"#step-builder":stepBuilder,
     "#choose-emoji":emojiTrigger,
     "[data-add-ingredient]":node(),"[data-add-step]":node()
   });
@@ -115,10 +159,15 @@ function editor(recipe,config={},options={}) {
     snapshot:()=>[...recipe.image_paths],isBusy:()=>false,hasPendingURL:()=>false,
     ...options.photos
   };
+  const confirmationMessages=[];
+  function confirm(message) {
+    confirmationMessages.push(message);
+    return options.confirm?.(message)??true;
+  }
   const {Forms,CookbookSettings}=runInNewContext(source+"\n({Forms,CookbookSettings});",{
     localStorage:{getItem:key=>storage.get(key)??null,setItem:(key,value)=>storage.set(key,value)},
     document:{getElementById:id=>id==="modal-root"?modalRoot:id==="ingredient-modal"?modal:form},
-    Event,EmojiPicker:{open:options=>pickerCalls.push(options)},
+    Event,confirm,EmojiPicker:{open:options=>pickerCalls.push(options)},
     RecipePhotos:{render:()=>"",bind:()=>photos}
   });
   CookbookSettings.set({...CookbookSettings.get(),...config});
@@ -129,9 +178,11 @@ function editor(recipe,config={},options={}) {
     onSave:async (result,isCurrent,editingId)=>{saved.push(plain(result));return options.onSave ? options.onSave(result,isCurrent,editingId) : true;}
   });
   return {
-    api:Forms,settings:CookbookSettings,fields,ingredients,steps,form,saved,isDirty,saveButton,cancelButton,status,emojiTrigger,emojiPreview,emojiEvents,pickerCalls,draftChanges,
+    api:Forms,settings:CookbookSettings,fields,ingredients,steps,form,saved,isDirty,saveButton,cancelButton,status,emojiTrigger,emojiPreview,emojiEvents,pickerCalls,draftChanges,confirmationMessages,ingredientEditor,ingredientManager,
     get modalMarkup(){return modalMarkup;},
     get modalOptionsMarkup(){return modalOptions.innerHTML;},
+    moveIngredient:(index,direction)=>ingredientManager.fire("click",{target:ingredients[index].fields[`[data-move-ingredient="${direction}"]`]}),
+    removeRow:(item)=>form.fire("click",{target:item.fields["[data-remove-row]"]}),
     openStepPicker:index=>stepBuilder.fire("click",{target:{closest:()=>steps[index].fields[".step-ingredients"]}}),
     async chooseIngredient(id) {
       const option=node();
@@ -184,6 +235,77 @@ test("editing a category retains unknown recipe and row metadata after deletions
   assert.deepEqual(result.image_paths,["cover.webp"]);
   assert.deepEqual(original,before);
   assert.equal(isDirty(),false);
+});
+
+test("moving duplicate ingredient rows keeps their values, metadata, and step links",async()=>{
+  const original=recipe({
+    ingredients:[
+      {id:"oil-sauce",name:"Oil",quantity:"1 tbsp",section:"Sauce",source_note:"for sauce"},
+      {id:"oil-topping",name:"Oil",quantity:"2 tbsp",section:"Topping",source_note:"for topping"}
+    ],
+    steps:[
+      {action:"Whisk into the sauce.",ingredient_ids:["oil-sauce"],heat:"none",duration:0},
+      {action:"Drizzle over the topping.",ingredient_ids:["oil-topping"],heat:"none",duration:0}
+    ]
+  });
+  const session=editor(original);
+  const [sauce,topping]=session.ingredients;
+  assert.equal(sauce.fields['[data-move-ingredient="up"]'].disabled,true);
+  assert.equal(topping.fields['[data-move-ingredient="down"]'].disabled,true);
+  topping.fields[".ingredient-quantity"].value="3 tbsp";
+  await session.moveIngredient(1,"up");
+  assert.equal(session.ingredients[0].row,topping.row);
+  assert.equal(session.ingredients[1].row,sauce.row);
+  assert.equal(topping.fields['[data-move-ingredient="up"]'].disabled,true);
+  assert.equal(sauce.fields['[data-move-ingredient="down"]'].disabled,true);
+  await session.moveIngredient(0,"down");
+  assert.equal(session.ingredients[0].row,sauce.row);
+
+  const dataTransfer={setData(type,value){this[type]=value;}};
+  await session.ingredientManager.fire("dragstart",{target:sauce.fields["[data-ingredient-drag]"],dataTransfer});
+  assert.equal(dataTransfer.effectAllowed,"move");
+  await session.ingredientManager.fire("dragover",{target:topping.row,clientY:75,dataTransfer});
+  assert.equal(sauce.row.classList.contains("is-dragging"),true);
+  assert.equal(topping.row.classList.contains("is-drop-after"),true);
+  await session.ingredientManager.fire("drop",{target:topping.row,dataTransfer});
+  assert.equal(sauce.row.classList.contains("is-dragging"),false);
+  assert.equal(topping.row.classList.contains("is-drop-after"),false);
+  assert.equal(session.isDirty(),true);
+  await session.form.fire("submit");
+  assert.deepEqual(session.saved[0].ingredients,[{...original.ingredients[1],quantity:"3 tbsp"},original.ingredients[0]]);
+  assert.deepEqual(session.saved[0].steps,original.steps);
+});
+
+test("an invalid ingredient reopens the collapsed ingredient editor",async()=>{
+  const original=recipe();
+  const session=editor(original);
+  assert.match(session.api.renderEditor(original),/<details[^>]*id="ingredient-editor" open>\s*<summary/);
+  session.ingredientEditor.open=false;
+  await session.ingredientManager.fire("invalid",{target:session.ingredients[0].fields[".ingredient-name"]});
+  assert.equal(session.ingredientEditor.open,true);
+  assert.equal(session.isDirty(),false);
+});
+
+test("ingredient and step removal both wait for confirmation",async()=>{
+  let allowRemoval=false;
+  const session=editor(recipe(),{},{confirm:()=>allowRemoval});
+  const [ingredient]=session.ingredients;
+  const [step]=session.steps;
+  await session.removeRow(ingredient);
+  await session.removeRow(step);
+  assert.match(session.confirmationMessages[0],/ingredient/i);
+  assert.match(session.confirmationMessages[1],/step/i);
+  assert.deepEqual(session.ingredients,[ingredient]);
+  assert.deepEqual(session.steps,[step]);
+  assert.equal(session.isDirty(),false);
+  allowRemoval=true;
+  await session.removeRow(ingredient);
+  await session.removeRow(step);
+  assert.equal(session.confirmationMessages.length,4);
+  assert.equal(session.isDirty(),true);
+  await session.form.fire("submit");
+  assert.deepEqual(session.saved[0].ingredients,[]);
+  assert.deepEqual(session.saved[0].steps,[]);
 });
 
 test("legacy category values remain selectable and survive an ordinary edit",async()=>{
@@ -371,7 +493,7 @@ test("step selection distinguishes duplicate manual ingredients by section and k
   const topping=await session.chooseIngredient("oil-2");
   assert.equal(topping.getAttribute("aria-pressed"),"true");
   assert.equal(session.steps[0].fields[".step-ingredients"].dataset.ids,"oil-2");
-  assert.match(session.steps[0].fields[".step-ingredients"].textContent,/Oil — Topping \(2 tbsp\)/);
+  assert.equal(session.steps[0].fields[".step-ingredients"].textContent,"Oil");
   await session.chooseIngredient("oil");
   session.ingredients[1].fields[".ingredient-name"].value="Sesame oil";
   await session.form.fire("input",{target:session.ingredients[1].fields[".ingredient-name"]});
@@ -380,6 +502,7 @@ test("step selection distinguishes duplicate manual ingredients by section and k
   assert.equal(session.saved[0].ingredients[1].name,"Sesame oil");
   assert.deepEqual(session.saved[0].steps[0].ingredient_ids,["oil-2","oil"]);
   const reopened=editor(session.saved[0]);
+  assert.match(reopened.api.renderEditor(session.saved[0]),/class="button button-ghost step-ingredients"[^>]*>Sesame oil, Oil<\/button>/);
   await reopened.openStepPicker(0);
   assert.match(reopened.modalMarkup,/data-id="oil-2" aria-pressed="true">Sesame oil — Topping \(2 tbsp\)/);
   await reopened.chooseIngredient("oil");
@@ -406,7 +529,7 @@ test("step picker uses live recipe ingredients with custom IDs and pins selected
   assert.equal(session.saved[0].ingredients[0].id,"custom-oil");
   assert.equal(session.saved[0].ingredients[1].id,"sugar");
   assert.deepEqual(session.saved[0].steps[0].ingredient_ids,["custom-oil","sugar"]);
-  assert.match(session.steps[0].fields[".step-ingredients"].textContent,/Brown sugar — Finish/);
+  assert.equal(session.steps[0].fields[".step-ingredients"].textContent,"Oil, Brown sugar");
 });
 
 test("new colliding IDs reserve explicit and unique legacy IDs while unnamed slugs receive safe identities",async()=>{

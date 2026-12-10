@@ -276,6 +276,10 @@ textarea { min-height:96px; padding:12px; resize:vertical; }
 .photo-remove { position:absolute; top:4px; right:4px; font-size:20px; }
 .section-builder { border-top:1px solid var(--border); padding-top:16px; margin-top:20px; }
 .section-builder h2 { font-size:20px; margin-bottom:12px; }
+.ingredient-builder-summary { min-height:44px; margin-top:-8px; padding:8px; border-radius:var(--radius-md); cursor:pointer; }
+.ingredient-builder-summary::marker { color:var(--text-secondary); font-size:.8em; }
+.ingredient-builder-summary h2 { display:inline; margin:0; }
+.ingredient-builder[open] > .ingredient-builder-summary { margin-bottom:8px; }
 .section-help { margin-bottom:16px; font-size:13px; color:var(--text-secondary); }
 .advance-prep-settings { margin-top:8px; padding:16px; border:1px solid var(--border); border-radius:var(--radius-md); background:var(--surface-raised); }
 .advance-prep-toggle { display:flex; align-items:center; gap:12px; min-height:44px; cursor:pointer; font-weight:700; }
@@ -283,11 +287,23 @@ textarea { min-height:96px; padding:12px; resize:vertical; }
 .advance-prep-settings .field { margin:12px 0 0; }
 .advance-prep-settings input:disabled { opacity:.6; }
 .ingredient-manager,.step-row { display:grid; gap:8px; align-items:end; margin-bottom:8px; }
-.ingredient-manager { grid-template-columns:minmax(0,1fr) 100px minmax(0,1.15fr) 44px; margin-bottom:16px; }
+.ingredient-manager { position:relative; grid-template-columns:minmax(0,1.3fr) minmax(88px,.5fr) minmax(188px,1fr); margin-bottom:16px; }
 .ingredient-manager .field,.step-row .field { min-width:0; margin-bottom:0; }
 .ingredient-manager .field > span,.step-row .field > span { font-size:12px; line-height:1.4; font-weight:700; text-transform:uppercase; }
-.ingredient-manager .section-field { grid-column:1 / -2; }
-.ingredient-manager .remove-button { grid-column:4; grid-row:1; }
+.ingredient-manager .prep-field { grid-column:1 / 3; }
+.ingredient-manager .ingredient-prep { min-height:72px; padding:8px 12px; }
+.ingredient-row-actions { grid-column:3; display:flex; flex-wrap:wrap; align-items:center; justify-content:flex-end; gap:4px; }
+.ingredient-drag-handle,.ingredient-move-button { display:grid; place-items:center; flex:none; width:44px; height:48px; padding:0; border:1px solid var(--border); border-radius:var(--radius-md); background:var(--surface); color:var(--text-primary); }
+.ingredient-drag-handle { cursor:grab; color:var(--text-secondary); user-select:none; }
+.ingredient-drag-handle:active { cursor:grabbing; }
+.ingredient-move-button:disabled { opacity:.45; cursor:default; }
+.ingredient-manager.is-dragging { opacity:.55; }
+.ingredient-manager.is-drop-before::before,.ingredient-manager.is-drop-after::after { content:""; position:absolute; inset-inline:0; height:3px; border-radius:999px; background:var(--primary-hover); pointer-events:none; }
+.ingredient-manager.is-drop-before::before { inset-block-start:-2px; }
+.ingredient-manager.is-drop-after::after { inset-block-end:-6px; }
+@media(hover:hover) {
+  .ingredient-builder-summary:hover,.ingredient-row-actions :is(.ingredient-drag-handle,button:enabled):hover { background:var(--surface-raised); }
+}
 .step-row { grid-template-columns:minmax(0,1fr) 44px; gap:12px; margin-bottom:16px; }
 .step-row > .field,.step-timing { grid-column:1 / -1; }
 .step-row .step-instructions { grid-area:1 / 1; }
@@ -684,10 +700,6 @@ body:has(.cooking-overlay) .app-version { display:none; }
   .editor-actions .button { padding-inline:12px; font-size:14px; }
   .form-grid { gap:12px; }
   .editor-card,.import-flow { padding:16px; }
-  .ingredient-manager { grid-template-columns:minmax(0,1fr) 90px 44px; }
-  .ingredient-manager .prep-field { grid-column:1 / 3; }
-  .ingredient-manager .section-field { grid-column:1 / 3; grid-row:3; }
-  .ingredient-manager .remove-button { grid-column:3; grid-row:1; }
   .cooking-header { padding:0 8px; }
   .progress-wrap { margin:0 8px; }
   .cooking-body { gap:16px; padding:16px; }
@@ -696,6 +708,8 @@ body:has(.cooking-overlay) .app-version { display:none; }
   .cooking-footer { padding:12px 8px; }
 }
 @media(max-width:480px) {
+  .ingredient-manager { grid-template-columns:minmax(0,1fr) minmax(88px,.55fr); }
+  .ingredient-manager .section-field,.ingredient-manager .prep-field,.ingredient-row-actions { grid-column:1 / -1; }
   .screen-awake-toggle { max-width:132px; padding-inline:8px; font-size:12px; }
   .recipe-back { min-width:44px; }
   .recipe-back-label { display:none; }

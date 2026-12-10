@@ -133,9 +133,8 @@ function recipeId(value="") {
     const section=sectionName(ingredient.section);
     return `${ingredient.name}${section?` — ${section}`:""}${ingredient.quantity?` (${ingredient.quantity})`:""}`;
   }
-  function stepIngredientLabel(ingredients,id) {
-    const ingredient=ingredients.find(item=>(item.id??ingredientId(item.name))===id);
-    return ingredient?ingredientLabel(ingredient):ingredientName(ingredients,id);
+  function stepIngredientSummary(ingredients,ids) {
+    return ids.map(id=>ingredientName(ingredients,id)).join(", ")||"Choose ingredients";
   }
   function openStepSelector(ingredients,selectedIds,onChange) {
     const choices=ingredients.filter(item=>item.name).map(item=>({...item,id:item.id??ingredientId(item.name)}));
@@ -225,7 +224,12 @@ function recipeId(value="") {
           <div class="field advance-prep-note-field"><label for="advance-prep-note">Advance prep timing (optional)</label><input id="advance-prep-note" class="input" value="${escapeHtml(typeof r.advance_prep_note==="string"?r.advance_prep_note:"")}" placeholder="e.g. Marinate overnight" aria-describedby="advance-prep-help" ${r.advance_prep===true?"":"disabled"}></div>
         </div>
         <datalist id="recipe-section-titles">${sectionOptions([...r.ingredients,...r.steps])}</datalist>
-        <div class="section-builder"><h2>Ingredients</h2><p class="section-help">Give adjacent ingredients the same section title to group them, such as Sauce or Toppings. Leave it blank for an untitled section.</p><div id="ingredient-manager">${r.ingredients.map(i=>ingredientManagerRow(i)).join("")}</div><button type="button" class="button button-ghost" data-add-ingredient>＋ Add ingredient</button></div>
+        <details class="section-builder ingredient-builder" id="ingredient-editor" open>
+          <summary class="ingredient-builder-summary"><h2>Ingredients</h2></summary>
+          <p class="section-help">Use section names such as Sauce or Toppings to group ingredients. Drag the handle or use the arrows to change the order.</p>
+          <div id="ingredient-manager">${r.ingredients.map(i=>ingredientManagerRow(i)).join("")}</div>
+          <button type="button" class="button button-ghost" data-add-ingredient>＋ Add ingredient</button>
+        </details>
         <div class="section-builder"><h2>Cooking steps</h2><p class="section-help">Give adjacent steps the same section title, such as Day before or Cooking. Steps stay in the order shown.</p><div id="step-builder">${r.steps.map(s=>stepRow(s,r.ingredients)).join("")}</div><button type="button" class="button button-ghost" data-add-step>＋ Add step</button></div>
         <div class="section-builder"><h2>Photos</h2>${RecipePhotos.render("image-input")}</div>
       </form>`;
@@ -234,17 +238,88 @@ function recipeId(value="") {
     return `<div class="ingredient-manager" data-id="${escapeHtml(i.id||"")}">
       <label class="field"><span>Ingredient</span><input class="input ingredient-name" value="${escapeHtml(i.name)}" required></label>
       <label class="field"><span>Quantity</span><input class="input ingredient-quantity" value="${escapeHtml(i.quantity)}" placeholder="500 g"></label>
-      <label class="field prep-field"><span>Prep note (optional)</span><input class="input ingredient-prep" value="${escapeHtml(i.prep??"")}" placeholder="e.g. finely chopped"></label>
       <label class="field section-field"><span>Section (optional)</span><input class="input ingredient-section" value="${escapeHtml(sectionName(i.section))}" list="recipe-section-titles" placeholder="e.g. Sauce"></label>
-      <button type="button" class="remove-button" data-remove-row aria-label="Remove ingredient">×</button>
+      <label class="field prep-field"><span>Prep note (optional)</span><textarea class="input ingredient-prep" rows="2" placeholder="e.g. finely chopped">${escapeHtml(i.prep??"")}</textarea></label>
+      <div class="ingredient-row-actions">
+        <span class="ingredient-drag-handle" data-ingredient-drag draggable="true" aria-hidden="true">⋮⋮</span>
+        <button type="button" class="ingredient-move-button" data-move-ingredient="up" aria-label="Move ingredient up" title="Move up">↑</button>
+        <button type="button" class="ingredient-move-button" data-move-ingredient="down" aria-label="Move ingredient down" title="Move down">↓</button>
+        <button type="button" class="remove-button" data-remove-row aria-label="Remove ingredient">×</button>
+      </div>
     </div>`;
+  }
+  function bindIngredientReordering(manager,onMove) {
+    function syncButtons() {
+      manager.querySelectorAll(".ingredient-manager").forEach(row=>{
+        row.querySelector('[data-move-ingredient="up"]').disabled=!row.previousElementSibling;
+        row.querySelector('[data-move-ingredient="down"]').disabled=!row.nextElementSibling;
+      });
+    }
+    function move(row,target,after) {
+      if(!target||target===row||(after?target.nextElementSibling:target.previousElementSibling)===row) return;
+      if(after) target.after(row);
+      else target.before(row);
+      syncButtons();
+      onMove();
+    }
+    manager.addEventListener("click",event=>{
+      const button=event.target.closest("[data-move-ingredient]");
+      if(!button||button.disabled) return;
+      const row=button.closest(".ingredient-manager");
+      const down=button.dataset.moveIngredient==="down";
+      move(row,down?row.nextElementSibling:row.previousElementSibling,down);
+      const focus=button.disabled?row.querySelector(down?'[data-move-ingredient="up"]':'[data-move-ingredient="down"]'):button;
+      focus.focus();
+    });
+    let dragged=null,dropTarget=null,dropAfter=false;
+    function showDropTarget(row,after=false) {
+      if(row===dropTarget&&after===dropAfter) return;
+      dropTarget?.classList.remove("is-drop-before","is-drop-after");
+      dropTarget=row;
+      dropAfter=after;
+      row?.classList.add(after?"is-drop-after":"is-drop-before");
+    }
+    function endDrag() {
+      dragged?.classList.remove("is-dragging");
+      dragged=null;
+      showDropTarget(null);
+    }
+    manager.addEventListener("dragstart",event=>{
+      const handle=event.target.closest("[data-ingredient-drag]");
+      if(!handle) return;
+      dragged=handle.closest(".ingredient-manager");
+      event.dataTransfer.effectAllowed="move";
+      event.dataTransfer.setData("text/plain","ingredient");
+      dragged.classList.add("is-dragging");
+    });
+    manager.addEventListener("dragover",event=>{
+      if(!dragged) return;
+      const row=event.target.closest(".ingredient-manager");
+      if(!row||row===dragged) { showDropTarget(null); return; }
+      event.preventDefault();
+      event.dataTransfer.dropEffect="move";
+      const bounds=row.getBoundingClientRect();
+      showDropTarget(row,event.clientY>bounds.top+bounds.height/2);
+    });
+    manager.addEventListener("dragleave",event=>{
+      if(!manager.contains(event.relatedTarget)) showDropTarget(null);
+    });
+    manager.addEventListener("drop",event=>{
+      if(!dragged||!dropTarget) return;
+      event.preventDefault();
+      move(dragged,dropTarget,dropAfter);
+      endDrag();
+    });
+    manager.addEventListener("dragend",endDrag);
+    syncButtons();
+    return syncButtons;
   }
   function stepRow(s={action:"Cook",ingredient_ids:[],heat:"medium",duration:10}, ingredients=[]) {
     const ids=s.ingredient_ids||[];
-    const selected=ids.map(id=>stepIngredientLabel(ingredients,id)).join(", ");
+    const selected=stepIngredientSummary(ingredients,ids);
     return `<div class="step-row" data-stage="${escapeHtml(s.stage||"")}">
       <label class="field step-instructions"><span>Instructions</span><textarea class="step-action" rows="5" required>${escapeHtml(s.action||"")}</textarea></label>
-      <div class="field"><span>Ingredients</span><button type="button" class="button button-ghost step-ingredients" data-ids="${escapeHtml(ids.join(","))}" title="Choose ingredients">${escapeHtml(selected||"Choose ingredients")}</button></div>
+      <div class="field"><span>Ingredients</span><button type="button" class="button button-ghost step-ingredients" data-ids="${escapeHtml(ids.join(","))}" title="Choose ingredients">${escapeHtml(selected)}</button></div>
       <div class="step-timing">
         <label class="field"><span>Heat</span><select class="input step-heat">
           <option value="high" ${s.heat==="high"?"selected":""}>High</option>
@@ -264,8 +339,12 @@ function recipeId(value="") {
     const saveButton=editor.querySelector("[data-save-recipe]");
     const cancelButton=editor.querySelector("[data-back]");
     const feedback=bindSaveFeedback(saveButton,editor.querySelector("#recipe-save-status"));
+    const ingredientEditor=form.querySelector("#ingredient-editor");
     const ingredientManager=form.querySelector("#ingredient-manager");
     const stepBuilder=form.querySelector("#step-builder");
+    const addIngredient=form.querySelector("[data-add-ingredient]");
+    const addStep=form.querySelector("[data-add-step]");
+    ingredientManager.addEventListener("invalid",()=>{ingredientEditor.open=true;},true);
     const emojiInput=form.querySelector("#emoji");
     const emojiTrigger=form.querySelector("#choose-emoji");
     emojiTrigger.addEventListener("click",()=>{
@@ -368,7 +447,7 @@ function recipeId(value="") {
       const steps=[...stepBuilder.querySelectorAll(".step-row")].map(row=>{
         const button=row.querySelector(".step-ingredients");
         const ids=(button.dataset.ids||"").split(",").filter(Boolean);
-        button.textContent=ids.map(id=>stepIngredientLabel(ingredients,id)).join(", ")||"Choose ingredients";
+        button.textContent=stepIngredientSummary(ingredients,ids);
         const step={...stepSources.get(row),action:row.querySelector(".step-action").value.trim(),ingredient_ids:ids,heat:row.querySelector(".step-heat").value,duration:Number(row.querySelector(".step-duration").value)||0};
         if(row.dataset.stage) step.stage=row.dataset.stage;
         applySection(step,row,".step-section");
@@ -434,23 +513,34 @@ function recipeId(value="") {
       updateDraftState();
     });
     form.addEventListener("change",updateDraftState);
-    form.querySelector("[data-add-ingredient]").addEventListener("click",()=>{
-      ingredientManager.insertAdjacentHTML("beforeend",ingredientManagerRow());
+    const syncIngredientOrder=bindIngredientReordering(ingredientManager,()=>{
       updateSectionTitles();
       updateDraftState();
     });
-    form.querySelector("[data-add-step]").addEventListener("click",()=>{
+    addIngredient.addEventListener("click",()=>{
+      ingredientManager.insertAdjacentHTML("beforeend",ingredientManagerRow());
+      syncIngredientOrder();
+      updateSectionTitles();
+      updateDraftState();
+    });
+    addStep.addEventListener("click",()=>{
       stepBuilder.insertAdjacentHTML("beforeend",stepRow());
       updateSectionTitles();
       updateDraftState();
     });
     form.addEventListener("click",event=>{
       const remove=event.target.closest("[data-remove-row]");
-      if(remove) {
-        remove.closest(".ingredient-manager,.step-row").remove();
-        updateSectionTitles();
-        updateDraftState();
-      }
+      if(!remove) return;
+      const row=remove.closest(".ingredient-manager,.step-row");
+      const ingredient=row.matches(".ingredient-manager");
+      if(!confirm(`Remove this ${ingredient?"ingredient":"step"} from the recipe?`)) return;
+      const neighbor=row.nextElementSibling||row.previousElementSibling;
+      row.remove();
+      if(ingredient) syncIngredientOrder();
+      updateSectionTitles();
+      updateDraftState();
+      const focus=neighbor?.querySelector("[data-remove-row]")||(ingredient?addIngredient:addStep);
+      focus.focus();
     });
     stepBuilder.addEventListener("click",event=>{
       const button=event.target.closest(".step-ingredients");
@@ -465,7 +555,7 @@ function recipeId(value="") {
           if(selected.has(ingredientKey)&&rows[index].isConnected) rows[index].dataset.id=ingredientKey;
         });
         button.dataset.ids=ids.join(",");
-        button.textContent=ids.map(id=>stepIngredientLabel(ingredients,id)).join(", ")||"Choose ingredients";
+        button.textContent=stepIngredientSummary(ingredients,ids);
         updateDraftState();
       });
     });

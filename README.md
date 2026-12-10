@@ -12,7 +12,9 @@ Select one of the five stars on a recipe to save its rating. Stars fill from the
 
 Use **Section (optional)** on ingredient and step rows to name components such as Sauce or Toppings, or timing groups such as Day before and Cooking. The recipe view groups ingredients with the same section title and keeps their order within that section. The cooking prep checklist groups adjacent rows with the same title, and the recipe and cooking mode follow the written order of steps. Suggestions reuse titles already entered in the recipe. Recipes without sections retain their usual layout.
 
-Write cooking instructions in the multiline step field, then link ingredients and set the heat and timer. **Choose ingredients** lists the recipe's current ingredients with their sections and amounts, so the same ingredient can be selected separately for Sauce and Toppings. Those ingredient links stay attached when you rename an ingredient; shopping totals still combine compatible amounts across sections.
+In the recipe editor, select **Ingredients** to collapse or expand the list. Drag a row by its handle or use its up and down arrows to reorder it. Prep notes can span multiple lines. The editor asks for confirmation before removing an ingredient or step.
+
+Write cooking instructions in the multiline step field, then link ingredients and set the heat and timer. The step shows the linked ingredient names. **Choose ingredients** includes sections and amounts, so the same ingredient can be selected separately for Sauce and Toppings. Those links stay attached when you rename or move an ingredient. Shopping totals combine compatible amounts across sections.
 
 In the recipe view, ingredient names stand out in the instructions. Hover over an ingredient or focus it with the keyboard to preview its steps. Select the ingredient to keep those steps highlighted, or select it again to clear the highlight. Step timers appear alongside the instructions.
 
