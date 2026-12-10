@@ -12,6 +12,7 @@ const RecipeImport = (() => {
     rating: 4,
     meat_type: "Vegan",
     pot_count: 2,
+    spicy: false,
     imageEmoji: "🍋",
     advance_prep: false,
     ingredients: [
@@ -48,6 +49,7 @@ Fields
 - servings: optional positive whole number. Use the number of people the amounts in the source recipe serve. Omit it if the source doesn't say how many people it serves.
 - rating: integer from 1 to 5. Use 3 if no rating is supplied.
 - meat_type: one of ${Forms.meatTypes.join(", ")}.
+- spicy: optional boolean. Set true if the source describes the dish as spicy. Set false if the source describes the flavor as mild. Omit the field when the spice level is unclear.
 - pot_count: a nonnegative whole number. Count the pots and pans needed, including those for sides. Use 0 if no pots or pans are needed.
 - imageEmoji: optional string containing one emoji. Leave out id and image_paths. The app creates an ID and lets the user attach photos before saving.
 - advance_prep: a boolean. Set true only when the source requires work several hours or a day before cooking, such as an overnight marinade or dough rest. Otherwise use false. A section title alone does not imply advance prep.
@@ -186,6 +188,9 @@ Recipe to convert:
     const servings = data.servings === undefined ? undefined : integer(data.servings, "servings", 1);
     const rating = integer(data.rating, "rating", 1, 5);
     const pot_count = integer(data.pot_count, "pot_count", 0);
+    if(data.spicy!==undefined && typeof data.spicy!=="boolean") {
+      throw new Error("spicy must be a boolean when provided.");
+    }
     if(data.advance_prep!==undefined && typeof data.advance_prep!=="boolean") {
       throw new Error("advance_prep must be a boolean when provided.");
     }
@@ -261,6 +266,7 @@ Recipe to convert:
     return {
       schema_version: usesSeconds ? schemaVersion : 3, id: Forms.recipeId(title), title, category, origin, cook_time, rating, meat_type: data.meat_type, pot_count,
       ...(servings !== undefined ? {servings} : {}),
+      ...(data.spicy !== undefined ? {spicy:data.spicy} : {}),
       advance_prep, ...(advance_prep_note ? {advance_prep_note} : {}),
       ingredients, steps, image_paths: [], imageEmoji: data.imageEmoji?.trim() || ""
     };

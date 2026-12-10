@@ -117,6 +117,20 @@ test("legacy imports gain schema version 3 and a category without trusting suppl
   assert.equal(result.steps[0].stage,"cook");
 });
 
+test("import accepts explicit Spicy booleans and leaves Human marks to the owner",()=>{
+  const {api,parse}=importer();
+  for(const spicy of [true,false,undefined]) {
+    const result=parse(recipe({spicy,human:true}));
+    assert.equal(result.spicy,spicy);
+    assert.equal(Object.hasOwn(result,"spicy"),spicy!==undefined);
+    assert.equal(Object.hasOwn(result,"human"),false);
+  }
+  for(const spicy of ["true",1,null,{}]) {
+    assert.throws(()=>parse(recipe({spicy})),/spicy must be a boolean when provided/);
+  }
+  assert.match(api.getPrompt(),/spicy: optional boolean\. Set true if the source describes the dish as spicy/);
+});
+
 test("the prompt uses cuisine and imports accept both cuisine and the legacy origin key",()=>{
   const {api,parse}=importer();
   const prompt=api.getPrompt();

@@ -234,7 +234,7 @@ function recipeId(value="") {
       }
     };
   }
-  function renderEditor(recipe=null, originNames=[]) {
+  function renderEditor(recipe=null, originNames=[], {canMarkHuman=false} = {}) {
     const r=recipe||{title:"",origin:"",cook_time:30,rating:3,meat_type:"Vegetarian",pot_count:1,ingredients:[{name:"",quantity:""}],steps:[defaultStep],image_paths:[],imageEmoji:""};
     const origin=Inventory.originName(r.origin,originNames);
     const category=CookbookSettings.categoryName(r.category);
@@ -249,6 +249,10 @@ function recipeId(value="") {
           <div class="field"><label for="servings">Servings (optional)</label><input id="servings" type="number" min="1" max="${Number.MAX_SAFE_INTEGER}" step="1" class="input" value="${escapeHtml(r.servings??"")}" placeholder="e.g. 4"></div>
           <div class="field"><label for="pot-count">Pot / pan count</label><input id="pot-count" type="number" min="0" step="1" class="input" value="${escapeHtml(r.pot_count)}" required></div>
           <div class="field"><label for="choose-emoji">Card emoji</label><input id="emoji" type="hidden" value="${escapeHtml(r.imageEmoji||"")}"><button type="button" class="button button-ghost emoji-picker-trigger" id="choose-emoji" aria-haspopup="dialog" aria-label="${escapeHtml(r.imageEmoji?`Choose emoji. Current: ${r.imageEmoji}`:"Choose emoji. Using default.")}"><span data-emoji-preview aria-hidden="true">${escapeHtml(r.imageEmoji||"🍽️")}</span><span>Choose emoji</span></button></div>
+        </div>
+        <div class="recipe-marker-controls">
+          <label class="recipe-marker-toggle"><input id="spicy" type="checkbox" ${r.spicy===true?"checked":""}><span>Spicy</span></label>
+          ${canMarkHuman?`<label class="recipe-marker-toggle"><input id="human" type="checkbox" ${r.human===true?"checked":""}><span>Written or tested by a human</span></label>`:""}
         </div>
         <div class="advance-prep-settings">
           <label class="advance-prep-toggle" for="advance-prep"><input id="advance-prep" type="checkbox" ${r.advance_prep===true?"checked":""}><span>Requires advance prep</span></label>
@@ -369,7 +373,7 @@ function recipeId(value="") {
     secondsInput.setCustomValidity(duration>Number.MAX_SAFE_INTEGER?"Enter a shorter timer.":"");
     return duration;
   }
-  function bindEditor(recipe, {onCancel, onSave, onDraftStateChange} = {}) {
+  function bindEditor(recipe, {canMarkHuman=false, savedRecipe=recipe, onCancel, onSave, onDraftStateChange} = {}) {
     const form=document.getElementById("recipe-form");
     const editor=form.closest(".recipe-editor-page");
     const saveButton=editor.querySelector("[data-save-recipe]");
@@ -407,6 +411,10 @@ function recipeId(value="") {
     const sectionTitles=form.querySelector("#recipe-section-titles");
     const advancePrep=form.querySelector("#advance-prep");
     const advancePrepNote=form.querySelector("#advance-prep-note");
+    const spicy=form.querySelector("#spicy");
+    const human=canMarkHuman?form.querySelector("#human"):null;
+    let savedSpicy=savedRecipe?.spicy===true;
+    let savedHuman=savedRecipe?.human===true;
     function updateSectionTitles() {
       const items=[
         ...[...ingredientManager.querySelectorAll(".ingredient-manager")].map(row=>({section:row.querySelector(".ingredient-section").value})),
@@ -515,6 +523,7 @@ function recipeId(value="") {
         pot_count:field("pot-count")===""?null:Number(field("pot-count")),
         imageEmoji:field("emoji").trim(),
         advance_prep:advancePrep.checked,
+        spicy:spicy.checked,
         ingredients,
         steps
       });
@@ -522,6 +531,8 @@ function recipeId(value="") {
       if(!field("servings")) delete draft.servings;
       if(advancePrep.checked&&advancePrepNote.value.trim()) draft.advance_prep_note=advancePrepNote.value.trim();
       else delete draft.advance_prep_note;
+      if(human) draft.human=human.checked;
+      else delete draft.human;
       return draft;
     }
 
@@ -632,11 +643,15 @@ function recipeId(value="") {
           steps:draft.steps.filter(step=>step.action),
           image_paths:photoPaths
         };
+        if(!out.spicy&&!savedSpicy) delete out.spicy;
+        if(!human||out.human===savedHuman) delete out.human;
         const isCurrent=()=>form.isConnected&&matchesDraft(draftKey,photoPaths);
         const saved=await onSave(out,isCurrent,editingId);
         if(saved===true||saved?.id) {
           id=saved.id||id;
           editingId=id;
+          savedSpicy=draft.spicy;
+          savedHuman=draft.human===true;
           savedSeconds=draft.schema_version===4||out.steps.some(hasExactStepDuration);
           savedDraft=draftKey;
           savedPhotos=photoPaths;

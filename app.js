@@ -3,6 +3,8 @@ const App = (() => {
   let recipes=[], layout="grid", driveConnected=false, connectingDrive=false, filter={search:"",category:[],time:[],rating:[],cuisine:[],meat:[],pots:[]};
   let draftCheck=null, renderedHash=null, routeIndex=0, cookActionObserver=null;
   const pendingRatings=new Set();
+  const manualRecipeDrafts=new Map();
+  const formRecipeDrafts=new WeakMap();
   let pendingRecipeChange=null;
   const DRIVE_OAUTH_STATE_KEY="lecoookboook.drive-oauth-state.v1";
   const DRIVE_OAUTH_RETURN_KEY="lecoookboook.drive-oauth-return.v1";
@@ -106,12 +108,12 @@ const App = (() => {
     });
   }
   function warnBeforeUnload(event) {
-    if (!draftCheck?.()) return;
+    if (!manualRecipeDrafts.size&&!draftCheck?.()) return;
     event.preventDefault();
     event.returnValue="";
   }
   function syncDraftWarning() {
-    if (draftCheck?.()) window.addEventListener("beforeunload",warnBeforeUnload);
+    if (manualRecipeDrafts.size||draftCheck?.()) window.addEventListener("beforeunload",warnBeforeUnload);
     else window.removeEventListener("beforeunload",warnBeforeUnload);
   }
   function watchDraft(check=null) {
@@ -201,14 +203,15 @@ const App = (() => {
     else if(hash.startsWith("/recipe/")) {
       const parts=hash.split("/");
       const id=decodeURIComponent(parts[2]);
-      if(parts[3]==="edit" && recipes.some(recipe=>recipe.id===id)) {
-        const recipe=recipes.find(r=>r.id===id);
+      const recipe=recipes.find(r=>r.id===id);
+      const draft=manualRecipeDrafts.get(id);
+      if(parts[3]==="edit" && (recipe||draft)) {
         if(pendingRecipeChange===id) {
           toast("This recipe is still saving. You can reopen its editor when the save finishes.");
           renderedHash=`#/recipe/${encodeURIComponent(id)}`;
           history.replaceState(history.state,"",renderedHash);
           renderDetail(id);
-        } else if(canModifyRecipe(recipe)) renderEditor(recipe);
+        } else if(!recipe||canModifyRecipe(recipe)) renderEditor(draft?.recipe||recipe,draft);
         else {
           toast("Only the recipe author or cookbook owner can modify or delete it.");
           renderDetail(id);
@@ -266,6 +269,7 @@ const App = (() => {
         <h1 class="dashboard-title"><img src="assets/recipes-title.png" alt="Recipes"></h1>
         <button class="button button-primary" id="add-recipe"><span aria-hidden="true">＋</span> Add Recipe</button>
       </header>
+      ${renderManualRecipeDrafts()}
       <div class="recipe-search">
         <div class="search-toolbar">
           <div class="search"><span class="search-icon" aria-hidden="true">⌕</span><input id="search" class="input" aria-label="Search recipes" placeholder="Search recipes…" value="${Forms.escapeHtml(filter.search)}"></div>
@@ -370,7 +374,11 @@ const App = (() => {
   function card(r, cuisine, cuisineColors) {
     const note=typeof r.advance_prep_note==="string"?r.advance_prep_note.trim():"";
     const badge=r.advance_prep===true?`<span class="advance-prep-badge" title="${Forms.escapeHtml(note||"Prepare some steps hours or a day before cooking.")}"><span aria-hidden="true">◷</span> Advance prep</span>`:"";
-    return `<article class="card recipe-card" data-id="${Forms.escapeHtml(r.id)}"><div class="cuisine-strip" style="background:${Forms.escapeHtml(cuisineColors[cuisine]||"#F59E0B")}"></div><div class="card-image">${recipeArtwork(r,"card-placeholder")}${badge}</div><div class="card-body"><div class="card-title-row"><h3>${Forms.escapeHtml(r.title)}</h3><span class="rating">★ ${r.rating}</span></div><p class="recipe-category-label">${Forms.escapeHtml(CookbookSettings.categoryName(r.category))}</p><div class="card-meta"><span>${r.cook_time} min</span><span class="card-diets">${Forms.escapeHtml(r.meat_type)}</span></div></div></article>`;
+    const markers=[
+      r.spicy===true?`<span role="img" aria-label="Spicy" title="Spicy">🌶️</span>`:"",
+      r.human===true?`<span role="img" aria-label="Human-written or tested" title="Human-written or tested">👤</span>`:""
+    ].join("");
+    return `<article class="card recipe-card" data-id="${Forms.escapeHtml(r.id)}"><div class="cuisine-strip" style="background:${Forms.escapeHtml(cuisineColors[cuisine]||"#F59E0B")}"></div><div class="card-image">${recipeArtwork(r,"card-placeholder")}${badge}</div><div class="card-body"><div class="card-title-row"><h3>${Forms.escapeHtml(r.title)}</h3><span class="rating">★ ${r.rating}</span></div><p class="recipe-category-label">${Forms.escapeHtml(CookbookSettings.categoryName(r.category))}</p><div class="card-meta"><span>${r.cook_time} min</span><span class="card-diets">${Forms.escapeHtml(r.meat_type)}</span>${markers?`<span class="recipe-card-markers">${markers}</span>`:""}</div></div></article>`;
   }
   function detailStep(step,index,instruction) {
     const number=index+1;
@@ -436,7 +444,7 @@ const App = (() => {
     const target=RecipeUnits.recipeSwapTarget(recipe);
     return target==="metric" ? "Show metric units" : target==="imperial" ? "Show imperial units" : "Show original units";
   }
-  function renderIngredientCard(recipe,ingredientSteps) {
+  function renderIngredientCard(recipe,ingredientSteps,locked=false) {
     const settings=Inventory.getSettings();
     const alternate=RecipeUnits.recipeSwapTarget(recipe);
     const system=RecipeUnits.recipeSystem(recipe);
@@ -448,7 +456,7 @@ const App = (() => {
       <div class="ingredients-heading">
         <div class="ingredients-title-row">
           <h2>Ingredients</h2>
-          <button type="button" class="button button-ghost" id="add-shopping-list" aria-live="polite">Add to shopping list</button>
+          <button type="button" class="button button-ghost" id="add-shopping-list" aria-live="polite" ${locked?"disabled":""}>Add to shopping list</button>
         </div>
         <div class="recipe-quantity-controls">
           ${servings?`<label class="recipe-units-control">Servings
@@ -569,11 +577,11 @@ const App = (() => {
     const rating=Number(recipe.rating);
     return Number.isInteger(rating)&&rating>=1&&rating<=5 ? String(rating) : "";
   }
-  function renderRecipeRating(recipe) {
+  function renderRecipeRating(recipe,locked=false) {
     const current=Number(recipeRatingValue(recipe));
     const busy=pendingRatings.has(recipe.id);
     return `<div class="recipe-rating-control" id="recipe-rating" role="radiogroup" aria-label="Recipe rating" aria-busy="${busy}" data-recipe-id="${Forms.escapeHtml(recipe.id)}">
-      ${[1,2,3,4,5].map(rating=>`<button type="button" class="recipe-rating-star" role="radio" data-rating="${rating}" data-filled="${rating<=current}" aria-checked="${rating===current}" aria-label="Rate ${rating} out of 5 stars" title="Rate ${rating} out of 5 stars" tabindex="${rating===(current||1)?0:-1}" ${busy?"disabled":""}>${rating<=current?"★":"☆"}</button>`).join("")}
+      ${[1,2,3,4,5].map(rating=>`<button type="button" class="recipe-rating-star" role="radio" data-rating="${rating}" data-filled="${rating<=current}" aria-checked="${rating===current}" aria-label="Rate ${rating} out of 5 stars" title="Rate ${rating} out of 5 stars" tabindex="${rating===(current||1)?0:-1}" ${busy||locked?"disabled":""}>${rating<=current?"★":"☆"}</button>`).join("")}
       <span class="sr-only" id="recipe-rating-status" aria-live="polite">${busy?"Saving rating…":current?`${current} out of 5 stars`:"Not rated"}</span>
     </div>`;
   }
@@ -601,7 +609,7 @@ const App = (() => {
       const recipe=recipes.find(item=>item.id===id);
       if(!recipe) return;
       if(pendingRatings.has(id)||rating<1||rating>5||!Number.isInteger(rating)||String(rating)===recipeRatingValue(recipe)) return;
-      if(pendingRecipeChange===id) { toast("Wait for this recipe change to finish, then rate it."); return; }
+      if(pendingRecipeChange===id||manualRecipeDrafts.has(id)) { toast("Finish saving the recipe before rating it."); return; }
       if(connectingDrive) { toast("Wait for Google Drive to finish connecting, then try again."); return; }
       if(refreshingApp) return;
       const restoreFocus=document.activeElement===button;
@@ -643,10 +651,20 @@ const App = (() => {
       });
     });
   }
+  function renderManualRecipeDrafts() {
+    if(!manualRecipeDrafts.size) return "";
+    return `<section class="recipe-save-status recipe-save-drafts" aria-labelledby="recipe-save-drafts-heading">
+      <h2 id="recipe-save-drafts-heading">Recipe drafts</h2>
+      <ul>${[...manualRecipeDrafts].map(([id,{recipe,error}])=>`<li><a href="#/recipe/${encodeURIComponent(id)}">${Forms.escapeHtml(recipe.title)}</a> <span>${error?"Save needs attention":"Saving…"}</span></li>`).join("")}</ul>
+    </section>`;
+  }
   function renderDetail(id) {
-    const r=recipes.find(x=>x.id===id);
+    const saved=recipes.find(x=>x.id===id);
+    const draft=manualRecipeDrafts.get(id);
+    const r=draft?.recipe||saved;
     if(!r){renderDashboard();return;}
-    const canModify=canModifyRecipe(r);
+    const canModify=saved?canModifyRecipe(saved):Boolean(draft);
+    const locked=Boolean(draft);
     const cuisineColors=Inventory.originColors(recipes);
     const cuisine=Inventory.originName(r.origin,Object.keys(cuisineColors));
     const potCount=recipePotCount(r);
@@ -658,9 +676,14 @@ const App = (() => {
           <span aria-hidden="true">←</span><span class="recipe-back-label">Recipes</span>
         </button>
         <div class="detail-actions">
-          <button class="button button-ghost" id="edit-detail" ${pendingRatings.has(id)||!canModify?"hidden":""}>Edit</button>
+          <button class="button button-ghost" id="edit-detail" ${pendingRatings.has(id)||pendingRecipeChange===id||!canModify?"hidden":""}>${draft?.error?"Edit draft":"Edit"}</button>
         </div>
       </div>
+      ${draft?draft.error?`<section class="recipe-save-status" data-state="error" aria-label="Recipe draft">
+        <p role="alert">${Forms.escapeHtml(draft.error)}</p>
+        <p>Your submitted draft is available here, including its photos.</p>
+        <button type="button" class="button button-ghost" id="discard-recipe-draft">Discard draft</button>
+      </section>`:`<p class="recipe-save-status" id="recipe-save-pending" role="status">Saving recipe…</p>`:""}
       <header class="card recipe-overview ${photo?"with-photo":""}">
         <div class="recipe-summary">
           ${photo?"":`<span class="recipe-mark" aria-hidden="true">${Forms.escapeHtml(r.imageEmoji||"🍽️")}</span>`}
@@ -672,18 +695,18 @@ const App = (() => {
               <span class="tag" style="border-left:4px solid ${Forms.escapeHtml(cuisineColors[cuisine]||"#F59E0B")}">${Forms.escapeHtml(cuisine)}</span>
               <span class="tag">${Forms.escapeHtml(r.meat_type)}</span>
               ${potCount===null?"":`<span class="tag">${potCount} ${potCount===1?"pot":"pots"}</span>`}
-              ${renderRecipeRating(r)}
+              ${renderRecipeRating(r,locked)}
             </div>
             ${advancePrepNotice(r)}
           </div>
         </div>
         <div class="recipe-cook-action">
-          <button class="button button-primary recipe-cook-button" id="cook-detail">Start cooking</button>
+          <button class="button button-primary recipe-cook-button" id="cook-detail" ${locked?"disabled":""}>Start cooking</button>
         </div>
         ${photo?`<div class="gallery">${recipeArtwork(r,"recipe-mark")}</div>`:""}
       </header>
       <div class="recipe-detail-content${steps.html?"":" prep-only"}">
-        ${renderIngredientCard(r,steps.ingredientSteps)}
+        ${renderIngredientCard(r,steps.ingredientSteps,locked)}
         ${steps.html?`<section class="card steps-card">
           <h2>Steps</h2>
           ${steps.html}
@@ -695,6 +718,7 @@ const App = (() => {
     bindRecipeUnits(r);
     bindIngredientSteps();
     document.getElementById("add-shopping-list").addEventListener("click",event=>{
+      if(locked) return;
       try {
         if(ShoppingList.hasRecipe(r)) { navigate("#/shopping-list"); return; }
         ShoppingList.setRecipe(r,RecipeUnits.recipeServings(r));
@@ -703,8 +727,16 @@ const App = (() => {
     });
     document.getElementById("back-detail").addEventListener("click",()=>location.hash="#/");
     document.getElementById("edit-detail").addEventListener("click",()=>location.hash=`#/recipe/${encodeURIComponent(id)}/edit`);
+    document.getElementById("discard-recipe-draft")?.addEventListener("click",()=>{
+      if(!confirm("Discard this recipe draft?")) return;
+      manualRecipeDrafts.delete(id);
+      syncDraftWarning();
+      if(saved) route();
+      else location.hash="#/";
+    });
     const cookButton=document.getElementById("cook-detail");
     cookButton.addEventListener("click",()=>{
+      if(locked) return;
       history.pushState({fromRecipeDetail:id},"",`#/cook/${encodeURIComponent(id)}`);
       route();
     });
@@ -716,31 +748,39 @@ const App = (() => {
       cookActionObserver.observe(cookButton.parentElement);
     }
   }
-  function renderEditor(recipe) {
+  function renderEditor(recipe,draft) {
     const cuisineNames=cuisineOptions(Inventory.originColors(recipes));
+    const canMarkHuman=RecipeService.canManageCookbook();
+    const savedRecipe=recipes.find(item=>item.id===recipe.id)??null;
+    if(draft) recipe={...recipe,spicy:recipe.spicy??savedRecipe?.spicy,human:recipe.human??savedRecipe?.human};
     app.innerHTML=shell(`<main class="main recipe-editor-page">
       <header class="recipe-editor-header">
         <div class="recipe-editor-heading">
-          <h1>Edit Recipe</h1>
-          <button type="button" class="icon-button" id="delete-recipe" aria-label="Delete recipe" title="Delete recipe" style="color:var(--danger)">
+          <h1>${draft?"Edit recipe draft":"Edit Recipe"}</h1>
+          ${draft?"":`<button type="button" class="icon-button" id="delete-recipe" aria-label="Delete recipe" title="Delete recipe" style="color:var(--danger)">
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
               <path d="M4 7h16M9 7V4h6v3m3 0-1 13H7L6 7m4 4v5m4-5v5"/>
             </svg>
-          </button>
+          </button>`}
         </div>
         ${Forms.renderEditorActions()}
       </header>
-      ${Forms.renderEditor(recipe,cuisineNames)}
+      ${draft?.error?`<p class="recipe-save-status" data-state="error">${Forms.escapeHtml(draft.error)}</p>`:""}
+      ${Forms.renderEditor(recipe,cuisineNames,{canMarkHuman})}
     </main>`);
     bindShell();
     const form=document.getElementById("recipe-form");
     const isDirty=Forms.bindEditor(recipe,{
+      canMarkHuman,
+      ...(draft?{savedRecipe}:{}),
       onCancel:()=>navigate(`#/recipe/${encodeURIComponent(recipe.id)}`),
-      onSave:(out,isCurrent,editingId)=>saveManualRecipe(out,form,{isCurrent,editingId}),
+      onSave:(out,isCurrent,editingId)=>saveManualRecipe(out,form,{
+        isCurrent,editingId:draft?draft.editingId:editingId,recoveryId:draft?recipe.id:undefined
+      }),
       onDraftStateChange:syncDraftWarning
     });
     watchDraft(isDirty);
-    bindRecipeDelete(recipe,form,isDirty);
+    if(!draft) bindRecipeDelete(recipe,form,isDirty);
   }
   function bindRecipeDelete(recipe,form,isDirty) {
     const button=document.getElementById("delete-recipe");
@@ -785,13 +825,14 @@ const App = (() => {
   }
   function renderAddRecipe(initialTab) {
     const cuisineNames=cuisineOptions(Inventory.originColors(recipes));
+    const canMarkHuman=RecipeService.canManageCookbook();
     app.innerHTML=shell(`<main class="main recipe-editor-page add-recipe-page">
       <header class="recipe-editor-header"><h1>Add Recipe</h1>${Forms.renderEditorActions()}</header>
       <div class="add-recipe-tabs" role="tablist" aria-label="Ways to add a recipe">
         <button type="button" class="add-recipe-tab" id="recipe-manual-tab" role="tab" aria-controls="recipe-manual-panel">Enter manually</button>
         <button type="button" class="add-recipe-tab" id="recipe-import-tab" role="tab" aria-controls="recipe-import-panel">Import</button>
       </div>
-      <div id="recipe-manual-panel" role="tabpanel" aria-labelledby="recipe-manual-tab">${Forms.renderEditor(null,cuisineNames)}</div>
+      <div id="recipe-manual-panel" role="tabpanel" aria-labelledby="recipe-manual-tab">${Forms.renderEditor(null,cuisineNames,{canMarkHuman})}</div>
       <div id="recipe-import-panel" role="tabpanel" aria-labelledby="recipe-import-tab">${RecipeImport.render()}</div>
     </main>`);
     bindShell();
@@ -814,6 +855,7 @@ const App = (() => {
     }
 
     const manualDirty=Forms.bindEditor(null,{
+      canMarkHuman,
       onCancel:()=>navigate("#/"),
       onSave:(recipe,isCurrent,editingId)=>saveManualRecipe(recipe,manualForm,{
         isCurrent:()=>isCurrent()&&!panels[0].hidden&&!importDirty(),editingId
@@ -857,7 +899,7 @@ const App = (() => {
         <h2 id="help-manual">Add a recipe manually</h2>
         <ol>
           <li>On Home, select <strong>Add Recipe</strong> and choose <strong>Enter manually</strong>.</li>
-          <li>Enter the recipe name, cuisine, category, meat type, cook time, and pot or pan count. Add the original number of servings if you want to scale quantities later. For work that needs to happen ahead of time, select <strong>Requires advance prep</strong> and optionally add a timing note.</li>
+          <li>Enter the recipe name, cuisine, category, meat type, cook time, and pot or pan count. Add the original number of servings if you want to scale quantities later. Select <strong>Spicy</strong> to show a chilli on the recipe card. For work that needs to happen ahead of time, select <strong>Requires advance prep</strong> and optionally add a timing note.</li>
           <li>Enter each ingredient with its quantity and unit, such as <em>200 g</em>. Use <strong>Add ingredient</strong> for more rows. Add a prep note such as <em>finely chopped</em> to show it in the opening cooking checklist. Give adjacent ingredients the same optional section title to group them.</li>
           <li>Write each step in order, including any heat levels or temperatures in the instructions. Use <strong>Choose ingredients</strong> to link ingredients, and set a timer in minutes and seconds as needed. Use <strong>Add step</strong> for more rows and optional section titles such as <em>Day before</em> or <em>Cooking</em> to group them.</li>
           <li>In <strong>Photos</strong>, you can choose image files, paste an image, or add an image URL. Select <strong>Save Recipe</strong> to save and open the recipe.</li>
@@ -1210,6 +1252,11 @@ const App = (() => {
     });
   }
   function renderCook(id) {
+    if(manualRecipeDrafts.has(id)) {
+      history.replaceState({recipeRouteIndex:routeIndex},"",`#/recipe/${encodeURIComponent(id)}`);
+      route();
+      return;
+    }
     const r=recipes.find(x=>x.id===id);
     const goHome=()=>{
       history.replaceState({recipeRouteIndex:routeIndex},"","#/");
@@ -1248,7 +1295,11 @@ const App = (() => {
       search.setSelectionRange(focusedSearch.selectionStart,focusedSearch.selectionEnd,focusedSearch.selectionDirection);
     }
   }
-  async function saveAndOpen(recipe,message,form,{isCurrent=()=>true,editingId,keepRating=false}={}) {
+  function refreshManualSaveView(hash) {
+    if(renderedHash===hash&&location.hash===hash) route();
+    else refreshDashboardIfVisible();
+  }
+  async function saveAndOpen(recipe,message,form,{isCurrent=()=>true,editingId,manual=false,recoveryId}={}) {
     if(connectingDrive) throw new Error("Wait for Google Drive to finish connecting, then save again.");
     if(pendingRecipeChange!==null||savingSettings) throw new Error("Wait for the current save to finish, then try again.");
     const conflict=recipeConflict(recipe,editingId);
@@ -1256,12 +1307,31 @@ const App = (() => {
     const shared=driveConnected;
     const saveId=conflict?.id || recipe.id || Forms.recipeId(recipe.title);
     if(pendingRatings.has(saveId)) throw new Error("Wait for this recipe’s rating to finish saving, then try again.");
+    const previousDraft=formRecipeDrafts.get(form);
+    const recovery=manualRecipeDrafts.get(saveId);
+    if(recovery&&recovery!==previousDraft&&recoveryId!==saveId) throw new Error("Open this recipe’s submitted draft from Home to finish its save first.");
     const startHash=location.hash;
     const onStartingPage=()=>form.isConnected&&location.hash===startHash;
     const submitted={...recipe,id:saveId};
     const current=recipes.find(item=>item.id===saveId);
-    if(keepRating&&current) submitted.rating=current.rating;
+    if(current&&!canModifyRecipe(current)) throw new Error("Only the recipe author or cookbook owner can modify it.");
+    if(manual&&current) submitted.rating=current.rating;
+    const showPreview=manual&&onStartingPage()&&isCurrent();
+    const detailHash=`#/recipe/${encodeURIComponent(saveId)}`;
+    const draft=manual?{recipe:submitted,editingId,error:""}:null;
     pendingRecipeChange=saveId;
+    if(draft) {
+      const previousId=previousDraft?.recipe.id;
+      if(previousId&&manualRecipeDrafts.get(previousId)===previousDraft) manualRecipeDrafts.delete(previousId);
+      if(recoveryId!==undefined) manualRecipeDrafts.delete(recoveryId);
+      manualRecipeDrafts.set(saveId,draft);
+      formRecipeDrafts.set(form,draft);
+      if(showPreview) {
+        form.inert=true;
+        watchDraft();
+        location.hash=detailHash;
+      } else syncDraftWarning();
+    }
     let saved;
     try { saved=await persistRecipe(submitted); }
     catch(error) {
@@ -1274,21 +1344,30 @@ const App = (() => {
         const summary=error?.reason==="driveRequestTimeout" ? "Could not confirm the save." : "Could not save the recipe.";
         explanation=`${summary} ${details}`;
       }
-      if(!onStartingPage()) toast(`“${recipe.title}” — ${explanation}`);
+      if(draft) draft.error=explanation;
+      if(!onStartingPage()&&(!draft||location.hash!==detailHash)) {
+        toast(`“${recipe.title}” — ${explanation}${draft?" Open its draft from Home to retry.":""}`);
+      }
       throw new Error(explanation+(!error?.recipeSaved&&form.isConnected?" Your changes are still here.":""));
     } finally {
       pendingRecipeChange=null;
+      if(draft?.error) refreshManualSaveView(detailHash);
     }
     rememberSavedRecipe(saved);
+    if(draft) {
+      manualRecipeDrafts.delete(saveId);
+      syncDraftWarning();
+    }
     toast(shared ? `${message} to Google Drive.` : `${message} on this device. Connect Drive and save it again to share it.`);
     if (onStartingPage()&&isCurrent()) {
       watchDraft();
       location.hash=`#/recipe/${encodeURIComponent(saved.id)}`;
-    } else refreshDashboardIfVisible();
+    } else if(draft) refreshManualSaveView(detailHash);
+    else refreshDashboardIfVisible();
     return saved;
   }
   function saveManualRecipe(recipe,form,options) {
-    return saveAndOpen(recipe,"Recipe saved",form,{...options,keepRating:true});
+    return saveAndOpen(recipe,"Recipe saved",form,{...options,manual:true});
   }
   function localSaveErrorMessage(error) {
     if(error?.name==="QuotaExceededError") return "This browser is out of storage. Free up some space and try again.";

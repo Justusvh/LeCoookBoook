@@ -116,10 +116,13 @@ function editor(recipe,config={},options={}) {
     ["title",recipe.title],["category",recipe.category||"Uncategorized"],["origin",recipe.origin],
     ["cook-time",recipe.cook_time],["servings",recipe.servings],
     ["meat-type",recipe.meat_type],["pot-count",recipe.pot_count],["emoji",recipe.imageEmoji],
-    ["advance-prep",""],["advance-prep-note",recipe.advance_prep_note],["recipe-section-titles",""]
+    ["advance-prep",""],["advance-prep-note",recipe.advance_prep_note],["recipe-section-titles",""],
+    ["spicy",""],["human",""]
   ].map(([key,value])=>[key,node(value)]));
   fields["advance-prep"].checked=recipe.advance_prep===true;
   fields["advance-prep-note"].disabled=!fields["advance-prep"].checked;
+  fields.spicy.checked=recipe.spicy===true;
+  fields.human.checked=recipe.human===true;
   const ingredients=recipe.ingredients.map(ingredientRow);
   const steps=recipe.steps.map(stepRow);
   const ingredientManager=rowList(ingredients),stepBuilder=rowList(steps);
@@ -178,6 +181,8 @@ function editor(recipe,config={},options={}) {
   CookbookSettings.set({...CookbookSettings.get(),...config});
   const saved=[];
   const isDirty=Forms.bindEditor(options.creating?null:recipe,{
+    canMarkHuman:options.canMarkHuman,
+    savedRecipe:options.savedRecipe,
     onCancel:options.onCancel,
     onDraftStateChange:dirty=>draftChanges.push(dirty),
     onSave:async (result,isCurrent,editingId)=>{saved.push(plain(result));return options.onSave ? options.onSave(result,isCurrent,editingId) : true;}
@@ -802,6 +807,70 @@ test("new recipes retain the default rating without an editor rating field",asyn
   const {form,saved}=editor(recipe({rating:5}),{},{creating:true});
   await form.fire("submit");
   assert.equal(saved[0].rating,3);
+});
+
+test("recipe authors can clear Spicy and ordinary edits omit the Human marker",async()=>{
+  const original=recipe({spicy:true,human:true});
+  const {api,fields,form,saved}=editor(original);
+  const html=api.renderEditor(original);
+  assert.match(html,/<input id="spicy" type="checkbox" checked><span>Spicy<\/span>/);
+  assert.doesNotMatch(html,/id="human"/);
+  fields.human.checked=false;
+  fields.spicy.checked=false;
+  await form.fire("submit");
+  assert.equal(saved[0].spicy,false);
+  assert.equal(Object.hasOwn(saved[0],"human"),false);
+});
+
+test("the cookbook owner submits only deliberate changes to the Human marker",async()=>{
+  const original=recipe({human:true});
+  const {api,fields,form,saved}=editor(original,{},{canMarkHuman:true});
+  const html=api.renderEditor(original,[],{canMarkHuman:true});
+  assert.match(html,/<input id="human" type="checkbox" checked><span>Written or tested by a human<\/span>/);
+  fields.title.value="Updated curry";
+  await form.fire("submit");
+  assert.equal(Object.hasOwn(saved[0],"human"),false);
+  assert.equal(Object.hasOwn(saved[0],"spicy"),false);
+  fields.human.checked=false;
+  await form.fire("submit");
+  assert.equal(saved[1].human,false);
+  fields.title.value="Latest curry";
+  await form.fire("submit");
+  assert.equal(Object.hasOwn(saved[2],"human"),false);
+  fields.human.checked=true;
+  await form.fire("submit");
+  assert.equal(saved[3].human,true);
+});
+
+test("marker changes made during a save use the submitted states as the next baseline",async()=>{
+  let resolveSave;
+  const operation=new Promise(resolve=>{resolveSave=resolve;});
+  const {fields,form,saved,isDirty}=editor(recipe(),{},{
+    canMarkHuman:true,onSave:()=>saved.length===1?operation:true
+  });
+  fields.spicy.checked=true;
+  fields.human.checked=true;
+  const pending=form.fire("submit");
+  assert.equal(saved[0].spicy,true);
+  assert.equal(saved[0].human,true);
+  fields.spicy.checked=false;
+  fields.human.checked=false;
+  resolveSave(true);
+  await pending;
+  assert.equal(isDirty(),true);
+  await form.fire("submit");
+  assert.equal(saved[1].spicy,false);
+  assert.equal(saved[1].human,false);
+  assert.equal(isDirty(),false);
+});
+
+test("a recovered draft retries marker changes against the last saved recipe",async()=>{
+  const savedRecipe=recipe({spicy:true,human:false});
+  const attempted={...savedRecipe,spicy:false,human:true};
+  const {form,saved}=editor(attempted,{},{canMarkHuman:true,savedRecipe});
+  await form.fire("submit");
+  assert.equal(saved[0].spicy,false);
+  assert.equal(saved[0].human,true);
 });
 
 for(const phase of ["photo preparation","persistence"]) {

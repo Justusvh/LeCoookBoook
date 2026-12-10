@@ -8,6 +8,8 @@ Recipes are grouped by category on the dashboard and can be filtered by category
 
 In the recipe editor, **Card emoji → Choose emoji** opens the full picker with search, categories, and skin-tone choices. The picker and emoji data are bundled locally; **Use default** clears a custom choice. Ratings are managed on the recipe detail page, and editing a recipe preserves its existing rating.
 
+Select **Spicy** in the editor to add a chilli to the recipe card. The connected cookbook owner can also mark **Human-written or tested** to show a person on the card. That marker stays with the recipe when other authors edit it.
+
 Select one of the five stars on a recipe to save its rating. Stars fill from the left. Any cookbook viewer can rate shared recipes. The recipe author and the owner of the configured Google Drive folder can edit or delete them. Arrow keys, Home, and End also select a rating. Each recipe stores the last saved rating. Connected shared recipes save the rating to Drive, while disconnected ratings and device-only recipes stay in this browser. Rating saves preserve the recipe's author, ingredients, sections, and photos. Failed saves restore the previous stars.
 
 Use **Section (optional)** on ingredient and step rows to name components such as Sauce or Toppings, or timing groups such as Day before and Cooking. The recipe view groups ingredients with the same section title and keeps their order within that section. The cooking prep checklist groups adjacent rows with the same title, and the recipe and cooking mode follow the written order of steps. Suggestions reuse titles already entered in the recipe. Recipes without sections retain their usual layout.
@@ -46,7 +48,7 @@ In **Settings → Your preferences → Cooking text**, choose colors for instruc
 
 Open **Help** from the navigation for a cookbook overview and step-by-step guides to entering a recipe manually or importing one with AI.
 
-Recipe, import, and Settings saves run in the background. You can keep editing or navigate while a save runs. Each save uses the values you submitted. Edits made afterward stay in the form and can be saved when the first save finishes. Recipe and import saves open the saved recipe when the submitted draft is still active and there are no newer edits to keep.
+**Save Recipe** opens the recipe view immediately and saves the submitted values in the background. You can browse while it saves. If the save needs attention, choose **Edit draft** to recover the submitted changes and photos. Home lists drafts while they are pending or need attention. Import and Settings saves also run in the background. Newer edits in those forms stay available for the next save.
 
 ## Local preview
 

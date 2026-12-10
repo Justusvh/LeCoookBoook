@@ -548,6 +548,123 @@ test("the configured Drive folder owner can edit and delete recipes by another a
   assert.notEqual(keep.trashed,true);
 });
 
+test("device saves preserve cached Human markers and reject effective changes without an owner",async()=>{
+  const {service,storage,uploads}=fakeDrive();
+  const verified=recipe("verified",{human:true});
+  storage.set(cacheKey,JSON.stringify([verified]));
+  const edited=await service.save({id:verified.id,spicy:true});
+  assert.equal(edited.human,true);
+  assert.equal(edited.spicy,true);
+  assert.equal((await service.save({...edited,human:true})).human,true);
+  const cached=storage.get(cacheKey);
+  for(const proposed of [{id:verified.id,human:false},recipe("new",{human:true})]) {
+    await assert.rejects(service.save(proposed),error=>error.status===403&&error.reason==="cookbookOwnerRequired");
+  }
+  await assert.rejects(service.save({id:verified.id,human:"false"}),/must be a boolean/);
+  assert.equal(storage.get(cacheKey),cached);
+  assert.deepEqual(uploads,[]);
+});
+
+test("a recipe author cannot apply or clear the Human marker without owning the Drive folder",async()=>{
+  const {service,entries,uploads,storage}=fakeDrive();
+  addFolder(entries,"recipe-folder","recipe");
+  const original=recipe("recipe",{author:"fixture@example.com"});
+  const file=addRecipe(entries,"recipe-json","recipe-folder",original);
+  await service.initDrive("fixture-token");
+  const cached=storage.get(cacheKey);
+  const uploadsBefore=uploads.length;
+  const entriesBefore=entries.size;
+  const proposed={id:original.id,origin:"Japan",human:true};
+  await assert.rejects(service.save(proposed),error=>error.status===403&&error.reason==="cookbookOwnerRequired");
+  assert.equal(Object.hasOwn(JSON.parse(file.bytes),"human"),false);
+
+  // The actual Drive marker remains authoritative even when the browser lacks it.
+  file.bytes=Buffer.from(JSON.stringify({...original,human:true}));
+  await assert.rejects(service.save({...proposed,human:false}),error=>error.status===403&&error.reason==="cookbookOwnerRequired");
+  await assert.rejects(service.save(recipe("new",{human:true})),error=>error.reason==="cookbookOwnerRequired");
+  assert.equal(JSON.parse(file.bytes).human,true);
+  assert.equal(storage.get(cacheKey),cached);
+  assert.equal(uploads.length,uploadsBefore);
+  assert.equal(entries.size,entriesBefore);
+});
+
+test("fresh Drive folder ownership is required to apply and clear the Human marker",async()=>{
+  const {service,entries,requests,uploads}=fakeDrive();
+  const folder=entries.get(rootId);
+  folder.ownedByMe=true;
+  addFolder(entries,"recipe-folder","recipe");
+  const original=recipe("recipe",{author:"another@example.com"});
+  const file=addRecipe(entries,"recipe-json","recipe-folder",original);
+  await service.initDrive("fixture-token");
+  const requestStart=requests.length;
+  const applied=await service.save({id:original.id,human:true,spicy:true});
+  assert.equal(applied.author,original.author);
+  assert.equal(applied.human,true);
+  assert.equal(applied.spicy,true);
+  assert.ok(requests.slice(requestStart).some(url=>new URL(url).searchParams.get("fields")==="ownedByMe"));
+  const cleared=await service.save({id:original.id,human:false});
+  assert.equal(cleared.human,false);
+  assert.equal(JSON.parse(file.bytes).human,false);
+  const created=await service.save(recipe("new",{human:true}));
+  assert.equal(created.human,true);
+
+  folder.ownedByMe=false;
+  const uploadsBefore=uploads.length;
+  await assert.rejects(service.save({id:created.id,human:false}),error=>error.reason==="cookbookOwnerRequired");
+  assert.equal(uploads.length,uploadsBefore);
+  assert.equal(service.canManageCookbook(),false);
+  assert.equal(service.getCache().find(item=>item.id===created.id).human,true);
+});
+
+test("shared saves preserve the latest Human marker through stale caches and photo uploads",async()=>{
+  const {service,entries,faults}=fakeDrive();
+  addFolder(entries,"recipe-folder","recipe");
+  const original=recipe("recipe",{author:"fixture@example.com",human:false});
+  const file=addRecipe(entries,"recipe-json","recipe-folder",original);
+  await service.initDrive("fixture-token");
+  file.bytes=Buffer.from(JSON.stringify({...original,human:true}));
+  const edited=await service.save({id:original.id,spicy:true});
+  assert.equal(edited.human,true);
+  assert.equal(JSON.parse(file.bytes).human,true);
+
+  const started=deferred(),release=deferred();
+  faults.beforeRequest=async(endpoint,options)=>{
+    if(endpoint.pathname.startsWith("/upload/")&&options.method==="POST") {
+      started.resolve();
+      await release.promise;
+    }
+  };
+  const photo=`data:image/webp;base64,${Buffer.from([1,2,3]).toString("base64")}`;
+  // The same-value input is a no-op; it must not restore a later cleared marker.
+  const pending=service.save({id:original.id,human:true,image_paths:[photo]});
+  await started.promise;
+  file.bytes=Buffer.from(JSON.stringify({...JSON.parse(file.bytes),human:false}));
+  release.resolve();
+  assert.equal((await pending).human,false);
+  assert.equal(JSON.parse(file.bytes).human,false);
+});
+
+test("Human marker writes stop if ownership changes while the save is preparing",async()=>{
+  const {service,entries,faults,uploads}=fakeDrive();
+  const folder=entries.get(rootId);
+  folder.ownedByMe=true;
+  addFolder(entries,"recipe-folder","recipe");
+  const original=recipe("recipe",{author:"fixture@example.com"});
+  const file=addRecipe(entries,"recipe-json","recipe-folder",original);
+  await service.initDrive("fixture-token");
+  const uploadStart=uploads.length;
+  let ownerChecks=0;
+  faults.beforeRequest=(endpoint,options)=>{
+    if(endpoint.searchParams.get("fields")==="ownedByMe") {
+      assert.equal(options.cache,"no-store");
+      if(++ownerChecks===2) folder.ownedByMe=false;
+    }
+  };
+  await assert.rejects(service.save({id:original.id,human:true}),error=>error.reason==="cookbookOwnerRequired");
+  assert.equal(uploads.length,uploadStart);
+  assert.deepEqual(JSON.parse(file.bytes),original);
+});
+
 test("losing ownership or changing Drive sessions clears administrator privileges",async()=>{
   const {service,entries,faults}=fakeDrive();
   const folder=entries.get(rootId);
@@ -654,7 +771,7 @@ test("a viewer can rate another author's latest shared recipe without moving fil
   addRecipe(entries,"rated-json","legacy-rated",original,"legacy-name.json");
   await service.initDrive("fixture-token");
   const file=entries.get("rated-json");
-  const latest={...original,title:"Changed by the author",schema_version:9,category:"Bread",advance_prep:true,advance_prep_note:"Rest overnight.",
+  const latest={...original,title:"Changed by the author",schema_version:9,category:"Bread",advance_prep:true,advance_prep_note:"Rest overnight.",human:true,spicy:true,
     ingredients:[{id:"flour",name:"Flour",quantity:"500 g",section:"Dough",future_flag:true}],
     steps:[{section:"Day before",action:"Mix and leave overnight.",ingredient_ids:["flour"],duration:0,heat:"none"}],
     image_paths:["existing-photo.webp"],future_metadata:{revision:7}

@@ -99,11 +99,23 @@ const RecipeService = (() => {
     }
     return merged;
   }
+  function changesHumanMarker(requested,existing) {
+    return typeof requested==="boolean"&&requested!==(existing?.human===true);
+  }
+  function preserveHumanMarker(recipe,existing) {
+    if(existing&&Object.hasOwn(existing,"human")) recipe.human=existing.human;
+    else delete recipe.human;
+  }
   async function save(recipe) {
     const shared=Boolean(token);
     const existing=getCache().find(item=>item.id===recipe.id);
-    const normalized=CookbookSettings.normalizeRecipe(mergeRecipe(existing,recipe));
-    const saved=shared ? await saveToDrive(normalized,recipe) : normalized;
+    const requestedHuman=Object.hasOwn(recipe,"human")?recipe.human:undefined;
+    if(requestedHuman!==undefined&&typeof requestedHuman!=="boolean") throw new TypeError("The Human marker must be a boolean when provided.");
+    if(!shared&&changesHumanMarker(requestedHuman,existing)) throw humanMarkerPermissionError();
+    const merged=mergeRecipe(existing,recipe);
+    if(!shared) preserveHumanMarker(merged,existing);
+    const normalized=CookbookSettings.normalizeRecipe(merged);
+    const saved=shared ? await saveToDrive(normalized,recipe,requestedHuman) : normalized;
     const recipes=getCache();
     const index=recipes.findIndex(r=>r.id===saved.id);
     if(index>=0) recipes[index]=saved; else recipes.unshift(saved);
@@ -123,6 +135,15 @@ const RecipeService = (() => {
     }
     return saved;
   }
+  function recipeNotFoundError() {
+    const error=new Error("Could not find this recipe. Reload the cookbook and try again.");
+    error.reason="recipeNotFound";
+    error.status=404;
+    return error;
+  }
+  function readDriveRecipe(fileId) {
+    return driveJson(`files/${encodeURIComponent(fileId)}?alt=media&supportsAllDrives=true`,{cache:"no-store"});
+  }
   async function rate(id,rating) {
     if(typeof id!=="string"||!id.trim()) throw new TypeError("Choose a recipe to rate.");
     if(!Number.isInteger(rating)||rating<1||rating>5) throw new RangeError("Choose a whole number from 1 to 5 stars.");
@@ -135,21 +156,15 @@ const RecipeService = (() => {
       if(savedRecipe) { error.recipeSaved=true;error.savedRecipe=savedRecipe; }
       throw error;
     };
-    const notFound=()=>{
-      const error=new Error("Could not find this recipe. Reload the cookbook and try again.");
-      error.reason="recipeNotFound";
-      error.status=404;
-      return error;
-    };
     let updated;
     if(shared) {
       const location=(await recipeLocations()).find(location=>location.file.recipe.id===id);
       assertSession();
-      if(!location) throw notFound();
+      if(!location) throw recipeNotFoundError();
       // Re-read the selected file after locating it; a cached recipe may be stale.
-      const latest=await driveJson(`files/${encodeURIComponent(location.file.id)}?alt=media&supportsAllDrives=true`);
+      const latest=await readDriveRecipe(location.file.id);
       assertSession();
-      if(latest?.id!==id||typeof latest.title!=="string") throw notFound();
+      if(latest?.id!==id||typeof latest.title!=="string") throw recipeNotFoundError();
       updated={...latest,rating};
       if(latest.rating!==rating) {
         const blob=new Blob([JSON.stringify(updated,null,2)],{type:"application/json"});
@@ -158,7 +173,7 @@ const RecipeService = (() => {
       }
     } else {
       const existing=getCache().find(recipe=>recipe.id===id);
-      if(!existing) throw notFound();
+      if(!existing) throw recipeNotFoundError();
       updated={...existing,rating};
     }
     const recipes=[...getCache()];
@@ -283,10 +298,7 @@ const RecipeService = (() => {
   async function saveCookbookSettings(draft) {
     const session=driveSession;
     if(!await verifyCookbookOwnership()) {
-      const error=new Error("Only the owner of the configured Google Drive folder can change shared cookbook settings.");
-      error.reason="cookbookOwnerRequired";
-      error.status=403;
-      throw error;
+      throw cookbookOwnerError("Only the owner of the configured Google Drive folder can change shared cookbook settings.");
     }
     const proposed=CookbookSettings.normalize(draft,{strict:true});
     const remote=await readSharedCookbookSettings();
@@ -402,7 +414,7 @@ const RecipeService = (() => {
     });
     const recipes=[];
     for(const file of prioritized) {
-      const recipe=await driveJson(`files/${encodeURIComponent(file.id)}?alt=media&supportsAllDrives=true`);
+      const recipe=await readDriveRecipe(file.id);
       if(typeof recipe?.id==="string"&&typeof recipe?.title==="string") recipes.push({id:file.id,name:file.name,recipe});
     }
     return recipes;
@@ -464,14 +476,15 @@ const RecipeService = (() => {
       return await response.json();
     });
   }
-  async function driveJson(path,{method="GET",body}={}) {
+  async function driveJson(path,{method="GET",body,cache}={}) {
     return driveRequest(`https://www.googleapis.com/drive/v3/${path}`,{
       method,
       headers:{
         Authorization:`Bearer ${token}`,
         ...(body?{"Content-Type":"application/json"}:{})
       },
-      ...(body?{body:JSON.stringify(body)}:{})
+      ...(body?{body:JSON.stringify(body)}:{}),
+      ...(cache?{cache}:{})
     },async response=>{
       let result;
       const text=await response.text();
@@ -513,7 +526,7 @@ const RecipeService = (() => {
   async function verifyCookbookOwnership() {
     if(!canManageCookbook()) return false;
     const session=driveSession;
-    const folder=await driveJson(`files/${encodeURIComponent(rootFolderId)}?fields=ownedByMe&supportsAllDrives=true`);
+    const folder=await driveJson(`files/${encodeURIComponent(rootFolderId)}?fields=ownedByMe&supportsAllDrives=true`,{cache:"no-store"});
     assertDriveSession(session);
     ownsCookbook=folder.ownedByMe===true;
     return ownsCookbook;
@@ -524,6 +537,15 @@ const RecipeService = (() => {
     error.reason="recipeOwnedByAnotherAuthor";
     return error;
   }
+  function cookbookOwnerError(message) {
+    const error=new Error(message);
+    error.reason="cookbookOwnerRequired";
+    error.status=403;
+    return error;
+  }
+  function humanMarkerPermissionError() {
+    return cookbookOwnerError("Only the owner of the configured Google Drive folder can change the Human marker.");
+  }
   function isRecipeAuthor(recipe) {
     if(!token) return true;
     if(!recipe?.author) return true;
@@ -532,23 +554,34 @@ const RecipeService = (() => {
   function canModifyRecipe(recipe) {
     return canManageCookbook()||isRecipeAuthor(recipe);
   }
-  async function withRecipeAuthor(recipe,existing) {
+  async function withRecipeAuthor(recipe,existing,verifiedOwner) {
     const author=existing?.author;
     const needsOwner=existing&&(!isRecipeAuthor(existing)||(recipe.author&&recipe.author!==currentAuthor&&recipe.author!==author));
-    if(needsOwner&&!await verifyCookbookOwnership()) throw recipePermissionError("modify");
+    if(needsOwner&&!verifiedOwner&&!await verifyCookbookOwnership()) throw recipePermissionError("modify");
     if(!existing&&recipe.author&&recipe.author!==currentAuthor) throw recipePermissionError("modify");
     if(!currentAuthor&&!author) throw new Error("Could not verify the signed-in Google account.");
     return {...recipe,author:author||currentAuthor};
   }
-  async function saveToDrive(recipe,changes=recipe) {
+  async function readSelectedDriveRecipe(fileId,id,session) {
+    const latest=await readDriveRecipe(fileId);
+    assertDriveSession(session);
+    if(latest?.id!==id||typeof latest.title!=="string") throw recipeNotFoundError();
+    return latest;
+  }
+  async function saveToDrive(recipe,changes,requestedHuman) {
     const session=driveSession;
     const locations=await recipeLocations();
     assertDriveSession(session);
     const existing=locations.find(location=>location.file.recipe.id===recipe.id);
     // Validate the actual shared document too, even when the browser cache has
     // stale author data or the caller omits its author field.
-    const remote=existing?.file.recipe;
-    recipe=CookbookSettings.normalizeRecipe(await withRecipeAuthor(mergeRecipe(remote,recipe,changes),remote));
+    const fileId=existing?.file.id;
+    const remote=fileId&&typeof requestedHuman==="boolean"?await readSelectedDriveRecipe(fileId,recipe.id,session):existing?.file.recipe;
+    const changeHuman=changesHumanMarker(requestedHuman,remote);
+    if(changeHuman&&!await verifyCookbookOwnership()) throw humanMarkerPermissionError();
+    const merged=mergeRecipe(remote,recipe,changes);
+    if(!changeHuman) preserveHumanMarker(merged,remote);
+    recipe=CookbookSettings.normalizeRecipe(await withRecipeAuthor(merged,remote,changeHuman));
     assertDriveSession(session);
     await registerSharedCuisine(recipe.origin);
     assertDriveSession(session);
@@ -573,12 +606,19 @@ const RecipeService = (() => {
       const digest=await crypto.subtle.digest("SHA-256",await blob.arrayBuffer());
       const hash=Array.from(new Uint8Array(digest),byte=>byte.toString(16).padStart(2,"0")).join("");
       const filename=`image-${hash}.${photoExtensions[blob.type]||"webp"}`;
-      const fileId=await findDriveFileId(filename,folderId);
+      const imageFileId=await findDriveFileId(filename,folderId);
       assertDriveSession(session);
-      if(!fileId) await uploadDriveFile({name:filename,mimeType:blob.type||"image/webp",parents:[folderId]},blob);
+      if(!imageFileId) await uploadDriveFile({name:filename,mimeType:blob.type||"image/webp",parents:[folderId]},blob);
       driveRecipe.image_paths[i]=filename;
     }
-    const fileId=existing?.file.id;
+    assertDriveSession(session);
+    if(changeHuman) {
+      if(!await verifyCookbookOwnership()) throw humanMarkerPermissionError();
+    } else if(fileId) {
+      // The Human marker may change while this save prepares folders and photos.
+      const latest=await readSelectedDriveRecipe(fileId,recipe.id,session);
+      preserveHumanMarker(driveRecipe,latest);
+    }
     const filename=recipeStorageFileName(recipe);
     const blob=new Blob([JSON.stringify(driveRecipe,null,2)],{type:"application/json"});
     assertDriveSession(session);

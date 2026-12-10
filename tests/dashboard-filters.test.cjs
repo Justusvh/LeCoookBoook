@@ -72,6 +72,15 @@ test("recipe cards show one vegan label without rewriting their classification",
   assert.deepEqual(plain(api.dietaryLabels("Vegan")),["Vegan","Vegetarian"]);
 });
 
+test("recipe cards display accessible emojis for explicitly marked recipes",()=>{
+  const {api}=dashboard();
+  const marked=api.card(recipe("marked",{spicy:true,human:true}),"Italy",{});
+  assert.match(marked,/aria-label="Spicy"[^>]*>🌶️/);
+  assert.match(marked,/aria-label="Human-written or tested"[^>]*>👤/);
+  const older=api.card(recipe("older",{spicy:"true",human:false}),"Italy",{});
+  assert.doesNotMatch(older,/recipe-card-markers|aria-label="(?:Spicy|Human-written or tested)"/);
+});
+
 test("advance-prep cards require an explicit toggle and escape their timing note",()=>{
   const {api}=dashboard();
   const marked=recipe("overnight",{advance_prep:true,advance_prep_note:'Marinate <overnight> "covered"'});
