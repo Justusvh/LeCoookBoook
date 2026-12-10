@@ -194,7 +194,7 @@ test("the step's ingredient panel resolves IDs and scales and converts recipe am
   assert.equal(JSON.stringify(recipe),before);
 });
 
-test("linked ingredient mentions highlight whole names while preserving instruction text",()=>{
+test("recipe ingredient mentions highlight whole names while preserving instruction text",()=>{
   const action="Fold the RED ONIONS into the tomato and crème fraîche.\nAdd sauce (hot) & mild <gently> with salt. Keep the salted Olive Oil separate; the red onion stays raw.";
   const ingredients=[
     {id:"red-onion",name:"Red Onion"},{id:"onion",name:"Onion"},
@@ -207,7 +207,7 @@ test("linked ingredient mentions highlight whole names while preserving instruct
   session.click("cook-next");
   const heading=session.html.match(/<h2 class="cook-step-instruction"[^>]*>([\s\S]*?)<\/h2>/)[1];
   assert.deepEqual([...heading.matchAll(/class="cook-ingredient-mention">([^<]+)<\/span>/g)].map(match=>match[1]),[
-    "RED ONIONS","tomato","crème fraîche","sauce (hot) &amp; mild","salt","red onion"
+    "RED ONIONS","tomato","crème fraîche","sauce (hot) &amp; mild","salt","Olive Oil","red onion"
   ]);
   assert.equal(heading.replace(/<\/?span[^>]*>/g,""),action.replace("&","&amp;").replace("<gently>","&lt;gently&gt;"));
 });
@@ -227,6 +227,31 @@ test("steps without links use recipe ingredients and legacy actions still includ
   session.click("cook-next");
   assert.doesNotMatch(session.html,/<p class="eyebrow">/);
   assert.match(session.html,/Add the <span class="cook-ingredient-mention">onion<\/span>\.\nCook until soft\.<\/h2>/);
+});
+
+test("ingredient tags and permanent names highlight alongside linked ingredients",()=>{
+  const recipe={
+    ingredients:[
+      {id:"onion",name:"Onion",quantity:"1"},
+      {id:"sirloin",name:"Sirloin steak",quantity:"500 g",tags:["beef","steak"]}
+    ],
+    steps:[{
+      action:"Fry the onion with beef, steak, salt, and pepper. Keep salted peppercorns and beefstock separate. Finish with butter.",
+      ingredient_ids:["onion","butter"]
+    }]
+  };
+  const session=cooking([],{recipe});
+  session.click("cook-next");
+  const matches=[...session.html.matchAll(/class="cook-ingredient-mention">([^<]+)<\/span>/g)].map(match=>match[1]);
+  assert.deepEqual(matches,["onion","beef","steak","salt","pepper","butter"]);
+  assert.match(session.html,/Onion<\/span><strong class="step-ingredient-quantity">1<\/strong>/);
+  assert.match(session.html,/<li><span>Butter<\/span><\/li>/);
+  assert.doesNotMatch(session.html,/Sirloin steak|500 g/);
+
+  const cleared=cooking([],{recipe,settings:{permanentIngredients:[]}});
+  cleared.click("cook-next");
+  const clearedMatches=[...cleared.html.matchAll(/class="cook-ingredient-mention">([^<]+)<\/span>/g)].map(match=>match[1]);
+  assert.deepEqual(clearedMatches,["onion","beef","steak","butter"]);
 });
 
 function deferred() {

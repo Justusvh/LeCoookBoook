@@ -163,6 +163,22 @@ test("recipe details show timer minutes and seconds alongside step instructions"
     ["30 sec","1 min 30 sec","2 min"]);
 });
 
+test("recipe instructions highlight ingredient tags and permanent names but link only recipe ingredients",()=>{
+  const {api}=dashboard();
+  const steak={id:"sirloin",name:"Sirloin steak",tags:["Beef","steak"]};
+  const chillies={id:"red-chilli",name:"Red chilli",tags:["Chilli"]};
+  const original=recipe("seasoned-steak",{ingredients:[steak,chillies],steps:[
+    {action:"Season the steaks with salt and pepper. Add chilli flakes to the pan.",ingredient_ids:["sirloin"]},
+    {action:"Sear the beef. Add a pinch of saltiness-adjusting seasoning.",ingredient_ids:[]}
+  ]});
+  const {html,ingredientSteps}=api.detailSteps(original);
+  assert.deepEqual([...html.matchAll(/class="cook-ingredient-mention">([^<]+)/g)].map(match=>match[1]),
+    ["steaks","salt","pepper","chilli","beef"]);
+  assert.deepEqual([...ingredientSteps.keys()],[steak,chillies]);
+  assert.deepEqual(plain(ingredientSteps.get(steak)),[1,2]);
+  assert.deepEqual(plain(ingredientSteps.get(chillies)),[1]);
+});
+
 test("multiple categories form a union and dietary selections intersect that union",() => {
   const page = dashboard();
   page.select("category","dinner");

@@ -148,7 +148,8 @@ const CookMode = (() => {
   function instruction(step,ingredients) {
     const stage=Forms.stepStageLabel(step.stage);
     const title=Forms.stepInstruction(step,ingredients);
-    const mentions=ingredients.length?ingredients:Array.isArray(state.recipe.ingredients)?state.recipe.ingredients:[];
+    const recipeIngredients=Array.isArray(state.recipe.ingredients)?state.recipe.ingredients:[];
+    const mentions=[...recipeIngredients,...ingredients.filter(({ingredient})=>!ingredient)];
     const section=Forms.sectionName(step.section);
     return `<section class="step-card">${section?`<p class="cook-section-title">${Forms.escapeHtml(section)}</p>`:""}${stage?`<p class="eyebrow">${Forms.escapeHtml(stage)}</p>`:""}<h2 class="cook-step-instruction" id="cook-step-heading" tabindex="-1">${Forms.highlightIngredients(title,mentions)}</h2></section>`;
   }

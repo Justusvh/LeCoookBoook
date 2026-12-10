@@ -38,6 +38,23 @@ function recipeId(value="") {
     return shortAction&&(expandShortActions||!stepStageLabel(step.stage))
       ? `${action} ${ingredients.map(item=>item.name).join(", ")}` : action;
   }
+  function ingredientTerms(value) {
+    const entries=Array.isArray(value)?value:[value];
+    const terms=new Map();
+    for(const entry of entries) {
+      if(typeof entry!=="string") continue;
+      for(const part of entry.split(/[,\r\n]+/)) {
+        const term=part.trim().replace(/\s+/g," ");
+        const key=term.toLowerCase();
+        if(term&&!terms.has(key)) terms.set(key,term);
+      }
+    }
+    return [...terms.values()];
+  }
+  function permanentIngredients(settings=Inventory.getSettings()) {
+    const terms=settings?.permanentIngredients;
+    return Array.isArray(terms)?ingredientTerms(terms):["Salt","Pepper"];
+  }
   function ingredientNameVariants(name) {
     const label=name.trim().replace(/\s+/g," ");
     if(!/[\p{L}\p{N}]/u.test(label)) return [];
@@ -55,7 +72,10 @@ function recipeId(value="") {
       if(typeof ingredient?.name!=="string") continue;
       const {name}=ingredient;
       const canonical=Inventory.ingredientInfo(name).name;
-      for(const variant of [...ingredientNameVariants(name),...ingredientNameVariants(canonical)]) names.add(variant);
+      const tags=ingredientTerms(ingredient.tags??ingredient.ingredient?.tags);
+      for(const term of [name,canonical,...tags]) {
+        for(const variant of ingredientNameVariants(term)) names.add(variant);
+      }
     }
     return [...names].sort((a,b)=>b.length-a.length).map(name=>name.replace(/[.*+?^${}()|[\]\\]/g,"\\$&").replace(/ /g,"\\s+"));
   }
@@ -66,8 +86,9 @@ function recipeId(value="") {
     const word="[\\p{L}\\p{M}\\p{N}_]";
     return instruction.split(new RegExp(`(?<!${word})(${phrases.join("|")})(?!${word})`,"giu"));
   }
-  function highlightIngredients(instruction,ingredients) {
-    return ingredientMentionParts(instruction,ingredients).map((text,index)=>{
+  function highlightIngredients(instruction,ingredients,permanent=permanentIngredients()) {
+    const permanentMentions=ingredientTerms(permanent).map(name=>({name}));
+    return ingredientMentionParts(instruction,[...ingredients,...permanentMentions]).map((text,index)=>{
       const escaped=escapeHtml(text);
       return index%2?`<span class="cook-ingredient-mention">${escaped}</span>`:escaped;
     }).join("");
@@ -251,6 +272,7 @@ function recipeId(value="") {
       <label class="field"><span>Quantity</span><input class="input ingredient-quantity" value="${escapeHtml(i.quantity)}" placeholder="500 g"></label>
       <label class="field section-field"><span>Section (optional)</span><input class="input ingredient-section" value="${escapeHtml(sectionName(i.section))}" list="recipe-section-titles" placeholder="e.g. Sauce"></label>
       <label class="field prep-field"><span>Prep note (optional)</span><textarea class="input ingredient-prep" rows="2" placeholder="e.g. finely chopped">${escapeHtml(i.prep??"")}</textarea></label>
+      <label class="field tags-field"><span>Tags (optional, comma-separated)</span><input class="input ingredient-tags" value="${escapeHtml(ingredientTerms(i.tags).join(", "))}" placeholder="e.g. beef, steak"></label>
       <div class="ingredient-row-actions">
         <span class="ingredient-drag-handle" data-ingredient-drag draggable="true" aria-hidden="true">⋮⋮</span>
         <button type="button" class="ingredient-move-button" data-move-ingredient="up" aria-label="Move ingredient up" title="Move up">↑</button>
@@ -451,6 +473,9 @@ function recipeId(value="") {
         const prep=row.querySelector(".ingredient-prep").value.trim();
         if(prep) ingredient.prep=prep;
         else delete ingredient.prep;
+        const tags=ingredientTerms(row.querySelector(".ingredient-tags").value);
+        if(tags.length) ingredient.tags=tags;
+        else delete ingredient.tags;
         applySection(ingredient,row,".ingredient-section");
         if(row.dataset.id) ingredient.id=row.dataset.id;
         return ingredient;
@@ -627,5 +652,5 @@ function recipeId(value="") {
     });
     return hasUnsavedChanges;
   }
-  return {renderEditor,renderEditorActions,bindEditor,bindSaveFeedback,openSelector,escapeHtml,recipeId,ingredientId,ingredientName,stepIngredients,stepStageLabel,stepDurationSeconds,stepInstruction,highlightIngredients,mentionedIngredients,sectionName,sectionGroups,meatTypes};
+  return {renderEditor,renderEditorActions,bindEditor,bindSaveFeedback,openSelector,escapeHtml,recipeId,ingredientId,ingredientName,ingredientTerms,permanentIngredients,stepIngredients,stepStageLabel,stepDurationSeconds,stepInstruction,highlightIngredients,mentionedIngredients,sectionName,sectionGroups,meatTypes};
 })();

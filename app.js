@@ -372,14 +372,14 @@ const App = (() => {
     const badge=r.advance_prep===true?`<span class="advance-prep-badge" title="${Forms.escapeHtml(note||"Prepare some steps hours or a day before cooking.")}"><span aria-hidden="true">◷</span> Advance prep</span>`:"";
     return `<article class="card recipe-card" data-id="${Forms.escapeHtml(r.id)}"><div class="cuisine-strip" style="background:${Forms.escapeHtml(cuisineColors[cuisine]||"#F59E0B")}"></div><div class="card-image">${recipeArtwork(r,"card-placeholder")}${badge}</div><div class="card-body"><div class="card-title-row"><h3>${Forms.escapeHtml(r.title)}</h3><span class="rating">★ ${r.rating}</span></div><p class="recipe-category-label">${Forms.escapeHtml(CookbookSettings.categoryName(r.category))}</p><div class="card-meta"><span>${r.cook_time} min</span><span class="card-diets">${Forms.escapeHtml(r.meat_type)}</span></div></div></article>`;
   }
-  function detailStep(step,index,action,ingredients) {
+  function detailStep(step,index,instruction) {
     const number=index+1;
     const total=Forms.stepDurationSeconds(step);
     const minutes=Math.floor(total/60);
     const seconds=total%60;
     const time=[minutes?`${minutes} min`:"",seconds?`${seconds} sec`:""].filter(Boolean).join(" ");
     const duration=time?` <span class="recipe-step-duration">${time}</span>`:"";
-    return `<div class="step-item" id="recipe-step-${number}"><div class="step-number">${number}</div><div><strong class="recipe-step-instruction cook-step-instruction">${Forms.highlightIngredients(action,ingredients)}</strong>${duration}</div></div>`;
+    return `<div class="step-item" id="recipe-step-${number}"><div class="step-number">${number}</div><div><strong class="recipe-step-instruction cook-step-instruction">${instruction}</strong>${duration}</div></div>`;
   }
   function detailIngredient(ingredient,index,system,scale,steps) {
     const name=Forms.escapeHtml(ingredient.name);
@@ -411,6 +411,7 @@ const App = (() => {
   }
   function detailSteps(recipe) {
     const ingredients=Array.isArray(recipe.ingredients)?recipe.ingredients:[];
+    const permanent=Forms.permanentIngredients();
     const ingredientSteps=new Map();
     const groups=Forms.sectionGroups(recipe.steps);
     const hasSections=groups.some(group=>group.title);
@@ -425,7 +426,7 @@ const App = (() => {
           ingredientSteps.get(ingredient).push(index+1);
         }
         const mentions=[...ingredients,...linked.filter(({ingredient})=>!ingredient)];
-        return detailStep(item,index,action,mentions);
+        return detailStep(item,index,Forms.highlightIngredients(action,mentions,permanent));
       }).join("");
       return hasSections?`<section class="recipe-step-section"><h3>${Forms.escapeHtml(group.title||"Other steps")}</h3>${rows}</section>`:rows;
     }).join("");
@@ -968,6 +969,7 @@ const App = (() => {
       backgroundSaturation:backgroundPercent(settings.backgroundSaturation,150),
       backgroundOpacity:backgroundPercent(settings.backgroundOpacity,100),
       cookingTextColors:{...settings.cookingTextColors},
+      permanentIngredients:Forms.permanentIngredients(settings),
       defaultUnitSystem:RecipeUnits.defaultSystem(settings),
       defaultServings:RecipeUnits.servingCount(settings.defaultServings)
     };
@@ -1003,6 +1005,11 @@ const App = (() => {
               <label>Ingredients<input type="color" id="cook-color-ingredients"></label>
             </div>
             <p class="cooking-text-preview cook-step-instruction">Stir in the <span class="cook-ingredient-mention">garlic</span> and cook for a minute.</p>
+            <div class="field permanent-ingredients-field">
+              <label for="permanent-ingredients">Permanent ingredients</label>
+              <textarea class="input" id="permanent-ingredients" rows="3" aria-describedby="permanent-ingredients-help">${Forms.escapeHtml(Forms.permanentIngredients(settings).join("\n"))}</textarea>
+              <p class="small" id="permanent-ingredients-help">List one name per line to highlight it in every recipe.</p>
+            </div>
           </section>
           <div class="form-grid settings-defaults">
             <div class="field"><label for="default-unit-system">Default units</label><select id="default-unit-system" class="input">${[["original","Recipe default"],["metric","Metric"],["imperial","Imperial"]].map(([value,label])=>`<option value="${value}" ${RecipeUnits.defaultSystem(settings)===value?"selected":""}>${label}</option>`).join("")}</select></div>
@@ -1087,7 +1094,14 @@ const App = (() => {
       const servingInput=document.getElementById("default-target-servings");
       if(!servingInput.reportValidity()) return;
       if(servingInput.value&&!RecipeUnits.servingCount(servingInput.value)) { toast("Enter a whole number above zero for default servings."); return; }
-      const personal={...backgroundDraft,cookingTextColors:{...cookingColors},theme:themeInput.value,defaultUnitSystem:document.getElementById("default-unit-system").value,defaultServings:RecipeUnits.servingCount(servingInput.value)};
+      const personal={
+        ...backgroundDraft,
+        cookingTextColors:{...cookingColors},
+        permanentIngredients:Forms.ingredientTerms(document.getElementById("permanent-ingredients").value),
+        theme:themeInput.value,
+        defaultUnitSystem:document.getElementById("default-unit-system").value,
+        defaultServings:RecipeUnits.servingCount(servingInput.value)
+      };
       const same=(first,second)=>JSON.stringify(first)===JSON.stringify(second);
       const shared=readCookbookDraft&&RecipeService.canManageCookbook()?RecipeService.getCookbookSettings():null;
       let cookbookDraft=null;

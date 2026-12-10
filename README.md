@@ -18,6 +18,8 @@ Write cooking instructions in the multiline step field and include any heat leve
 
 In the recipe view, ingredient names stand out in the instructions. Hover over an ingredient or focus it with the keyboard to preview its steps. Select the ingredient to keep those steps highlighted, or select it again to clear the highlight. Step timers appear alongside the instructions.
 
+Use the optional **Tags** field on an ingredient for alternate names used in instructions. For example, enter `steak, beef` for Sirloin steak. Those names highlight in recipe and cooking instructions and connect to the ingredient in the recipe view. Recipe JSON can include these alternate names in an ingredient's `tags` array.
+
 Turn on **Requires advance prep** when a step needs to happen several hours or a day before cooking, and optionally describe the lead time, such as “Marinate overnight.” A clock badge highlights these recipes on the dashboard, and the recipe and opening cooking screen show the timing note. Turning the toggle off removes the indicator and saved timing note. Section titles alone do not turn it on. The import prompt uses recipe schema version 4, with timers in `duration_seconds`. Older unversioned and version 1–3 JSON imports with its original minute timers.
 
 Category, Cuisine, and Meat support multiple selections. Recipes can match any selected option within a filter and must match every active filter group. Choose one **Up to** limit for Time or Pot count and one **At or above** threshold for Rating. Pot-count options come from counts on saved recipes. Unselected filters show **(any)**. Each menu offers choices that match at least one recipe under the current search and other filters. Selected values stay visible so you can clear them.
@@ -40,7 +42,7 @@ In cooking mode, the opening checklist shows only ingredients with prep notes. *
 
 Click the timer to start or pause. Use the **1 min** and **10 sec** buttons to add or subtract time. When time runs out, a chime repeats until you select **Stop alarm**, change steps, close cooking mode, or adjust the timer. **Screen awake** shows whether the browser is keeping the screen on. Hover for help or click to turn it on or off. **Finish** marks the recipe as cooked and returns to the recipe. Cooking history remains saved on this device.
 
-Ingredient names stand out in step instructions. In **Settings → Your preferences → Cooking text**, choose colors for instructions and ingredient highlights. The example updates as you make changes, and **Save Settings** remembers your light and dark colors separately in this browser. **Reset** previews the default colors for the current color mode.
+In **Settings → Your preferences → Cooking text**, choose colors for instructions and ingredient highlights. The example updates as you make changes, and **Save Settings** remembers your light and dark colors separately in this browser. **Reset** previews the default colors for the current color mode. The **Permanent ingredients** list starts with Salt and Pepper. Add or remove names and save to control which terms highlight across recipes on this browser, even when they are absent from the recipe's ingredient list.
 
 Open **Help** from the navigation for a cookbook overview and step-by-step guides to entering a recipe manually or importing one with AI.
 

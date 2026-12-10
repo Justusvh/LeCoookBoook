@@ -38,6 +38,7 @@ function ingredientRow(ingredient) {
   const fields={
     ".ingredient-name":node(ingredient.name),".ingredient-quantity":node(ingredient.quantity),
     ".ingredient-prep":node(ingredient.prep),
+    ".ingredient-tags":node(ingredient.tags?.join(", ")),
     ".ingredient-section":node(typeof ingredient.section==="string"?ingredient.section.trim().replace(/\s+/g," "):"")
   };
   fields[".ingredient-name"].matches=selector=>selector.split(",").includes(".ingredient-name");
@@ -288,6 +289,55 @@ test("an invalid ingredient reopens the collapsed ingredient editor",async()=>{
   await session.ingredientManager.fire("invalid",{target:session.ingredients[0].fields[".ingredient-name"]});
   assert.equal(session.ingredientEditor.open,true);
   assert.equal(session.isDirty(),false);
+});
+
+test("editing ingredient tags cleans and saves terms, and clearing removes the field",async()=>{
+  const original=recipe({ingredients:[
+    {id:"rice",name:"Rice",quantity:"150 g",tags:["Rice blend","A & <B>"],source_note:"For serving"}
+  ]});
+  const {api,ingredients,form,saved,isDirty}=editor(original);
+  const html=api.renderEditor(original);
+  assert.match(html,/<label class="field tags-field">.*class="input ingredient-tags" value="Rice blend, A &amp; &lt;B&gt;"/);
+  const input=ingredients[0].fields[".ingredient-tags"];
+  input.value=" Blend , blend,  DEGGI   MIRCH, ,\ndeggi mirch, Basmati ";
+  await form.fire("input",{target:input});
+  assert.equal(isDirty(),true);
+  await form.fire("submit");
+  assert.deepEqual(saved[0].ingredients,[{...original.ingredients[0],tags:["Blend","DEGGI MIRCH","Basmati"]}]);
+  input.value=" , ";
+  await form.fire("input",{target:input});
+  await form.fire("submit");
+  assert.equal(Object.hasOwn(saved[1].ingredients[0],"tags"),false);
+  assert.equal(saved[1].ingredients[0].source_note,"For serving");
+});
+
+test("ingredient terms round trip through comma-separated fields and permanent settings",()=>{
+  const {api}=editor(recipe());
+  const entries=[" Red  Chilli, CHILLI ",null,"chilli\nBeef","  ",3,"RED CHILLI"];
+  const cleaned=Array.from(api.ingredientTerms(entries));
+  assert.deepEqual(cleaned,["Red Chilli","CHILLI","Beef"]);
+  assert.deepEqual(Array.from(api.ingredientTerms(cleaned.join(", "))),cleaned);
+  assert.deepEqual(Array.from(api.permanentIngredients()),["Salt","Pepper"]);
+  assert.deepEqual(Array.from(api.permanentIngredients({permanentIngredients:[]})),[]);
+  assert.deepEqual(Array.from(api.permanentIngredients({permanentIngredients:entries})),cleaned);
+});
+
+test("tag highlights preserve longest names and permanent highlights add no links",()=>{
+  const {api}=editor(recipe());
+  const fresh={name:"Fresh Red Chilli",tags:["Chilli"]};
+  const dried={name:"Dried Red Chilli",tags:["chilli"]};
+  const powder={name:"Deggi mirch",tags:["Chilli powder"]};
+  const sauce={name:"Sauce",tags:["Glaze (hot) & mild"]};
+  const ingredients=[fresh,dried,powder,sauce];
+  const action="Stir in CHILLI POWDER, chilli, glaze (hot) & mild, salt, and pepper. Keep peppercorns <whole>.";
+  const html=api.highlightIngredients(action,ingredients);
+  assert.deepEqual([...html.matchAll(/class="cook-ingredient-mention">([^<]+)<\/span>/g)].map(match=>match[1]),[
+    "CHILLI POWDER","chilli","glaze (hot) &amp; mild","salt","pepper"
+  ]);
+  assert.match(html,/Keep peppercorns &lt;whole&gt;\.$/);
+  assert.deepEqual(Array.from(api.mentionedIngredients(action,ingredients,new Set([dried]))),[dried,powder,sauce]);
+  assert.match(api.highlightIngredients("Add chilli.",[{name:fresh.name,ingredient:fresh}],[]),/>chilli<\/span>/);
+  assert.equal(api.highlightIngredients("Add salt.",[],[]),"Add salt.");
 });
 
 test("ingredient and step removal both wait for confirmation",async()=>{

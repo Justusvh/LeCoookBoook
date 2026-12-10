@@ -67,7 +67,7 @@ test("settings are cached independently by shared Drive folder and returned snap
 
 test("normalization validates shared data, preserves unknown globals, and excludes personal fields",() => {
   const {settings} = cookbook();
-  const normalized = settings.normalize({schema_version:1,categories:[" dinner ","DINNER","Lunch","uncategorized"],originColors:{USA:"#abcdef"},maxPotCount:5,futureSetting:{enabled:true},theme:"dark",recipeServingCounts:{pasta:8},backgroundSaturation:0,backgroundOpacity:0,backgroundFile:"easter.png",cookingTextColors:{dark:{ingredients:"#fefefe"}}});
+  const normalized = settings.normalize({schema_version:1,categories:[" dinner ","DINNER","Lunch","uncategorized"],originColors:{USA:"#abcdef"},maxPotCount:5,futureSetting:{enabled:true},theme:"dark",recipeServingCounts:{pasta:8},backgroundSaturation:0,backgroundOpacity:0,backgroundFile:"easter.png",cookingTextColors:{dark:{ingredients:"#fefefe"}},permanentIngredients:["Salt"]});
   assert.deepEqual(plain(normalized.categories),["dinner","Lunch"]);
   assert.deepEqual(plain(normalized.originColors),{"United States":"#ABCDEF"});
   assert.deepEqual(plain(normalized.futureSetting),{enabled:true});
@@ -78,6 +78,7 @@ test("normalization validates shared data, preserves unknown globals, and exclud
   assert.equal(normalized.backgroundOpacity,undefined);
   assert.equal(normalized.backgroundFile,undefined);
   assert.equal(normalized.cookingTextColors,undefined);
+  assert.equal(normalized.permanentIngredients,undefined);
   for(const categories of [["A/B"],["A\\B"],["A／B"],["A＼B"],["A\nB"],[""],["a".repeat(81)],"Dinner"]) {
     assert.throws(() => settings.normalize({categories}),/Category|categories/);
   }

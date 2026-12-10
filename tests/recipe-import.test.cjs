@@ -314,6 +314,33 @@ test("optional section titles validate types and omit blank values",()=>{
   assert.equal(Object.hasOwn(result.steps[0],"section"),false);
 });
 
+test("ingredient tags are normalized for every supported import version and preserve step IDs",()=>{
+  const {parse}=importer();
+  const ingredient={name:"Sirloin steak",quantity:"250 g",tags:[" Steak ","steak","  Beef   steak  ","beef steak"," ","beef"]};
+  for(const schema_version of [undefined,1,2,3,4]) {
+    const timing=schema_version===4?{duration_seconds:30}:{heat:"high",duration:1};
+    const step={action:"Sear the steak",ingredient_ids:["sirloin-steak"],...timing};
+    const data=recipe({schema_version,meat_type:"Beef",ingredients:[ingredient],steps:[step]});
+    const result=parse(data);
+    assert.deepEqual(Array.from(result.ingredients[0].tags),["Steak","Beef steak","beef"]);
+    assert.equal(result.ingredients[0].id,"sirloin-steak");
+    assert.deepEqual(Array.from(result.steps[0].ingredient_ids),["sirloin-steak"]);
+  }
+  const data=recipe({ingredients:[ingredient],steps:[{action:"Sear the steak",ingredient_ids:["steak"],heat:"high",duration:1}]});
+  assert.throws(()=>parse(data),/ingredient_ids must be an array of IDs from ingredients/);
+});
+
+test("optional ingredient tags validate their array shape and omit empty lists",()=>{
+  const {parse}=importer();
+  const data=tags=>recipe({ingredients:[{...recipe().ingredients[0],tags}]});
+  for(const tags of [null,"steak",{},true,[null],["steak",7],[["steak"]]]) {
+    assert.throws(()=>parse(data(tags)),/Ingredient 1 tags must be an array of strings/);
+  }
+  for(const tags of [undefined,[],[" ","\t\n"]]) {
+    assert.equal(Object.hasOwn(parse(data(tags)).ingredients[0],"tags"),false);
+  }
+});
+
 test("advance-prep imports use strict booleans and do not silently discard timing notes",()=>{
   const {parse}=importer();
   assert.equal(parse(recipe()).advance_prep,false);
@@ -331,13 +358,15 @@ test("advance-prep imports use strict booleans and do not silently discard timin
   assert.equal(parse(recipe({steps:[{...recipe().steps[0],section:"Day before"}]})).advance_prep,false);
 });
 
-test("the schema 4 prompt describes source sections, second timers and heat in instructions",()=>{
+test("the schema 4 prompt describes sections, ingredient tags, second timers and heat in instructions",()=>{
   const {api,parse}=importer();
   const prompt=api.getPrompt();
   assert.match(prompt,/- advance_prep: a boolean/);
   assert.match(prompt,/- advance_prep_note: optional string/);
   assert.match(prompt,/A section title alone does not imply advance prep/);
   assert.match(prompt,/separate amounts in different sections, retain those rows with unique explicit IDs/);
+  assert.match(prompt,/optional tags as an array of alternate names/);
+  assert.match(prompt,/wording from the source or a common alias.*\["steak", "beef"\].*"Sirloin steak"/);
   assert.match(prompt,/stages may restart when the section changes/i);
   assert.match(prompt,/checklist of only ingredients with nonblank prep notes/);
   assert.match(prompt,/Do not invent a waiting time/);
@@ -347,6 +376,8 @@ test("the schema 4 prompt describes source sections, second timers and heat in i
   assert.equal(sample.schema_version,4);
   assert.equal(sample.advance_prep,false);
   assert.ok(sample.ingredients.every(item=>item.section));
+  assert.deepEqual(sample.ingredients.find(item=>item.name==="Chickpeas").tags,["garbanzo beans"]);
+  assert.ok(sample.steps.some(step=>step.action.includes("garbanzo beans")&&step.ingredient_ids.includes("chickpeas")));
   assert.ok(sample.steps.every(item=>item.section));
   assert.ok(sample.steps.every(item=>!Object.hasOwn(item,"duration")&&!Object.hasOwn(item,"heat")));
   assert.match(sample.steps.find(item=>item.duration_seconds===30).action,/medium heat for 30 seconds/);

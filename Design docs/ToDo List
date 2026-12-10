@@ -1,17 +1,15 @@
 The following is all about improvment for the recipe editor:
 
-In the ingredience list add "Tags" to an ingredient. this tag can optionally be used in teh recipe and will still get picked up as an ingredient and highlighted. (example - Garlic cloves > garlic, Red chilli > chilli, Serloin steak > beef or steak)
-
 Add a "spicy" tag. any recipies tagged as spicy show a chill emoji on their recipe card in teh main browser.
 Add a "Human" tag. Any recipe tagged human should have an emoji on them too to indicate this recipe has been written or tested by a human. a human tag can be manually applied by the admin.
-
-In the settings, add a list of Perminent ingredience (items that will always be highlighted in text even if not on their ingredience list. Add "Salt" & "Pepper" to that list.
 
 When saving a recipe it shoudl save in thebackground and back me straight back out to the normal recipe view
 
 
 ########### Completed Updates ###################
 
+[x] Add optional ingredient tags such as steak or beef for Sirloin steak. Match them in recipe and cooking instructions and keep them on imported recipes.
+[x] Highlight permanent ingredients in instructions even when they are absent from the recipe. Default to Salt and Pepper and make the list editable in personal Settings.
 [x] Set timers in minutes and seconds, see the duration on recipes, and adjust countdowns by one minute or ten seconds in cooking mode. Accept older minute timers and use seconds in the schema version 4 import prompt.
 [x] Remove the separate Heat field in the editor and heat label in cooking mode. Put heat directions in the step instructions for new imports.
 [x] Reorder ingredient rows in the editor by dragging or using the move buttons. Preserve linked step ingredients when rows move.
