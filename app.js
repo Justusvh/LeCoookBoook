@@ -8,7 +8,7 @@ const App = (() => {
   let pendingRecipeChange=null;
   const DRIVE_OAUTH_STATE_KEY="lecoookboook.drive-oauth-state.v1";
   const DRIVE_OAUTH_RETURN_KEY="lecoookboook.drive-oauth-return.v1";
-  const DRIVE_REFRESH_SAFETY_WINDOW=60000;
+  const driveExpiredMessage="Your Google Drive session expired. Connect Drive again and retry.";
   const discardMessage="You have unsaved recipe changes. Leave without saving?";
   const countries=["India","France","Italy","Japan","Mexico","Spain","Thailand","United States"];
   const timeOptions=["15","30","45","60"];
@@ -20,7 +20,8 @@ const App = (() => {
     temperature:"--temperature-color",
     time:"--time-color"
   };
-  let filtersExpanded=false, driveRefreshTimer=null, savingSettings=false, refreshingApp=false;
+  let filtersExpanded=false, savingSettings=false, refreshingApp=false;
+  let driveAuthorization=null, driveExpiryTimer=null;
   let displayedBackgroundFile="";
 
   function cuisineOptions(colors) {
@@ -91,12 +92,13 @@ const App = (() => {
   async function refreshBackgroundImage(settings=Inventory.getSettings()) {
     const file=selectedBackgroundFile(settings);
     applyBackgroundImage(RecipeService.appBackgroundImageSource(file),file);
-    if(!driveConnected) return;
+    if(!driveConnected||driveSessionExpired()) return;
     try { await RecipeService.loadAppBackgroundImage(file); } catch { /* Keep the built-in background available offline. */ }
     if(displayedBackgroundFile===file) applyBackgroundImage(RecipeService.appBackgroundImageSource(file),file);
   }
   function bindGlobal() {
     window.addEventListener("hashchange",route);
+    document.addEventListener("visibilitychange",updateDriveButton);
     document.addEventListener("keydown",e=>{
       if(e.key!=="Escape") return;
       document.querySelector(".selector-modal")?.remove();
@@ -133,15 +135,27 @@ const App = (() => {
     watchDraft();
     location.hash=hash;
   }
+  function driveSessionExpired() {
+    return driveAuthorization!==null&&!DriveOAuthCache.usable(driveAuthorization);
+  }
   function driveButtonLabel() {
     if(connectingDrive) return "Connecting Drive…";
+    if(driveSessionExpired()) return "Reconnect Drive";
     return driveConnected ? "Drive connected" : "Connect Drive";
+  }
+  function driveStatusText() {
+    if(!window.LECOOOKBOOOK_CONFIG?.googleOAuthClientId) return "OAuth Web Client ID is not configured in config.js.";
+    if(driveSessionExpired()) return "Reconnect Drive to resume saving to the shared folder.";
+    return driveConnected?"Connected. New saves go to Google Drive.":"Connect Drive to save recipes to the shared folder.";
   }
   function updateDriveButton() {
     const button=document.getElementById("drive-auth");
-    if(!button) return;
-    button.textContent=driveButtonLabel();
-    button.disabled=connectingDrive||savingSettings;
+    if(button) {
+      button.textContent=driveButtonLabel();
+      button.disabled=connectingDrive||savingSettings;
+    }
+    const status=document.getElementById("drive-status");
+    if(status) status.textContent=driveStatusText();
   }
   function shell(content) {
     const helpActive=isActive("/help");
@@ -816,6 +830,7 @@ const App = (() => {
         return;
       }
       if(connectingDrive) { toast("Wait for Google Drive to finish connecting, then try again."); return; }
+      if(driveSessionExpired()) { toast(driveExpiredMessage); return; }
       const warnings=[`Are you sure you want to delete “${recipe.title}”?`];
       if(driveConnected) warnings.push("This removes the recipe from the shared Google Drive collection.");
       if(isDirty()) warnings.push("Your unsaved changes will also be lost.");
@@ -1022,6 +1037,73 @@ const App = (() => {
       return CookbookSettings.normalize({...baseline,categories:inputs.map(input=>input.value),originColors:Object.fromEntries(editedCuisines.values())});
     };
   }
+  function permanentIngredientRows(ingredients) {
+    return ingredients.map((name,index)=>{
+      const label=Forms.escapeHtml(name);
+      return `<li class="permanent-ingredient-row"><span>${label}</span>
+        <button type="button" class="permanent-ingredient-remove" data-remove-permanent-ingredient="${index}" aria-label="Remove ${label}">×</button>
+      </li>`;
+    }).join("");
+  }
+  function renderPermanentIngredients(ingredients) {
+    const catalogue=Inventory.ingredients.map(({name})=>name).sort((a,b)=>a.localeCompare(b));
+    return `<section class="permanent-ingredients-field" aria-labelledby="permanent-ingredients-heading">
+      <h4 id="permanent-ingredients-heading">Permanent ingredients</h4>
+      <p class="small" id="permanent-ingredients-help">Highlight these names in every recipe.</p>
+      <ul class="permanent-ingredient-list" id="permanent-ingredients" role="list">${permanentIngredientRows(ingredients)}</ul>
+      <p class="small" id="permanent-ingredients-empty"${ingredients.length?" hidden":""}>No permanent ingredients.</p>
+      <form class="permanent-ingredient-add" id="permanent-ingredient-form">
+        <input type="text" class="input" id="permanent-ingredient-name" list="permanent-ingredient-options" placeholder="Ingredient name" aria-label="Permanent ingredient name" aria-describedby="permanent-ingredients-help" autocomplete="off" required>
+        <button type="submit" class="button button-ghost" aria-label="Add ingredient">Add</button>
+        <datalist id="permanent-ingredient-options">${catalogue.map(name=>`<option value="${Forms.escapeHtml(name)}"></option>`).join("")}</datalist>
+      </form>
+    </section>`;
+  }
+  function bindPermanentIngredients(initialIngredients,markEdited) {
+    let ingredients=[...initialIngredients];
+    const list=document.getElementById("permanent-ingredients");
+    const empty=document.getElementById("permanent-ingredients-empty");
+    const form=document.getElementById("permanent-ingredient-form");
+    const input=document.getElementById("permanent-ingredient-name");
+    const removeSelector="[data-remove-permanent-ingredient]";
+    function updateList() {
+      list.innerHTML=permanentIngredientRows(ingredients);
+      empty.hidden=ingredients.length>0;
+      markEdited();
+    }
+    function addIngredient() {
+      const terms=Forms.ingredientTerms(input.value);
+      const next=Forms.ingredientTerms([...ingredients,...terms]);
+      input.setCustomValidity(terms.length!==1?"Enter one ingredient name at a time."
+        :next.length===ingredients.length?"This ingredient is already on the list.":"");
+      if(!input.reportValidity()) return false;
+      ingredients=next;
+      input.value="";
+      updateList();
+      return true;
+    }
+    input.addEventListener("input",()=>input.setCustomValidity(""));
+    form.addEventListener("submit",event=>{
+      event.preventDefault();
+      if(addIngredient()) input.focus();
+    });
+    list.addEventListener("click",event=>{
+      const button=event.target.closest(removeSelector);
+      if(!button) return;
+      const index=Number(button.dataset.removePermanentIngredient);
+      const [removed]=ingredients.splice(index,1);
+      const [name,extra]=Forms.ingredientTerms(input.value);
+      if(name&&!extra&&name.toLowerCase()===removed.toLowerCase()) input.value="";
+      input.setCustomValidity("");
+      updateList();
+      const next=list.children[Math.min(index,ingredients.length-1)]?.querySelector(removeSelector)||input;
+      next.focus();
+    });
+    return ()=>{
+      if(input.value.trim()&&!addIngredient()) return null;
+      return [...ingredients];
+    };
+  }
   let pendingSettingsDraft=null;
   function personalSettingsDraft(settings) {
     return {
@@ -1040,12 +1122,12 @@ const App = (() => {
     const savedSettings=Inventory.getSettings();
     let personalBaseline=personalSettingsDraft(savedSettings);
     const settings={...savedSettings,...openedSubmission?.personal};
+    const permanentIngredients=Forms.permanentIngredients(settings);
     const background=backgroundAppearance(settings);
     const showCookbook=driveConnected&&RecipeService.canManageCookbook();
     let cookbookBaseline=showCookbook?CookbookSettings.normalize({...RecipeService.getCookbookSettings(),originColors:Inventory.originColors(recipes)}):null;
     const cookbook=showCookbook?(openedSubmission?.cookbook||cookbookBaseline):null;
     const configuredFolder=window.LECOOOKBOOOK_CONFIG?.googleDriveFolderId||"";
-    const configuredClient=window.LECOOOKBOOOK_CONFIG?.googleOAuthClientId||"";
     app.innerHTML=shell(`<main class="main settings-page">
       <div class="settings-head"><h1 class="page-title-art"><img src="assets/settings.png" alt="Settings"></h1><button class="button button-primary" id="save-settings" ${savingSettings?'disabled aria-busy="true"':""}>${savingSettings?"Saving…":"Save Settings"}</button></div>
       <div class="settings-grid" id="settings-fields">
@@ -1062,23 +1144,19 @@ const App = (() => {
           <section class="cooking-text-settings" aria-labelledby="cooking-text-settings-heading">
             <div class="settings-section-heading"><h3 id="cooking-text-settings-heading">Cooking text</h3><button type="button" class="button button-ghost" id="reset-cooking-text" aria-label="Reset cooking text colors">Reset</button></div>
             <div class="cooking-color-fields">
-              <label>Instructions<input type="color" id="cook-color-instructions"></label>
-              <label>Ingredients<input type="color" id="cook-color-ingredients"></label>
-              <label>Temperature<input type="color" id="cook-color-temperature"></label>
-              <label>Time<input type="color" id="cook-color-time"></label>
+              <label class="cook-step-instruction">Instructions<input type="color" id="cook-color-instructions"></label>
+              <label class="cook-ingredient-mention">Ingredients<input type="color" id="cook-color-ingredients"></label>
+              <label class="temperature-mention">Temperature<input type="color" id="cook-color-temperature"></label>
+              <label class="time-mention">Time<input type="color" id="cook-color-time"></label>
             </div>
             <p class="cooking-text-preview cook-step-instruction">${Forms.highlightIngredients("Roast the garlic at 180°C for 20 minutes.",[{name:"Garlic"}],[])}</p>
-            <div class="field permanent-ingredients-field">
-              <label for="permanent-ingredients">Permanent ingredients</label>
-              <textarea class="input" id="permanent-ingredients" rows="3" aria-describedby="permanent-ingredients-help">${Forms.escapeHtml(Forms.permanentIngredients(settings).join("\n"))}</textarea>
-              <p class="small" id="permanent-ingredients-help">List one name per line to highlight it in every recipe.</p>
-            </div>
+            ${renderPermanentIngredients(permanentIngredients)}
           </section>
           <div class="form-grid settings-defaults">
             <div class="field"><label for="default-unit-system">Default units</label><select id="default-unit-system" class="input">${[["original","Recipe default"],["metric","Metric"],["imperial","Imperial"]].map(([value,label])=>`<option value="${value}" ${RecipeUnits.defaultSystem(settings)===value?"selected":""}>${label}</option>`).join("")}</select></div>
             <div class="field"><label for="default-target-servings">Default servings</label><input id="default-target-servings" class="input" type="number" min="1" step="1" value="${RecipeUnits.servingCount(settings.defaultServings)||""}" placeholder="Recipe default" title="Leave blank to use each recipe’s serving count"></div>
           </div>
-          <h3>Google Drive</h3><p class="small">${configuredFolder?"Folder configured: "+Forms.escapeHtml(configuredFolder):"No Google Drive folder configured."}</p><p class="small">${configuredClient?(driveConnected?"Connected. New saves go to Google Drive.":"Connect Drive to save recipes to the shared folder."):"OAuth Web Client ID is not configured in config.js."}</p>
+          <h3>Google Drive</h3><p class="small">${configuredFolder?"Folder configured: "+Forms.escapeHtml(configuredFolder):"No Google Drive folder configured."}</p><p class="small" id="drive-status">${driveStatusText()}</p>
           <section class="dev-settings" aria-labelledby="dev-settings-heading">
             <h3 id="dev-settings-heading">Developer</h3>
             <p class="small">Reload the latest app files. Saved recipes, preferences, shopping lists, and your Drive sign-in are kept. Save any settings changes first.</p>
@@ -1096,6 +1174,7 @@ const App = (() => {
     fields.addEventListener("input",markEdited);
     fields.addEventListener("change",markEdited);
     const readCookbookDraft=cookbook?bindCookbookSettings(cookbook,markEdited):null;
+    const readPermanentIngredients=bindPermanentIngredients(permanentIngredients,markEdited);
     const backgroundDraft={backgroundFile:normalizeBackgroundFile(settings.backgroundFile),backgroundSaturation:backgroundPercent(settings.backgroundSaturation,150),backgroundOpacity:backgroundPercent(settings.backgroundOpacity,100)};
     const cookingColors={...settings.cookingTextColors};
     const colorInputs=Object.entries(cookingColorProperties).map(([key,property])=>({key,property,input:document.getElementById(`cook-color-${key}`)}));
@@ -1157,10 +1236,12 @@ const App = (() => {
       const servingInput=document.getElementById("default-target-servings");
       if(!servingInput.reportValidity()) return;
       if(servingInput.value&&!RecipeUnits.servingCount(servingInput.value)) { toast("Enter a whole number above zero for default servings."); return; }
+      const permanentDraft=readPermanentIngredients();
+      if(!permanentDraft) return;
       const personal={
         ...backgroundDraft,
         cookingTextColors:{...cookingColors},
-        permanentIngredients:Forms.ingredientTerms(document.getElementById("permanent-ingredients").value),
+        permanentIngredients:permanentDraft,
         theme:themeInput.value,
         defaultUnitSystem:document.getElementById("default-unit-system").value,
         defaultServings:RecipeUnits.servingCount(servingInput.value)
@@ -1185,6 +1266,7 @@ const App = (() => {
           cookbookChanged=true;
         }
       }
+      if(cookbookChanged&&driveSessionExpired()) { toast(driveExpiredMessage); return; }
       const personalChanges=Object.entries(personal).filter(([key,value])=>!same(value,personalBaseline[key]));
       const submission={cookbook:cookbookDraft,personal,cookbookSaved:false,personalSaved:false};
       pendingSettingsDraft=submission;
@@ -1322,6 +1404,7 @@ const App = (() => {
   }
   async function saveAndOpen(recipe,message,form,{isCurrent=()=>true,editingId,manual=false,recoveryId}={}) {
     if(connectingDrive) throw new Error("Wait for Google Drive to finish connecting, then save again.");
+    if(driveSessionExpired()) throw new Error(driveExpiredMessage);
     if(pendingRecipeChange!==null||savingSettings) throw new Error("Wait for the current save to finish, then try again.");
     const conflict=recipeConflict(recipe,editingId);
     if(!approveRecipeOverwrite(conflict,recipe.title)) return false;
@@ -1395,13 +1478,22 @@ const App = (() => {
     if(error?.name==="SecurityError") return "This browser is blocking site storage. Allow storage for this site and try again.";
     return error?.message || "Try again.";
   }
+  function driveErrorStatus(error) {
+    return Number(error?.status??error?.result?.error?.code);
+  }
   function driveErrorMessage(error) {
+    const status=driveErrorStatus(error);
+    if(status===401&&driveAuthorization) {
+      DriveOAuthCache.clear(driveAuthorization.access_token);
+      driveAuthorization.expires_at=0;
+      clearTimeout(driveExpiryTimer);
+      updateDriveButton();
+    }
     if(error?.recipeSaved && error.reason==="recipeCacheWriteFailed") return "The recipe was saved to Google Drive, but this browser could not update its local copy. Check that site storage is allowed and has free space, then reload.";
     if(error?.recipeSaved) return "The recipe was saved, but its folder could not be moved to the category. It is still available in its previous folder. Save again to finish organizing it.";
-    const status=Number(error?.status??error?.result?.error?.code);
     const reason=error?.reason??error?.result?.error?.errors?.[0]?.reason;
     if(reason==="driveRequestTimeout") return "Google Drive did not respond in time. Check your connection and whether the recipe was saved before trying again.";
-    if(status===401) return "Your Google Drive session expired. Connect Drive again and retry.";
+    if(status===401) return driveExpiredMessage;
     if(reason==="recipeOwnedByAnotherAuthor") return "Sign in as the recipe author or cookbook owner to save changes.";
     if(reason==="cookbookOwnerRequired") return "Sign in as the owner of the configured Google Drive folder.";
     if(reason==="appNotAuthorizedToFile") return "This app hasn’t been granted access to the shared recipe folder.";
@@ -1429,7 +1521,7 @@ const App = (() => {
       expires_in:Number(fragment.get("expires_in"))||3600
     };
   }
-  function redirectDriveAuthorization(clientId,scope) {
+  function redirectDriveAuthorization(clientId,scope,prompt) {
     const redirectUri=window.LECOOOKBOOOK_CONFIG?.googleOAuthRedirectUri;
     if(!redirectUri||`${location.origin}${location.pathname}`!==redirectUri) return false;
     const state=crypto.randomUUID();
@@ -1441,18 +1533,11 @@ const App = (() => {
       response_type:"token",
       scope:`${scope} openid email profile`,
       include_granted_scopes:"true",
-      state,
-      prompt:"consent"
+      state
     });
+    if(prompt) params.set("prompt",prompt);
     location.assign(`https://accounts.google.com/o/oauth2/v2/auth?${params}`);
     return true;
-  }
-  function scheduleDriveRefresh(response) {
-    clearTimeout(driveRefreshTimer);
-    const cached=DriveOAuthCache.load();
-    const delay=cached?.expires_at ? cached.expires_at-Date.now()-DRIVE_REFRESH_SAFETY_WINDOW : Number(response?.expires_in||0)*1000-DRIVE_REFRESH_SAFETY_WINDOW;
-    if(delay<=0) return;
-    driveRefreshTimer=setTimeout(()=>requestDriveAccess(false),delay);
   }
   function refreshViewAfterDriveConnection() {
     const cookbookPanel=document.getElementById("cookbook-settings");
@@ -1462,19 +1547,24 @@ const App = (() => {
     route();
   }
   async function completeDriveConnection(response,{silent=false}={}) {
+    const authorization={access_token:response.access_token,expires_at:DriveOAuthCache.expiresAt(response)};
     connectingDrive=true;
+    clearTimeout(driveExpiryTimer);
     updateDriveButton();
     try {
-      recipes=await RecipeService.initDrive(response.access_token);
+      recipes=await RecipeService.initDrive(authorization.access_token);
       driveConnected=true;
-      if(!DriveOAuthCache.save(response)&&!silent) toast("Connected, but this browser could not remember the Drive session.");
-      scheduleDriveRefresh(response);
+      driveAuthorization=authorization;
+      if(!DriveOAuthCache.save(authorization)&&!silent) toast("Connected, but this browser could not remember the Drive session.");
+      const remaining=authorization.expires_at-Date.now();
+      if(remaining>0) driveExpiryTimer=setTimeout(updateDriveButton,remaining);
       await refreshBackgroundImage();
       if(!silent) toast("Connected to Google Drive");
       return true;
     } catch(error) {
-      clearTimeout(driveRefreshTimer);
-      DriveOAuthCache.clear();
+      if(driveErrorStatus(error)===401) DriveOAuthCache.clear(authorization.access_token);
+      clearTimeout(driveExpiryTimer);
+      driveAuthorization=null;
       RecipeService.disconnectDrive();
       driveConnected=false;
       applyBackgroundImage("");
@@ -1486,30 +1576,14 @@ const App = (() => {
       refreshViewAfterDriveConnection();
     }
   }
-  async function googleIdentityReady(timeout=5000) {
-    const deadline=Date.now()+timeout;
-    while(!window.google?.accounts?.oauth2 && Date.now()<deadline) {
-      await new Promise(resolve=>setTimeout(resolve,50));
-    }
-    return Boolean(window.google?.accounts?.oauth2);
-  }
   async function restoreDriveConnection() {
     const cached=DriveOAuthCache.load();
-    if(!cached) return;
-    if(DriveOAuthCache.usable(cached)) {
-      await completeDriveConnection(cached,{silent:true});
-      return;
-    }
-    if(await googleIdentityReady()) requestDriveAccess(false);
+    if(DriveOAuthCache.usable(cached)) await completeDriveConnection(cached,{silent:true});
   }
   function connectDrive() {
-    requestDriveAccess(true);
-  }
-  function requestDriveAccess(interactive) {
     if(connectingDrive) return;
     if(pendingRatings.size||savingSettings||pendingRecipeChange!==null) {
-      if(interactive) toast("Wait for the current save to finish, then connect to Google Drive.");
-      else setTimeout(()=>requestDriveAccess(false),5000);
+      toast("Wait for the current save to finish, then connect to Google Drive.");
       return;
     }
     if(location.protocol!=="http:"&&location.protocol!=="https:") {
@@ -1523,25 +1597,16 @@ const App = (() => {
       return;
     }
     if(!window.google?.accounts?.oauth2){
-      if(interactive) toast("Google sign-in is still loading. Try again.");
+      toast("Google sign-in is still loading. Try again.");
       return;
     }
+    const prompt=driveConnected&&!driveSessionExpired()?"select_account":"";
     connectingDrive=true;
     updateDriveButton();
-    const finishConnection=()=>{
+    const signInFailed=()=>{
       connectingDrive=false;
       updateDriveButton();
-    };
-    const signInFailed=()=>{
-      finishConnection();
-      DriveOAuthCache.clear();
-      if(interactive) toast("Google Drive sign-in didn’t complete. Try again.");
-      else {
-        RecipeService.disconnectDrive();
-        driveConnected=false;
-        applyBackgroundImage("");
-        refreshViewAfterDriveConnection();
-      }
+      toast("Google Drive sign-in didn’t complete. Try again.");
     };
     const driveScope=window.LECOOOKBOOOK_CONFIG?.googleDriveScope||"https://www.googleapis.com/auth/drive";
     try {
@@ -1549,15 +1614,15 @@ const App = (() => {
         client_id:clientId,
         scope:`${driveScope} openid email profile`,
         error_callback:error=>{
-          if(interactive&&error?.type==="popup_failed_to_open"&&redirectDriveAuthorization(clientId,driveScope)) return;
+          if(error?.type==="popup_failed_to_open"&&redirectDriveAuthorization(clientId,driveScope,prompt)) return;
           signInFailed();
         },
         callback:async response=>{
           if(response.error||!response.access_token){signInFailed();return;}
-          await completeDriveConnection(response,{silent:!interactive});
+          await completeDriveConnection(response);
         }
       });
-      tokenClient.requestAccessToken(interactive?{prompt:"consent"}:{prompt:""});
+      tokenClient.requestAccessToken({prompt});
     } catch { signInFailed(); }
   }
   function toast(message) {

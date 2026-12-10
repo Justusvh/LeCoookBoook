@@ -12,17 +12,18 @@ const DriveOAuthCache = (() => {
     }
   }
 
+  function expiresAt(response, now=Date.now()) {
+    if(Number.isFinite(response.expires_at)) return response.expires_at;
+    const lifetime=Number(response.expires_in);
+    return now+(Number.isFinite(lifetime)&&lifetime>0?lifetime:DEFAULT_LIFETIME_SECONDS)*1000;
+  }
+
   function save(response, now=Date.now()) {
     if(!response?.access_token) return false;
-    const lifetime=Number(response.expires_in);
-    const suppliedExpiry=Number(response.expires_at);
-    const expiresAt=Number.isFinite(suppliedExpiry)&&suppliedExpiry>now
-      ? suppliedExpiry
-      : now+((Number.isFinite(lifetime)&&lifetime>0?lifetime:DEFAULT_LIFETIME_SECONDS)*1000);
     try {
       localStorage.setItem(TOKEN_KEY,JSON.stringify({
         access_token:response.access_token,
-        expires_at:expiresAt
+        expires_at:expiresAt(response,now)
       }));
       return true;
     } catch {
@@ -30,13 +31,14 @@ const DriveOAuthCache = (() => {
     }
   }
 
-  function usable(token,now=Date.now(),safetyWindow=60000) {
-    return Boolean(token?.access_token && token.expires_at>now+safetyWindow);
+  function usable(token,now=Date.now()) {
+    return Boolean(token?.access_token && token.expires_at>now);
   }
 
-  function clear() {
+  function clear(accessToken) {
+    if(accessToken&&load()?.access_token!==accessToken) return;
     try { localStorage.removeItem(TOKEN_KEY); } catch {}
   }
 
-  return {load,save,usable,clear};
+  return {load,save,usable,clear,expiresAt};
 })();

@@ -282,7 +282,7 @@ test("shared Drive storage requests the full Drive scope", () => {
   assert.match(htmlSource,/recipeService\.js\?v=/);
 });
 
-test("Drive OAuth cache stores expiry and only restores sufficiently fresh tokens", () => {
+test("Drive OAuth cache preserves the original expiry when saving a cached token", () => {
   const storage = new Map();
   const context = vm.createContext({
     localStorage:{
@@ -299,20 +299,108 @@ test("Drive OAuth cache stores expiry and only restores sufficiently fresh token
   assert.equal(token.access_token,"cached-token");
   assert.equal(token.expires_at,3601000);
   assert.equal(cache.usable(token,1000),true);
-  assert.equal(cache.usable(token,3541001),false);
-  assert.equal(cache.save(token,1000),true);
+  assert.equal(cache.usable(token,3600999),true);
+  assert.equal(cache.usable(token,3601000),false);
+  assert.equal(cache.save(token,3601001),true);
   assert.equal(cache.load().expires_at,3601000,"Restoring a cached token must not extend its expiry");
   cache.clear();
   assert.equal(cache.load(),null);
 });
 
-test("app restores and silently renews remembered Drive OAuth sessions", () => {
+function driveAuthorization({initialize=async()=>[recipe("shared")]}={}) {
+  let now=1000, nextTimer=0, oauth;
+  const timers=new Map(),initializations=[],prompts=[],redirects=[];
+  let disconnects=0;
+  const storage=new Map();
+  const localStorage={getItem:key=>storage.get(key)??null,setItem:(key,value)=>storage.set(key,value),removeItem:key=>storage.delete(key)};
+  const driveButton={},toastRegion={appendChild(){}},app={};
+  const google={accounts:{oauth2:{initTokenClient(config) {
+    oauth=config;
+    return {requestAccessToken:options=>prompts.push(options.prompt)};
+  }}}};
+  const origin="https://cook.example",pathname="/cookbook/";
+  const context=vm.createContext({
+    Date:{now:()=>now},URLSearchParams,crypto:webcrypto,localStorage,sessionStorage:localStorage,google,
+    location:{protocol:"https:",origin,pathname,hash:"#/",assign:url=>redirects.push(new URL(url))},
+    window:{google,addEventListener(){},LECOOOKBOOOK_CONFIG:{googleOAuthClientId:"cookbook",googleOAuthRedirectUri:origin+pathname}},
+    document:{
+      getElementById:id=>({app,"drive-auth":driveButton,"toast-region":toastRegion})[id]??null,
+      documentElement:{style:{setProperty(){}}},createElement:()=>({remove(){}})
+    },
+    Inventory:{getSettings:()=>({})},
+    RecipeService:{
+      async initDrive(token) { initializations.push(token);return initialize(token); },
+      disconnectDrive() { disconnects++; },
+      appBackgroundImageSource:()=>"",async loadAppBackgroundImage() {}
+    },
+    setTimeout(callback,delay) { timers.set(++nextTimer,{callback,due:now+delay});return nextTimer; },
+    clearTimeout:id=>timers.delete(id)
+  });
+  const appForTest=appSource.replace("function route() {","function route() { return;")
+    .replace("return {init,toast};",`return {restoreDriveConnection,connectDrive,driveErrorMessage,recipes:()=>recipes};`);
+  assert.notEqual(appForTest,appSource);
+  const {app:api,cache}=vm.runInContext(`${oauthCacheSource}\n${appForTest}\n({app:App,cache:DriveOAuthCache});`,context);
+  cache.save({access_token:"cached-token",expires_at:1500});
+  return {
+    api,cache,driveButton,initializations,prompts,redirects,disconnects:()=>disconnects,
+    popupError:type=>oauth.error_callback({type}),
+    advance(milliseconds) {
+      now+=milliseconds;
+      for(const [id,timer] of timers) if(timer.due<=now) { timers.delete(id);timer.callback(); }
+    }
+  };
+}
+
+test("Drive restores a token through its last second and waits for a click after expiry",async()=>{
   assert.match(htmlSource,/driveOAuthCache\.js\?v=/);
-  assert.match(appSource,/restoreDriveConnection\(\)/);
-  assert.match(appSource,/DriveOAuthCache\.usable/);
-  assert.match(appSource,/requestDriveAccess\(false\)/);
-  assert.match(appSource,/requestAccessToken\(\s*interactive\?{prompt:"consent"}:{prompt:""}\s*\)/);
-  assert.match(appSource,/expires_in:Number\(fragment\.get\("expires_in"\)\)\|\|3600/);
+  const drive=driveAuthorization();
+  await drive.api.restoreDriveConnection();
+  assert.deepEqual(drive.initializations,["cached-token"]);
+  drive.advance(499);
+  assert.equal(drive.driveButton.textContent,"Drive connected");
+  drive.advance(1);
+  assert.equal(drive.driveButton.textContent,"Reconnect Drive");
+  assert.equal(drive.disconnects(),0);
+  assert.deepEqual(drive.prompts,[]);
+  assert.equal(drive.api.recipes()[0].id,"shared");
+
+  drive.api.connectDrive();
+  assert.deepEqual(drive.prompts,[""]);
+  drive.popupError("popup_failed_to_open");
+  assert.equal(drive.redirects.length,1);
+  assert.equal(drive.redirects[0].searchParams.has("prompt"),false);
+});
+
+test("closing the account chooser preserves the active Drive session",async()=>{
+  const drive=driveAuthorization();
+  await drive.api.restoreDriveConnection();
+  drive.api.connectDrive();
+  assert.deepEqual(drive.prompts,["select_account"]);
+  drive.popupError("popup_closed");
+  assert.equal(drive.driveButton.textContent,"Drive connected");
+  assert.equal(drive.cache.load().access_token,"cached-token");
+  assert.equal(drive.disconnects(),0);
+});
+
+test("Drive restore keeps credentials on temporary failures and clears rejected credentials",async()=>{
+  for(const status of [503,401]) {
+    const drive=driveAuthorization({initialize:async()=>{throw Object.assign(new Error("Drive failed"),{status});}});
+    await drive.api.restoreDriveConnection();
+    assert.deepEqual(drive.initializations,["cached-token"]);
+    assert.equal(drive.cache.load()?.access_token,status===503?"cached-token":undefined);
+    assert.deepEqual(drive.prompts,[]);
+  }
+});
+
+test("a rejected active token prompts reconnect and preserves a newer token from another tab",async()=>{
+  const drive=driveAuthorization();
+  await drive.api.restoreDriveConnection();
+  drive.cache.save({access_token:"another-tab",expires_at:2000});
+  assert.match(drive.api.driveErrorMessage({status:401}),/Connect Drive again/);
+  assert.equal(drive.driveButton.textContent,"Reconnect Drive");
+  assert.equal(drive.api.recipes()[0].id,"shared");
+  assert.equal(drive.cache.load().access_token,"another-tab");
+  assert.equal(drive.disconnects(),0);
 });
 
 test("Drive operations use authenticated REST requests directly", () => {

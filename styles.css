@@ -421,7 +421,14 @@ textarea { min-height:96px; padding:12px; resize:vertical; }
 .dev-refresh-status { margin:12px 0 0; font-size:14px; overflow-wrap:anywhere; }
 .dev-refresh-status[role="alert"] { color:var(--text-primary); }
 .settings-card { min-width:0; padding:24px; overflow-wrap:anywhere; }
-.settings-defaults { grid-template-columns:repeat(auto-fit,minmax(min(100%,150px),1fr)); }
+.settings-defaults {
+  --settings-default-color:color-mix(in srgb,var(--text-primary) 64%,var(--surface));
+  grid-template-columns:repeat(auto-fit,minmax(min(100%,150px),1fr));
+}
+#default-unit-system option { color:var(--text-primary); }
+#default-unit-system:has(option[value="original"]:checked),
+#default-unit-system option[value="original"],
+#default-target-servings::placeholder { color:var(--settings-default-color); opacity:1; }
 .cookbook-categories-field { min-width:0; margin:0 0 24px; padding:0; border:0; }
 .cookbook-categories-field legend { margin-bottom:8px; padding:0; font-size:12px; font-weight:700; text-transform:uppercase; }
 .cookbook-category-row { display:grid; grid-template-columns:minmax(0,1fr) 44px; align-items:center; gap:12px; margin-bottom:12px; }
@@ -435,10 +442,27 @@ textarea { min-height:96px; padding:12px; resize:vertical; }
 .settings-card .settings-section-heading h3 { margin:0; }
 .settings-section-heading .button { min-height:36px; padding-inline:12px; font-size:13px; }
 .cooking-color-fields { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,200px),1fr)); gap:8px 16px; }
-.cooking-color-fields label { display:flex; align-items:center; justify-content:space-between; gap:8px; font-size:14px; cursor:pointer; }
-.cooking-color-fields input { flex:none; width:52px; height:44px; border:1px solid var(--border); border-radius:8px; background:var(--surface); cursor:pointer; }
+.cooking-color-fields label { display:flex; align-items:center; justify-content:space-between; gap:8px; min-height:48px; padding:6px 10px 6px 12px; border:1px solid var(--border); border-radius:var(--radius-md); background:var(--surface); font-size:14px; cursor:pointer; }
+.cooking-color-fields label:hover { background:var(--surface-raised); }
+.cooking-color-fields label:focus-within { outline:2px solid var(--primary); outline-offset:2px; }
+.cooking-color-fields input { flex:none; width:36px; height:30px; padding:0; border:0; background:transparent; cursor:pointer; }
+.cooking-color-fields input:focus-visible { outline:none; }
+.cooking-color-fields input::-webkit-color-swatch-wrapper { padding:0; }
+.cooking-color-fields input::-webkit-color-swatch { border:0; border-radius:4px; }
+.cooking-color-fields input::-moz-color-swatch { border:0; border-radius:4px; }
 .cooking-text-preview { margin:12px 0 0; padding:12px; border:1px solid var(--border); border-radius:8px; font-weight:700; overflow-wrap:anywhere; }
-.permanent-ingredients-field { margin-top:16px; }
+.permanent-ingredients-field { margin-top:20px; }
+.permanent-ingredients-field h4 { margin:0 0 4px; font-size:12px; text-transform:uppercase; }
+.permanent-ingredients-field .small { margin:0 0 10px; }
+.permanent-ingredient-list { margin:0 0 8px; padding:0; list-style:none; border:1px solid var(--border); border-radius:var(--radius-md); }
+.permanent-ingredient-list:empty { display:none; }
+.permanent-ingredient-list li { display:flex; align-items:center; justify-content:space-between; gap:8px; padding-inline:12px 4px; }
+.permanent-ingredient-list li + li { border-block-start:1px solid var(--border); }
+.permanent-ingredient-remove { display:grid; place-items:center; flex:none; width:44px; height:44px; padding:0; border:0; border-radius:var(--radius-md); background:transparent; color:var(--text-secondary); font-size:20px; line-height:1; }
+.permanent-ingredient-remove:hover { background:var(--surface-raised); color:var(--text-primary); }
+.permanent-ingredient-add { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:8px; }
+.permanent-ingredient-add .input { min-width:0; }
+.permanent-ingredient-add .button { padding-inline:14px; }
 .cook-step-instruction { color:var(--cook-instruction-color); }
 .cook-ingredient-mention { color:var(--cook-ingredient-color); }
 .temperature-mention { color:var(--temperature-color); font-weight:750; }
@@ -568,12 +592,11 @@ textarea { min-height:96px; padding:12px; resize:vertical; }
 .prep-step .advance-prep-notice { margin:0 0 20px; }
 .cook-section-title { margin:0 0 12px; font-size:20px; font-weight:700; overflow-wrap:anywhere; }
 .prep-section-heading h3 { margin:12px 0 0; overflow-wrap:anywhere; }
-.step-ingredient-panel h3 { margin-bottom:12px; font-size:16px; }
-.step-ingredient-note { margin-bottom:16px; color:var(--text-secondary); font-size:13px; }
 .step-ingredient-list { display:grid; gap:12px; list-style:none; margin:0; padding:0; }
-.step-ingredient-list li { display:grid; grid-template-columns:minmax(0,1fr) fit-content(50%); align-items:baseline; gap:8px 12px; overflow-wrap:anywhere; }
+.step-ingredient-list li { display:grid; grid-template-columns:minmax(0,1fr) fit-content(50%); align-items:baseline; gap:2px 12px; overflow-wrap:anywhere; }
 .step-ingredient-list li + li { padding-top:12px; border-top:1px solid var(--border); }
 .step-ingredient-quantity { text-align:end; font-variant-numeric:tabular-nums; }
+.step-ingredient-prep { grid-column:1 / -1; color:var(--text-secondary); font-size:14px; white-space:pre-line; }
 .prep-checklist { display:grid; gap:8px; margin:0; padding:0; list-style:none; }
 .prep-ingredient { display:flex; align-items:flex-start; gap:12px; min-height:44px; padding:10px 12px; border:1px solid var(--border); border-radius:8px; background:var(--surface); cursor:pointer; overflow-wrap:anywhere; }
 .prep-ingredient input { flex:none; width:20px; height:20px; margin-top:2px; accent-color:var(--primary); }

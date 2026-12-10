@@ -181,8 +181,7 @@ test("the step's ingredient panel resolves IDs and scales and converts recipe am
   const session=cooking([],{recipe,settings:{defaultServings:4,defaultUnitSystem:"metric"}});
   session.click("cook-next");
   assert.match(session.html,/class="cooking-body"/);
-  assert.match(session.html,/class="step-ingredient-panel" aria-labelledby="step-ingredients-heading" tabindex="0"/);
-  assert.match(session.html,/Ingredients for this step/);
+  assert.match(session.html,/class="step-ingredient-panel" aria-label="Ingredients for this step" tabindex="0">\s*<ul class="step-ingredient-list"/);
   assert.match(session.html,/Plain flour<\/span><strong class="step-ingredient-quantity">240 g/);
   assert.match(session.html,/Chicken Stock<\/span><strong class="step-ingredient-quantity">473 mL/);
   assert.match(session.html,/Salt<\/span><strong class="step-ingredient-quantity">2 tsp/);
@@ -191,6 +190,29 @@ test("the step's ingredient panel resolves IDs and scales and converts recipe am
   assert.match(session.html,/Mix &lt;carefully&gt;/);
   assert.equal((session.html.match(/Plain flour/g)||[]).length,1);
   assert.doesNotMatch(session.html,/Unused carrots|timer-toggle|class="step-ingredients"/);
+  assert.equal(JSON.stringify(recipe),before);
+});
+
+test("the step ingredient rows show only the prep notes for their linked ingredients",()=>{
+  const recipe={
+    servings:2,
+    ingredients:[
+      {id:"oil-sauce",name:"Olive oil",quantity:"1 tbsp",section:"Sauce",prep:"Warm <covered> for 30 seconds."},
+      {id:"oil-topping",name:"Olive oil",quantity:"2 tbsp",section:"Topping",prep:"Set aside for the topping."},
+      {id:"oil-marinade",name:"Olive oil",quantity:"3 tbsp",section:"Marinade",prep:"Whisk into the marinade."},
+      {id:"onion",name:"Onion",quantity:"1",prep:" \n "}
+    ],
+    steps:[{stage:"cook",action:"Combine the ingredients.",ingredient_ids:["oil-topping","oil-sauce","onion","butter"],duration_seconds:0}]
+  };
+  const before=JSON.stringify(recipe);
+  const session=cooking([],{recipe,settings:{defaultServings:4,defaultUnitSystem:"metric"}});
+  session.click("cook-next");
+  const rows=[...session.html.matchAll(/<li\b[^>]*>([\s\S]*?)<\/li>/g)].map(([,row])=>row);
+  assert.equal(rows.length,4);
+  assert.match(rows[0],/Olive oil<\/span><strong class="step-ingredient-quantity">4 tbsp<\/strong>\s*<small class="step-ingredient-prep">Set aside for the topping\.<\/small>/);
+  assert.match(rows[1],/Olive oil<\/span><strong class="step-ingredient-quantity">2 tbsp<\/strong>\s*<small class="step-ingredient-prep">Warm &lt;covered&gt; for <span class="time-mention">30 seconds<\/span>\.<\/small>/);
+  assert.doesNotMatch(rows[2]+rows[3],/step-ingredient-prep/);
+  assert.doesNotMatch(session.html,/Whisk into the marinade/);
   assert.equal(JSON.stringify(recipe),before);
 });
 

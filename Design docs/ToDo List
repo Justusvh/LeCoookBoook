@@ -1,5 +1,7 @@
 ########### Completed Updates ###################
 
+[x] Repeat ingredient prep notes in the current cooking step’s ingredient panel.
+[x] Manage permanent ingredients in individual rows with catalogue suggestions and Add and Remove controls.
 [x] Use text color for temperatures and blue by default for times. Make both colors adjustable in Cooking text settings with a live preview.
 [x] Convert Fahrenheit cooking temperatures to Celsius. Teach the import prompt to supply Celsius temperatures, written times, and precise fields for countdowns.
 [x] Display total recipe time in hours and minutes on recipe cards, recipe details, and time filters.

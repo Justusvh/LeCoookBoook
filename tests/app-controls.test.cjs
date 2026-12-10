@@ -5,8 +5,9 @@ const {test}=require("node:test");
 const {runInNewContext}=require("node:vm");
 
 const source=readFileSync(join(__dirname,"..","app.js"),"utf8");
+const formsSource=readFileSync(join(__dirname,"..","forms.js"),"utf8");
 const exposed=source.replace("return {init,toast};",`return {
-  renderRecipeRating,bindRecipeRating,setRatingControls,bindDevRefresh,applyCookingTextColors,
+  renderRecipeRating,bindRecipeRating,setRatingControls,bindDevRefresh,applyCookingTextColors,bindPermanentIngredients,
   configure(options) {
     if(Object.hasOwn(options,"recipes")) recipes=options.recipes;
     if(Object.hasOwn(options,"connected")) driveConnected=options.connected;
@@ -68,9 +69,8 @@ function controls(options={}) {
   devStatus.hidden=true;
   const location={hash:options.hash??"#/recipe/soup",replace:url=>navigations.push(url)};
   const initial=options.recipes??[recipe()];
-  const api=runInNewContext(exposed+"\nApp;",{
+  const api=runInNewContext(formsSource+"\n"+exposed+"\nApp;",{
     document,location,Error,setTimeout:()=>0,window:{addEventListener(){}},
-    Forms:{escapeHtml:value=>String(value).replaceAll("&","&amp;").replaceAll('"',"&quot;").replaceAll("<","&lt;")},
     RecipeService:{
       canModifyRecipe:()=>false,
       async rate(id,rating) {writes.push({id,rating});return options.rate?await options.rate(id,rating):{...initial.find(item=>item.id===id),rating};}
@@ -95,7 +95,7 @@ function controls(options={}) {
   mountRating(initial[0]);
   api.bindDevRefresh();
   return {
-    api,document,location,messages,writes,refreshes,navigations,app,devButton,devStatus,mountRating,styles,
+    api,document,location,messages,writes,refreshes,navigations,app,devButton,devStatus,mountRating,styles,node,
     get group(){return group;},get buttons(){return buttons;},
     element:id=>elements.get(id),
     filled:()=>buttons.filter(button=>button.dataset.filled==="true").length,
@@ -114,6 +114,33 @@ test("cooking color settings apply separate overrides and reset to theme default
   assert.deepEqual(Object.fromEntries(styles),{"--temperature-color":"#B34D17"});
   api.applyCookingTextColors();
   assert.equal(styles.size,0);
+});
+
+test("removing a permanent ingredient clears matching pending input while keeping other names",async()=>{
+  const {api,node}=controls();
+  const list=node("permanent-ingredients"),empty=node("permanent-ingredients-empty");
+  const form=node("permanent-ingredient-form"),input=node("permanent-ingredient-name");
+  list.children=[];
+  input.value="sALt";
+  input.setCustomValidity=message=>{input.validationMessage=message;};
+  input.reportValidity=()=>!input.validationMessage;
+  const read=api.bindPermanentIngredients(["Salt","Pepper"],()=>{});
+  await form.fire("submit");
+  assert.match(input.validationMessage,/already on the list/);
+
+  const firstRemove={dataset:{removePermanentIngredient:"0"}};
+  const clickRemove=()=>list.fire("click",{target:{closest:()=>firstRemove}});
+  await clickRemove();
+  assert.equal(input.value,"");
+  const snapshot=read();
+  assert.deepEqual(plain(snapshot),["Pepper"]);
+
+  input.value="Za'atar";
+  await clickRemove();
+  assert.equal(empty.hidden,false);
+  assert.equal(input.value,"Za'atar");
+  assert.deepEqual(plain(read()),["Za'atar"]);
+  assert.deepEqual(plain(snapshot),["Pepper"]);
 });
 
 test("recipe rating renders five accessible stars filled from the left and permits a viewer's rating",async()=>{
