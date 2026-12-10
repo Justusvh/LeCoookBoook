@@ -1,6 +1,8 @@
 const Forms = (() => {
   const meatTypes = ["Poultry", "Beef", "Pork", "Fish", "Vegetarian", "Vegan"];
   const stepStages = new Map([["prep","Prep"],["cook","Cook"],["finish","Finish"]]);
+  const maxStepMinutes = Math.floor(Number.MAX_SAFE_INTEGER/60);
+  const defaultStep = {action:"Cook",ingredient_ids:[],duration_seconds:600};
 function recipeId(value="") {
   const slug=String(value).trim().toLowerCase().replace(/[^a-z0-9]+/g,"-").replace(/^-|-$/g,"");
   return slug || "recipe";
@@ -21,6 +23,15 @@ function recipeId(value="") {
     });
   }
   function stepStageLabel(stage) { return stepStages.get(stage); }
+  function hasExactStepDuration(step) {
+    return Number.isSafeInteger(step?.duration_seconds)&&step.duration_seconds>=0;
+  }
+  function stepDurationSeconds(step) {
+    if(hasExactStepDuration(step)) return step.duration_seconds;
+    const minutes=Number(step?.duration);
+    const seconds=Math.round(minutes*60);
+    return minutes>=0&&Number.isSafeInteger(seconds)?seconds:0;
+  }
   function stepInstruction(step,ingredients,{expandShortActions=false}={}) {
     const action=String(step.action||"Cook");
     const shortAction=/^\p{L}+(?:-\p{L}+)*$/u.test(action)&&ingredients.length>0;
@@ -203,7 +214,7 @@ function recipeId(value="") {
     };
   }
   function renderEditor(recipe=null, originNames=[]) {
-    const r=recipe||{title:"",origin:"",cook_time:30,rating:3,meat_type:"Vegetarian",pot_count:1,ingredients:[{name:"",quantity:""}],steps:[{action:"Cook",ingredient_ids:[],heat:"medium",duration:10,method:""}],image_paths:[],imageEmoji:""};
+    const r=recipe||{title:"",origin:"",cook_time:30,rating:3,meat_type:"Vegetarian",pot_count:1,ingredients:[{name:"",quantity:""}],steps:[defaultStep],image_paths:[],imageEmoji:""};
     const origin=Inventory.originName(r.origin,originNames);
     const category=CookbookSettings.categoryName(r.category);
     return `<p class="recipe-save-status" id="recipe-save-status" role="status" aria-live="polite" aria-atomic="true" hidden></p>
@@ -314,24 +325,27 @@ function recipeId(value="") {
     syncButtons();
     return syncButtons;
   }
-  function stepRow(s={action:"Cook",ingredient_ids:[],heat:"medium",duration:10}, ingredients=[]) {
+  function stepRow(s=defaultStep, ingredients=[]) {
     const ids=s.ingredient_ids||[];
     const selected=stepIngredientSummary(ingredients,ids);
+    const seconds=stepDurationSeconds(s);
     return `<div class="step-row" data-stage="${escapeHtml(s.stage||"")}">
       <label class="field step-instructions"><span>Instructions</span><textarea class="step-action" rows="5" required>${escapeHtml(s.action||"")}</textarea></label>
       <div class="field"><span>Ingredients</span><button type="button" class="button button-ghost step-ingredients" data-ids="${escapeHtml(ids.join(","))}" title="Choose ingredients">${escapeHtml(selected)}</button></div>
       <div class="step-timing">
-        <label class="field"><span>Heat</span><select class="input step-heat">
-          <option value="high" ${s.heat==="high"?"selected":""}>High</option>
-          <option value="medium" ${s.heat==="medium"?"selected":""}>Medium</option>
-          <option value="low" ${s.heat==="low"?"selected":""}>Low</option>
-          <option value="none" ${s.heat==="none"?"selected":""}>No heat</option>
-        </select></label>
-        <label class="field"><span>Timer (minutes)</span><input class="input step-duration" type="number" min="0" value="${s.duration||0}"></label>
+        <label class="field"><span>Timer minutes</span><input class="input step-duration-minutes" type="number" min="0" max="${maxStepMinutes}" step="1" value="${Math.floor(seconds/60)}"></label>
+        <label class="field"><span>Timer seconds</span><input class="input step-duration-seconds" type="number" min="0" max="59" step="1" value="${seconds%60}"></label>
       </div>
       <label class="field section-field"><span>Section (optional)</span><input class="input step-section" value="${escapeHtml(sectionName(s.section))}" list="recipe-section-titles" placeholder="e.g. Day before"></label>
       <button type="button" class="remove-button" data-remove-row aria-label="Remove step">×</button>
     </div>`;
+  }
+  function readStepTimer(row) {
+    const minutes=Number(row.querySelector(".step-duration-minutes").value);
+    const secondsInput=row.querySelector(".step-duration-seconds");
+    const duration=minutes*60+Number(secondsInput.value);
+    secondsInput.setCustomValidity(duration>Number.MAX_SAFE_INTEGER?"Enter a shorter timer.":"");
+    return duration;
   }
   function bindEditor(recipe, {onCancel, onSave, onDraftStateChange} = {}) {
     const form=document.getElementById("recipe-form");
@@ -365,7 +379,8 @@ function recipeId(value="") {
       const originalId=ingredient.id??ingredientId(ingredient.name);
       originalIngredientIds.set(originalId,(originalIngredientIds.get(originalId)||0)+1);
     }
-    const stepSources=new WeakMap([...stepBuilder.querySelectorAll(".step-row")].map((row,index)=>[row,recipe?.steps?.[index]||{}]));
+    const stepSources=new WeakMap([...stepBuilder.querySelectorAll(".step-row")].map((row,index)=>[row,recipe?.steps?.[index]]));
+    let savedSeconds=recipe?.schema_version===4;
     const sectionEdits=new WeakSet();
     const sectionTitles=form.querySelector("#recipe-section-titles");
     const advancePrep=form.querySelector("#advance-prep");
@@ -444,13 +459,23 @@ function recipeId(value="") {
     function readDraft() {
       const field=key=>form.querySelector(`#${key}`).value;
       const ingredients=readIngredients();
-      const steps=[...stepBuilder.querySelectorAll(".step-row")].map(row=>{
+      const stepDrafts=[...stepBuilder.querySelectorAll(".step-row")].map(row=>{
         const button=row.querySelector(".step-ingredients");
         const ids=(button.dataset.ids||"").split(",").filter(Boolean);
         button.textContent=stepIngredientSummary(ingredients,ids);
-        const step={...stepSources.get(row),action:row.querySelector(".step-action").value.trim(),ingredient_ids:ids,heat:row.querySelector(".step-heat").value,duration:Number(row.querySelector(".step-duration").value)||0};
+        const source=stepSources.get(row);
+        const duration=readStepTimer(row);
+        const step={...source,action:row.querySelector(".step-action").value.trim(),ingredient_ids:ids};
         if(row.dataset.stage) step.stage=row.dataset.stage;
         applySection(step,row,".step-section");
+        return {step,duration,changed:!source||duration!==stepDurationSeconds(source)};
+      });
+      const usesSeconds=savedSeconds||stepDrafts.some(({step,changed})=>changed||hasExactStepDuration(step));
+      const steps=stepDrafts.map(({step,duration})=>{
+        if(usesSeconds) {
+          step.duration_seconds=duration;
+          delete step.duration;
+        }
         return step;
       });
       const draft=CookbookSettings.normalizeRecipe({
@@ -468,6 +493,7 @@ function recipeId(value="") {
         ingredients,
         steps
       });
+      if(usesSeconds&&draft.schema_version<4) draft.schema_version=4;
       if(!field("servings")) delete draft.servings;
       if(advancePrep.checked&&advancePrepNote.value.trim()) draft.advance_prep_note=advancePrepNote.value.trim();
       else delete draft.advance_prep_note;
@@ -562,13 +588,13 @@ function recipeId(value="") {
     form.addEventListener("submit",async event=>{
       event.preventDefault();
       if(saving||photos.isBusy()||!onSave)return;
-      validatePotCount();
-      if(!form.reportValidity()) return;
-      saving=true;
-      saveButton.disabled=true;
-      feedback.start();
       try {
+        validatePotCount();
         const draft=readDraft();
+        if(!form.reportValidity()) return;
+        saving=true;
+        saveButton.disabled=true;
+        feedback.start();
         const draftKey=JSON.stringify(draft);
         if(photos.hasPendingURL() && !await photos.addPendingURL()) return;
         if(!form.isConnected)return;
@@ -586,6 +612,7 @@ function recipeId(value="") {
         if(saved===true||saved?.id) {
           id=saved.id||id;
           editingId=id;
+          savedSeconds=draft.schema_version===4||out.steps.some(hasExactStepDuration);
           savedDraft=draftKey;
           savedPhotos=photoPaths;
           updateDraftState();
@@ -600,5 +627,5 @@ function recipeId(value="") {
     });
     return hasUnsavedChanges;
   }
-  return {renderEditor,renderEditorActions,bindEditor,bindSaveFeedback,openSelector,escapeHtml,recipeId,ingredientId,ingredientName,stepIngredients,stepStageLabel,stepInstruction,highlightIngredients,mentionedIngredients,sectionName,sectionGroups,meatTypes};
+  return {renderEditor,renderEditorActions,bindEditor,bindSaveFeedback,openSelector,escapeHtml,recipeId,ingredientId,ingredientName,stepIngredients,stepStageLabel,stepDurationSeconds,stepInstruction,highlightIngredients,mentionedIngredients,sectionName,sectionGroups,meatTypes};
 })();

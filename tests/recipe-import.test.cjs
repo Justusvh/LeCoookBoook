@@ -131,19 +131,42 @@ test("the prompt uses cuisine and imports accept both cuisine and the legacy ori
   }
 });
 
-test("version 1, 2 and 3 imports accept configured categories with their canonical labels",()=>{
+test("legacy imports retain minute timers and heat with their canonical category labels",()=>{
   const {parse}=importer({categories:["Dinner","Picnic"]});
-  for(const schema_version of [1,2,3]) {
+  for(const schema_version of [undefined,1,2,3]) {
     const result=parse(recipe({schema_version,category:"  picnic  "}));
     assert.equal(result.category,"Picnic");
     assert.equal(result.schema_version,3);
+    assert.equal(result.steps[0].duration,5);
+    assert.equal(result.steps[0].heat,"medium");
+    assert.equal(Object.hasOwn(result.steps[0],"duration_seconds"),false);
+  }
+  const step=recipe().steps[0];
+  assert.throws(()=>parse(recipe({steps:[{...step,duration:1.5}]})),/Step 1 duration must be a whole number/);
+  assert.throws(()=>parse(recipe({steps:[{...step,heat:undefined}]})),/Step 1 heat must be none, low, medium, or high/);
+});
+
+test("schema version 4 uses whole seconds and keeps heat guidance in the action",()=>{
+  const {parse}=importer({categories:["Dinner","Picnic"]});
+  const action="Fry the mushrooms over medium heat for 30 seconds.";
+  const step={stage:"cook",action,ingredient_ids:["mushrooms"],section:"Cooking"};
+  const fromVersion4=fields=>parse(recipe({schema_version:4,category:"picnic",steps:[{...step,...fields}]}));
+  for(const duration_seconds of [0,30,95,Number.MAX_SAFE_INTEGER]) {
+    const result=fromVersion4({duration_seconds,duration:5,heat:"high"});
+    assert.equal(result.schema_version,4);
+    assert.equal(result.category,"Picnic");
+    assert.deepEqual(JSON.parse(JSON.stringify(result.steps[0])),{...step,duration_seconds});
+  }
+  assert.equal(fromVersion4({duration_seconds:30}).steps[0].duration_seconds,30);
+  for(const duration_seconds of [undefined,null,-1,1.5,"30",Number.MAX_SAFE_INTEGER+1]) {
+    assert.throws(()=>fromVersion4({duration_seconds,duration:5}),/Step 1 duration_seconds must be a whole number 0 or greater/);
   }
 });
 
 test("unsupported categories and schema versions fail with actionable errors",()=>{
   const {parse}=importer();
   assert.throws(()=>parse(recipe({category:"Brunch"})),/category must be one of.*Ask the cookbook owner to add a new category in Settings/);
-  for(const schema_version of [0,4,"3",null]) {
+  for(const schema_version of [0,5,"3","4",null]) {
     assert.throws(()=>parse(recipe({schema_version,category:"Dinner"})),/Unsupported schema_version/);
   }
   assert.throws(()=>parse(recipe({category:7})),/category must be a nonempty string/);
@@ -163,7 +186,7 @@ test("the copied prompt and its valid example reflect changed cookbook settings"
   const {api,settings,parse}=importer();
   settings.set({...settings.get(),categories:["Picnic"],maxPotCount:1});
   const prompt=api.getPrompt();
-  assert.match(prompt,/- schema_version: 3\./);
+  assert.match(prompt,/- schema_version: 4\./);
   assert.match(prompt,/- category: exactly one of "Picnic", "Uncategorized"/);
   assert.match(prompt,/- pot_count: a nonnegative whole number/);
   assert.doesNotMatch(prompt,/maximum pot count/);
@@ -308,20 +331,24 @@ test("advance-prep imports use strict booleans and do not silently discard timin
   assert.equal(parse(recipe({steps:[{...recipe().steps[0],section:"Day before"}]})).advance_prep,false);
 });
 
-test("the schema 3 prompt describes source sections, advance timing and independently identified component amounts",()=>{
+test("the schema 4 prompt describes source sections, second timers and heat in instructions",()=>{
   const {api,parse}=importer();
   const prompt=api.getPrompt();
   assert.match(prompt,/- advance_prep: a boolean/);
   assert.match(prompt,/- advance_prep_note: optional string/);
   assert.match(prompt,/A section title alone does not imply advance prep/);
   assert.match(prompt,/separate amounts in different sections, retain those rows with unique explicit IDs/);
-  assert.match(prompt,/stages may restart when the section changes/);
+  assert.match(prompt,/stages may restart when the section changes/i);
   assert.match(prompt,/checklist of only ingredients with nonblank prep notes/);
   assert.match(prompt,/Do not invent a waiting time/);
+  assert.match(prompt,/Use 30 for a 30-second whisk and 300 for a 5-minute simmer/);
+  assert.match(prompt,/Include any heat level, oven temperature, or appliance power from the recipe in action/);
   const sample=JSON.parse(/Example:\s*\n\x60{3}json\n([\s\S]*?)\n\x60{3}/.exec(prompt)[1]);
-  assert.equal(sample.schema_version,3);
+  assert.equal(sample.schema_version,4);
   assert.equal(sample.advance_prep,false);
   assert.ok(sample.ingredients.every(item=>item.section));
   assert.ok(sample.steps.every(item=>item.section));
+  assert.ok(sample.steps.every(item=>!Object.hasOwn(item,"duration")&&!Object.hasOwn(item,"heat")));
+  assert.match(sample.steps.find(item=>item.duration_seconds===30).action,/medium heat for 30 seconds/);
   assert.doesNotThrow(()=>parse(sample));
 });

@@ -36,7 +36,7 @@ Out of Scope: Social networking features, automated grocery ordering, nutritiona
 - The Google Drive API will be accessed via the Google Identity Services client-side library.
 - Images are stored as .webp files for performance.
 - Ingredient icons are provided by a bundled SVG icon library.
-- High heat = 200°C (392°F), Medium = 150°C (302°F), Low = 80°C (176°F).
+- Include heat levels and temperatures in the cooking instructions.
 - The app uses a single-page application (SPA) architecture using native Web Components for modularity.
 
 ## Screen List
@@ -87,7 +87,7 @@ Out of Scope: Social networking features, automated grocery ordering, nutritiona
 ### AddRecipe
 - Header: Title "New Recipe", SaveButton.
 - The form includes recipe name, category, cuisine, images, ingredients, and steps. Category choices come from shared cookbook settings, and existing custom categories remain editable. Pot and pan counts accept nonnegative whole numbers.
-- StepBuilder: Input fields for Action (Cook/Add), IngredientSelector (popups), Method (Fry/Simmer/Boil), HeatLevel (High/Med/Low), Duration (Minutes).
+- StepBuilder: Multiline instructions, ingredient selection, optional section, and timer fields for minutes and seconds.
 
 ### CookingMode
 - Header: ProgressTracker, ScreenAwakeToggle.
@@ -127,7 +127,7 @@ Out of Scope: Social networking features, automated grocery ordering, nutritiona
 
 ### RecipeCard
 Represents an individual recipe document stored as a JSON file in Google Drive.
-- **schema_version** (number) — Current recipe schema version 3. Read legacy recipes without a version or category; preserve newer stored schema versions and unknown metadata when normalizing. Imports accept unversioned and versions 1–3, rejecting unsupported future versions.
+- **schema_version** (number) — The current import schema is version 4. Imports also accept unversioned recipes and versions 1–3. Recipe reads preserve newer stored schema versions and unknown metadata.
 - **id** (string, required) — Stable recipe identifier, independent of title or category folder location.
 - **title** (string, required) — The name of the recipe.
 - **category** (string) — A shared configured category, with Uncategorized as the fallback for older recipes. Existing unconfigured labels remain readable and editable. Imported categories must match configured choices or Uncategorized.
@@ -140,7 +140,7 @@ Represents an individual recipe document stored as a JSON file in Google Drive.
 - **advance_prep** (boolean, optional) — Only true enables the card's clock indicator and the advance-prep notice on recipe details and the opening cooking screen. Missing legacy values mean off; section titles do not imply this flag.
 - **advance_prep_note** (string, optional) — Source timing and task, e.g. “Marinate overnight.” A nonblank imported note requires advance_prep true. The editor clears the saved note when it is emptied or the toggle is turned off.
 - **ingredients** (array, required) — List of objects with a plain ingredient name, quantity, optional ID, and optional free-text `prep` note. Cooking Mode includes only ingredients with nonblank prep notes in the opening checklist. Per-step ingredient lists resolve explicit or name-derived IDs and display recipe amounts using the selected servings and units; they do not infer split quantities. Shopping lists match ingredient names and compatible quantity dimensions.
-- **steps** (array, required) — Ordered actions with ingredient IDs, heat, duration in minutes, and an optional `stage` of `prep`, `cook`, or `finish`. Set duration to 0 for steps without a timer. Use an empty array when the prep checklist covers the entire recipe.
+- **steps** (array, required) — Ordered instructions with ingredient IDs, `duration_seconds` as a nonnegative whole number, and an optional `stage` of `prep`, `cook`, or `finish`. Use 0 for steps without a timer or an empty array when the prep checklist covers the entire recipe. Legacy `duration` values represent minutes. Changing a timer in the editor upgrades legacy steps to seconds. Include heat levels and temperatures in the instructions.
 - Ingredient and step rows may include **section** (string, optional), a human-readable title such as “Sauce” or “Day before.” Trim and collapse whitespace in authored/imported titles. Adjacent rows with the same title form a section; repeated titles separated by other rows remain separate, preserving order and global step numbering. Blank titles remain unsectioned. Import stage order runs prep → cook → finish within each contiguous section and may restart in a new section. Repeated ingredient names in different components retain separate quantities and unique IDs; shopping totals still combine compatible amounts by ingredient identity.
 - The step ingredient picker lists the current recipe's ingredients with section/quantity labels and explicit IDs. New manual rows with colliding or empty name-derived IDs receive unique stable IDs; selecting an implicit ingredient pins its ID so renaming it preserves step references. Untouched unique legacy ingredients can retain their implicit IDs.
 - **image_paths** (array, required) — List of attached image filenames or image URLs. Device-only recipes can store pasted or uploaded photos inline until saved to Drive.
@@ -187,7 +187,7 @@ A separate localStorage record stores the unique recipe IDs cooked on this devic
 ## Example Record (RecipeCard)
 ```json
 {
-  "schema_version": 3,
+  "schema_version": 4,
   "id": "recipe-123",
   "title": "Chicken Curry",
   "category": "Dinner",
@@ -198,7 +198,7 @@ A separate localStorage record stores the unique recipe IDs cooked on this devic
   "pot_count": 1,
   "advance_prep": false,
   "ingredients": [{"name": "Chicken", "quantity": "500g", "prep": "Cut into bite-sized pieces.", "section": "Curry"}],
-  "steps": [{"section": "Cooking", "stage": "cook", "action": "Cook the chicken", "ingredient_ids": ["chicken"], "heat": "medium", "duration": 15}],
+  "steps": [{"section": "Cooking", "stage": "cook", "action": "Cook the chicken over medium heat", "ingredient_ids": ["chicken"], "duration_seconds": 900}],
   "image_paths": ["main.webp"]
 }
 ```
@@ -340,8 +340,8 @@ Le CoookBoook is playful, organized, and approachable, using a vibrant palette a
 # 6. Interactions & states
 
 ## Interaction Flows
-1. Adding a Recipe: User opens Add Recipe, chooses a category, and enters the title, cuisine, time, and ingredients. Card emoji opens a locally bundled full picker with search, category navigation, skin-tone choices, and Use default. Selecting an emoji updates the editor preview; closing or pressing Escape returns focus to the trigger. Navigation closes the picker so delayed selections cannot change a different recipe. Ratings are managed on the recipe detail page; the editor preserves an existing rating. The import prompt uses schema version 3, shared categories, and the `cuisine` field. Imports also accept legacy `origin` values. Enter a nonnegative whole number for the pot and pan count. It preserves source tsp/tbsp for solids and liquids, including in prep notes and instructions, and prefers source metric amounts for larger measurements. Larger solid volumes convert to mass only with reliable ingredient-specific equivalents; known liquids use metric volumes. Unknown equivalents retain the original cup or spoon measurement without invented density or unnecessary clarification. The prompt does not invent spoon equivalents from source weights. Legacy imports without a category use Uncategorized. Step inputs use "ING" to open ingredient selection.
-2. Cooking Mode: The user selects a recipe, starts cooking, and works through a checklist of ingredients with prep notes, followed by the cooking steps. Back from the checklist returns to the recipe without recording completion. Each task has a separate panel; an adjacent ingredient list shows recipe quantities scaled to the current servings and units, and stacks below on mobile. Timed steps have a large timer panel with start/pause and minute adjustments. Screen awake shows the actual browser lock state, with hover help and an explicit unavailable state if unsupported. Finish saves the recipe in cooking history and returns directly to the recipe, including when cooking was opened via a direct link.
+1. Adding a Recipe: User opens Add Recipe, chooses a category, and enters the title, cuisine, time, and ingredients. Card emoji opens a locally bundled full picker with search, category navigation, skin-tone choices, and Use default. Selecting an emoji updates the editor preview; closing or pressing Escape returns focus to the trigger. Navigation closes the picker so delayed selections cannot change a different recipe. Ratings are managed on the recipe detail page; the editor preserves an existing rating. The import prompt uses schema version 4, step timers in seconds, shared categories, and the `cuisine` field. Imports also accept legacy `origin` values. Enter a nonnegative whole number for the pot and pan count. It preserves source tsp/tbsp for solids and liquids, including in prep notes and instructions, and prefers source metric amounts for larger measurements. Larger solid volumes convert to mass only with reliable ingredient-specific equivalents; known liquids use metric volumes. Unknown equivalents retain the original cup or spoon measurement without invented density or unnecessary clarification. The prompt does not invent spoon equivalents from source weights. Legacy imports without a category use Uncategorized. Step inputs use "ING" to open ingredient selection.
+2. Cooking Mode: The user selects a recipe, starts cooking, and works through a checklist of ingredients with prep notes, followed by the cooking steps. Back from the checklist returns to the recipe without recording completion. Each task has a separate panel; an adjacent ingredient list shows recipe quantities scaled to the current servings and units, and stacks below on mobile. Timed steps have a large timer panel with start/pause and one-minute and ten-second adjustments. Screen awake shows the actual browser lock state, with hover help and an explicit unavailable state if unsupported. Finish saves the recipe in cooking history and returns directly to the recipe, including when cooking was opened via a direct link.
 3. Shopping List: Users select one or more recipes and set servings. The combined ingredient checklist recalculates and saves immediately whenever a selection or serving count changes. They can also add a recipe directly from its detail page using its current servings. The first click confirms Added ✓ and stays on the recipe. Clicking Added ✓ opens the list if the recipe snapshot and servings already match; changing either makes the next click add or update those amounts first. Revisited recipes recognize an existing matching addition. Compatible quantities combine; descriptive amounts, ranges, package sizes, and incompatible measures keep their meaning. Users check off items, copy or print the list, or clear the plan. Selections and checked items save in the browser.
 4. Shopping Units: The list follows Settings default units, using metric for Recipe default, retaining small dry spoon amounts. The top-right Metric / Imperial switch immediately changes the checklist, source amounts, copy, and print; its setting persists in this browser. Counts and unknown text remain unchanged, and recognized weights inside package descriptions convert. Switching units preserves checked items and the original shared recipes.
 5. Default Units: Users choose Recipe default, Metric, or Imperial in Settings. Recipe default is the initial preference and shows original recipe measurements; explicit Metric or Imperial applies to recipe ingredients and cooking prep. A manual recipe swap or shopping-list switch can override the default. Changing the global default clears temporary recipe swaps and resets list units to the new preference, using metric for Recipe default, while preserving recipes, servings, and checked items.

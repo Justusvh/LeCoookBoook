@@ -152,8 +152,12 @@ test("cooking prep retains section order and source indices while omitting group
   session.element("prep-checklist").fire("change",{target:{dataset:{prepItem:"3"},checked:true}});
   session.click("cook-next");
   assert.match(session.html,/class="cook-section-title">Day &lt;before&gt;/);
+  assert.match(session.html,/<p class="eyebrow">Prep<\/p>/);
+  assert.doesNotMatch(session.html,/No heat/);
   session.click("cook-next");
   assert.match(session.html,/class="cook-section-title">Cook today/);
+  assert.match(session.html,/<p class="eyebrow">Cook<\/p>/);
+  assert.doesNotMatch(session.html,/high heat/);
   session.click("cook-back");
   session.click("cook-back");
   assert.match(session.html,/data-prep-item="3" checked/);
@@ -221,7 +225,7 @@ test("steps without links use recipe ingredients and legacy actions still includ
   session.click("cook-next");
   assert.match(session.html,/Add <span class="cook-ingredient-mention">Onion<\/span><\/h2>/);
   session.click("cook-next");
-  assert.match(session.html,/<p class="eyebrow">medium heat<\/p>/);
+  assert.doesNotMatch(session.html,/<p class="eyebrow">/);
   assert.match(session.html,/Add the <span class="cook-ingredient-mention">onion<\/span>\.\nCook until soft\.<\/h2>/);
 });
 
@@ -446,6 +450,36 @@ function timerAudio() {
   }
   return {AudioContext,calls};
 }
+
+test("second-based steps support precise adjustments, alarms and restart",()=>{
+  const audio=timerAudio();
+  const step={action:"Whisk for 30 seconds",duration_seconds:30};
+  const session=cooking([],{...audio,recipe:{steps:[step]}});
+  session.click("cook-next");
+  assert.equal(session.text(),"00:30");
+  session.click("timer-minus-seconds");
+  assert.equal(session.text(),"00:20");
+  session.click("timer-plus-seconds");
+  assert.equal(session.text(),"00:30");
+  assert.equal(session.intervals.size,0);
+  session.click("timer-toggle");
+  session.tick(3);
+  session.click("timer-minus-seconds");
+  assert.equal(session.text(),"00:17");
+  assert.equal(session.intervals.size,1);
+  session.tick(16);
+  assert.equal(session.text(),"00:01");
+  assert.deepEqual(audio.calls,["open","resume"]);
+  session.tick();
+  assert.equal(session.text(),"00:00");
+  assert.equal(session.intervals.size,0);
+  assert.deepEqual(audio.calls,["open","resume","play"]);
+  session.click("timer-toggle");
+  assert.equal(session.text(),"00:30");
+  assert.equal(session.intervals.size,1);
+  assert.deepEqual(audio.calls,["open","resume","play","stop","disconnect"]);
+  assert.equal(step.duration_seconds,30);
+});
 
 test("the countdown starts a repeated audible alarm only on expiry and lets the user silence it",()=>{
   const audio=timerAudio();

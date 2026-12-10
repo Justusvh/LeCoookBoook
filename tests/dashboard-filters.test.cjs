@@ -150,6 +150,19 @@ test("recipe instructions highlight ingredient names and keep legacy step instru
     ["recipe-step-3","recipe-step-2 recipe-step-4","recipe-step-1","recipe-step-1 recipe-step-2"]);
 });
 
+test("recipe details show timer minutes and seconds alongside step instructions",()=>{
+  const {api}=dashboard();
+  const original=recipe("timer-steps",{ingredients:[],steps:[
+    {action:"Whisk",duration_seconds:30},
+    {action:"Warm",duration_seconds:90},
+    {action:"Let it rest",duration:2},
+    {action:"Serve",duration_seconds:0,duration:5}
+  ]});
+  const {html}=api.detailSteps(original);
+  assert.deepEqual([...html.matchAll(/class="recipe-step-duration">([^<]+)/g)].map(match=>match[1]),
+    ["30 sec","1 min 30 sec","2 min"]);
+});
+
 test("multiple categories form a union and dietary selections intersect that union",() => {
   const page = dashboard();
   page.select("category","dinner");

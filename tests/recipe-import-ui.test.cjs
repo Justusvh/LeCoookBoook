@@ -77,6 +77,15 @@ function importer(options={}) {
   return {api,nodes,submit,status,form,json,photoPicker,saves,toasts,isDirty};
 }
 
+test("import submits second-resolution step timers from schema version 4",async()=>{
+  const {form,json,saves}=importer();
+  const step={stage:"cook",action:"Fry the mushrooms over medium heat for 30 seconds.",ingredient_ids:["mushrooms"],duration_seconds:30};
+  json.value=JSON.stringify({...recipe(),schema_version:4,steps:[step]});
+  await form.fire("submit");
+  assert.equal(saves[0].schema_version,4);
+  assert.deepEqual(saves[0].steps,[step]);
+});
+
 test("import shows saving progress and blocks duplicate submissions while inputs stay editable",async()=>{
   const operation=deferred();
   const {submit,status,form,json,photoPicker,nodes,saves,isDirty}=importer({save:()=>operation.promise});

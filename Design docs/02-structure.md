@@ -21,7 +21,7 @@
 ### AddRecipe
 - Header: Title "New Recipe", SaveButton.
 - The form includes recipe name, category, cuisine, images, ingredients, and steps. Category choices come from shared cookbook settings, and existing custom categories remain editable. Pot and pan counts accept nonnegative whole numbers.
-- StepBuilder: Input fields for Action (Cook/Add), IngredientSelector (popups), Method (Fry/Simmer/Boil), HeatLevel (High/Med/Low), Duration (Minutes).
+- StepBuilder: Multiline instructions, ingredient selection, optional section, and timer fields for minutes and seconds.
 
 ### CookingMode
 - Header: ProgressTracker, ScreenAwakeToggle.

@@ -105,8 +105,7 @@ const CookMode = (() => {
     return `${String(m).padStart(2,"0")}:${String(s).padStart(2,"0")}`;
   }
   function stepDuration() {
-    const minutes=Number(state.steps[state.index-1]?.duration);
-    return Number.isFinite(minutes)&&minutes>0?Math.round(minutes*60):0;
+    return Forms.stepDurationSeconds(state.steps[state.index-1]);
   }
   function prepChecklist() {
     const ingredients=Array.isArray(state.recipe.ingredients)?state.recipe.ingredients:[];
@@ -150,9 +149,8 @@ const CookMode = (() => {
     const stage=Forms.stepStageLabel(step.stage);
     const title=Forms.stepInstruction(step,ingredients);
     const mentions=ingredients.length?ingredients:Array.isArray(state.recipe.ingredients)?state.recipe.ingredients:[];
-    const heat=step.heat==="none"?"No heat":`${step.heat||"medium"} heat`;
     const section=Forms.sectionName(step.section);
-    return `<section class="step-card">${section?`<p class="cook-section-title">${Forms.escapeHtml(section)}</p>`:""}<p class="eyebrow">${Forms.escapeHtml(stage?`${stage} · ${heat}`:heat)}</p><h2 class="cook-step-instruction" id="cook-step-heading" tabindex="-1">${Forms.highlightIngredients(title,mentions)}</h2></section>`;
+    return `<section class="step-card">${section?`<p class="cook-section-title">${Forms.escapeHtml(section)}</p>`:""}${stage?`<p class="eyebrow">${Forms.escapeHtml(stage)}</p>`:""}<h2 class="cook-step-instruction" id="cook-step-heading" tabindex="-1">${Forms.highlightIngredients(title,mentions)}</h2></section>`;
   }
   function render() {
     const prep=state.index===0;
@@ -170,7 +168,12 @@ const CookMode = (() => {
           ${prep?prepChecklist():instruction(step,ingredients)}
           ${timed?`<section class="timer-zone" aria-label="Cooking timer">
             <button type="button" class="timer-circle" id="timer-toggle" aria-label="Start timer" aria-describedby="timer-text" aria-pressed="false"><span id="timer-text">${format(remaining)}</span><span class="timer-action" id="timer-action">Start</span></button>
-            <div class="timer-controls"><button type="button" id="timer-minus" aria-label="Subtract one minute">−1 min</button><button type="button" id="timer-plus" aria-label="Add one minute">+1 min</button></div>
+            <div class="timer-controls">
+              <button type="button" id="timer-minus" aria-label="Subtract one minute">−1 min</button>
+              <button type="button" id="timer-plus" aria-label="Add one minute">+1 min</button>
+              <button type="button" id="timer-minus-seconds" aria-label="Subtract ten seconds">−10 sec</button>
+              <button type="button" id="timer-plus-seconds" aria-label="Add ten seconds">+10 sec</button>
+            </div>
             <p class="sr-only" id="timer-status" role="status"></p>
             <button type="button" class="button button-ghost timer-alarm-stop" id="timer-alarm-stop" hidden>Stop alarm</button>
           </section>`:""}
@@ -215,6 +218,8 @@ const CookMode = (() => {
     });
     document.getElementById("timer-minus")?.addEventListener("click",()=>adjustTimer(-60));
     document.getElementById("timer-plus")?.addEventListener("click",()=>adjustTimer(60));
+    document.getElementById("timer-minus-seconds")?.addEventListener("click",()=>adjustTimer(-10));
+    document.getElementById("timer-plus-seconds")?.addEventListener("click",()=>adjustTimer(10));
     document.getElementById("timer-alarm-stop")?.addEventListener("click",()=>{
       stopTimer();
       document.getElementById("timer-toggle").focus();
@@ -233,7 +238,7 @@ const CookMode = (() => {
     document.getElementById("timer-alarm-stop").hidden=!state.alarm;
   }
   function adjustTimer(seconds) {
-    remaining=Math.max(0,remaining+seconds);
+    remaining=Math.min(Number.MAX_SAFE_INTEGER,Math.max(0,remaining+seconds));
     if(remaining===0) stopTimer();
     else {
       silenceAlarm(state);

@@ -63,8 +63,12 @@ function ingredientRow(ingredient) {
   return {row,fields};
 }
 function stepRow(step) {
+  const inferredSeconds=Math.round(Number(step.duration||0)*60);
+  const duration=step.duration_seconds??inferredSeconds;
   const fields={
-    ".step-action":node(step.action),".step-heat":node(step.heat),".step-duration":node(step.duration),
+    ".step-action":node(step.action),
+    ".step-duration-minutes":node(Math.floor(duration/60)),
+    ".step-duration-seconds":node(duration%60),
     ".step-ingredients":node(),
     ".step-section":node(typeof step.section==="string"?step.section.trim().replace(/\s+/g," "):"")
   };
@@ -136,7 +140,7 @@ function editor(recipe,config={},options={}) {
   });
   const form=node("",selectors);
   form.closest=()=>page;
-  form.reportValidity=()=>!fields["pot-count"].validationMessage;
+  form.reportValidity=()=>!fields["pot-count"].validationMessage&&!steps.some(({fields})=>fields[".step-duration-seconds"].validationMessage);
   const modalRoot=node();
   let modal,modalOptions,modalMarkup="";
   Object.defineProperty(modalRoot,"innerHTML",{
@@ -579,10 +583,94 @@ test("step instructions render in a multiline field and save their line breaks",
   const html=api.renderEditor(original);
   assert.doesNotMatch(html,/Type or ING|Action \(ING for ingredients\)/);
   assert.match(html,/<textarea class="step-action" rows="5" required>Heat the pan\.\nKeep it below &lt;200°C&gt;\.<\/textarea>/);
-  assert.match(html,/<\/textarea>[\s\S]*class="button button-ghost step-ingredients"[^>]*>Choose ingredients<\/button>[\s\S]*class="input step-heat"[\s\S]*class="input step-duration"/);
+  assert.match(html,/<\/textarea>[\s\S]*class="button button-ghost step-ingredients"[^>]*>Choose ingredients<\/button>[\s\S]*class="input step-duration-minutes"[\s\S]*class="input step-duration-seconds"/);
+  assert.doesNotMatch(html,/<span>Heat<\/span>|step-heat/);
   steps[0].fields[".step-action"].value="Heat the pan.\n\nStir for 4 minutes.";
   await form.fire("submit");
   assert.deepEqual(saved[0].steps,[{...original.steps[0],action:"Heat the pan.\n\nStir for 4 minutes."}]);
+});
+
+test("step durations read exact seconds and fall back to rounded legacy minutes",()=>{
+  const duration=editor(recipe()).api.stepDurationSeconds;
+  assert.equal(duration({duration_seconds:0,duration:5}),0);
+  assert.equal(duration({duration_seconds:30,duration:10}),30);
+  assert.equal(duration({duration_seconds:Number.MAX_SAFE_INTEGER}),Number.MAX_SAFE_INTEGER);
+  for(const duration_seconds of [-1,1.5,"30",Number.MAX_SAFE_INTEGER+1,null,undefined]) {
+    assert.equal(duration({duration_seconds,duration:"1.19"}),71);
+  }
+  for(const invalid of [-.01,Infinity,Number.MAX_SAFE_INTEGER,"unknown",undefined]) {
+    assert.equal(duration({duration:invalid}),0);
+  }
+  assert.equal(duration(undefined),0);
+});
+
+test("legacy fractional minutes open as minutes and seconds and survive ordinary edits",async()=>{
+  const original=recipe({schema_version:3,steps:[{action:"Whisk",ingredient_ids:[],duration:1.75,heat:"none"}]});
+  const {api,fields,form,saved}=editor(original);
+  const html=api.renderEditor(original);
+  assert.match(html,/Timer minutes<\/span><input[^>]*value="1"/);
+  assert.match(html,/Timer seconds<\/span><input[^>]*min="0" max="59" step="1" value="45"/);
+  fields.title.value="Updated curry";
+  await form.fire("submit");
+  assert.equal(saved[0].schema_version,3);
+  assert.deepEqual(saved[0].steps,original.steps);
+});
+
+test("editing a timer migrates every step to seconds and keeps that schema during further edits",async()=>{
+  const original=recipe({schema_version:3,steps:[
+    {action:"Whisk",ingredient_ids:[],duration:2,heat:"none"},
+    {action:"Simmer",ingredient_ids:[],duration:5.25,heat:"low",extra:true}
+  ]});
+  const {steps,form,saved,isDirty}=editor(original);
+  const first=steps[0].fields;
+  first[".step-duration-minutes"].value="";
+  first[".step-duration-seconds"].value="30";
+  assert.equal(isDirty(),true);
+  await form.fire("submit");
+  assert.equal(saved[0].schema_version,4);
+  assert.deepEqual(saved[0].steps,[
+    {action:"Whisk",ingredient_ids:[],heat:"none",duration_seconds:30},
+    {action:"Simmer",ingredient_ids:[],heat:"low",extra:true,duration_seconds:315}
+  ]);
+  assert.equal(isDirty(),false);
+
+  first[".step-duration-minutes"].value="2";
+  first[".step-duration-seconds"].value="0";
+  await form.fire("submit");
+  assert.equal(saved[1].schema_version,4);
+  assert.equal(saved[1].steps[0].duration_seconds,120);
+
+  first[".step-duration-minutes"].value="";
+  first[".step-duration-seconds"].value="";
+  await form.fire("submit");
+  assert.equal(saved[2].steps[0].duration_seconds,0);
+  assert.equal(Object.hasOwn(saved[2].steps[0],"duration"),false);
+});
+
+test("a new step uses exact seconds without introducing heat metadata or lowering a newer schema",async()=>{
+  const original=recipe({schema_version:5});
+  const {api,steps,form,saved}=editor(original);
+  const html=api.renderEditor();
+  assert.match(html,/Timer minutes<\/span><input[^>]*value="10"/);
+  assert.match(html,/Timer seconds<\/span><input[^>]*value="0"/);
+  steps.push(stepRow({action:"Whisk",duration_seconds:90}));
+  await form.fire("submit");
+  assert.equal(saved[0].schema_version,5);
+  assert.deepEqual(saved[0].steps[1],{action:"Whisk",ingredient_ids:[],duration_seconds:90});
+  assert.equal(saved[0].steps[0].duration_seconds,900);
+});
+
+test("a step timer rejects combinations that exceed the largest safe duration",async()=>{
+  const {steps,form,saved}=editor(recipe());
+  const fields=steps[0].fields;
+  fields[".step-duration-minutes"].value=String(Math.floor(Number.MAX_SAFE_INTEGER/60));
+  fields[".step-duration-seconds"].value="59";
+  await form.fire("submit");
+  assert.equal(saved.length,0);
+  assert.equal(fields[".step-duration-seconds"].validationMessage,"Enter a shorter timer.");
+  fields[".step-duration-seconds"].value=String(Number.MAX_SAFE_INTEGER%60);
+  await form.fire("submit");
+  assert.equal(saved[0].steps[0].duration_seconds,Number.MAX_SAFE_INTEGER);
 });
 
 test("the editor accepts legacy and new whole pot counts without a cookbook limit",async()=>{

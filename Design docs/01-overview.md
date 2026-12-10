@@ -21,7 +21,7 @@ Out of Scope: Social networking features, automated grocery ordering, nutritiona
 - The Google Drive API will be accessed via the Google Identity Services client-side library.
 - Images are stored as .webp files for performance.
 - Ingredient icons are provided by a bundled SVG icon library.
-- High heat = 200°C (392°F), Medium = 150°C (302°F), Low = 80°C (176°F).
+- Include heat levels and temperatures in the cooking instructions.
 - The app uses a single-page application (SPA) architecture using native Web Components for modularity.
 
 ## Screen List

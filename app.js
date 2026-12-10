@@ -374,7 +374,11 @@ const App = (() => {
   }
   function detailStep(step,index,action,ingredients) {
     const number=index+1;
-    const duration=step.duration?` <span class="recipe-step-duration">${Forms.escapeHtml(step.duration)} min</span>`:"";
+    const total=Forms.stepDurationSeconds(step);
+    const minutes=Math.floor(total/60);
+    const seconds=total%60;
+    const time=[minutes?`${minutes} min`:"",seconds?`${seconds} sec`:""].filter(Boolean).join(" ");
+    const duration=time?` <span class="recipe-step-duration">${time}</span>`:"";
     return `<div class="step-item" id="recipe-step-${number}"><div class="step-number">${number}</div><div><strong class="recipe-step-instruction cook-step-instruction">${Forms.highlightIngredients(action,ingredients)}</strong>${duration}</div></div>`;
   }
   function detailIngredient(ingredient,index,system,scale,steps) {
@@ -854,7 +858,7 @@ const App = (() => {
           <li>On Home, select <strong>Add Recipe</strong> and choose <strong>Enter manually</strong>.</li>
           <li>Enter the recipe name, cuisine, category, meat type, cook time, and pot or pan count. Add the original number of servings if you want to scale quantities later. For work that needs to happen ahead of time, select <strong>Requires advance prep</strong> and optionally add a timing note.</li>
           <li>Enter each ingredient with its quantity and unit, such as <em>200 g</em>. Use <strong>Add ingredient</strong> for more rows. Add a prep note such as <em>finely chopped</em> to show it in the opening cooking checklist. Give adjacent ingredients the same optional section title to group them.</li>
-          <li>Write the instructions for each step in order and use <strong>Add step</strong> for more rows. Use <strong>Choose ingredients</strong> to link the ingredients used in that step, then set the heat and timer as needed. Use optional section titles such as <em>Day before</em> or <em>Cooking</em> to group steps.</li>
+          <li>Write each step in order, including any heat levels or temperatures in the instructions. Use <strong>Choose ingredients</strong> to link ingredients, and set a timer in minutes and seconds as needed. Use <strong>Add step</strong> for more rows and optional section titles such as <em>Day before</em> or <em>Cooking</em> to group them.</li>
           <li>In <strong>Photos</strong>, you can choose image files, paste an image, or add an image URL. Select <strong>Save Recipe</strong> to save and open the recipe.</li>
         </ol>
         <a class="button button-ghost" href="#/add">Enter a recipe manually</a>
