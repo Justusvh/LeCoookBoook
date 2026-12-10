@@ -325,7 +325,7 @@ test("invalid inputs reopen both their row and its editor section",async()=>{
   assert.equal(session.isDirty(),false);
 });
 
-test("disclosure summaries update with the edited values and highlight step temperatures",async()=>{
+test("disclosure summaries update with the edited values and highlight temperatures and times",async()=>{
   const session=editor(recipe());
   const ingredient=session.ingredients[0].fields;
   ingredient[".ingredient-name"].value="Rice <fresh>";
@@ -336,10 +336,33 @@ test("disclosure summaries update with the edited values and highlight step temp
   assert.equal(ingredient[".ingredient-summary-meta"].textContent,"200 g · Sauce");
   assert.equal(ingredient["[data-ingredient-drag]"].getAttribute("aria-label"),"Reorder Rice <fresh>");
   const step=session.steps[0].fields;
-  step[".step-action"].value="Bake at 180 °C.\nCheck <carefully>.";
+  step[".step-action"].value="Bake at 350°F for 5–7 min.\nCheck <carefully>.";
   await session.form.fire("input",{target:step[".step-action"]});
-  assert.match(step[".step-summary-action"].innerHTML,/Bake at <span class="temperature-mention">180 °C<\/span>\. Check &lt;carefully&gt;\./);
-  assert.equal(step[".step-action"].value,"Bake at 180 °C.\nCheck <carefully>.");
+  assert.match(step[".step-summary-action"].innerHTML,/Bake at <span class="temperature-mention">177°C<\/span> for <span class="time-mention">5–7 min<\/span>\. Check &lt;carefully&gt;\./);
+  assert.equal(step[".step-action"].value,"Bake at 350°F for 5–7 min.\nCheck <carefully>.");
+});
+
+test("editors show legacy temperatures in Celsius and normalize submitted directions",async()=>{
+  const original=recipe({
+    advance_prep:true,advance_prep_note:"Keep below 40°F overnight.",
+    ingredients:[{id:"rice",name:"Rice",quantity:"150 g",prep:"Warm the water to 100°F."}],
+    steps:[{stage:"cook",action:"Bake at 350°F (180 °C).",ingredient_ids:["rice"],duration_seconds:300}]
+  });
+  const before=plain(original);
+  const session=editor(original);
+  const html=session.api.renderEditor(original);
+  assert.match(html,/id="advance-prep-note"[^>]+value="Keep below 4°C overnight\."/);
+  assert.match(html,/<textarea class="input ingredient-prep"[^>]*>Warm the water to 38°C\.<\/textarea>/);
+  assert.match(html,/<textarea class="step-action"[^>]*>Bake at 180 °C\.<\/textarea>/);
+  assert.equal(session.isDirty(),false);
+  session.fields["advance-prep-note"].value="Chill to 36°F.";
+  session.ingredients[0].fields[".ingredient-prep"].value="Warm the water to 105°F.";
+  session.steps[0].fields[".step-action"].value="Bake at 400°F for 5 minutes.";
+  await session.form.fire("submit");
+  assert.equal(session.saved[0].advance_prep_note,"Chill to 2°C.");
+  assert.equal(session.saved[0].ingredients[0].prep,"Warm the water to 41°C.");
+  assert.equal(session.saved[0].steps[0].action,"Bake at 204°C for 5 minutes.");
+  assert.deepEqual(original,before);
 });
 
 test("editing ingredient tags cleans and saves terms, and clearing removes the field",async()=>{

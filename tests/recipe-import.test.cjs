@@ -177,6 +177,25 @@ test("schema version 4 uses whole seconds and keeps heat guidance in the action"
   }
 });
 
+test("imports use Celsius in notes and instructions without changing elapsed time or countdowns",()=>{
+  const {parse}=importer();
+  const action="Bake at 350°F (180°C) for 15–18 minutes.\nUse the 350–400 °F setting for the next batch.";
+  for(const schema_version of [undefined,1,2,3,4]) {
+    const timing=schema_version===4?{duration_seconds:0}:{heat:"medium",duration:0};
+    const step={stage:"cook",action,ingredient_ids:["mushrooms"],...timing};
+    const result=parse(recipe({
+      schema_version,cook_time:95,advance_prep:true,advance_prep_note:"Chill at 39°F for at least 4 hours.",
+      ingredients:[{...recipe().ingredients[0],prep:"Bring to 68 °F for 20 minutes."}],steps:[step]
+    }));
+    assert.equal(result.cook_time,95);
+    assert.equal(result.advance_prep_note,"Chill at 4°C for at least 4 hours.");
+    assert.equal(result.ingredients[0].prep,"Bring to 20°C for 20 minutes.");
+    assert.deepEqual(JSON.parse(JSON.stringify(result.steps[0])),{
+      ...step,action:"Bake at 180°C for 15–18 minutes.\nUse the 177–204°C setting for the next batch."
+    });
+  }
+});
+
 test("unsupported categories and schema versions fail with actionable errors",()=>{
   const {parse}=importer();
   assert.throws(()=>parse(recipe({category:"Brunch"})),/category must be one of.*Ask the cookbook owner to add a new category in Settings/);
@@ -372,7 +391,7 @@ test("advance-prep imports use strict booleans and do not silently discard timin
   assert.equal(parse(recipe({steps:[{...recipe().steps[0],section:"Day before"}]})).advance_prep,false);
 });
 
-test("the schema 4 prompt describes sections, ingredient tags, second timers and heat in instructions",()=>{
+test("the schema 4 prompt describes sections, ingredient tags, Celsius and natural timing",()=>{
   const {api,parse}=importer();
   const prompt=api.getPrompt();
   assert.match(prompt,/- advance_prep: a boolean/);
@@ -386,6 +405,10 @@ test("the schema 4 prompt describes sections, ingredient tags, second timers and
   assert.match(prompt,/Do not invent a waiting time/);
   assert.match(prompt,/Use 30 for a 30-second whisk and 300 for a 5-minute simmer/);
   assert.match(prompt,/Include any heat level, oven temperature, or appliance power from the recipe in action/);
+  assert.match(prompt,/total elapsed minutes as a positive integer.*Use 90 for 1 hour 30 minutes/);
+  assert.match(prompt,/Write all temperatures in °C in step instructions, ingredient prep and advance prep notes/);
+  assert.match(prompt,/Use source Celsius values when supplied.*200°C conventional or 180°C fan.*350°F becomes 177°C/);
+  assert.match(prompt,/Keep concrete times and ranges in natural text even when the step has a timer/);
   const sample=JSON.parse(/Example:\s*\n\x60{3}json\n([\s\S]*?)\n\x60{3}/.exec(prompt)[1]);
   assert.equal(sample.schema_version,4);
   assert.equal(sample.advance_prep,false);
@@ -395,5 +418,7 @@ test("the schema 4 prompt describes sections, ingredient tags, second timers and
   assert.ok(sample.steps.every(item=>item.section));
   assert.ok(sample.steps.every(item=>!Object.hasOwn(item,"duration")&&!Object.hasOwn(item,"heat")));
   assert.match(sample.steps.find(item=>item.duration_seconds===30).action,/medium heat for 30 seconds/);
+  assert.ok(sample.steps.some(step=>step.action.includes("200°C conventional or 180°C fan")));
+  assert.ok(sample.steps.some(step=>step.action.includes("15–18 minutes")&&step.duration_seconds===0));
   assert.doesNotThrow(()=>parse(sample));
 });

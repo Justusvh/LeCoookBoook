@@ -133,7 +133,7 @@ test("recipes without prep notes have a clear empty state and still reach cookin
 });
 
 test("cooking prep retains section order and source indices while omitting groups without prep",()=>{
-  const recipe={advance_prep:true,advance_prep_note:"Marinate <overnight>",ingredients:[
+  const recipe={advance_prep:true,advance_prep_note:"Marinate <overnight> below 40°F.",ingredients:[
     {name:"Chicken",quantity:"500 g",section:"Marinade"},
     {name:"Onion",quantity:"1",prep:"Chop",section:"Sauce"},
     {name:"Rice",quantity:"200 g",prep:"Rinse",section:"Rice"},
@@ -147,7 +147,7 @@ test("cooking prep retains section order and source indices while omitting group
   assert.deepEqual([...session.html.matchAll(/class="prep-section-heading"><h3>(.*?)<\/h3>/g)].map(match=>match[1]),["Sauce","Rice","Sauce"]);
   assert.deepEqual([...session.html.matchAll(/data-prep-item="(\d+)"/g)].map(match=>match[1]),["1","2","3"]);
   assert.match(session.html,/Advance prep required/);
-  assert.match(session.html,/Marinate &lt;overnight&gt;/);
+  assert.match(session.html,/Marinate &lt;<span class="time-mention">overnight<\/span>&gt; below <span class="temperature-mention">4°C<\/span>/);
   assert.doesNotMatch(session.html,/Chicken|Marinade/);
   session.element("prep-checklist").fire("change",{target:{dataset:{prepItem:"3"},checked:true}});
   session.click("cook-next");
@@ -212,32 +212,52 @@ test("recipe ingredient mentions highlight whole names while preserving instruct
   assert.equal(heading.replace(/<\/?span[^>]*>/g,""),action.replace("&","&amp;").replace("<gently>","&lt;gently&gt;"));
 });
 
-test("temperature formatting recognizes recipe notations and leaves quantities and timers alone",()=>{
-  const highlight=runInNewContext(dependencies+"\nForms.highlightTemperatures;");
-  const temperatures=["180°C","350 °F","90℃","180 C","180 degrees Celsius","180–200°C","−18.5°C","-4 C","+37,5°C","180 to 200 °C","60°"];
-  const nonTemperatures="Use 350 g, 30 seconds, 12 C water, 1 C milk, and 1/2 C stock. Skip X180°C, 90°CelsiusExtra and 180CF.";
-  const text=`Set <oven> to ${temperatures.join(", ")}.\n${nonTemperatures}`;
+test("recipe text highlights whole temperature and time phrases while leaving quantities plain",()=>{
+  const highlight=runInNewContext(dependencies+"\nForms.highlightRecipeText;");
+  const temperatures=["180°C","90℃","180 C","180 degrees Celsius","180–200°C","−18.5°C","-4 C","+37,5°C","180 to 200 °C","60°"];
+  const durations=["30 seconds","1 hour 30 minutes","5–7 min","5 min–7 min","1 1/2 hours","½ hr","overnight","30-second","15-minute","3h","30s","1h30s"];
+  const quantities="Use 350 g, 5 mL, 10 m of string, 12 C water, 1 C milk, and 1/2 C stock. Skip X180°C, 90°CelsiusExtra and 180CF.";
+  const text=`Set <oven> to ${temperatures.join(", ")}.\n${durations.join(" then ")}. ${quantities}`;
   const html=highlight(text);
   assert.deepEqual([...html.matchAll(/class="temperature-mention">([^<]+)<\/span>/g)].map(match=>match[1]),temperatures);
+  assert.deepEqual([...html.matchAll(/class="time-mention">([^<]+)<\/span>/g)].map(match=>match[1]),durations);
   assert.equal(html.replace(/<\/?span[^>]*>/g,""),text.replace("<oven>","&lt;oven&gt;"));
 });
 
+test("Fahrenheit conversion retains source Celsius equivalents and distinct oven settings",()=>{
+  const normalize=runInNewContext(dependencies+"\nForms.normalizeTemperatures;");
+  for(const [text,expected] of [
+    ["350°F","177°C"],["-4°F","-20°C"],["101.3 °F","39°C"],["32.9F","1°C"],
+    ["350–400 °F","177–204°C"],["325°F -350°F","163°C -177°C"],["-4 to 14 °F","-20 to -10°C"],
+    ["350°F (180°C)","180°C"],["180 °C / 350°F","180 °C"],["350°F/180°C","180°C"],
+    ["350 degrees Fahrenheit (180 degrees Celsius)","180 degrees Celsius"],
+    ["350℉","177°C"],["50 ° F","10°C"],["180–200°C / 350–400°F","180–200°C"],
+    ["180°C fan / 350°F conventional","180°C fan / 177°C conventional"],
+    ["350°F or 180°C fan","177°C or 180°C fan"],
+    ["350°F (170°C)","177°C (170°C)"],
+    ["Rotate 90° and set the oven to 180 C.","Rotate 90° and set the oven to 180 C."]
+  ]) {
+    assert.equal(normalize(text),expected,text);
+    assert.equal(normalize(expected),expected,expected);
+  }
+});
+
 test("degree temperatures are highlighted while explicit rotation angles stay plain",()=>{
-  const highlight=runInNewContext(dependencies+"\nForms.highlightTemperatures;");
+  const highlight=runInNewContext(dependencies+"\nForms.highlightRecipeText;");
   const text="Tilt the pan at a 45° angle. Turn the tray 180 degrees. Turn the oven up to 180 degrees. Rotate the lid when the pan reaches 90°C.";
   const html=highlight(text);
   assert.deepEqual([...html.matchAll(/class="temperature-mention">([^<]+)<\/span>/g)].map(match=>match[1]),["180 degrees","90°C"]);
   assert.equal(html.replace(/<\/?span[^>]*>/g,""),text);
 });
 
-test("cooking instructions highlight temperatures alongside ingredient tags",()=>{
+test("cooking instructions highlight temperatures and times alongside ingredient tags",()=>{
   const recipe={
     ingredients:[{id:"sirloin",name:"Sirloin steak",tags:["steak","C"]}],
-    steps:[{stage:"cook",action:"Cook the steak at 180 C for 30 seconds.",ingredient_ids:["sirloin"]}]
+    steps:[{stage:"cook",action:"Cook the steak at 350°F for 30 seconds.",ingredient_ids:["sirloin"]}]
   };
   const session=cooking([],{recipe});
   session.click("cook-next");
-  assert.match(session.html,/Cook the <span class="cook-ingredient-mention">steak<\/span> at <span class="temperature-mention">180 C<\/span> for 30 seconds\.<\/h2>/);
+  assert.match(session.html,/Cook the <span class="cook-ingredient-mention">steak<\/span> at <span class="temperature-mention">177°C<\/span> for <span class="time-mention">30 seconds<\/span>\.<\/h2>/);
 });
 
 test("steps without links use recipe ingredients and legacy actions still include linked names",()=>{

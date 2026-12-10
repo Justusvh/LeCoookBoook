@@ -14,7 +14,12 @@ const App = (() => {
   const timeOptions=["15","30","45","60"];
   const thresholdFilters=new Set(["time","rating","pots"]);
   const backgrounds=[{file:"default.png",label:"Default"},{file:"christmas.png",label:"Christmas"},{file:"easter.png",label:"Easter"}];
-  const cookingColorProperties={instructions:"--cook-instruction-color",ingredients:"--cook-ingredient-color"};
+  const cookingColorProperties={
+    instructions:"--cook-instruction-color",
+    ingredients:"--cook-ingredient-color",
+    temperature:"--temperature-color",
+    time:"--time-color"
+  };
   let filtersExpanded=false, driveRefreshTimer=null, savingSettings=false, refreshingApp=false;
   let displayedBackgroundFile="";
 
@@ -381,7 +386,7 @@ const App = (() => {
   function advancePrepNotice(recipe) {
     if(recipe.advance_prep!==true) return "";
     const note=typeof recipe.advance_prep_note==="string"?recipe.advance_prep_note.trim():"";
-    return `<div class="advance-prep-notice" role="note"><strong><span aria-hidden="true">◷</span> Advance prep required</strong><p>${Forms.highlightTemperatures(note||"Some steps need to be done hours or a day before cooking. Check the step sections before starting.")}</p></div>`;
+    return `<div class="advance-prep-notice" role="note"><strong><span aria-hidden="true">◷</span> Advance prep required</strong><p>${Forms.highlightRecipeText(note||"Some steps need to be done hours or a day before cooking. Check the step sections before starting.")}</p></div>`;
   }
   function card(r, cuisine, cuisineColors) {
     const length=formatRecipeLength(r.cook_time);
@@ -391,7 +396,7 @@ const App = (() => {
       r.spicy===true?`<span role="img" aria-label="Spicy" title="Spicy">🌶️</span>`:"",
       r.human===true?`<span role="img" aria-label="Human-written or tested" title="Human-written or tested">👤</span>`:""
     ].join("");
-    return `<article class="card recipe-card" data-id="${Forms.escapeHtml(r.id)}"><div class="cuisine-strip" style="background:${Forms.escapeHtml(cuisineColors[cuisine]||"#F59E0B")}"></div><div class="card-image">${recipeArtwork(r,"card-placeholder")}${badge}</div><div class="card-body"><div class="card-title-row"><h3>${Forms.escapeHtml(r.title)}</h3><span class="rating">★ ${r.rating}</span></div><p class="recipe-category-label">${Forms.escapeHtml(CookbookSettings.categoryName(r.category))}</p><div class="card-meta">${length?`<span>${length}</span>`:""}<span class="card-diets">${Forms.escapeHtml(r.meat_type)}</span>${markers?`<span class="recipe-card-markers">${markers}</span>`:""}</div></div></article>`;
+    return `<article class="card recipe-card" data-id="${Forms.escapeHtml(r.id)}"><div class="cuisine-strip" style="background:${Forms.escapeHtml(cuisineColors[cuisine]||"#F59E0B")}"></div><div class="card-image">${recipeArtwork(r,"card-placeholder")}${badge}</div><div class="card-body"><div class="card-title-row"><h3>${Forms.escapeHtml(r.title)}</h3><span class="rating">★ ${r.rating}</span></div><p class="recipe-category-label">${Forms.escapeHtml(CookbookSettings.categoryName(r.category))}</p><div class="card-meta">${length?`<span class="time-mention">${length}</span>`:""}<span class="card-diets">${Forms.escapeHtml(r.meat_type)}</span>${markers?`<span class="recipe-card-markers">${markers}</span>`:""}</div></div></article>`;
   }
   function detailStep(step,index,instruction) {
     const number=index+1;
@@ -407,7 +412,7 @@ const App = (() => {
     const label=steps?.length
       ? `<button type="button" class="ingredient-step-toggle" aria-pressed="false" aria-controls="${steps.map(number=>`recipe-step-${number}`).join(" ")}" aria-label="${name}, ${steps.length===1?"step":"steps"} ${steps.join(", ")}">${name}</button>`
       : `<span>${name}</span>`;
-    const prep=ingredient.prep ? `<small class="ingredient-prep">${Forms.highlightTemperatures(ingredient.prep)}</small>` : "";
+    const prep=ingredient.prep ? `<small class="ingredient-prep">${Forms.highlightRecipeText(ingredient.prep)}</small>` : "";
     return `<div class="ingredient-row">
       <div class="ingredient-description">${label}${prep}</div>
       <div class="ingredient-details">
@@ -705,7 +710,7 @@ const App = (() => {
             <h1>${Forms.escapeHtml(r.title)}</h1>
             <div class="recipe-facts">
               <span class="tag">${Forms.escapeHtml(CookbookSettings.categoryName(r.category))}</span>
-              ${length?`<span class="tag">${length}</span>`:""}
+              ${length?`<span class="tag time-mention">${length}</span>`:""}
               <span class="tag" style="border-left:4px solid ${Forms.escapeHtml(cuisineColors[cuisine]||"#F59E0B")}">${Forms.escapeHtml(cuisine)}</span>
               <span class="tag">${Forms.escapeHtml(r.meat_type)}</span>
               ${potCount===null?"":`<span class="tag">${potCount} ${potCount===1?"pot":"pots"}</span>`}
@@ -1059,8 +1064,10 @@ const App = (() => {
             <div class="cooking-color-fields">
               <label>Instructions<input type="color" id="cook-color-instructions"></label>
               <label>Ingredients<input type="color" id="cook-color-ingredients"></label>
+              <label>Temperature<input type="color" id="cook-color-temperature"></label>
+              <label>Time<input type="color" id="cook-color-time"></label>
             </div>
-            <p class="cooking-text-preview cook-step-instruction">${Forms.highlightIngredients("Roast the garlic at 180°C.",[{name:"Garlic"}],[])}</p>
+            <p class="cooking-text-preview cook-step-instruction">${Forms.highlightIngredients("Roast the garlic at 180°C for 20 minutes.",[{name:"Garlic"}],[])}</p>
             <div class="field permanent-ingredients-field">
               <label for="permanent-ingredients">Permanent ingredients</label>
               <textarea class="input" id="permanent-ingredients" rows="3" aria-describedby="permanent-ingredients-help">${Forms.escapeHtml(Forms.permanentIngredients(settings).join("\n"))}</textarea>

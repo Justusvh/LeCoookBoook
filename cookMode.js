@@ -120,7 +120,7 @@ const CookMode = (() => {
         const quantity=RecipeUnits.formatRecipeQuantity(ingredient.quantity,system,scale,ingredient);
         return `<li><label class="prep-ingredient">
           <input type="checkbox" data-prep-item="${index}" ${state.prepared.has(index)?"checked":""}>
-          <span><strong>${Forms.escapeHtml(ingredient.name)}</strong>${quantity?` <span class="prep-quantity">${Forms.escapeHtml(quantity)}</span>`:""}${prep?`<span class="prep-note">${Forms.highlightTemperatures(prep)}</span>`:""}</span>
+          <span><strong>${Forms.escapeHtml(ingredient.name)}</strong>${quantity?` <span class="prep-quantity">${Forms.escapeHtml(quantity)}</span>`:""}${prep?`<span class="prep-note">${Forms.highlightRecipeText(prep)}</span>`:""}</span>
         </label></li>`;
       }).join("");
       if(!items) return "";
@@ -128,7 +128,7 @@ const CookMode = (() => {
       return heading+items;
     }).join("");
     const note=typeof state.recipe.advance_prep_note==="string"?state.recipe.advance_prep_note.trim():"";
-    const advance=state.recipe.advance_prep===true?`<div class="advance-prep-notice" role="note"><strong><span aria-hidden="true">◷</span> Advance prep required</strong><p>${Forms.highlightTemperatures(note||"Some steps need to be done hours or a day before cooking. Check the step sections before starting.")}</p></div>`:"";
+    const advance=state.recipe.advance_prep===true?`<div class="advance-prep-notice" role="note"><strong><span aria-hidden="true">◷</span> Advance prep required</strong><p>${Forms.highlightRecipeText(note||"Some steps need to be done hours or a day before cooking. Check the step sections before starting.")}</p></div>`:"";
     return `<section class="step-card"><p class="eyebrow">Prep</p><h2 id="cook-step-heading" tabindex="-1">Prepare ingredients</h2>
       ${advance}
       ${rows?`<ul class="prep-checklist" id="prep-checklist" role="list">${rows}</ul>`:`<p>${state.steps.length?"No ingredients need prep. Continue to the cooking steps.":"No ingredient prep notes."}</p>`}

@@ -3,15 +3,30 @@ const Forms = (() => {
   const stepStages = new Map([["prep","Prep"],["cook","Cook"],["finish","Finish"]]);
   const maxStepMinutes = Math.floor(Number.MAX_SAFE_INTEGER/60);
   const defaultStep = {action:"Cook",ingredient_ids:[],duration_seconds:600};
-  const temperatureSpace = String.raw`[^\S\r\n]`;
-  const temperatureNumber = String.raw`[-+\u2212]?(?:\d+(?:[.,]\d+)?|[.,]\d+)`;
-  const temperatureRange = String.raw`(?:${temperatureSpace}*(?:[-–—\u2212]|\bto\b)${temperatureSpace}*${temperatureNumber})?`;
-  const temperatureUnit = String.raw`(?:[℃℉]|°(?:${temperatureSpace}*(?:Celsius|Fahrenheit|[CF]))?|degrees?(?:${temperatureSpace}+(?:Celsius|Fahrenheit|[CF]))?|Celsius|Fahrenheit)`;
+  const horizontalSpace = String.raw`[^\S\r\n]`;
+  const decimalNumber = String.raw`(?:\d+(?:[.,]\d+)?|[.,]\d+)`;
+  const temperatureNumber = String.raw`[-+\u2212]?${decimalNumber}`;
+  const rangeSeparator = String.raw`${horizontalSpace}*(?:[-–—\u2212]|\bto\b)${horizontalSpace}*`;
+  const temperatureRange = String.raw`(?:${rangeSeparator}${temperatureNumber})?`;
+  const temperatureUnit = String.raw`(?:[℃℉]|°(?:${horizontalSpace}*(?:Celsius|Fahrenheit|[CF]))?|degrees?(?:${horizontalSpace}+(?:Celsius|Fahrenheit|[CF]))?|Celsius|Fahrenheit)`;
   // Bare C also means cup, so reserve unsigned values for oven temperatures.
-  const shortCelsius = String.raw`(?:[-\u2212]\d+|\+?\d{3,})(?:[.,]\d+)?${temperatureRange}${temperatureSpace}*C`;
-  const shortFahrenheit = String.raw`(?:[-\u2212]\d+|\+?\d{2,})(?:[.,]\d+)?${temperatureRange}${temperatureSpace}*F`;
+  const shortCelsius = String.raw`(?:[-\u2212]\d+|\+?\d{3,})(?:[.,]\d+)?${temperatureRange}${horizontalSpace}*C`;
+  const shortFahrenheit = String.raw`(?:[-\u2212]\d+|\+?\d{2,})(?:[.,]\d+)?${temperatureRange}${horizontalSpace}*F`;
+  const phraseStart = String.raw`(?<![\p{L}\p{M}\p{N}_])(?<!\d[.,/])`;
+  const phraseEnd = String.raw`(?![\p{L}\p{M}\p{N}_])`;
   const temperaturePattern = new RegExp(
-    String.raw`(?<![\p{L}\p{M}\p{N}_.,/])(${temperatureNumber}${temperatureRange}${temperatureSpace}*${temperatureUnit}|${shortCelsius}|${shortFahrenheit})(?![\p{L}\p{M}\p{N}_])`,"giu"
+    String.raw`${phraseStart}(${temperatureNumber}${temperatureRange}${horizontalSpace}*${temperatureUnit}|${shortCelsius}|${shortFahrenheit})${phraseEnd}`,"giu"
+  );
+  const temperatureValuePattern = new RegExp(
+    String.raw`^(${temperatureNumber})(?:(${rangeSeparator})(${temperatureNumber}))?${horizontalSpace}*(${temperatureUnit}|[CF])$`,"iu"
+  );
+  const fraction = String.raw`(?:\d+${horizontalSpace}+)?\d+${horizontalSpace}*/${horizontalSpace}*\d+`;
+  const vulgarFraction = String.raw`(?:\d+${horizontalSpace}*)?[¼-¾⅐-⅞]`;
+  const timeNumber = String.raw`(?:${fraction}|${vulgarFraction}|${decimalNumber})`;
+  const timePart = String.raw`${timeNumber}(?:${rangeSeparator}${timeNumber})?${horizontalSpace}*(?:[-‑]${horizontalSpace}*)?(?:weeks?|days?|hours?|hrs?|minutes?|mins?|seconds?|secs?|[hs])`;
+  const timeSeparator = String.raw`(?:${rangeSeparator}|${horizontalSpace}*,${horizontalSpace}*|${horizontalSpace}+(?:and${horizontalSpace}+)?)`;
+  const recipeTextPattern = new RegExp(
+    String.raw`${temperaturePattern.source}|${phraseStart}(?:overnight|${timePart}(?:${timeSeparator}?${timePart})*)${phraseEnd}`,"giu"
   );
 function recipeId(value="") {
   const slug=String(value).trim().toLowerCase().replace(/[^a-z0-9]+/g,"-").replace(/^-|-$/g,"");
@@ -103,20 +118,82 @@ function recipeId(value="") {
     const heatSetting=/\b(?:oven|heat|temperature|broiler|grill|air fryer)\s+(?:(?:up|down)\s+)?(?:to|at)\s*$/i.test(before);
     return rotation&&!heatSetting;
   }
-  function renderTemperatureMentions(text,renderText) {
-    return String(text??"").split(temperaturePattern).map((part,index,parts)=>{
-      if(index%2===0||isRotationAngle(part,parts[index-1],parts[index+1])) return renderText(part);
-      return `<span class="temperature-mention">${escapeHtml(part)}</span>`;
-    }).join("");
+  function readTemperature(text,start) {
+    const [,from,separator,to,unit]=temperatureValuePattern.exec(text);
+    const fahrenheit=/(?:℉|F(?:ahrenheit)?)$/i.test(unit);
+    if(!fahrenheit&&!/(?:℃|C(?:elsius)?)$/i.test(unit)) return null;
+    const values=(to===undefined?[from]:[from,to]).map(value=>{
+      const degrees=Number(value.replace("−","-").replace(",","."));
+      return fahrenheit?(degrees*5-160)/9:degrees;
+    });
+    return {text,start,end:start+text.length,separator,values,fahrenheit};
   }
-  function highlightTemperatures(text) {
-    return renderTemperatureMentions(text,escapeHtml);
+  function pairedTemperatureEnd(source,left,right) {
+    if(!right||left.fahrenheit===right.fahrenheit||left.values.length!==right.values.length) return null;
+    if(!left.values.every((value,index)=>Math.abs(value-right.values[index])<=5)) return null;
+    const between=source.slice(left.end,right.start);
+    const suffix=source.slice(right.end);
+    let end=right.end;
+    if(/^[^\S\r\n]*\([^\S\r\n]*$/.test(between)) {
+      const closing=/^[^\S\r\n]*\)/.exec(suffix);
+      if(!closing) return null;
+      end+=closing[0].length;
+    } else if(!/^[^\S\r\n]*(?:\/|,|or)[^\S\r\n]*$/i.test(between)) return null;
+    // Keep independently qualified oven settings even when their numbers are close.
+    const setting=/^\s*(?:\(\s*)?(?:fan|convection|conventional|electric|static|gas)\b/i;
+    if(setting.test(source.slice(end))) return null;
+    return end;
+  }
+  function normalizeTemperatures(text) {
+    const source=String(text??"");
+    const temperatures=[];
+    for(const match of source.matchAll(temperaturePattern)) {
+      const previous=temperatures.at(-1);
+      // A dash between two unit-labelled temperatures is a range separator.
+      const rangeDash=match[0].startsWith("-")&&previous&&/^[^\S\r\n]+$/.test(source.slice(previous.end,match.index));
+      const skip=rangeDash?1:0;
+      const temperature=readTemperature(match[0].slice(skip),match.index+skip);
+      if(temperature) temperatures.push(temperature);
+    }
+    let result="",position=0;
+    for(let index=0;index<temperatures.length;index++) {
+      const temperature=temperatures[index];
+      const next=temperatures[index+1];
+      result+=source.slice(position,temperature.start);
+      const pairedEnd=pairedTemperatureEnd(source,temperature,next);
+      if(pairedEnd!==null) {
+        result+=(temperature.fahrenheit?next:temperature).text;
+        position=pairedEnd;
+        index++;
+      } else {
+        result+=temperature.fahrenheit&&temperature.values.every(Number.isFinite)
+          ? `${temperature.values.map(Math.round).join(temperature.separator)}°C` : temperature.text;
+        position=temperature.end;
+      }
+    }
+    return result+source.slice(position);
+  }
+  function renderRecipeText(text,renderPlain) {
+    const source=normalizeTemperatures(text);
+    let result="",position=0;
+    for(const match of source.matchAll(recipeTextPattern)) {
+      const [phrase,temperature]=match;
+      const end=match.index+phrase.length;
+      if(temperature&&isRotationAngle(phrase,source.slice(0,match.index),source.slice(end))) continue;
+      const className=temperature?"temperature-mention":"time-mention";
+      result+=renderPlain(source.slice(position,match.index))+`<span class="${className}">${escapeHtml(phrase)}</span>`;
+      position=end;
+    }
+    return result+renderPlain(source.slice(position));
+  }
+  function highlightRecipeText(text) {
+    return renderRecipeText(text,escapeHtml);
   }
   function highlightIngredients(instruction,ingredients,permanent=permanentIngredients()) {
     const permanentMentions=ingredientTerms(permanent).map(name=>({name}));
     const pattern=ingredientMentionPattern([...ingredients,...permanentMentions]);
-    if(!pattern) return highlightTemperatures(instruction);
-    return renderTemperatureMentions(instruction,plain=>plain.split(pattern).map((text,index)=>{
+    if(!pattern) return highlightRecipeText(instruction);
+    return renderRecipeText(instruction,plain=>plain.split(pattern).map((text,index)=>{
       const escaped=escapeHtml(text);
       return index%2?`<span class="cook-ingredient-mention">${escaped}</span>`:escaped;
     }).join(""));
@@ -286,7 +363,7 @@ function recipeId(value="") {
         <div class="advance-prep-settings">
           <label class="advance-prep-toggle" for="advance-prep"><input id="advance-prep" type="checkbox" ${r.advance_prep===true?"checked":""}><span>Requires advance prep</span></label>
           <p class="section-help" id="advance-prep-help">Turn this on when a step needs to happen several hours or a day before cooking.</p>
-          <div class="field advance-prep-note-field"><label for="advance-prep-note">Advance prep timing (optional)</label><input id="advance-prep-note" class="input" value="${escapeHtml(typeof r.advance_prep_note==="string"?r.advance_prep_note:"")}" placeholder="e.g. Marinate overnight" aria-describedby="advance-prep-help" ${r.advance_prep===true?"":"disabled"}></div>
+          <div class="field advance-prep-note-field"><label for="advance-prep-note">Advance prep timing (optional)</label><input id="advance-prep-note" class="input" value="${escapeHtml(typeof r.advance_prep_note==="string"?normalizeTemperatures(r.advance_prep_note):"")}" placeholder="e.g. Marinate overnight" aria-describedby="advance-prep-help" ${r.advance_prep===true?"":"disabled"}></div>
         </div>
         <datalist id="recipe-section-titles">${sectionOptions([...r.ingredients,...r.steps])}</datalist>
         <details class="section-builder ingredient-builder" id="ingredient-editor" open>
@@ -320,7 +397,7 @@ function recipeId(value="") {
           <label class="field"><span>Ingredient</span><input class="input ingredient-name" value="${escapeHtml(i.name)}" required></label>
           <label class="field"><span>Quantity</span><input class="input ingredient-quantity" value="${escapeHtml(i.quantity)}" placeholder="500 g"></label>
           <label class="field section-field"><span>Section (optional)</span><input class="input ingredient-section" value="${escapeHtml(sectionName(i.section))}" list="recipe-section-titles" placeholder="e.g. Sauce"></label>
-          <label class="field prep-field"><span>Prep note (optional)</span><textarea class="input ingredient-prep" rows="2" placeholder="e.g. finely chopped">${escapeHtml(i.prep??"")}</textarea></label>
+          <label class="field prep-field"><span>Prep note (optional)</span><textarea class="input ingredient-prep" rows="2" placeholder="e.g. finely chopped">${escapeHtml(normalizeTemperatures(i.prep))}</textarea></label>
           <label class="field tags-field"><span>Tags (optional, comma-separated)</span><input class="input ingredient-tags" value="${escapeHtml(ingredientTerms(i.tags).join(", "))}" placeholder="e.g. beef, steak"></label>
           <div class="ingredient-row-actions"><button type="button" class="remove-button" data-remove-row aria-label="Remove ingredient">×</button></div>
         </div>
@@ -430,7 +507,7 @@ function recipeId(value="") {
     }
   }
   function stepPreview(action) {
-    return highlightTemperatures(String(action??"").trim().replace(/\s+/g," ")||"New step");
+    return highlightRecipeText(String(action??"").trim().replace(/\s+/g," ")||"New step");
   }
   function stepRow(s=defaultStep, ingredients=[], open=true) {
     const ids=s.ingredient_ids||[];
@@ -439,7 +516,7 @@ function recipeId(value="") {
     return `<details class="step-row" data-stage="${escapeHtml(s.stage||"")}"${open?" open":""}>
       <summary class="step-disclosure-summary"><span class="step-summary-action">${stepPreview(s.action)}</span></summary>
       <div class="step-fields">
-        <label class="field step-instructions"><span>Instructions</span><textarea class="step-action" rows="5" required>${escapeHtml(s.action||"")}</textarea></label>
+        <label class="field step-instructions"><span>Instructions</span><textarea class="step-action" rows="5" required>${escapeHtml(normalizeTemperatures(s.action))}</textarea></label>
         <div class="field"><span>Ingredients</span><button type="button" class="button button-ghost step-ingredients" data-ids="${escapeHtml(ids.join(","))}" title="Choose ingredients">${escapeHtml(selected)}</button></div>
         <div class="step-timing">
           <label class="field"><span>Timer minutes</span><input class="input step-duration-minutes" type="number" min="0" max="${maxStepMinutes}" step="1" value="${Math.floor(seconds/60)}"></label>
@@ -571,7 +648,7 @@ function recipeId(value="") {
       }
       return values.map(({row,name})=>{
         const ingredient={...ingredientSources.get(row),name,quantity:row.querySelector(".ingredient-quantity").value.trim()};
-        const prep=row.querySelector(".ingredient-prep").value.trim();
+        const prep=normalizeTemperatures(row.querySelector(".ingredient-prep").value.trim());
         if(prep) ingredient.prep=prep;
         else delete ingredient.prep;
         const tags=ingredientTerms(row.querySelector(".ingredient-tags").value);
@@ -591,7 +668,7 @@ function recipeId(value="") {
         button.textContent=stepIngredientSummary(ingredients,ids);
         const source=stepSources.get(row);
         const duration=readStepTimer(row);
-        const step={...source,action:row.querySelector(".step-action").value.trim(),ingredient_ids:ids};
+        const step={...source,action:normalizeTemperatures(row.querySelector(".step-action").value.trim()),ingredient_ids:ids};
         if(row.dataset.stage) step.stage=row.dataset.stage;
         applySection(step,row,".step-section");
         return {step,duration,changed:!source||duration!==stepDurationSeconds(source)};
@@ -622,7 +699,7 @@ function recipeId(value="") {
       });
       if(usesSeconds&&draft.schema_version<4) draft.schema_version=4;
       if(!field("servings")) delete draft.servings;
-      if(advancePrep.checked&&advancePrepNote.value.trim()) draft.advance_prep_note=advancePrepNote.value.trim();
+      if(advancePrep.checked&&advancePrepNote.value.trim()) draft.advance_prep_note=normalizeTemperatures(advancePrepNote.value.trim());
       else delete draft.advance_prep_note;
       if(human) draft.human=human.checked;
       else delete draft.human;
@@ -782,5 +859,5 @@ function recipeId(value="") {
     });
     return hasUnsavedChanges;
   }
-  return {renderEditor,renderEditorActions,bindEditor,bindSaveFeedback,openSelector,escapeHtml,recipeId,ingredientId,ingredientName,ingredientTerms,permanentIngredients,stepIngredients,stepStageLabel,stepDurationSeconds,stepInstruction,highlightTemperatures,highlightIngredients,mentionedIngredients,sectionName,sectionGroups,meatTypes};
+  return {renderEditor,renderEditorActions,bindEditor,bindSaveFeedback,openSelector,escapeHtml,recipeId,ingredientId,ingredientName,ingredientTerms,permanentIngredients,stepIngredients,stepStageLabel,stepDurationSeconds,stepInstruction,normalizeTemperatures,highlightRecipeText,highlightIngredients,mentionedIngredients,sectionName,sectionGroups,meatTypes};
 })();

@@ -6,7 +6,7 @@ const {runInNewContext}=require("node:vm");
 
 const source=readFileSync(join(__dirname,"..","app.js"),"utf8");
 const exposed=source.replace("return {init,toast};",`return {
-  renderRecipeRating,bindRecipeRating,setRatingControls,bindDevRefresh,
+  renderRecipeRating,bindRecipeRating,setRatingControls,bindDevRefresh,applyCookingTextColors,
   configure(options) {
     if(Object.hasOwn(options,"recipes")) recipes=options.recipes;
     if(Object.hasOwn(options,"connected")) driveConnected=options.connected;
@@ -31,7 +31,11 @@ async function settle() {for(let turn=0;turn<8;turn++) await Promise.resolve();}
 
 function controls(options={}) {
   const elements=new Map(),messages=[],writes=[],refreshes=[],navigations=[];
-  const document={getElementById:id=>elements.get(id)??null,activeElement:null};
+  const styles=new Map();
+  const document={
+    getElementById:id=>elements.get(id)??null,activeElement:null,
+    documentElement:{style:{setProperty:(name,value)=>styles.set(name,value),removeProperty:name=>styles.delete(name)}}
+  };
   function node(id="") {
     const listeners=new Map(),attributes=new Map();
     let disabled=false;
@@ -91,13 +95,26 @@ function controls(options={}) {
   mountRating(initial[0]);
   api.bindDevRefresh();
   return {
-    api,document,location,messages,writes,refreshes,navigations,app,devButton,devStatus,mountRating,
+    api,document,location,messages,writes,refreshes,navigations,app,devButton,devStatus,mountRating,styles,
     get group(){return group;},get buttons(){return buttons;},
     element:id=>elements.get(id),
     filled:()=>buttons.filter(button=>button.dataset.filled==="true").length,
     checked:()=>buttons.filter(button=>button.getAttribute("aria-checked")==="true").map(button=>Number(button.dataset.rating))
   };
 }
+
+test("cooking color settings apply separate overrides and reset to theme defaults",()=>{
+  const {api,styles}=controls();
+  api.applyCookingTextColors({instructions:"#181818",ingredients:"#227766",temperature:"#C23911",time:"#1840AC"});
+  assert.deepEqual(Object.fromEntries(styles),{
+    "--cook-instruction-color":"#181818","--cook-ingredient-color":"#227766",
+    "--temperature-color":"#C23911","--time-color":"#1840AC"
+  });
+  api.applyCookingTextColors({temperature:"#B34D17",time:"not a color"});
+  assert.deepEqual(Object.fromEntries(styles),{"--temperature-color":"#B34D17"});
+  api.applyCookingTextColors();
+  assert.equal(styles.size,0);
+});
 
 test("recipe rating renders five accessible stars filled from the left and permits a viewer's rating",async()=>{
   const ui=controls();

@@ -81,8 +81,8 @@ test("recipe cards and details show total time as hours and minutes",()=>{
   const page=dashboard(recipes);
   cases.forEach(([,label],index)=>{
     const item=recipes[index];
-    assert.ok(page.api.card(item,"Italy",{}).includes(`<div class="card-meta"><span>${label}</span>`));
-    assert.ok(page.detail(item.id).includes(`<span class="tag">${label}</span>`));
+    assert.ok(page.api.card(item,"Italy",{}).includes(`<div class="card-meta"><span class="time-mention">${label}</span>`));
+    assert.ok(page.detail(item.id).includes(`<span class="tag time-mention">${label}</span>`));
   });
   assert.deepEqual(recipes,before);
 });
@@ -104,7 +104,7 @@ test("advance-prep cards require an explicit toggle and escape their timing note
   assert.match(html,/class="advance-prep-badge"/);
   assert.match(html,/title="Marinate &lt;overnight&gt; &quot;covered&quot;"/);
   assert.match(api.advancePrepNotice(marked),/Advance prep required/);
-  assert.match(api.advancePrepNotice(marked),/Marinate &lt;overnight&gt;/);
+  assert.match(api.advancePrepNotice(marked),/Marinate &lt;<span class="time-mention">overnight<\/span>&gt;/);
   for(const advance_prep of [undefined,false,"true",1]) {
     const unmarked={...marked,advance_prep,steps:[{section:"Day before"}]};
     assert.doesNotMatch(api.card(unmarked,"Italy",{}),/advance-prep-badge/);
@@ -203,17 +203,22 @@ test("recipe instructions highlight ingredient tags and permanent names but link
   assert.deepEqual(plain(ingredientSteps.get(chillies)),[1]);
 });
 
-test("recipe details highlight temperatures in steps, ingredient prep and advance prep notes",()=>{
+test("recipe details highlight Celsius temperatures and times throughout instructions and prep notes",()=>{
   const {api}=dashboard();
-  const original=recipe("oven",{advance_prep:true,advance_prep_note:"Chill overnight below 4°C.",
-    ingredients:[{name:"Butter",quantity:"100 g",prep:"Soften at 20°C or <22°C."}],
-    steps:[{action:"Bake the butter pastry at 180–200°C (350°F).",ingredient_ids:["butter"]}]
+  const original=recipe("oven",{advance_prep:true,advance_prep_note:"Chill for 2 hours below 4°C.",
+    ingredients:[{name:"Butter",quantity:"100 g",prep:"Soften for 15 minutes at 20°C or <22°C."}],
+    steps:[{action:"Bake the butter pastry at 350°F for 1 hour 30 minutes. Cool it to 20–22°C.",ingredient_ids:["butter"]}]
   });
   const {html}=api.detailSteps(original);
   assert.match(html,/class="cook-ingredient-mention">butter<\/span>/);
-  assert.match(html,/class="temperature-mention">180–200°C<\/span> \(<span class="temperature-mention">350°F<\/span>\)/);
-  assert.match(api.ingredientRows(original,"original",1),/class="temperature-mention">20°C<\/span> or &lt;<span class="temperature-mention">22°C<\/span>/);
-  assert.match(api.advancePrepNotice(original),/class="temperature-mention">4°C<\/span>/);
+  assert.match(html,/class="temperature-mention">177°C<\/span> for <span class="time-mention">1 hour 30 minutes<\/span>/);
+  assert.match(html,/class="temperature-mention">20–22°C<\/span>/);
+  const ingredients=api.ingredientRows(original,"original",1);
+  assert.match(ingredients,/class="time-mention">15 minutes<\/span>/);
+  assert.match(ingredients,/class="temperature-mention">20°C<\/span> or &lt;<span class="temperature-mention">22°C<\/span>/);
+  const notice=api.advancePrepNotice(original);
+  assert.match(notice,/class="time-mention">2 hours<\/span>/);
+  assert.match(notice,/class="temperature-mention">4°C<\/span>/);
 });
 
 test("multiple categories form a union and dietary selections intersect that union",() => {

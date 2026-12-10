@@ -24,10 +24,11 @@ const RecipeImport = (() => {
       {name: "Lemon", quantity: "1", prep: "Juice the lemon.", section: "Chickpeas"}
     ],
     steps: [
+      {section: "Cooking", stage: "prep", action: "Preheat the oven to 200°C conventional or 180°C fan.", ingredient_ids: [], duration_seconds: 0},
       {section: "Cooking", stage: "cook", action: "Bring the rice and water to a boil, then cover and simmer on low for about 15 minutes. Move on to the chickpeas while the rice cooks.", ingredient_ids: ["rice", "water"], duration_seconds: 0},
-      {section: "Cooking", stage: "cook", action: "Warm the olive oil in a skillet over medium heat for 30 seconds.", ingredient_ids: ["olive-oil"], duration_seconds: 30},
+      {section: "Cooking", stage: "cook", action: "Warm the olive oil in an ovenproof skillet over medium heat for 30 seconds.", ingredient_ids: ["olive-oil"], duration_seconds: 30},
       {section: "Cooking", stage: "cook", action: "Sauté the onion in the olive oil over medium heat until softened, then stir in the chickpeas.", ingredient_ids: ["olive-oil", "onion", "chickpeas"], duration_seconds: 0},
-      {section: "Cooking", stage: "cook", action: "Cook the chickpeas over medium heat for 5 minutes, stirring occasionally, until heated through. Check that the rice is tender before plating.", ingredient_ids: ["chickpeas", "rice"], duration_seconds: 300},
+      {section: "Cooking", stage: "cook", action: "Transfer the skillet to the oven and roast the chickpeas for 15–18 minutes until crisp. Check that the rice is tender before plating.", ingredient_ids: ["chickpeas", "rice"], duration_seconds: 0},
       {section: "Serving", stage: "finish", action: "Fluff the cooked rice, spoon the garbanzo beans over it, and finish with lemon juice.", ingredient_ids: ["rice", "chickpeas", "lemon"], duration_seconds: 0}
     ]
   };
@@ -45,7 +46,7 @@ Fields
 - title: a nonempty string for the recipe name.
 - category: exactly one of ${categories.map(name=>JSON.stringify(name)).join(", ")}. Choose the best fit, or "Uncategorized" when it is unclear.
 - cuisine: the full English name of the country or region whose cuisine the recipe represents, such as "United States", "South Korea", or "Mediterranean". Use standard capitalization and country names, including "United States" for USA, US, and United States of America. Use "Unspecified" if the cuisine is unknown.
-- cook_time: total elapsed minutes as a positive integer, including prep and resting. Account for work done in parallel.
+- cook_time: total elapsed minutes as a positive integer, including prep and resting. Account for work done in parallel. Use 90 for 1 hour 30 minutes.
 - servings: optional positive whole number. Use the number of people the amounts in the source recipe serve. Omit it if the source doesn't say how many people it serves.
 - rating: integer from 1 to 5. Use 3 if no rating is supplied.
 - meat_type: one of ${Forms.meatTypes.join(", ")}.
@@ -56,7 +57,11 @@ Fields
 - advance_prep_note: optional string describing the source's required lead time and task, for example "Marinate overnight" or "Chill at least 4 hours before cooking". Include a nonblank note only with advance_prep true. Do not invent a waiting time or convert a required advance task into an optional suggestion.
 - ingredients: a nonempty array of objects with name (a nonempty string), quantity (a string with units, or "to taste"), optional section (a short user-facing title such as "Marinade", "Sauce", or "Toppings"), and optional prep (free text such as "Finely chop", "Rinse and drain", or "Bring to room temperature"). Keep the name as the plain ingredient, e.g. "Onion", and put its preparation in prep. Omit prep if it can be used as is. Include sides, oil, water, and garnishes when used. Keep the source's component amounts together in adjacent rows with the same section title; leave section out for an unsectioned recipe. Each row's step ID is its lowercase name with runs of characters outside a-z and 0-9 replaced by hyphens, with hyphens removed from the ends. If that ID is empty or would duplicate another row, add a unique explicit id using lowercase letters, digits, and single separating hyphens. When an ingredient has separate amounts in different sections, retain those rows with unique explicit IDs instead of losing their component assignments.
 - Ingredient objects can include optional tags as an array of alternate names for highlighting in instructions. Use wording from the source or a common alias for the same ingredient, such as ["steak", "beef"] for "Sirloin steak". Leave tags out when the ingredient has no useful alternate wording. Use the ingredient ID in ingredient_ids.
-- steps: an array in execution order, or [] if the prep checklist covers the entire recipe. Each step has optional section (a short title such as "Day before", "Cooking", or "Assembly"), stage ("prep", "cook", or "finish"), action (one clear, complete instruction), ingredient_ids (an array of matching ingredient IDs, or [] if none), and duration_seconds (nonnegative whole seconds, with 0 for no timer). Use 30 for a 30-second whisk and 300 for a 5-minute simmer. Include any heat level, oven temperature, or appliance power from the recipe in action. Keep each section's steps adjacent and preserve execution order, including advance tasks before same-day cooking. Within each contiguous section use prep, then cook, then finish. Stages may restart when the section changes. Do not reorder steps merely to collect matching section names.
+- steps: an array in execution order, or [] if the prep checklist covers the entire recipe. Each step has optional section (a short title such as "Day before", "Cooking", or "Assembly"), stage ("prep", "cook", or "finish"), action (one clear, complete instruction), ingredient_ids (an array of matching ingredient IDs, or [] if none), and duration_seconds (the exact timer in nonnegative whole seconds, with 0 when there is no useful single countdown). Use 30 for a 30-second whisk and 300 for a 5-minute simmer. Include any heat level, oven temperature, or appliance power from the recipe in action. Keep each section's steps adjacent and preserve execution order, including advance tasks before same-day cooking. Within each contiguous section use prep, then cook, then finish. Stages may restart when the section changes. Do not reorder steps merely to collect matching section names.
+
+Temperatures and timing
+- Write all temperatures in °C in step instructions, ingredient prep and advance prep notes. Use source Celsius values when supplied. If the source gives conventional and fan settings, keep both with their labels, such as "200°C conventional or 180°C fan". Convert Fahrenheit-only values to the nearest whole °C, for example 350°F becomes 177°C.
+- Keep concrete times and ranges in natural text even when the step has a timer. For example, write "Whisk for 30 seconds" and set duration_seconds to 30. Write "Roast for 15–18 minutes until crisp" and use duration_seconds 0 when the range has no single countdown.
 
 Recipe quantities
 - Preserve source teaspoon and tablespoon amounts as tsp and tbsp for both solids and liquids, including small amounts of spices, baking powder, and oil. For example, keep "1/2 tsp black pepper" and "1 tbsp olive oil" rather than replacing them with grams or mL. Do not invent spoon equivalents when the source supplies only a weight or metric volume.
@@ -195,7 +200,7 @@ Recipe to convert:
       throw new Error("advance_prep must be a boolean when provided.");
     }
     const advance_prep = data.advance_prep === true;
-    const advance_prep_note = optionalText(data.advance_prep_note,"advance_prep_note");
+    const advance_prep_note = Forms.normalizeTemperatures(optionalText(data.advance_prep_note,"advance_prep_note"));
     if(advance_prep_note && !advance_prep) {
       throw new Error("Set advance_prep to true when providing an advance_prep_note.");
     }
@@ -216,9 +221,7 @@ Recipe to convert:
       if (typeof ingredient.quantity !== "string") {
         throw new Error(`${field} quantity must be a string.`);
       }
-      if (ingredient.prep !== undefined && typeof ingredient.prep !== "string") {
-        throw new Error(`${field} prep must be a string when provided.`);
-      }
+      const prep = Forms.normalizeTemperatures(optionalText(ingredient.prep,`${field} prep`));
       if (ingredient.tags !== undefined && (!Array.isArray(ingredient.tags) || !ingredient.tags.every(tag => typeof tag === "string"))) {
         throw new Error(`${field} tags must be an array of strings when provided.`);
       }
@@ -227,7 +230,6 @@ Recipe to convert:
         throw new Error(`${field} needs a unique id using lowercase letters, digits, and separating hyphens.`);
       }
       ids.add(id);
-      const prep = ingredient.prep?.trim();
       const section = optionalText(ingredient.section,`${field} section`,true);
       const tags = Forms.ingredientTerms(ingredient.tags);
       return {id, name, quantity: ingredient.quantity.trim(), ...(prep ? {prep} : {}), ...(section ? {section} : {}), ...(tags.length ? {tags} : {})};
@@ -236,7 +238,7 @@ Recipe to convert:
     let lastStage = -1, lastSection = "";
     const steps = data.steps.map((step, index) => {
       const field = `Step ${index + 1}`;
-      const action = requiredText(step?.action, `${field} action`);
+      const action = Forms.normalizeTemperatures(requiredText(step?.action, `${field} action`));
       if (!usesSeconds && !heatLevels.includes(step.heat)) {
         throw new Error(`${field} heat must be none, low, medium, or high.`);
       }

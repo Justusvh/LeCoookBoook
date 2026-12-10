@@ -1,5 +1,7 @@
 ########### Completed Updates ###################
 
+[x] Use text color for temperatures and blue by default for times. Make both colors adjustable in Cooking text settings with a live preview.
+[x] Convert Fahrenheit cooking temperatures to Celsius. Teach the import prompt to supply Celsius temperatures, written times, and precise fields for countdowns.
 [x] Display total recipe time in hours and minutes on recipe cards, recipe details, and time filters.
 [x] Collapse individual ingredients, individual cooking steps, and the Cooking steps section in the editor. Reorder ingredients by dragging their handles or using the keyboard on a focused handle.
 [x] Highlight temperatures in recipe instructions, cooking mode, prep notes, and step summaries.
