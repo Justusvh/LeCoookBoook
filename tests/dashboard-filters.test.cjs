@@ -8,7 +8,7 @@ const dependencies = ["inventory.js","cookbookSettings.js","recipeUnits.js","for
   .map(file => readFileSync(join(__dirname,"..",file),"utf8")).join("\n");
 const appSource = readFileSync(join(__dirname,"..","app.js"),"utf8");
 const instrumented = appSource.replace("return {init,toast};",
-  "return {renderDashboard,card,dietaryLabels,ingredientRows,detailSteps,advancePrepNotice,updateFilterSelection,getFilter:()=>filter,setRecipes:value=>{recipes=value;}};");
+  "return {renderDashboard,renderDetail,card,dietaryLabels,ingredientRows,detailSteps,advancePrepNotice,updateFilterSelection,getFilter:()=>filter,setRecipes:value=>{recipes=value;}};");
 const plain = value => JSON.parse(JSON.stringify(value));
 
 function recipe(id,fields = {}) {
@@ -30,17 +30,18 @@ function dashboard(recipes = samples()) {
     return {
       innerHTML:"",dataset:{},addEventListener:(type,listener)=>listeners.set(type,listener),
       fire(type) { return listeners.get(type)?.({target:this}); },
+      classList:{toggle(){}},
       setAttribute(){},focus(){},querySelector(){return null;},querySelectorAll(){return [];}
     };
   };
   const document = {
     getElementById(id) { if(!nodes.has(id)) nodes.set(id,node()); return nodes.get(id); },
-    querySelectorAll:() => [],querySelector:() => null,activeElement:null
+    querySelectorAll:() => [],querySelector:selector => [".navbar",".detail-header"].includes(selector)?{offsetHeight:64}:null,activeElement:null
   };
   const api = runInNewContext(`${dependencies}\n${instrumented}\nApp;`,{
     document,window:{addEventListener(){}},location:{hash:"#/"},Intl,
     localStorage:{getItem:key=>storage.get(key)??null,setItem:(key,value)=>storage.set(key,value)},
-    RecipePhotos:{cover:()=>""}
+    RecipePhotos:{cover:()=>""},RecipeService:{canModifyRecipe:()=>true},ShoppingList:{hasRecipe:()=>false}
   });
   api.setRecipes(recipes);
   return {
@@ -48,6 +49,7 @@ function dashboard(recipes = samples()) {
     select(key,value,checked = true) { api.updateFilterSelection(key,String(value),checked); },
     click(id) { document.getElementById(id).fire("click"); },
     render() { api.renderDashboard(); return document.getElementById("app").innerHTML; },
+    detail(id) { api.renderDetail(id); return document.getElementById("app").innerHTML; },
     ids() { return [...this.render().matchAll(/<article\b[^>]*\bdata-id="([^"]*)"/g)].map(match=>match[1]).sort(); },
     options(key) {
       const inputs=[...this.render().matchAll(new RegExp(`<input\\b[^>]*data-filter-option="${key}"[^>]*>`,"g"))];
@@ -70,6 +72,19 @@ test("recipe cards show one vegan label without rewriting their classification",
   assert.doesNotMatch(metadata,/Vegetarian/);
   assert.deepEqual(original,before);
   assert.deepEqual(plain(api.dietaryLabels("Vegan")),["Vegan","Vegetarian"]);
+});
+
+test("recipe cards and details show total time as hours and minutes",()=>{
+  const cases=[[45,"45 min"],[60,"1 hr"],[61,"1 hr 1 min"],[120,"2 hr"],[150,"2 hr 30 min"],["180","3 hr"]];
+  const recipes=cases.map(([cook_time],index)=>recipe(`timed-${index}`,{cook_time}));
+  const before=plain(recipes);
+  const page=dashboard(recipes);
+  cases.forEach(([,label],index)=>{
+    const item=recipes[index];
+    assert.ok(page.api.card(item,"Italy",{}).includes(`<div class="card-meta"><span>${label}</span>`));
+    assert.ok(page.detail(item.id).includes(`<span class="tag">${label}</span>`));
+  });
+  assert.deepEqual(recipes,before);
 });
 
 test("recipe cards display accessible emojis for explicitly marked recipes",()=>{
@@ -188,6 +203,19 @@ test("recipe instructions highlight ingredient tags and permanent names but link
   assert.deepEqual(plain(ingredientSteps.get(chillies)),[1]);
 });
 
+test("recipe details highlight temperatures in steps, ingredient prep and advance prep notes",()=>{
+  const {api}=dashboard();
+  const original=recipe("oven",{advance_prep:true,advance_prep_note:"Chill overnight below 4°C.",
+    ingredients:[{name:"Butter",quantity:"100 g",prep:"Soften at 20°C or <22°C."}],
+    steps:[{action:"Bake the butter pastry at 180–200°C (350°F).",ingredient_ids:["butter"]}]
+  });
+  const {html}=api.detailSteps(original);
+  assert.match(html,/class="cook-ingredient-mention">butter<\/span>/);
+  assert.match(html,/class="temperature-mention">180–200°C<\/span> \(<span class="temperature-mention">350°F<\/span>\)/);
+  assert.match(api.ingredientRows(original,"original",1),/class="temperature-mention">20°C<\/span> or &lt;<span class="temperature-mention">22°C<\/span>/);
+  assert.match(api.advancePrepNotice(original),/class="temperature-mention">4°C<\/span>/);
+});
+
 test("multiple categories form a union and dietary selections intersect that union",() => {
   const page = dashboard();
   page.select("category","dinner");
@@ -266,6 +294,16 @@ test("dropdown summaries name inactive filters and describe selected thresholds"
   page.select("rating",4);
   page.select("pots",1);
   assert.deepEqual(summaries(),["Category (any)","Time (Up to 30 minutes)","Rating (At or above 4 stars)","Cuisine (any)","Meat (any)","Pot count (Up to 1 pot)"]);
+});
+
+test("the one-hour filter label keeps the inclusive 60-minute threshold",()=>{
+  const page=dashboard([59,60,61].map(cook_time=>recipe(`timed-${cook_time}`,{cook_time})));
+  const menu=page.render().match(/data-filter="time">([\s\S]*?)<\/details>/)[1];
+  assert.match(menu,/value="60"[^>]*>\s*<span>Up to 1 hour<\/span>/);
+  page.select("time",60);
+  assert.match(page.render(),/class="filter-summary-text">Time \(Up to 1 hour\)<\/span>/);
+  assert.deepEqual(page.options("time").filter(option=>option.checked),[{value:"60",type:"radio",checked:true}]);
+  assert.deepEqual(page.ids(),["timed-59","timed-60"]);
 });
 
 test("pot filters use recorded counts and skip unknown values",() => {

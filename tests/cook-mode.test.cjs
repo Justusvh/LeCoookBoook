@@ -212,6 +212,34 @@ test("recipe ingredient mentions highlight whole names while preserving instruct
   assert.equal(heading.replace(/<\/?span[^>]*>/g,""),action.replace("&","&amp;").replace("<gently>","&lt;gently&gt;"));
 });
 
+test("temperature formatting recognizes recipe notations and leaves quantities and timers alone",()=>{
+  const highlight=runInNewContext(dependencies+"\nForms.highlightTemperatures;");
+  const temperatures=["180°C","350 °F","90℃","180 C","180 degrees Celsius","180–200°C","−18.5°C","-4 C","+37,5°C","180 to 200 °C","60°"];
+  const nonTemperatures="Use 350 g, 30 seconds, 12 C water, 1 C milk, and 1/2 C stock. Skip X180°C, 90°CelsiusExtra and 180CF.";
+  const text=`Set <oven> to ${temperatures.join(", ")}.\n${nonTemperatures}`;
+  const html=highlight(text);
+  assert.deepEqual([...html.matchAll(/class="temperature-mention">([^<]+)<\/span>/g)].map(match=>match[1]),temperatures);
+  assert.equal(html.replace(/<\/?span[^>]*>/g,""),text.replace("<oven>","&lt;oven&gt;"));
+});
+
+test("degree temperatures are highlighted while explicit rotation angles stay plain",()=>{
+  const highlight=runInNewContext(dependencies+"\nForms.highlightTemperatures;");
+  const text="Tilt the pan at a 45° angle. Turn the tray 180 degrees. Turn the oven up to 180 degrees. Rotate the lid when the pan reaches 90°C.";
+  const html=highlight(text);
+  assert.deepEqual([...html.matchAll(/class="temperature-mention">([^<]+)<\/span>/g)].map(match=>match[1]),["180 degrees","90°C"]);
+  assert.equal(html.replace(/<\/?span[^>]*>/g,""),text);
+});
+
+test("cooking instructions highlight temperatures alongside ingredient tags",()=>{
+  const recipe={
+    ingredients:[{id:"sirloin",name:"Sirloin steak",tags:["steak","C"]}],
+    steps:[{stage:"cook",action:"Cook the steak at 180 C for 30 seconds.",ingredient_ids:["sirloin"]}]
+  };
+  const session=cooking([],{recipe});
+  session.click("cook-next");
+  assert.match(session.html,/Cook the <span class="cook-ingredient-mention">steak<\/span> at <span class="temperature-mention">180 C<\/span> for 30 seconds\.<\/h2>/);
+});
+
 test("steps without links use recipe ingredients and legacy actions still include linked names",()=>{
   const ingredients=[{id:"flour",name:"Plain flour"},{id:"onion",name:"Onion"}];
   const steps=[

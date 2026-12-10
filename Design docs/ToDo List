@@ -1,5 +1,8 @@
 ########### Completed Updates ###################
 
+[x] Display total recipe time in hours and minutes on recipe cards, recipe details, and time filters.
+[x] Collapse individual ingredients, individual cooking steps, and the Cooking steps section in the editor. Reorder ingredients by dragging their handles or using the keyboard on a focused handle.
+[x] Highlight temperatures in recipe instructions, cooking mode, prep notes, and step summaries.
 [x] Show a chilli on cards for Spicy recipes and a person on cards marked Human-written or tested. Only the cookbook owner can change the Human marker.
 [x] Open the recipe view immediately after a manual save is submitted. Save in the background and keep a recoverable draft if the save fails.
 [x] Add optional ingredient tags such as steak or beef for Sirloin steak. Match them in recipe and cooking instructions and keep them on imported recipes.

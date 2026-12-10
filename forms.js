@@ -3,6 +3,16 @@ const Forms = (() => {
   const stepStages = new Map([["prep","Prep"],["cook","Cook"],["finish","Finish"]]);
   const maxStepMinutes = Math.floor(Number.MAX_SAFE_INTEGER/60);
   const defaultStep = {action:"Cook",ingredient_ids:[],duration_seconds:600};
+  const temperatureSpace = String.raw`[^\S\r\n]`;
+  const temperatureNumber = String.raw`[-+\u2212]?(?:\d+(?:[.,]\d+)?|[.,]\d+)`;
+  const temperatureRange = String.raw`(?:${temperatureSpace}*(?:[-–—\u2212]|\bto\b)${temperatureSpace}*${temperatureNumber})?`;
+  const temperatureUnit = String.raw`(?:[℃℉]|°(?:${temperatureSpace}*(?:Celsius|Fahrenheit|[CF]))?|degrees?(?:${temperatureSpace}+(?:Celsius|Fahrenheit|[CF]))?|Celsius|Fahrenheit)`;
+  // Bare C also means cup, so reserve unsigned values for oven temperatures.
+  const shortCelsius = String.raw`(?:[-\u2212]\d+|\+?\d{3,})(?:[.,]\d+)?${temperatureRange}${temperatureSpace}*C`;
+  const shortFahrenheit = String.raw`(?:[-\u2212]\d+|\+?\d{2,})(?:[.,]\d+)?${temperatureRange}${temperatureSpace}*F`;
+  const temperaturePattern = new RegExp(
+    String.raw`(?<![\p{L}\p{M}\p{N}_.,/])(${temperatureNumber}${temperatureRange}${temperatureSpace}*${temperatureUnit}|${shortCelsius}|${shortFahrenheit})(?![\p{L}\p{M}\p{N}_])`,"giu"
+  );
 function recipeId(value="") {
   const slug=String(value).trim().toLowerCase().replace(/[^a-z0-9]+/g,"-").replace(/^-|-$/g,"");
   return slug || "recipe";
@@ -79,22 +89,41 @@ function recipeId(value="") {
     }
     return [...names].sort((a,b)=>b.length-a.length).map(name=>name.replace(/[.*+?^${}()|[\]\\]/g,"\\$&").replace(/ /g,"\\s+"));
   }
-  function ingredientMentionParts(instruction,ingredients) {
+  function ingredientMentionPattern(ingredients) {
     const phrases=ingredientPhrases(ingredients);
-    if(!phrases.length) return [instruction];
+    if(!phrases.length) return null;
     // Match whole phrases in the original text so escaping cannot change the visible words.
     const word="[\\p{L}\\p{M}\\p{N}_]";
-    return instruction.split(new RegExp(`(?<!${word})(${phrases.join("|")})(?!${word})`,"giu"));
+    return new RegExp(`(?<!${word})(${phrases.join("|")})(?!${word})`,"giu");
+  }
+  function isRotationAngle(mention,before,after) {
+    if(!/(?:°|\bdegrees?)$/i.test(mention)) return false;
+    if(/^\s+(?:angles?|turns?|rotations?)\b/i.test(after)) return true;
+    const rotation=/\b(?:turn|rotate|tilt|twist|pivot)\b[^.!?;\r\n]{0,40}$/i.test(before);
+    const heatSetting=/\b(?:oven|heat|temperature|broiler|grill|air fryer)\s+(?:(?:up|down)\s+)?(?:to|at)\s*$/i.test(before);
+    return rotation&&!heatSetting;
+  }
+  function renderTemperatureMentions(text,renderText) {
+    return String(text??"").split(temperaturePattern).map((part,index,parts)=>{
+      if(index%2===0||isRotationAngle(part,parts[index-1],parts[index+1])) return renderText(part);
+      return `<span class="temperature-mention">${escapeHtml(part)}</span>`;
+    }).join("");
+  }
+  function highlightTemperatures(text) {
+    return renderTemperatureMentions(text,escapeHtml);
   }
   function highlightIngredients(instruction,ingredients,permanent=permanentIngredients()) {
     const permanentMentions=ingredientTerms(permanent).map(name=>({name}));
-    return ingredientMentionParts(instruction,[...ingredients,...permanentMentions]).map((text,index)=>{
+    const pattern=ingredientMentionPattern([...ingredients,...permanentMentions]);
+    if(!pattern) return highlightTemperatures(instruction);
+    return renderTemperatureMentions(instruction,plain=>plain.split(pattern).map((text,index)=>{
       const escaped=escapeHtml(text);
       return index%2?`<span class="cook-ingredient-mention">${escaped}</span>`:escaped;
-    }).join("");
+    }).join(""));
   }
   function mentionedIngredients(instruction,ingredients,linked) {
-    const mentions=ingredientMentionParts(instruction,ingredients).filter((text,index)=>index%2);
+    const pattern=ingredientMentionPattern(ingredients);
+    const mentions=pattern?instruction.split(pattern).filter((text,index)=>index%2):[];
     const used=new Set(linked);
     if(!mentions.length) return used;
     const patterns=ingredients.flatMap(ingredient=>{
@@ -262,53 +291,61 @@ function recipeId(value="") {
         <datalist id="recipe-section-titles">${sectionOptions([...r.ingredients,...r.steps])}</datalist>
         <details class="section-builder ingredient-builder" id="ingredient-editor" open>
           <summary class="ingredient-builder-summary"><h2>Ingredients</h2></summary>
-          <p class="section-help">Use section names such as Sauce or Toppings to group ingredients. Drag the handle or use the arrows to change the order.</p>
-          <div id="ingredient-manager">${r.ingredients.map(i=>ingredientManagerRow(i)).join("")}</div>
+          <p class="section-help" id="ingredient-reorder-help">Use section names such as Sauce or Toppings to group ingredients. Drag a handle or press its Up and Down arrow keys to change the order.</p>
+          <div id="ingredient-manager">${r.ingredients.map(i=>ingredientManagerRow(i,!recipe)).join("")}</div>
+          <p class="sr-only" id="ingredient-reorder-status" role="status"></p>
           <button type="button" class="button button-ghost" data-add-ingredient>＋ Add ingredient</button>
         </details>
-        <div class="section-builder"><h2>Cooking steps</h2><p class="section-help">Give adjacent steps the same section title, such as Day before or Cooking. Steps stay in the order shown.</p><div id="step-builder">${r.steps.map(s=>stepRow(s,r.ingredients)).join("")}</div><button type="button" class="button button-ghost" data-add-step>＋ Add step</button></div>
+        <details class="section-builder step-builder" id="steps-editor" open>
+          <summary class="step-builder-summary"><h2>Cooking steps</h2></summary>
+          <p class="section-help">Give adjacent steps the same section title, such as Day before or Cooking. Steps stay in the order shown.</p>
+          <div id="step-builder">${r.steps.map(s=>stepRow(s,r.ingredients,!recipe)).join("")}</div>
+          <button type="button" class="button button-ghost" data-add-step>＋ Add step</button>
+        </details>
         <div class="section-builder"><h2>Photos</h2>${RecipePhotos.render("image-input")}</div>
       </form>`;
   }
-  function ingredientManagerRow(i={name:"",quantity:""}) {
+  function ingredientPreview(ingredient) {
+    const name=String(ingredient.name??"").trim()||"New ingredient";
+    const meta=[String(ingredient.quantity??"").trim(),sectionName(ingredient.section)].filter(Boolean).join(" · ");
+    return {name,meta};
+  }
+  function ingredientManagerRow(i={name:"",quantity:""},open=true) {
+    const {name,meta}=ingredientPreview(i);
     return `<div class="ingredient-manager" data-id="${escapeHtml(i.id||"")}">
-      <label class="field"><span>Ingredient</span><input class="input ingredient-name" value="${escapeHtml(i.name)}" required></label>
-      <label class="field"><span>Quantity</span><input class="input ingredient-quantity" value="${escapeHtml(i.quantity)}" placeholder="500 g"></label>
-      <label class="field section-field"><span>Section (optional)</span><input class="input ingredient-section" value="${escapeHtml(sectionName(i.section))}" list="recipe-section-titles" placeholder="e.g. Sauce"></label>
-      <label class="field prep-field"><span>Prep note (optional)</span><textarea class="input ingredient-prep" rows="2" placeholder="e.g. finely chopped">${escapeHtml(i.prep??"")}</textarea></label>
-      <label class="field tags-field"><span>Tags (optional, comma-separated)</span><input class="input ingredient-tags" value="${escapeHtml(ingredientTerms(i.tags).join(", "))}" placeholder="e.g. beef, steak"></label>
-      <div class="ingredient-row-actions">
-        <span class="ingredient-drag-handle" data-ingredient-drag draggable="true" aria-hidden="true">⋮⋮</span>
-        <button type="button" class="ingredient-move-button" data-move-ingredient="up" aria-label="Move ingredient up" title="Move up">↑</button>
-        <button type="button" class="ingredient-move-button" data-move-ingredient="down" aria-label="Move ingredient down" title="Move down">↓</button>
-        <button type="button" class="remove-button" data-remove-row aria-label="Remove ingredient">×</button>
-      </div>
+      <button type="button" class="ingredient-drag-handle" data-ingredient-drag draggable="true" aria-label="Reorder ${escapeHtml(name)}" aria-describedby="ingredient-reorder-help" title="Reorder ingredient">⋮⋮</button>
+      <details class="ingredient-disclosure"${open?" open":""}>
+        <summary class="ingredient-disclosure-summary"><span class="ingredient-summary-name">${escapeHtml(name)}</span><span class="ingredient-summary-meta"${meta?"":" hidden"}>${escapeHtml(meta)}</span></summary>
+        <div class="ingredient-fields">
+          <label class="field"><span>Ingredient</span><input class="input ingredient-name" value="${escapeHtml(i.name)}" required></label>
+          <label class="field"><span>Quantity</span><input class="input ingredient-quantity" value="${escapeHtml(i.quantity)}" placeholder="500 g"></label>
+          <label class="field section-field"><span>Section (optional)</span><input class="input ingredient-section" value="${escapeHtml(sectionName(i.section))}" list="recipe-section-titles" placeholder="e.g. Sauce"></label>
+          <label class="field prep-field"><span>Prep note (optional)</span><textarea class="input ingredient-prep" rows="2" placeholder="e.g. finely chopped">${escapeHtml(i.prep??"")}</textarea></label>
+          <label class="field tags-field"><span>Tags (optional, comma-separated)</span><input class="input ingredient-tags" value="${escapeHtml(ingredientTerms(i.tags).join(", "))}" placeholder="e.g. beef, steak"></label>
+          <div class="ingredient-row-actions"><button type="button" class="remove-button" data-remove-row aria-label="Remove ingredient">×</button></div>
+        </div>
+      </details>
     </div>`;
   }
   function bindIngredientReordering(manager,onMove) {
-    function syncButtons() {
-      manager.querySelectorAll(".ingredient-manager").forEach(row=>{
-        row.querySelector('[data-move-ingredient="up"]').disabled=!row.previousElementSibling;
-        row.querySelector('[data-move-ingredient="down"]').disabled=!row.nextElementSibling;
-      });
-    }
-    function move(row,target,after) {
+    function move(row,target,after,focusHandle=false) {
       if(!target||target===row||(after?target.nextElementSibling:target.previousElementSibling)===row) return;
+      const handle=row.querySelector("[data-ingredient-drag]");
+      const restoreFocus=focusHandle||document.activeElement===handle;
       if(after) target.after(row);
       else target.before(row);
-      syncButtons();
-      onMove();
+      if(restoreFocus) handle.focus();
+      onMove(row);
     }
-    manager.addEventListener("click",event=>{
-      const button=event.target.closest("[data-move-ingredient]");
-      if(!button||button.disabled) return;
-      const row=button.closest(".ingredient-manager");
-      const down=button.dataset.moveIngredient==="down";
-      move(row,down?row.nextElementSibling:row.previousElementSibling,down);
-      const focus=button.disabled?row.querySelector(down?'[data-move-ingredient="up"]':'[data-move-ingredient="down"]'):button;
-      focus.focus();
+    manager.addEventListener("keydown",event=>{
+      const handle=event.target.closest("[data-ingredient-drag]");
+      if(!handle||!["ArrowUp","ArrowDown"].includes(event.key)) return;
+      event.preventDefault();
+      const row=handle.closest(".ingredient-manager");
+      const down=event.key==="ArrowDown";
+      move(row,down?row.nextElementSibling:row.previousElementSibling,down,true);
     });
-    let dragged=null,dropTarget=null,dropAfter=false;
+    let dragged=null,dropTarget=null,dropAfter=false,touchDrag=null;
     function showDropTarget(row,after=false) {
       if(row===dropTarget&&after===dropAfter) return;
       dropTarget?.classList.remove("is-drop-before","is-drop-after");
@@ -321,50 +358,97 @@ function recipeId(value="") {
       dragged=null;
       showDropTarget(null);
     }
+    function startDrag(row) {
+      endDrag();
+      dragged=row;
+      row.classList.add("is-dragging");
+    }
+    function previewDrop(row,y) {
+      if(!row||row===dragged) { showDropTarget(null); return false; }
+      const bounds=row.getBoundingClientRect();
+      showDropTarget(row,y>bounds.top+bounds.height/2);
+      return true;
+    }
+    function drop() {
+      if(dragged&&dropTarget) move(dragged,dropTarget,dropAfter);
+      endDrag();
+    }
     manager.addEventListener("dragstart",event=>{
       const handle=event.target.closest("[data-ingredient-drag]");
       if(!handle) return;
-      dragged=handle.closest(".ingredient-manager");
+      if(touchDrag) { event.preventDefault(); return; }
+      startDrag(handle.closest(".ingredient-manager"));
       event.dataTransfer.effectAllowed="move";
       event.dataTransfer.setData("text/plain","ingredient");
-      dragged.classList.add("is-dragging");
     });
     manager.addEventListener("dragover",event=>{
-      if(!dragged) return;
-      const row=event.target.closest(".ingredient-manager");
-      if(!row||row===dragged) { showDropTarget(null); return; }
+      if(!dragged||touchDrag||!previewDrop(event.target.closest(".ingredient-manager"),event.clientY)) return;
       event.preventDefault();
       event.dataTransfer.dropEffect="move";
-      const bounds=row.getBoundingClientRect();
-      showDropTarget(row,event.clientY>bounds.top+bounds.height/2);
     });
     manager.addEventListener("dragleave",event=>{
       if(!manager.contains(event.relatedTarget)) showDropTarget(null);
     });
     manager.addEventListener("drop",event=>{
-      if(!dragged||!dropTarget) return;
+      if(!dragged||!dropTarget||touchDrag) return;
       event.preventDefault();
-      move(dragged,dropTarget,dropAfter);
-      endDrag();
+      drop();
     });
     manager.addEventListener("dragend",endDrag);
-    syncButtons();
-    return syncButtons;
+
+    function previewTouchDrop(event) {
+      const row=document.elementFromPoint(event.clientX,event.clientY)?.closest(".ingredient-manager");
+      previewDrop(manager.contains(row)?row:null,event.clientY);
+    }
+    manager.addEventListener("pointerdown",event=>{
+      if(!event.isPrimary||event.pointerType==="mouse"||event.button!==0) return;
+      const handle=event.target.closest("[data-ingredient-drag]");
+      if(!handle) return;
+      touchDrag={id:event.pointerId,row:handle.closest(".ingredient-manager"),x:event.clientX,y:event.clientY};
+      handle.setPointerCapture(event.pointerId);
+    });
+    manager.addEventListener("pointermove",event=>{
+      if(!touchDrag||touchDrag.id!==event.pointerId) return;
+      if(!dragged) {
+        if(Math.hypot(event.clientX-touchDrag.x,event.clientY-touchDrag.y)<6) return;
+        startDrag(touchDrag.row);
+      }
+      previewTouchDrop(event);
+    });
+    manager.addEventListener("pointerup",event=>{
+      if(!touchDrag||touchDrag.id!==event.pointerId) return;
+      if(dragged) previewTouchDrop(event);
+      touchDrag=null;
+      drop();
+    });
+    for(const type of ["pointercancel","lostpointercapture"]) {
+      manager.addEventListener(type,event=>{
+        if(!touchDrag||touchDrag.id!==event.pointerId) return;
+        touchDrag=null;
+        endDrag();
+      });
+    }
   }
-  function stepRow(s=defaultStep, ingredients=[]) {
+  function stepPreview(action) {
+    return highlightTemperatures(String(action??"").trim().replace(/\s+/g," ")||"New step");
+  }
+  function stepRow(s=defaultStep, ingredients=[], open=true) {
     const ids=s.ingredient_ids||[];
     const selected=stepIngredientSummary(ingredients,ids);
     const seconds=stepDurationSeconds(s);
-    return `<div class="step-row" data-stage="${escapeHtml(s.stage||"")}">
-      <label class="field step-instructions"><span>Instructions</span><textarea class="step-action" rows="5" required>${escapeHtml(s.action||"")}</textarea></label>
-      <div class="field"><span>Ingredients</span><button type="button" class="button button-ghost step-ingredients" data-ids="${escapeHtml(ids.join(","))}" title="Choose ingredients">${escapeHtml(selected)}</button></div>
-      <div class="step-timing">
-        <label class="field"><span>Timer minutes</span><input class="input step-duration-minutes" type="number" min="0" max="${maxStepMinutes}" step="1" value="${Math.floor(seconds/60)}"></label>
-        <label class="field"><span>Timer seconds</span><input class="input step-duration-seconds" type="number" min="0" max="59" step="1" value="${seconds%60}"></label>
+    return `<details class="step-row" data-stage="${escapeHtml(s.stage||"")}"${open?" open":""}>
+      <summary class="step-disclosure-summary"><span class="step-summary-action">${stepPreview(s.action)}</span></summary>
+      <div class="step-fields">
+        <label class="field step-instructions"><span>Instructions</span><textarea class="step-action" rows="5" required>${escapeHtml(s.action||"")}</textarea></label>
+        <div class="field"><span>Ingredients</span><button type="button" class="button button-ghost step-ingredients" data-ids="${escapeHtml(ids.join(","))}" title="Choose ingredients">${escapeHtml(selected)}</button></div>
+        <div class="step-timing">
+          <label class="field"><span>Timer minutes</span><input class="input step-duration-minutes" type="number" min="0" max="${maxStepMinutes}" step="1" value="${Math.floor(seconds/60)}"></label>
+          <label class="field"><span>Timer seconds</span><input class="input step-duration-seconds" type="number" min="0" max="59" step="1" value="${seconds%60}"></label>
+        </div>
+        <label class="field section-field"><span>Section (optional)</span><input class="input step-section" value="${escapeHtml(sectionName(s.section))}" list="recipe-section-titles" placeholder="e.g. Day before"></label>
+        <button type="button" class="remove-button" data-remove-row aria-label="Remove step">×</button>
       </div>
-      <label class="field section-field"><span>Section (optional)</span><input class="input step-section" value="${escapeHtml(sectionName(s.section))}" list="recipe-section-titles" placeholder="e.g. Day before"></label>
-      <button type="button" class="remove-button" data-remove-row aria-label="Remove step">×</button>
-    </div>`;
+    </details>`;
   }
   function readStepTimer(row) {
     const minutes=Number(row.querySelector(".step-duration-minutes").value);
@@ -381,10 +465,19 @@ function recipeId(value="") {
     const feedback=bindSaveFeedback(saveButton,editor.querySelector("#recipe-save-status"));
     const ingredientEditor=form.querySelector("#ingredient-editor");
     const ingredientManager=form.querySelector("#ingredient-manager");
+    const reorderStatus=form.querySelector("#ingredient-reorder-status");
+    const stepsEditor=form.querySelector("#steps-editor");
     const stepBuilder=form.querySelector("#step-builder");
     const addIngredient=form.querySelector("[data-add-ingredient]");
     const addStep=form.querySelector("[data-add-step]");
-    ingredientManager.addEventListener("invalid",()=>{ingredientEditor.open=true;},true);
+    ingredientManager.addEventListener("invalid",event=>{
+      ingredientEditor.open=true;
+      event.target.closest(".ingredient-disclosure").open=true;
+    },true);
+    stepBuilder.addEventListener("invalid",event=>{
+      stepsEditor.open=true;
+      event.target.closest(".step-row").open=true;
+    },true);
     const emojiInput=form.querySelector("#emoji");
     const emojiTrigger=form.querySelector("#choose-emoji");
     emojiTrigger.addEventListener("click",()=>{
@@ -557,6 +650,19 @@ function recipeId(value="") {
         onDraftStateChange?.(dirty);
       }
     }
+    function updateIngredientPreview(input) {
+      const row=input.closest(".ingredient-manager");
+      const {name,meta}=ingredientPreview({
+        name:row.querySelector(".ingredient-name").value,
+        quantity:row.querySelector(".ingredient-quantity").value,
+        section:row.querySelector(".ingredient-section").value
+      });
+      row.querySelector(".ingredient-summary-name").textContent=name;
+      const summaryMeta=row.querySelector(".ingredient-summary-meta");
+      summaryMeta.textContent=meta;
+      summaryMeta.hidden=!meta;
+      row.querySelector("[data-ingredient-drag]").setAttribute("aria-label",`Reorder ${name}`);
+    }
 
     cancelButton.addEventListener("click",()=>onCancel?.());
     form.addEventListener("input",event=>{
@@ -565,28 +671,37 @@ function recipeId(value="") {
         sectionEdits.add(input);
         updateSectionTitles();
       }
+      if(input.matches(".ingredient-name,.ingredient-quantity,.ingredient-section")) updateIngredientPreview(input);
+      if(input.matches(".step-action")) {
+        input.closest(".step-row").querySelector(".step-summary-action").innerHTML=stepPreview(input.value);
+      }
       if(input.matches(".ingredient-name") && input.value.trim().toUpperCase()==="ING") {
         openSelector([],true,ids=>{
           const names=ids.map(id=>ingredientName([],id));
           input.value=names.join(", ");
+          updateIngredientPreview(input);
           updateDraftState();
         });
       }
       updateDraftState();
     });
     form.addEventListener("change",updateDraftState);
-    const syncIngredientOrder=bindIngredientReordering(ingredientManager,()=>{
+    bindIngredientReordering(ingredientManager,row=>{
+      const rows=[...ingredientManager.querySelectorAll(".ingredient-manager")];
+      const name=row.querySelector(".ingredient-summary-name").textContent;
+      reorderStatus.textContent=`${name} moved to position ${rows.indexOf(row)+1} of ${rows.length}.`;
       updateSectionTitles();
       updateDraftState();
     });
     addIngredient.addEventListener("click",()=>{
       ingredientManager.insertAdjacentHTML("beforeend",ingredientManagerRow());
-      syncIngredientOrder();
+      ingredientManager.lastElementChild.querySelector(".ingredient-name").focus();
       updateSectionTitles();
       updateDraftState();
     });
     addStep.addEventListener("click",()=>{
       stepBuilder.insertAdjacentHTML("beforeend",stepRow());
+      stepBuilder.lastElementChild.querySelector(".step-action").focus();
       updateSectionTitles();
       updateDraftState();
     });
@@ -598,10 +713,10 @@ function recipeId(value="") {
       if(!confirm(`Remove this ${ingredient?"ingredient":"step"} from the recipe?`)) return;
       const neighbor=row.nextElementSibling||row.previousElementSibling;
       row.remove();
-      if(ingredient) syncIngredientOrder();
       updateSectionTitles();
       updateDraftState();
-      const focus=neighbor?.querySelector("[data-remove-row]")||(ingredient?addIngredient:addStep);
+      const summary=neighbor?.querySelector(ingredient?".ingredient-disclosure-summary":".step-disclosure-summary");
+      const focus=summary||(ingredient?addIngredient:addStep);
       focus.focus();
     });
     stepBuilder.addEventListener("click",event=>{
@@ -667,5 +782,5 @@ function recipeId(value="") {
     });
     return hasUnsavedChanges;
   }
-  return {renderEditor,renderEditorActions,bindEditor,bindSaveFeedback,openSelector,escapeHtml,recipeId,ingredientId,ingredientName,ingredientTerms,permanentIngredients,stepIngredients,stepStageLabel,stepDurationSeconds,stepInstruction,highlightIngredients,mentionedIngredients,sectionName,sectionGroups,meatTypes};
+  return {renderEditor,renderEditorActions,bindEditor,bindSaveFeedback,openSelector,escapeHtml,recipeId,ingredientId,ingredientName,ingredientTerms,permanentIngredients,stepIngredients,stepStageLabel,stepDurationSeconds,stepInstruction,highlightTemperatures,highlightIngredients,mentionedIngredients,sectionName,sectionGroups,meatTypes};
 })();

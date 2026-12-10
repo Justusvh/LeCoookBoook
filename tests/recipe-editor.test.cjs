@@ -35,14 +35,19 @@ function rowControl(row,selector,rowSelector) {
   return control;
 }
 function ingredientRow(ingredient) {
+  const disclosure=node();
+  disclosure.open=false;
   const fields={
     ".ingredient-name":node(ingredient.name),".ingredient-quantity":node(ingredient.quantity),
     ".ingredient-prep":node(ingredient.prep),
     ".ingredient-tags":node(ingredient.tags?.join(", ")),
-    ".ingredient-section":node(typeof ingredient.section==="string"?ingredient.section.trim().replace(/\s+/g," "):"")
+    ".ingredient-section":node(typeof ingredient.section==="string"?ingredient.section.trim().replace(/\s+/g," "):""),
+    ".ingredient-disclosure":disclosure,
+    ".ingredient-disclosure-summary":node(),
+    ".ingredient-summary-name":node(),
+    ".ingredient-summary-meta":node()
   };
-  fields[".ingredient-name"].matches=selector=>selector.split(",").includes(".ingredient-name");
-  fields[".ingredient-section"].matches=selector=>selector.split(",").includes(".ingredient-section");
+  fields[".ingredient-summary-name"].textContent=ingredient.name||"New ingredient";
   const row=node("",fields);
   row.dataset.id=ingredient.id||"";
   row.matches=selector=>selector===".ingredient-manager";
@@ -56,10 +61,9 @@ function ingredientRow(ingredient) {
   };
   fields["[data-ingredient-drag]"]=rowControl(row,"[data-ingredient-drag]",".ingredient-manager");
   fields["[data-remove-row]"]=rowControl(row,"[data-remove-row]",".ingredient-manager");
-  for(const direction of ["up","down"]) {
-    const button=rowControl(row,"[data-move-ingredient]",".ingredient-manager");
-    button.dataset.moveIngredient=direction;
-    fields[`[data-move-ingredient="${direction}"]`]=button;
+  for(const field of [".ingredient-name",".ingredient-quantity",".ingredient-section"]) {
+    fields[field].matches=selector=>selector.split(",").includes(field);
+    fields[field].closest=selector=>selector===".ingredient-disclosure"?disclosure:row.closest(selector);
   }
   return {row,fields};
 }
@@ -71,13 +75,19 @@ function stepRow(step) {
     ".step-duration-minutes":node(Math.floor(duration/60)),
     ".step-duration-seconds":node(duration%60),
     ".step-ingredients":node(),
+    ".step-disclosure-summary":node(),
+    ".step-summary-action":node(),
     ".step-section":node(typeof step.section==="string"?step.section.trim().replace(/\s+/g," "):"")
   };
-  fields[".step-section"].matches=selector=>selector.split(",").includes(".step-section");
   fields[".step-ingredients"].dataset.ids=(step.ingredient_ids||[]).join(",");
   const row=node("",fields);
+  row.open=false;
   row.dataset.stage=step.stage||"";
   row.matches=selector=>selector===".step-row";
+  for(const field of [".step-action",".step-section"]) {
+    fields[field].matches=selector=>selector.split(",").includes(field);
+    fields[field].closest=selector=>row.matches(selector)?row:null;
+  }
   fields["[data-remove-row]"]=rowControl(row,"[data-remove-row]",".step-row");
   return {row,fields};
 }
@@ -126,8 +136,9 @@ function editor(recipe,config={},options={}) {
   const ingredients=recipe.ingredients.map(ingredientRow);
   const steps=recipe.steps.map(stepRow);
   const ingredientManager=rowList(ingredients),stepBuilder=rowList(steps);
-  const ingredientEditor=node();
+  const ingredientEditor=node(),stepsEditor=node(),reorderStatus=node();
   ingredientEditor.open=true;
+  stepsEditor.open=true;
   const saveButton=node();
   const emojiPreview=node();
   emojiPreview.textContent=recipe.imageEmoji||"🍽️";
@@ -139,6 +150,7 @@ function editor(recipe,config={},options={}) {
   const selectors=Object.fromEntries(Object.entries(fields).map(([key,value])=>[`#${key}`,value]));
   Object.assign(selectors,{
     "#ingredient-editor":ingredientEditor,"#ingredient-manager":ingredientManager,"#step-builder":stepBuilder,
+    "#steps-editor":stepsEditor,"#ingredient-reorder-status":reorderStatus,
     "#choose-emoji":emojiTrigger,
     "[data-add-ingredient]":node(),"[data-add-step]":node()
   });
@@ -188,10 +200,10 @@ function editor(recipe,config={},options={}) {
     onSave:async (result,isCurrent,editingId)=>{saved.push(plain(result));return options.onSave ? options.onSave(result,isCurrent,editingId) : true;}
   });
   return {
-    api:Forms,settings:CookbookSettings,fields,ingredients,steps,form,saved,isDirty,saveButton,cancelButton,status,emojiTrigger,emojiPreview,emojiEvents,pickerCalls,draftChanges,confirmationMessages,ingredientEditor,ingredientManager,
+    api:Forms,settings:CookbookSettings,fields,ingredients,steps,form,saved,isDirty,saveButton,cancelButton,status,emojiTrigger,emojiPreview,emojiEvents,pickerCalls,draftChanges,confirmationMessages,ingredientEditor,ingredientManager,stepsEditor,stepBuilder,reorderStatus,
     get modalMarkup(){return modalMarkup;},
     get modalOptionsMarkup(){return modalOptions.innerHTML;},
-    moveIngredient:(index,direction)=>ingredientManager.fire("click",{target:ingredients[index].fields[`[data-move-ingredient="${direction}"]`]}),
+    moveIngredient:(index,key)=>ingredientManager.fire("keydown",{target:ingredients[index].fields["[data-ingredient-drag]"],key}),
     removeRow:(item)=>form.fire("click",{target:item.fields["[data-remove-row]"]}),
     openStepPicker:index=>stepBuilder.fire("click",{target:{closest:()=>steps[index].fields[".step-ingredients"]}}),
     async chooseIngredient(id) {
@@ -260,15 +272,20 @@ test("moving duplicate ingredient rows keeps their values, metadata, and step li
   });
   const session=editor(original);
   const [sauce,topping]=session.ingredients;
-  assert.equal(sauce.fields['[data-move-ingredient="up"]'].disabled,true);
-  assert.equal(topping.fields['[data-move-ingredient="down"]'].disabled,true);
+  const html=session.api.renderEditor(original);
+  assert.doesNotMatch(html,/data-move-ingredient/);
+  assert.match(html,/<button[^>]*data-ingredient-drag draggable="true"[^>]*aria-label="Reorder Oil"/);
+  await session.moveIngredient(0,"ArrowUp");
+  assert.equal(session.ingredients[0].row,sauce.row);
   topping.fields[".ingredient-quantity"].value="3 tbsp";
-  await session.moveIngredient(1,"up");
+  topping.fields[".ingredient-disclosure"].open=true;
+  await session.moveIngredient(1,"ArrowUp");
   assert.equal(session.ingredients[0].row,topping.row);
   assert.equal(session.ingredients[1].row,sauce.row);
-  assert.equal(topping.fields['[data-move-ingredient="up"]'].disabled,true);
-  assert.equal(sauce.fields['[data-move-ingredient="down"]'].disabled,true);
-  await session.moveIngredient(0,"down");
+  assert.equal(topping.fields[".ingredient-disclosure"].open,true);
+  assert.equal(topping.fields["[data-ingredient-drag]"].focused,true);
+  assert.equal(session.reorderStatus.textContent,"Oil moved to position 1 of 2.");
+  await session.moveIngredient(0,"ArrowDown");
   assert.equal(session.ingredients[0].row,sauce.row);
 
   const dataTransfer={setData(type,value){this[type]=value;}};
@@ -286,14 +303,43 @@ test("moving duplicate ingredient rows keeps their values, metadata, and step li
   assert.deepEqual(session.saved[0].steps,original.steps);
 });
 
-test("an invalid ingredient reopens the collapsed ingredient editor",async()=>{
+test("invalid inputs reopen both their row and its editor section",async()=>{
   const original=recipe();
   const session=editor(original);
-  assert.match(session.api.renderEditor(original),/<details[^>]*id="ingredient-editor" open>\s*<summary/);
+  const html=session.api.renderEditor(original);
+  assert.match(html,/<details[^>]*id="ingredient-editor" open>\s*<summary/);
+  assert.match(html,/<details[^>]*id="steps-editor" open>\s*<summary/);
+  assert.match(html,/<details class="ingredient-disclosure">/);
+  assert.match(html,/<details class="step-row" data-stage="cook">/);
+  const blank=session.api.renderEditor();
+  assert.match(blank,/<details class="ingredient-disclosure" open>/);
+  assert.match(blank,/<details class="step-row" data-stage="" open>/);
   session.ingredientEditor.open=false;
+  session.stepsEditor.open=false;
   await session.ingredientManager.fire("invalid",{target:session.ingredients[0].fields[".ingredient-name"]});
+  await session.stepBuilder.fire("invalid",{target:session.steps[0].fields[".step-action"]});
   assert.equal(session.ingredientEditor.open,true);
+  assert.equal(session.ingredients[0].fields[".ingredient-disclosure"].open,true);
+  assert.equal(session.stepsEditor.open,true);
+  assert.equal(session.steps[0].row.open,true);
   assert.equal(session.isDirty(),false);
+});
+
+test("disclosure summaries update with the edited values and highlight step temperatures",async()=>{
+  const session=editor(recipe());
+  const ingredient=session.ingredients[0].fields;
+  ingredient[".ingredient-name"].value="Rice <fresh>";
+  ingredient[".ingredient-quantity"].value="200 g";
+  ingredient[".ingredient-section"].value=" Sauce ";
+  await session.form.fire("input",{target:ingredient[".ingredient-name"]});
+  assert.equal(ingredient[".ingredient-summary-name"].textContent,"Rice <fresh>");
+  assert.equal(ingredient[".ingredient-summary-meta"].textContent,"200 g · Sauce");
+  assert.equal(ingredient["[data-ingredient-drag]"].getAttribute("aria-label"),"Reorder Rice <fresh>");
+  const step=session.steps[0].fields;
+  step[".step-action"].value="Bake at 180 °C.\nCheck <carefully>.";
+  await session.form.fire("input",{target:step[".step-action"]});
+  assert.match(step[".step-summary-action"].innerHTML,/Bake at <span class="temperature-mention">180 °C<\/span>\. Check &lt;carefully&gt;\./);
+  assert.equal(step[".step-action"].value,"Bake at 180 °C.\nCheck <carefully>.");
 });
 
 test("editing ingredient tags cleans and saves terms, and clearing removes the field",async()=>{
