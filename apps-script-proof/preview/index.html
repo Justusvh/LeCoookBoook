@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>LeCoookBoook test</title>
+  <style>
+    :root { color-scheme:light dark; font-family:system-ui,sans-serif; }
+    body { max-width:42rem; margin:2rem auto; padding:0 1rem; }
+    form, label { display:grid; gap:.45rem; }
+    form, ul { margin-block:1.5rem; }
+    input, textarea, button { font:inherit; padding:.55rem; }
+    li { padding-block:.4rem; overflow-wrap:anywhere; }
+    li p { white-space:pre-wrap; }
+    [hidden] { display:none !important; }
+  </style>
+  <script defer src="config.js"></script>
+  <script defer src="preview.js"></script>
+</head>
+<body>
+  <main>
+    <h1>LeCoookBoook test</h1>
+    <p>Use a disposable recipe to check Google sign-in and Drive permissions.</p>
+    <button id="sign-in" type="button" disabled>Sign in with Google</button>
+    <button id="sign-out" type="button" hidden>Sign out</button>
+    <p id="status" role="status">Checking the Apps Script connection…</p>
+    <section id="cookbook" hidden aria-label="Test cookbook">
+      <ul id="recipes"></ul>
+      <form id="recipe-form" hidden>
+        <label>Recipe title<input id="title" maxlength="120" required></label>
+        <label>Note<textarea id="note" maxlength="500" rows="3"></textarea></label>
+        <button id="save" type="submit">Add test recipe</button>
+        <button id="cancel" type="button" hidden>Cancel edit</button>
+      </form>
+    </section>
+  </main>
+</body>
+</html>

@@ -34,7 +34,28 @@ test("the Pages CLI includes local entry points and copies the production config
   assert.ok(assets.length > 10);
   for (const [, file] of assets) assert.ok(existsSync(join(output, file)), `missing ${file}`);
   assert.ok(existsSync(join(output, "vendor", "emoji-picker-element-data-1.9.0", "en.json")));
-  for (const file of ["backend", ".env", ".github", "docs", "tests"]) assert.equal(existsSync(join(output, file)), false);
+  for (const file of ["backend", "apps-script-proof", ".env", ".github", "docs", "tests"]) assert.equal(existsSync(join(output, file)), false);
+});
+
+test("the opt-in Apps Script preview publishes only browser files and keeps the live cookbook configuration", t => {
+  const folder = fixture(t);
+  const scriptURL = "https://script.google.com/macros/s/abc_123/exec";
+  const output = stagePages({output:join(folder,"site"), appsScriptProofURL:scriptURL});
+  const proof = join(output,"apps-script-proof");
+  const context = {window:{}};
+  runInNewContext(readFileSync(join(proof,"config.js"),"utf8"),context);
+  assert.equal(context.window.LECOOOKBOOOK_APPS_SCRIPT_PROOF_URL,scriptURL);
+  assert.ok(existsSync(join(proof,"index.html")));
+  assert.ok(existsSync(join(proof,"preview.js")));
+  for (const file of ["Code.gs", "Auth.gs", "ProofDrive.gs", "appsscript.json", "fixture"]) {
+    assert.equal(existsSync(join(proof,file)),false);
+  }
+  assert.deepEqual(readFileSync(join(output,"config.js")),readFileSync(join(root,"config.js")));
+  for (const url of ["https://example.com/exec", "https://script.google.com/macros/s/abc/dev", `${scriptURL}?q=1`]) {
+    const invalid = join(folder,"invalid-proof");
+    assert.throws(() => stagePages({output:invalid,appsScriptProofURL:url}),/proof URL.*\/exec/);
+    assert.equal(existsSync(invalid),false);
+  }
 });
 
 test("preview changes only the staged config and excludes extra files from asset directories", t => {

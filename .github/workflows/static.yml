@@ -41,7 +41,14 @@ jobs:
       - name: Stamp app version
         run: node scripts/stamp-version.cjs
       - name: Stage browser files
-        run: node scripts/stage-pages.cjs _site
+        env:
+          APPS_SCRIPT_PROOF_URL: ${{ vars.APPS_SCRIPT_PROOF_URL }}
+        run: |
+          if [ -n "$APPS_SCRIPT_PROOF_URL" ]; then
+            node scripts/stage-pages.cjs _site --apps-script-proof-url "$APPS_SCRIPT_PROOF_URL"
+          else
+            node scripts/stage-pages.cjs _site
+          fi
       - name: Setup Pages
         uses: actions/configure-pages@v5
       - name: Upload artifact

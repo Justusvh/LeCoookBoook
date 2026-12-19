@@ -85,6 +85,8 @@ Follow the [Google sign-in and Drive setup guide](docs/google-auth-drive.md) to 
 
 For deployment, follow the [staging and production rollout](docs/google-auth-drive.md#staging-and-production-rollout). It includes the isolated preview build, Linux service configuration, HTTPS checks, and cutover steps.
 
+The [Apps Script proof](docs/apps-script-proof.md) tests the no-VM path on a disposable recipe file before adapting the main cookbook backend.
+
 ## Legacy direct Drive setup during migration
 
 Because this app uses Google OAuth in the browser, it must run on an HTTP(S) origin (not `file://`).

@@ -13,6 +13,7 @@ const publicFiles = [
   "vendor/emoji-picker-element-1.30.0/picker.js", "vendor/emoji-picker-element-data-1.9.0/LICENSE",
   "vendor/emoji-picker-element-data-1.9.0/en.json"
 ];
+const proofPages = ["index.html", "preview.js"];
 
 function parsePublicURL(value, label) {
   let url;
@@ -27,7 +28,7 @@ function updateConfig(source, field, value) {
   return source.replace(property, (_, prefix) => prefix + JSON.stringify(value));
 }
 
-function stagePages({root = projectRoot, output, backendOrigin, privacyPolicyURL} = {}) {
+function stagePages({root = projectRoot, output, backendOrigin, privacyPolicyURL, appsScriptProofURL} = {}) {
   if (typeof output !== "string" || !output.trim()) throw new Error("Specify a new Pages output directory.");
   const target = resolve(output);
   const source = realpathSync(root);
@@ -50,6 +51,19 @@ function stagePages({root = projectRoot, output, backendOrigin, privacyPolicyURL
     if (url.protocol !== "https:") throw new Error("The privacy policy URL must use HTTPS.");
     config = updateConfig(config, "privacyPolicyUrl", url.href);
   }
+  let proofURL;
+  if (appsScriptProofURL !== undefined) {
+    const url = parsePublicURL(appsScriptProofURL, "The Apps Script proof URL");
+    if (!/^https:\/\/script\.google\.com\/macros\/s\/[A-Za-z0-9_-]+\/exec$/.test(url.href)) {
+      throw new Error("The Apps Script proof URL must be a public script.google.com /exec deployment URL, without a query or fragment.");
+    }
+    proofURL = url.href;
+    for (const file of proofPages) {
+      const path = join(source, "apps-script-proof", "preview", file);
+      if (realpathSync(path) !== path || !statSync(path).isFile()) throw new Error(`Expected a regular public proof file at ${file}.`);
+      files.push({path, file:join("apps-script-proof",file)});
+    }
+  }
 
   mkdirSync(target);
   for (const {path, file} of files) {
@@ -59,19 +73,21 @@ function stagePages({root = projectRoot, output, backendOrigin, privacyPolicyURL
       writeFileSync(destination, config, "utf8");
     } else copyFileSync(path, destination);
   }
+  if (proofURL) writeFileSync(join(target,"apps-script-proof","config.js"),`window.LECOOOKBOOOK_APPS_SCRIPT_PROOF_URL = ${JSON.stringify(proofURL)};\n`,`utf8`);
   return target;
 }
 
 if (require.main === module) {
   try {
     const {values, positionals} = parseArgs({allowPositionals:true, options:{
-      "backend-origin":{type:"string"}, "privacy-policy-url":{type:"string"}, help:{type:"boolean"}
+      "backend-origin":{type:"string"}, "privacy-policy-url":{type:"string"}, "apps-script-proof-url":{type:"string"}, help:{type:"boolean"}
     }});
     if (values.help) {
-      console.log("Usage: node scripts/stage-pages.cjs <new-output-directory> [--backend-origin <origin>] [--privacy-policy-url <url>]");
+      console.log("Usage: node scripts/stage-pages.cjs <new-output-directory> [--backend-origin <origin>] [--privacy-policy-url <url>] [--apps-script-proof-url <url>]");
     } else {
       if (positionals.length !== 1) throw new Error("Specify one new Pages output directory. Use --help for usage.");
-      const output = stagePages({output:positionals[0], backendOrigin:values["backend-origin"], privacyPolicyURL:values["privacy-policy-url"]});
+      const output = stagePages({output:positionals[0], backendOrigin:values["backend-origin"], privacyPolicyURL:values["privacy-policy-url"],
+        appsScriptProofURL:values["apps-script-proof-url"]});
       console.log(`Staged Pages files in ${output}`);
     }
   } catch (error) {
