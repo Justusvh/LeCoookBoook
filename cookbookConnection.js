@@ -2,6 +2,7 @@ const CookbookConnection = (() => {
   const HANDOFF_KEY = "lecoookboook.google-handoff.v1";
   const SESSION_KEY = "lecoookboook.cookbook-session.v1";
   const SCRIPT_SESSION_KEY = "lecoookboook.apps-script-session.v1";
+  const PUBLIC_CATALOG_KEY = "lecoookboook.live-public-catalog.v1";
   const TOKEN = /^[A-Za-z0-9_-]{43}$/;
   const errors = {
     denied:"Google sign-in was cancelled or declined. Sign in again when ready.",
@@ -12,8 +13,7 @@ const CookbookConnection = (() => {
     unavailable:"The cookbook could not complete Google sign-in. Try again or contact the cookbook administrator."
   };
 
-  function readOnlyCatalog() { return window.LECOOOKBOOOK_CONFIG?.appsScriptCatalogMode === "read-only"; }
-  function appsScriptMode() { return readOnlyCatalog() || Boolean(window.LECOOOKBOOOK_CONFIG?.appsScriptUrl); }
+  function appsScriptMode() { return Boolean(window.LECOOOKBOOOK_CONFIG?.appsScriptUrl); }
 
   function scriptURL() {
     const url = window.LECOOOKBOOOK_CONFIG.appsScriptUrl;
@@ -41,7 +41,6 @@ const CookbookConnection = (() => {
   }
 
   async function start() {
-    if (readOnlyCatalog()) throw readOnlyError();
     const target = appsScriptMode() ? scriptURL() : backend();
     if (!window.isSecureContext || !crypto.subtle) throw new Error("Open the hosted HTTPS cookbook to sign in with Google.");
     const verifier = base64url(crypto.getRandomValues(new Uint8Array(32)));
@@ -67,10 +66,6 @@ const CookbookConnection = (() => {
   function takeHandoff() {
     const fragment = new URLSearchParams(location.hash.slice(1));
     if (!fragment.has("auth") && !fragment.has("auth_error")) return null;
-    if (readOnlyCatalog()) {
-      history.replaceState(history.state, "", "#/");
-      return null;
-    }
     let pending;
     try {
       pending = JSON.parse(sessionStorage.getItem(HANDOFF_KEY));
@@ -85,7 +80,6 @@ const CookbookConnection = (() => {
   }
 
   function load() {
-    if (readOnlyCatalog()) return null;
     try {
       const script = appsScriptMode();
       const saved = JSON.parse(script ? localStorage.getItem(SCRIPT_SESSION_KEY) : sessionStorage.getItem(SESSION_KEY));
@@ -110,21 +104,49 @@ const CookbookConnection = (() => {
     return `${backend()}${path}`;
   }
 
-  function catalogURL() { return new URL("public-cookbook/catalog.json", location.href); }
+  function validatePublicCatalog({recipes,settings,assets} = {}) {
+    if (!Array.isArray(recipes) || !settings || !Array.isArray(assets) ||
+        recipes.some(recipe => typeof recipe?.id !== "string" || recipe.pending || recipe.canModify !== false || Object.hasOwn(recipe,"author"))) {
+      throw new Error("The public cookbook has an invalid format.");
+    }
+    return {recipes,settings,assets};
+  }
 
-  function catalogPhoto(path) {
-    return typeof path === "string" && /^photos\/(?:v1-)?[A-Za-z0-9_-]{16,96}\.(?:png|webp|jpg|gif|avif)$/.test(path)
-      ? new URL(path, catalogURL()).href : "";
+  function cachedPublicCatalog() {
+    try {
+      const saved = JSON.parse(localStorage.getItem(PUBLIC_CATALOG_KEY));
+      return saved?.origin === scriptURL() ? validatePublicCatalog(saved.catalog) : null;
+    } catch { return null; }
   }
 
   async function loadPublicCatalog() {
-    const response = await fetch(catalogURL().href, {
-      credentials:"omit", cache:"no-cache", redirect:"error", signal:AbortSignal.timeout(20000)
-    });
-    if (!response.ok) throw new Error("Could not load the published cookbook.");
-    const {recipes,settings,photos} = await response.json();
-    if (!Array.isArray(recipes) || !settings) throw new Error("The published cookbook has an invalid format.");
-    return {recipes,settings,photos};
+    const catalog = validatePublicCatalog(await scriptRequest("publicCatalog", {}, {timeout:20000}));
+    try { localStorage.setItem(PUBLIC_CATALOG_KEY, JSON.stringify({origin:scriptURL(), catalog})); }
+    catch { /* The live cookbook is still usable without browser storage. */ }
+    return catalog;
+  }
+
+  async function loadPublicPhoto({recipeId,name,key}) {
+    const address = new URL(location.pathname, location.origin);
+    address.searchParams.set("public-recipe-photo", key);
+    let cache;
+    try {
+      cache = await window.caches?.open("lecoookboook.public-recipe-photos.v1");
+      const hit = await cache?.match(address.href);
+      if (hit) return await hit.blob();
+    } catch { /* Private browsing can disable the photo cache. */ }
+
+    const photo = await scriptRequest("publicImage", {recipeId,name,key}, {binary:true,timeout:20000});
+    if (cache && photo.size <= 2 * 1024 * 1024) void cachePublicPhoto(cache,address.href,photo);
+    return photo;
+  }
+
+  async function cachePublicPhoto(cache,address,photo) {
+    try {
+      await cache.put(address, new Response(photo));
+      const keys = await cache.keys();
+      await Promise.all(keys.slice(0, Math.max(0, keys.length - 40)).map(key => cache.delete(key)));
+    } catch { /* The requested photo can be displayed without caching it. */ }
   }
 
   function responseError(status, detail) {
@@ -132,12 +154,8 @@ const CookbookConnection = (() => {
     return Object.assign(error, {status, reason:detail.reason, savedRecipe:detail.savedRecipe, recipeSaved:Boolean(detail.savedRecipe)});
   }
 
-  function readOnlyError() {
-    return responseError(403, {reason:"readOnlyCatalog", message:"Recipe contributions are currently unavailable."});
-  }
-
-  async function scriptRequest(action, fields, {binary=false}={}) {
-    const signal = AbortSignal.timeout(90000);
+  async function scriptRequest(action, fields, {binary=false,timeout=90000}={}) {
+    const signal = AbortSignal.timeout(timeout);
     try {
       // A simple POST can follow the ContentService redirect without cookies or a preflight.
       const response = await fetch(scriptURL(), {
@@ -154,7 +172,7 @@ const CookbookConnection = (() => {
       }
       return new Blob([Uint8Array.from(atob(base64), character => character.charCodeAt(0))], {type:mimeType});
     } catch (error) {
-      if (signal.aborted) throw Object.assign(new Error("Apps Script took too long to respond. Check whether your change was saved before retrying."), {reason:"driveRequestTimeout"});
+      if (signal.aborted) throw Object.assign(new Error(timeout < 90000 ? "The public cookbook took too long to respond." : "Apps Script took too long to respond. Check whether your change was saved before retrying."), {reason:"driveRequestTimeout"});
       if (error instanceof TypeError) throw new Error("Could not reach Apps Script. Check your connection and try again.");
       throw error;
     }
@@ -181,10 +199,6 @@ const CookbookConnection = (() => {
   }
 
   async function request(path, {token, method="GET", body, binary=false}={}) {
-    if (readOnlyCatalog()) {
-      if (path === "/api/cookbook" && method === "GET") return loadPublicCatalog();
-      throw readOnlyError();
-    }
     if (appsScriptMode()) return routeScriptRequest(path, {token,method,body,binary});
     const url = endpoint(path);
     const controller = new AbortController();
@@ -232,7 +246,7 @@ const CookbookConnection = (() => {
   }
 
   async function contributorRequest(action, session, fields={}) {
-    if (readOnlyCatalog() || !appsScriptMode()) throw readOnlyError();
+    if (!appsScriptMode()) throw responseError(403, {reason:"contributionsUnavailable", message:"Contributor management is unavailable."});
     if (!validSession(session) || session.expiresAt <= Date.now()) {
       throw responseError(401, {reason:"sessionExpired", message:"Sign in to the cookbook again to continue."});
     }
@@ -253,6 +267,6 @@ const CookbookConnection = (() => {
     if (token) await request("/auth/logout", {token, method:"POST"});
   }
 
-  return {start, takeHandoff, load, clear, exchange, endpoint, request, logout, catalogPhoto, loadPublicCatalog,
+  return {start, takeHandoff, load, clear, exchange, endpoint, request, logout, cachedPublicCatalog, loadPublicCatalog, loadPublicPhoto,
     contributorRequest, contributorIdentity};
 })();

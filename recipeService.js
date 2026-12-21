@@ -18,10 +18,10 @@ const RecipeService = (() => {
   let driveSession = 0;
   let managedSession = null;
   let managedRecipes = [];
-  let publishedPhotos = new Map();
+  let publicPhotoAssets = new Map();
+  const scriptPhotos = new Map();
 
-  function readOnlyCatalog() { return window.LECOOOKBOOOK_CONFIG?.appsScriptCatalogMode==="read-only"; }
-  function appsScriptMode() { return readOnlyCatalog()||Boolean(window.LECOOOKBOOOK_CONFIG?.appsScriptUrl); }
+  function appsScriptMode() { return Boolean(window.LECOOOKBOOOK_CONFIG?.appsScriptUrl); }
   function managedMode() { return appsScriptMode()||Boolean(window.LECOOOKBOOOK_CONFIG?.googleAuthBackendUrl); }
 
   const seed = [
@@ -244,6 +244,7 @@ const RecipeService = (() => {
       const local=managedLocalRecipes();
       if(local.some(recipe=>recipe.id===id)) localStorage.setItem(MANAGED_LOCAL_KEY,JSON.stringify(local.filter(recipe=>recipe.id!==id)));
       releaseRecipeImages(id);
+      pruneScriptPhotos(id);
       if(restored) await loadManagedRecipeImages([restored]);
       return restored;
     }
@@ -289,25 +290,66 @@ const RecipeService = (() => {
     settingsBaseline=null;
     managedSession=null;
     managedRecipes=[];
-    publishedPhotos.clear();
+    publicPhotoAssets.clear();
+    for(const entry of scriptPhotos.values()) if(entry.source) URL.revokeObjectURL(entry.source);
+    scriptPhotos.clear();
     for (const id of imageURLs.keys()) releaseRecipeImages(id);
     releaseBackgroundImage();
   }
-  function publicPhoto(recipe,path,photos=publishedPhotos) {
-    return recipe&&!recipe.pending ? photos.get(JSON.stringify([recipe.id,path])) : "";
+  function scriptPhotoRequest(recipeId,path) {
+    if(!appsScriptMode()||!managedImageName(path)) return null;
+    const recipe=managedRecipes.find(item=>item.id===recipeId);
+    if(!recipe?.image_paths?.includes(path)) return null;
+    const id=JSON.stringify([recipeId,path]);
+    const asset=recipe.pending?null:publicPhotoAssets.get(id);
+    return asset||managedSession ? {id,asset,version:asset?.key||recipe} : null;
+  }
+  function canLoadRecipeImage(recipeId,path) { return Boolean(scriptPhotoRequest(recipeId,path)); }
+  function loadRecipeImage(recipeId,path) {
+    const request=scriptPhotoRequest(recipeId,path);
+    if(!request) return Promise.resolve("");
+    const {id,asset,version}=request;
+    const cached=scriptPhotos.get(id);
+    if(cached?.version===version) return cached.pending;
+    if(cached?.source) URL.revokeObjectURL(cached.source);
+    const entry={version,source:"",pending:null};
+    const image=asset?CookbookConnection.loadPublicPhoto(asset):managedRequest(managedImagePath(recipeId,path),{binary:true});
+    entry.pending=image.then(blob=>{
+      if(scriptPhotos.get(id)!==entry||scriptPhotoRequest(recipeId,path)?.version!==version||
+        !blob.size||!blob.type.startsWith("image/")||blob.type==="image/svg+xml") return "";
+      entry.source=URL.createObjectURL(blob);
+      return entry.source;
+    }).catch(()=> "").finally(()=>{
+      if(!entry.source&&scriptPhotos.get(id)===entry) scriptPhotos.delete(id);
+    });
+    scriptPhotos.set(id,entry);
+    return entry.pending;
   }
   function imageSource(recipeId, path) {
+    if(appsScriptMode()) {
+      const request=scriptPhotoRequest(recipeId,path);
+      const entry=request&&scriptPhotos.get(request.id);
+      return entry?.version===request?.version ? entry?.source||"" : "";
+    }
     const source=imageURLs.get(recipeId)?.get(path);
     if(source) return source;
-    if(!managedSession) {
-      const recipe=managedRecipes.find(item=>item.id===recipeId);
-      if(recipe?.image_paths?.includes(path)) {
-        if(appsScriptMode()) return CookbookConnection.catalogPhoto(path);
-        if(managedImageName(path)) return CookbookConnection.endpoint(managedImagePath(recipeId,path));
-      }
+    if(!managedSession&&managedImageName(path)&&managedRecipes.some(item=>item.id===recipeId&&item.image_paths?.includes(path))) {
+      return CookbookConnection.endpoint(managedImagePath(recipeId,path));
     }
-    if(appsScriptMode()&&managedSession) return publicPhoto(managedRecipes.find(item=>item.id===recipeId),path)||"";
     return "";
+  }
+  function setPublicPhotoAssets(assets) {
+    publicPhotoAssets=new Map(assets.filter(asset=>typeof asset?.recipeId==="string"&&managedImageName(asset.name)&&
+      /^[A-Za-z0-9_-]{43}$/.test(asset.key||"")).map(asset=>[JSON.stringify([asset.recipeId,asset.name]),asset]));
+  }
+  function pruneScriptPhotos(recipeId) {
+    for(const [id,entry] of scriptPhotos) {
+      const [idForPhoto,path]=JSON.parse(id);
+      if(recipeId!==undefined&&recipeId!==idForPhoto) continue;
+      if(scriptPhotoRequest(idForPhoto,path)?.version===entry.version) continue;
+      if(entry.source) URL.revokeObjectURL(entry.source);
+      scriptPhotos.delete(id);
+    }
   }
   function releaseRecipeImages(recipeId) {
     for (const url of imageURLs.get(recipeId)?.values() || []) URL.revokeObjectURL(url);
@@ -627,7 +669,6 @@ const RecipeService = (() => {
     return Boolean(currentAuthor&&recipe.author===currentAuthor);
   }
   function canModifyRecipe(recipe) {
-    if(readOnlyCatalog()) return false;
     if(managedMode()) {
       const shared=managedRecipes.find(item=>item.id===recipe?.id);
       if(shared) return canCreateRecipe()&&shared.canModify===true;
@@ -636,7 +677,7 @@ const RecipeService = (() => {
     return canManageCookbook()||isRecipeAuthor(recipe);
   }
   function canCreateRecipe() {
-    return !readOnlyCatalog()&&(!managedMode()||["writer","admin"].includes(managedSession?.actor.role));
+    return !managedMode()||["writer","admin"].includes(managedSession?.actor.role);
   }
   function canRateRecipe(recipe) { return !managedMode()||canModifyRecipe(recipe); }
   async function withRecipeAuthor(recipe,existing,verifiedOwner) {
@@ -841,9 +882,20 @@ const RecipeService = (() => {
     settingsBaseline=settings;
   }
   async function initManaged(authorization=null,{publicCatalog=null}={}) {
-    if(readOnlyCatalog()) authorization=null;
-    // Keep serving the guest catalog while its signed-in replacement loads.
+    // Serve cached public recipes while the live result or the signed-in catalog loads.
     if(!authorization||!publicCatalog) disconnectDrive();
+    if(!authorization&&appsScriptMode()) {
+      const cached=CookbookConnection.cachedPublicCatalog();
+      if(cached) {
+        try {
+          const settings=CookbookSettings.normalize(cached.settings);
+          const recipes=cached.recipes.map(recipe=>CookbookSettings.normalizeRecipe(recipe,settings));
+          applyManagedSettings(settings,null);
+          setPublicPhotoAssets(cached.assets);
+          managedRecipes=recipes;
+        } catch { /* A newer catalog will replace an unreadable browser copy. */ }
+      }
+    }
     return listManaged(authorization,publicCatalog);
   }
   async function listManaged(authorization=managedSession,publicCatalog=null) {
@@ -851,16 +903,11 @@ const RecipeService = (() => {
     const catalog=publicCatalog&&!authorization?publicCatalog:managedRequest("/api/cookbook",{},authorization);
     const photoCatalog=appsScriptMode()&&authorization
       ? (publicCatalog||CookbookConnection.loadPublicCatalog()).catch(()=>null) : null;
-    const [{recipes,settings},snapshot]=await Promise.all([catalog,photoCatalog]);
+    const [result,snapshot]=await Promise.all([catalog,photoCatalog]);
     assertDriveSession(session);
-    const photos=Array.isArray(snapshot?.photos)?new Map(snapshot.photos.flatMap(photo=>{
-      const source=CookbookConnection.catalogPhoto(photo?.path);
-      return source&&typeof photo.recipeId==="string"&&managedImageName(photo.name)
-        ? [[JSON.stringify([photo.recipeId,photo.name]),source]] : [];
-    })):publishedPhotos;
-    const checked=CookbookSettings.normalize(settings,{strict:true});
-    const loaded=recipes.map(recipe=>CookbookSettings.normalizeRecipe(recipe,checked));
-    const albums=authorization?await fetchManagedRecipeImages(loaded,authorization,photos):[];
+    const checked=CookbookSettings.normalize(result.settings,{strict:true});
+    const loaded=result.recipes.map(recipe=>CookbookSettings.normalizeRecipe(recipe,checked));
+    const albums=authorization&&!appsScriptMode()?await fetchManagedRecipeImages(loaded,authorization):[];
     try {
       assertDriveSession(session);
       applyManagedSettings(checked,authorization);
@@ -868,15 +915,21 @@ const RecipeService = (() => {
       storeManagedRecipeImages(albums,false);
       throw error;
     }
-    publishedPhotos=photos;
+    const assets=(authorization?snapshot:result)?.assets;
+    if(Array.isArray(assets)) setPublicPhotoAssets(assets);
     managedRecipes=loaded;
     managedSession=authorization;
+    pruneScriptPhotos();
     storeManagedRecipeImages(albums,true);
     return getCache();
   }
-  function updateManagedRecipe(recipe) {
+  function updateManagedRecipe(recipe,{photosChanged=false}={}) {
     const updated=CookbookSettings.normalizeRecipe(recipe);
+    if(photosChanged) {
+      for(const path of updated.image_paths||[]) publicPhotoAssets.delete(JSON.stringify([updated.id,path]));
+    }
     managedRecipes=[updated,...managedRecipes.filter(item=>item.id!==updated.id)];
+    pruneScriptPhotos(updated.id);
     return updated;
   }
   async function publishRecipe(recipe) {
@@ -884,7 +937,7 @@ const RecipeService = (() => {
       throw recipePermissionError("publish");
     }
     const result=await managedRequest(`${managedRecipePath(recipe.id)}/publish`,{method:"POST",body:{revision:recipe.pendingRevision}});
-    return updateManagedRecipe(result);
+    return updateManagedRecipe(result,{photosChanged:true});
   }
   async function saveManaged(recipe,{local=false}={}) {
     const existing=getCache().find(item=>item.id===recipe.id);
@@ -901,9 +954,9 @@ const RecipeService = (() => {
     const path=creating?"/api/recipes":managedRecipePath(recipe.id);
     const session=driveSession;
     let updated;
-    try { updated=updateManagedRecipe(await managedRequest(path,{method:creating?"POST":"PUT",body:CookbookSettings.normalizeRecipe(merged)})); }
+    try { updated=updateManagedRecipe(await managedRequest(path,{method:creating?"POST":"PUT",body:CookbookSettings.normalizeRecipe(merged)}),{photosChanged:true}); }
     catch(error) {
-      if(session===driveSession&&error.savedRecipe) error.savedRecipe=updateManagedRecipe(error.savedRecipe);
+      if(session===driveSession&&error.savedRecipe) error.savedRecipe=updateManagedRecipe(error.savedRecipe,{photosChanged:true});
       throw error;
     }
     const localRecipes=managedLocalRecipes();
@@ -915,19 +968,15 @@ const RecipeService = (() => {
     assertDriveSession(session,updated);
     return updated;
   }
-  async function fetchManagedRecipeImages(recipes,authorization,photos) {
-    const session=driveSession;
+  async function fetchManagedRecipeImages(recipes,authorization) {
     const albums=recipes.map(recipe=>({recipe,images:new Map()}));
     const requests=albums.flatMap(({recipe,images})=>[...new Set(recipe.image_paths||[])]
-      .filter(name=>managedImageName(name)&&!publicPhoto(recipe,name,photos))
+      .filter(managedImageName)
       .map(name=>({id:recipe.id,name,images})));
-    const batchSize=appsScriptMode()?4:Math.max(1,requests.length);
-    for(let start=0;start<requests.length&&session===driveSession;start+=batchSize) {
-      await Promise.allSettled(requests.slice(start,start+batchSize).map(async ({id,name,images})=>{
-        const blob=await managedRequest(managedImagePath(id,name),{binary:true},authorization);
-        if(blob.type.startsWith("image/")&&blob.type!=="image/svg+xml") images.set(name,URL.createObjectURL(blob));
-      }));
-    }
+    await Promise.allSettled(requests.map(async ({id,name,images})=>{
+      const blob=await managedRequest(managedImagePath(id,name),{binary:true},authorization);
+      if(blob.type.startsWith("image/")&&blob.type!=="image/svg+xml") images.set(name,URL.createObjectURL(blob));
+    }));
     return albums;
   }
   function storeManagedRecipeImages(albums,active) {
@@ -941,8 +990,9 @@ const RecipeService = (() => {
     }
   }
   async function loadManagedRecipeImages(recipes) {
+    if(appsScriptMode()) return;
     const session=driveSession;
-    const albums=await fetchManagedRecipeImages(recipes,managedSession,publishedPhotos);
+    const albums=await fetchManagedRecipeImages(recipes,managedSession);
     storeManagedRecipeImages(albums,session===driveSession);
   }
   function managedImage(name,path) {
@@ -962,7 +1012,7 @@ const RecipeService = (() => {
     return pending;
   }
   return {
-    list,save,rate,remove,publishRecipe,initDrive,initManaged,disconnectDrive,getCache,imageSource,
+    list,save,rate,remove,publishRecipe,initDrive,initManaged,disconnectDrive,getCache,imageSource,canLoadRecipeImage,loadRecipeImage,
     isRecipeAuthor,canModifyRecipe,canCreateRecipe,canRateRecipe,canManageCookbook,getAuthor:()=>managedSession?.actor.email||currentAuthor,loadAppBackgroundImage,appBackgroundImageSource,
     getCookbookSettings,saveCookbookSettings
   };
