@@ -2,6 +2,7 @@ const Inventory = (() => {
   const HISTORY_KEY = "lecoookboook.cooking-history.v1";
   const LEGACY_HISTORY_KEY = "lecoookboook.pantry.v1";
   const SETTINGS_KEY = "lecoookboook.settings.v1";
+  const ACCOUNT_PREFERENCES_KEY = "lecoookboook.account-preferences.v1";
   const preferenceKeys = ["theme","backgroundFile","backgroundSaturation","backgroundOpacity","cookingTextColors",
     "permanentIngredients","defaultUnitSystem","defaultServings"];
   let accountPreferences = null;
@@ -124,10 +125,25 @@ const Inventory = (() => {
     const fallback = {theme:"system",originColors:{India:"#FF9933",France:"#0055A4",Italy:"#009246"}};
     try { return {...fallback,...JSON.parse(localStorage.getItem(SETTINGS_KEY))}; } catch { return fallback; }
   }
-  function setAccountPreferences(preferences) {
+  function cachedAccountPreferences(session) {
+    if (!session?.actor.sub || session.expiresAt <= Date.now()) return null;
+    try {
+      const saved = JSON.parse(localStorage.getItem(ACCOUNT_PREFERENCES_KEY));
+      const preferences = saved?.preferences;
+      if (saved?.origin === session.origin && saved.sub === session.actor.sub &&
+          preferences && typeof preferences === "object" && !Array.isArray(preferences)) return preferences;
+    } catch { /* The browser may not have a usable copy. */ }
+    return null;
+  }
+  function setAccountPreferences(preferences, session) {
     accountPreferences = preferences === null ? null : Object.fromEntries(
       preferenceKeys.filter(key=>Object.hasOwn(preferences,key)).map(key=>[key,preferences[key]])
     );
+    const sub = session?.actor.sub;
+    if (!sub) return;
+    try {
+      localStorage.setItem(ACCOUNT_PREFERENCES_KEY, JSON.stringify({origin:session.origin, sub, preferences:accountPreferences}));
+    } catch { /* Account preferences still work without browser storage. */ }
   }
   function getSettings() {
     const settings = getDeviceSettings();
@@ -207,7 +223,7 @@ const Inventory = (() => {
   }
   return {
     ingredients,categories,ingredientInfo,getCookedHistory,completeCooking,removeCookedRecipe,
-    getSettings,saveSettings,setAccountPreferences,originKey,originName,originColors,registerOrigin
+    getSettings,saveSettings,cachedAccountPreferences,setAccountPreferences,originKey,originName,originColors,registerOrigin
   };
 })();
 

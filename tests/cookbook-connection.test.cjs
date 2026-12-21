@@ -45,7 +45,7 @@ function page({hash="#/recipe/a%20b", appsScriptUrl="", sessionStorage=storage()
     crypto:webcrypto,btoa,atob,Blob,Response,TextEncoder,URL,URLSearchParams,AbortController,AbortSignal,setTimeout,clearTimeout,sessionStorage,localStorage,fetch:fetchImpl,
     ...browser
   });
-  return {...context,location,navigations,sessionStorage,localStorage};
+  return {...context,location,navigations,sessionStorage,localStorage,document:browser.document};
 }
 
 const appsScriptUrl = "https://script.google.com/macros/s/fixture-deployment/exec";
@@ -54,9 +54,8 @@ const soupPhoto = {recipeId:"soup",name:"soup.png",key:"p".repeat(43),mimeType:"
 const photoBytes = {mimeType:"image/png",base64:"AQID"};
 const publicCatalog = (recipes=[soup],assets=[soupPhoto]) => ({recipes,settings:{},assets});
 
-function contributorStartup(preferencesReply={ok:true,data:{preferences:null}}) {
+function contributorStartup(preferencesReply={ok:true,data:{preferences:null}},localStorage=storage()) {
   const actor = {sub:"contributor-account",email:"writer@example.org",role:"writer"};
-  const localStorage = storage();
   localStorage.setItem("lecoookboook.apps-script-session.v1",JSON.stringify({token,origin:appsScriptUrl,expiresAt:Date.now()+60000,actor}));
   const requests = [], renders = [];
   const catalog = Promise.withResolvers(), session = Promise.withResolvers();
@@ -146,6 +145,30 @@ test("a session rejected on refresh leaves the live public cookbook open",async(
   assert.deepEqual([...requests].sort(),["publicCatalog","session"]);
 });
 
+test("a signed-in refresh applies cached preferences before Google loads and then applies the latest preferences",async()=>{
+  const first=contributorStartup({ok:true,data:{preferences:{theme:"dark",backgroundFile:"easter.png",defaultServings:4}}});
+  first.catalog.resolve(ok(publicCatalog()));
+  first.session.resolve(ok({actor:first.actor}));
+  first.list.resolve(ok({recipes:[soup],settings:{}}));
+  await first.startup;
+
+  const refreshed=contributorStartup({ok:true,data:{preferences:{theme:"light"}}},first.localStorage);
+  assert.equal(refreshed.document.documentElement.dataset.theme,"dark");
+  assert.equal(refreshed.inventory.getSettings().backgroundFile,"easter.png");
+  assert.equal(refreshed.inventory.getSettings().defaultServings,4);
+  assert.equal(refreshed.recipes.canCreateRecipe(),false);
+  assert.equal(refreshed.requests.includes("getPreferences"),false);
+
+  refreshed.session.resolve(ok({actor:refreshed.actor}));
+  await nextTurn();
+  assert.equal(refreshed.document.documentElement.dataset.theme,"light");
+  assert.equal(refreshed.inventory.getSettings().backgroundFile,undefined);
+  assert.equal(refreshed.inventory.getSettings().defaultServings,undefined);
+  refreshed.catalog.resolve(ok(publicCatalog()));
+  refreshed.list.resolve(ok({recipes:[soup],settings:{}}));
+  await refreshed.startup;
+});
+
 test("an expired preferences session removes contributor recipes even if their load succeeded",async()=>{
   const {actor,connection,recipes,renders,catalog,session,list,startup}=contributorStartup({ok:false,status:401,reason:"sessionExpired"});
   catalog.resolve(ok(publicCatalog()));
@@ -212,7 +235,10 @@ test("an Apps Script reader loads saved account preferences across browsers with
   assert.equal(firstBrowser.inventory.getSettings().defaultUnitSystem,undefined);
 
   const otherAccount=signIn(deviceStorage,otherAccountToken,{...reader,sub:"other-account",email:"other@example.org"});
-  await otherAccount.app.init();
+  const otherStartup=otherAccount.app.init();
+  assert.equal(otherAccount.document.documentElement.dataset.theme,"light");
+  assert.equal(otherAccount.inventory.getSettings().backgroundFile,"easter.png");
+  await otherStartup;
   assert.equal(otherAccount.inventory.getSettings().theme,"system");
   assert.equal(otherAccount.inventory.getSettings().defaultUnitSystem,undefined);
   assert.deepEqual(requests,[
@@ -233,16 +259,19 @@ test("preference autosave carries over browser defaults once and queues edits du
   }));
   const firstSave=Promise.withResolvers();
   const saves=[];
-  const {app,inventory}=page({hash:"#/settings",appsScriptUrl,localStorage,render:()=>{},fetchImpl:async(url,options)=>{
+  let preferences=null;
+  const setup={hash:"#/settings",appsScriptUrl,localStorage,render:()=>{},fetchImpl:async(url,options)=>{
     assert.equal(url,appsScriptUrl);
     const request=JSON.parse(options.body);
     if(request.action==="publicCatalog") return ok(publicCatalog([],[]));
-    if(request.action==="getPreferences") return response({ok:true,data:{preferences:null}});
+    if(request.action==="getPreferences") return ok({preferences});
     assert.equal(request.action,"savePreferences");
     saves.push(request);
     if(saves.length===1) return firstSave.promise;
-    return response({ok:true,data:{preferences:{theme:"dark",permanentIngredients:["Salt","Paprika"],...request.preferences}}});
-  }});
+    preferences={theme:"dark",permanentIngredients:["Salt","Paprika"],...request.preferences};
+    return ok({preferences});
+  }};
+  const {app,inventory}=page(setup);
   await app.init();
   app.queueAccountPreferences({theme:"dark"});
   app.queueAccountPreferences({backgroundOpacity:50});
@@ -259,6 +288,12 @@ test("preference autosave carries over browser defaults once and queues edits du
   assert.equal(inventory.getSettings().defaultServings,3);
   assert.equal(inventory.getSettings().recipeServingCounts.soup,6);
   assert.deepEqual(JSON.parse(localStorage.getItem(settingsKey)),deviceSettings);
+
+  const refreshed=page(setup);
+  const startup=refreshed.app.init();
+  assert.equal(refreshed.document.documentElement.dataset.theme,"dark");
+  assert.equal(refreshed.inventory.getSettings().defaultServings,3);
+  await startup;
 });
 
 test("account preferences use signed-in Apps Script actions for reads and writes",async()=>{

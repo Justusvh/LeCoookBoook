@@ -50,14 +50,21 @@ const App = (() => {
 
   async function init() {
     bindGlobal();
+    const managed=managedDrive();
+    const handoff=managed?CookbookConnection.takeHandoff():null;
+    const cached=managed&&!handoff?CookbookConnection.load():null;
+    const preferences=Inventory.cachedAccountPreferences(cached);
+    if(preferences!==null) {
+      Inventory.setAccountPreferences(preferences);
+      accountPreferencesStored=true;
+    }
     applyTheme();
     recipes=RecipeService.getCache();
-    if(managedDrive()) {
+    if(managed) {
       DriveOAuthCache.clear();
-      const handoff=CookbookConnection.takeHandoff();
       managedCatalogStatus="loading";
       route();
-      await connectManagedOnLoad(handoff);
+      await connectManagedOnLoad(handoff,{cached});
       return;
     }
     loadDirectGoogleDriveClient();
@@ -1456,7 +1463,7 @@ const App = (() => {
       }
       const result=await CookbookConnection.request("/api/preferences",{token:authorization.token,method:"PUT",body});
       if(managedAuthorization?.token!==authorization.token) return;
-      useAccountPreferences(result);
+      useAccountPreferences(result,authorization);
       accountPreferencesMessage="Preferences saved to your Google account.";
       if(previousUnitSystem!==RecipeUnits.defaultSystem()) {
         try { ShoppingList.resetUnitsToDefault(); }
@@ -1489,11 +1496,11 @@ const App = (() => {
     accountPreferencesFailed=false;
     void flushAccountPreferences();
   }
-  function useAccountPreferences({preferences}) {
+  function useAccountPreferences({preferences},authorization) {
     if(preferences!==null&&(!preferences||typeof preferences!=="object"||Array.isArray(preferences))) {
       throw new Error("The cookbook returned invalid account preferences.");
     }
-    Inventory.setAccountPreferences(preferences);
+    Inventory.setAccountPreferences(preferences,authorization);
     accountPreferencesStored=preferences!==null;
   }
   function legacyContributorEmailHint(email) {
@@ -2099,7 +2106,8 @@ const App = (() => {
     try {
       const result=await CookbookConnection.request("/api/preferences",{token:authorization.token});
       if(managedAuthorization?.token!==authorization.token) return;
-      useAccountPreferences(result);
+      useAccountPreferences(result,authorization);
+      applyTheme();
       accountPreferencesMessage="";
     } catch(error) {
       if(managedAuthorization?.token!==authorization.token) return;
@@ -2107,12 +2115,11 @@ const App = (() => {
       accountPreferencesMessage="Could not load preferences from your Google account. Reload the page to try again.";
     }
   }
-  async function connectManagedOnLoad(handoff,{verified=false}={}) {
+  async function connectManagedOnLoad(handoff,{verified=false,cached=handoff?null:(managedAuthorization||CookbookConnection.load())}={}) {
     if(handoff?.error) {
       toast(handoff.error);
       return loadManagedGuest();
     }
-    const cached=handoff?null:(managedAuthorization||CookbookConnection.load());
     if(!handoff&&!cached) return loadManagedGuest();
     if(cached?.expiresAt<=Date.now()) return expireManagedConnection(cached.token);
     connectingDrive=true;
@@ -2140,7 +2147,6 @@ const App = (() => {
       const preferencesError=await preferencesLoad;
       if(managedAuthorization?.token!==authorization.token) return;
       if(preferencesError) throw preferencesError;
-      applyTheme();
       if(driveConnected) void refreshBackgroundImage();
       managedExpired=false;
       managedWriteUnavailable=false;
