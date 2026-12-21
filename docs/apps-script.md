@@ -39,8 +39,16 @@ node -e 'console.log(require("node:crypto").randomBytes(32).toString("base64url"
 
 Find the active endpoint by reading `appsScriptUrl` in the configuration script loaded by the deployed Pages homepage. Builds from this layout load `frontend/config.js`, and the Pages workflow can set the value through `COOKBOOK_CONTRIBUTOR_SCRIPT_URL`.
 
+Use the commit that matches the active Apps Script version as the deployed revision. From the repository root, compare it with the release commit using the [release preparation script](../scripts/prepare-apps-script-release.cjs). Omit `RELEASE_COMMIT` to use `HEAD`.
+
+```sh
+node scripts/prepare-apps-script-release.cjs DEPLOYED_COMMIT RELEASE_COMMIT
+```
+
+If the runtime matches, skip the Apps Script rollout. When it changes, the script prints a temporary directory containing the release's combined `Code.gs` and `appsscript.json`, with copies from the deployed commit in `baseline/`. Check the editor's source and manifest against the baseline and reconcile differences before applying the release. For a project with a single script file, use the combined `Code.gs`. If the project uses separate files, apply the changed files from the release commit. When the release changes the manifest, apply those changes to the deployment's manifest.
+
 1. Before updating an existing deployment, register its `COOKBOOK_FRONTEND_URL` under **Authorized redirect URIs** on the existing Google OAuth client. Confirm that the registered URI matches the script property exactly, including its trailing slash.
-2. Update the contributor Apps Script project and select **Deploy → Manage deployments → Edit → New version → Deploy** on its active web app. Reuse the active `/exec` URL and keep the existing credentials and auth key to preserve saved sessions. [Manage Apps Script deployments](https://developers.google.com/apps-script/concepts/deployments)
+2. Update the contributor Apps Script project and select **Deploy → Manage deployments → Edit → New version → Deploy** on its active web app. Include the release commit in the version description for the next rollout. Reuse the active `/exec` URL and keep the existing credentials and auth key to preserve saved sessions. [Manage Apps Script deployments](https://developers.google.com/apps-script/concepts/deployments)
 3. Before deploying Pages, verify that an anonymous request to the Apps Script `/exec` URL with the `text/plain` JSON body `{"action":"publicCatalog"}` returns the cookbook. Verify that only shared recipes and their photos appear.
 4. In GitHub **Settings → Secrets and variables → Actions**, set the repository variable `COOKBOOK_CONTRIBUTOR_SCRIPT_URL` to that `/exec` URL. Set the optional `COOKBOOK_PRIVACY_POLICY_URL` to the published policy for contributor accounts. [Google OAuth branding](https://developers.google.com/identity/verification/authentication-verification)
 5. Release Pages promptly after the script checks pass. Merge the app changes to `main` or run **Deploy static content to Pages** in GitHub Actions. Reload any cookbook tabs opened before the Pages release before starting sign-in.
