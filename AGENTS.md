@@ -27,13 +27,13 @@ Support only the current implementation and data formats. When replacing behavio
 
 ## Google Apps Script
 
-Use `$cookbook-apps-script` whenever working on or deploying the cookbook's Apps Script web app.
+Use `$cookbook-apps-script` for cookbook deploy requests and whenever working on the cookbook's Apps Script web app.
 
 ## Finish a task
 
 - **`finalise` / `finalize`** means check, commit, and push all intended project updates, clean up Git, then archive the current Codex chat.
-- **`deploy`** means check, commit, and push the intended updates, then verify the release is live. Keep the chat open for a deploy-only request.
-- **`finalise and deploy`** means complete the Git and live checks before archiving. Pushing to `main` automatically triggers GitHub Pages.
+- **`deploy`** means release all current intended updates and every previously finalised update still awaiting deployment. Complete the Git and live checks and keep the chat open for a deploy-only request.
+- **`finalise and deploy`** means complete the Git and live checks for the same deployment scope before archiving. Pushing to `main` automatically triggers GitHub Pages.
 
 ### Git
 
@@ -43,9 +43,10 @@ Use `$cookbook-apps-script` whenever working on or deploying the cookbook's Apps
 
 ### Live deployment
 
-1. Check which components the update affects before pushing the Pages release. Use the deployment guides from the release revision. If an active Apps Script web app needs an update, follow [the Apps Script guide](docs/apps-script.md) and release it at its existing `/exec` URL, before Pages when the frontend depends on the new script. For an active managed Node backend, follow [the backend rollout guide](docs/google-auth-drive.md#staging-and-production-rollout) and run `node deploy/smoke-check.mjs` with the production URLs and the configured public/private mode. Use the existing production setup and verify each changed component that serves the live app.
-2. Track `Deploy static content to Pages` (`.github/workflows/static.yml`) for the release commit on `main`. Use the GitHub connector or Actions. For a commit already on `main`, reuse the successful release if it passes the live checks, or dispatch the workflow if a rebuild is needed.
-3. Wait for the deployment to succeed, load [the live cookbook](https://justusvh.github.io/LeCoookBoook/), and compare the full `commit` in a cache-busted `version.js` against the release SHA. If another deployment has superseded it, verify the live SHA contains the intended updates. Smoke-test the affected live behavior and report the URL and verified SHA. If a necessary rollout or check remains blocked, report the specific blocker and keep the chat open.
+1. Establish the full release scope before pushing the Pages release. Fetch `origin/main` and any delivery branches with known finalised updates awaiting deployment. Include those updates through the normal delivery path. Compare the intended release with the version running on each active component to identify pending changes. Check for pending Apps Script or managed Node changes even when Pages already serves a commit containing them.
+2. Use the deployment guides from the release revision. If an active Apps Script web app needs an update, follow [the Apps Script guide](docs/apps-script.md) and release it at its existing `/exec` URL, before Pages when the frontend depends on the new script. For an active managed Node backend, follow [the backend rollout guide](docs/google-auth-drive.md#staging-and-production-rollout) and run `node deploy/smoke-check.mjs` with the production URLs and the configured public/private mode. Use the existing production setup and verify each changed component that serves the live app.
+3. Track `Deploy static content to Pages` (`.github/workflows/static.yml`) for the release commit on `main`. Use the GitHub connector or Actions. For a commit already on `main`, reuse the successful release if it passes the live checks, or dispatch the workflow if a rebuild is needed.
+4. Wait for the deployment to succeed, load [the live cookbook](https://justusvh.github.io/LeCoookBoook/), and compare the full `commit` in a cache-busted `version.js` against the release SHA. If another deployment has superseded it, verify the live SHA contains all intended frontend updates. Smoke-test the affected live behavior and report the URL and verified SHA. If a necessary rollout or check remains blocked, report the specific blocker and keep the chat open.
 
 ### Archive the chat
 
