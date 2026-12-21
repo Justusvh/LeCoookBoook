@@ -1281,8 +1281,8 @@ const App = (() => {
         <p class="sr-only" id="category-reorder-status" role="status"></p>
         <button type="button" class="button button-ghost" id="add-category">＋ Add category</button>
       </fieldset>
-      <h3>Cuisine colors</h3>
-      <div id="cuisine-colors">${Object.entries(cookbook.originColors).map(([name,color])=>cuisineColorRow(name,color)).join("")}</div>
+      <h3 id="cuisine-colors-heading">Cuisine colors</h3>
+      <div class="cuisine-color-list" id="cuisine-colors" role="region" aria-labelledby="cuisine-colors-heading" tabindex="0">${Object.entries(cookbook.originColors).map(([name,color])=>cuisineColorRow(name,color)).join("")}</div>
       <button type="button" class="button button-ghost" id="add-cuisine">＋ Add cuisine</button>
       <p class="small" id="cookbook-save-status" role="status"></p>
       <button type="button" class="button button-ghost" id="retry-cookbook-save" hidden>Retry saving cookbook settings</button>
