@@ -127,7 +127,7 @@ textarea { min-height:96px; padding:12px; resize:vertical; }
 .recipe-card { min-height:300px; position:relative; cursor:pointer; transition:transform var(--transition),box-shadow var(--transition); }
 .recipe-card:hover { transform:translateY(-3px); box-shadow:var(--shadow-lg); }
 .cuisine-strip { height:7px; width:100%; }
-.card-image { position:relative; height:190px; background:linear-gradient(135deg,#FED7AA,#FDE68A); display:grid; place-items:center; overflow:hidden; }
+.card-image { position:relative; height:190px; background:linear-gradient(135deg,#FED7AA,#FDE68A); display:grid; grid-template:minmax(0,1fr) / minmax(0,1fr); place-items:center; overflow:hidden; }
 .advance-prep-badge { position:absolute; top:10px; right:10px; display:inline-flex; align-items:center; gap:6px; max-width:calc(100% - 20px); padding:4px 9px; border:1px solid var(--primary); border-radius:999px; background:var(--surface); color:var(--text-primary); font-size:12px; font-weight:700; line-height:1.5; }
 .advance-prep-badge > span { font-size:18px; line-height:1; }
 .advance-prep-notice { margin-top:16px; padding:12px 14px; border:1px solid var(--primary); border-inline-start-width:4px; border-radius:var(--radius-md); background:var(--surface-raised); color:var(--text-primary); overflow-wrap:anywhere; }
