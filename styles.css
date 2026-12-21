@@ -387,8 +387,8 @@ textarea { min-height:96px; padding:12px; resize:vertical; }
 .shopping-recipe > strong { flex:1 1 100%; min-width:0; overflow-wrap:anywhere; }
 .shopping-search-results .shopping-recipe > strong { flex-basis:120px; }
 .shopping-recipe-action { min-height:44px; padding-inline:12px; }
-.shopping-quantity-control { display:flex; align-items:center; gap:8px; min-height:44px; cursor:pointer; }
-.shopping-quantity-control input,.shopping-item input { flex:none; width:20px; height:20px; accent-color:var(--accent); cursor:pointer; }
+.shopping-source-control { display:flex; align-items:center; gap:8px; min-height:44px; cursor:pointer; }
+.shopping-source-control input,.shopping-item input { flex:none; width:20px; height:20px; accent-color:var(--accent); cursor:pointer; }
 .shopping-recipe-controls { display:flex; align-items:center; gap:8px; color:var(--text-secondary); font-size:14px; }
 .shopping-recipe-controls .input { width:88px; min-height:44px; }
 .shopping-list-card ul { margin:0; padding:0; list-style:none; }
@@ -400,7 +400,7 @@ textarea { min-height:96px; padding:12px; resize:vertical; }
 .shopping-item-warning,.shopping-item-sources { display:block; margin-top:4px; font-size:13px; }
 .shopping-item-warning { color:var(--text-secondary); }
 @media screen {
-  .shopping-page:not(:has(#shopping-show-quantities:checked)) :is(.shopping-item-quantity,.shopping-item-sources) { display:none; }
+  .shopping-page:not(:has(#shopping-show-recipes:checked)) .shopping-item-sources { display:none; }
 }
 .shopping-item:has(input:checked) .shopping-item-label { opacity:.65; }
 .shopping-item:has(input:checked) .shopping-item-label strong { text-decoration:line-through; }

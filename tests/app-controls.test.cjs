@@ -139,23 +139,31 @@ test("removing a permanent ingredient clears matching pending input while keepin
   input.value="sALt";
   input.setCustomValidity=message=>{input.validationMessage=message;};
   input.reportValidity=()=>!input.validationMessage;
-  const read=api.bindPermanentIngredients(["Salt","Pepper"],()=>{});
+  let updates=0;
+  api.bindPermanentIngredients(["Salt","Pepper"],()=>{updates++;});
   await form.fire("submit");
   assert.match(input.validationMessage,/already on the list/);
+  assert.equal(updates,0);
 
   const firstRemove={dataset:{removePermanentIngredient:"0"}};
   const clickRemove=()=>list.fire("click",{target:{closest:()=>firstRemove}});
   await clickRemove();
   assert.equal(input.value,"");
-  const snapshot=read();
-  assert.deepEqual(plain(snapshot),["Pepper"]);
+  assert.equal(input.validationMessage,"");
+  assert.match(list.innerHTML,/<span>Pepper<\/span>/);
+  assert.doesNotMatch(list.innerHTML,/<span>Salt<\/span>/);
+  assert.equal(updates,1);
 
   input.value="Za'atar";
   await clickRemove();
   assert.equal(empty.hidden,false);
   assert.equal(input.value,"Za'atar");
-  assert.deepEqual(plain(read()),["Za'atar"]);
-  assert.deepEqual(plain(snapshot),["Pepper"]);
+  assert.equal(list.innerHTML,"");
+  assert.equal(updates,2);
+  await form.fire("submit");
+  assert.equal(empty.hidden,true);
+  assert.match(list.innerHTML,/<span>Za&#039;atar<\/span>/);
+  assert.equal(updates,3);
 });
 
 test("recipe rating renders five accessible stars filled from the left and permits a viewer's rating",async()=>{

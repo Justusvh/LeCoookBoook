@@ -183,7 +183,7 @@ const ShoppingList = (() => {
             <div class="shopping-unit-control"><span class="${unitSystem === "metric" ? "is-active" : ""}" aria-hidden="true">Metric</span><button type="button" class="shopping-unit-toggle" id="shopping-unit-toggle" role="switch" aria-label="Use imperial units" aria-checked="${unitSystem === "imperial"}"><span class="shopping-unit-track" aria-hidden="true"><span class="shopping-unit-thumb"></span></span></button><span class="${unitSystem === "imperial" ? "is-active" : ""}" aria-hidden="true">Imperial</span></div>
           </div>
           ${syncError ? `<p class="shopping-warning" role="alert">Could not update your shopping list. Check that browser storage is available.</p>` : ""}
-          <div class="shopping-actions"><button class="button button-ghost" type="button" id="shopping-copy" ${items.length ? "" : "disabled"}>Copy list</button><button class="button button-ghost" type="button" id="shopping-print" ${items.length ? "" : "disabled"}>Print</button><button class="button button-ghost" type="button" id="shopping-clear" ${items.length || plan.length ? "" : "disabled"}>Clear list</button><label class="shopping-quantity-control"><input type="checkbox" id="shopping-show-quantities">Show quantities</label></div>
+          <div class="shopping-actions"><button class="button button-ghost" type="button" id="shopping-copy" ${items.length ? "" : "disabled"}>Copy list</button><button class="button button-ghost" type="button" id="shopping-print" ${items.length ? "" : "disabled"}>Print</button><button class="button button-ghost" type="button" id="shopping-clear" ${items.length || plan.length ? "" : "disabled"}>Clear list</button><label class="shopping-source-control"><input type="checkbox" id="shopping-show-recipes">Show relevant recipe</label></div>
           <ul class="shopping-items" role="list">${renderItems(items)}</ul>
           ${items.length ? "" : `<p class="shopping-empty">Search for a recipe to start your list.</p>`}
           <textarea class="input shopping-copy-fallback" id="shopping-copy-fallback" aria-label="Shopping list to copy" readonly hidden></textarea>
@@ -197,7 +197,7 @@ const ShoppingList = (() => {
     const search = page.querySelector("#shopping-search");
     const searchResults = page.querySelector("#shopping-search-results");
     const searchStatus = page.querySelector("#shopping-search-status");
-    const quantityToggle = page.querySelector("#shopping-show-quantities");
+    const recipeToggle = page.querySelector("#shopping-show-recipes");
     const selectedIds = new Set(getState().selections.map(recipe => recipe.id));
     const available = [...new Map(recipes.map(recipe => [String(recipe.id),recipe])).values()]
       .filter(recipe => !selectedIds.has(String(recipe.id)))
@@ -239,10 +239,10 @@ const ShoppingList = (() => {
 
     function redraw(focus) {
       const query = search.value;
-      const showQuantities = quantityToggle.checked;
+      const showRecipes = recipeToggle.checked;
       page.outerHTML = render(recipes);
       document.getElementById("shopping-search").value = query;
-      document.getElementById("shopping-show-quantities").checked = showQuantities;
+      document.getElementById("shopping-show-recipes").checked = showRecipes;
       bind(recipes,{toast,onChange});
       if(focus) document.querySelector(focus)?.focus();
       onChange();
