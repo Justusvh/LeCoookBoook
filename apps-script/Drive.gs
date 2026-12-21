@@ -258,10 +258,9 @@ const AppsScriptDrive = (() => {
     return {file, raw, value:settingShape(raw)};
   }
 
-  function recordFor(drafts, id, create = false) {
+  function recordFor(drafts, id) {
     const name = `recipe-${keyed(id)}`;
-    let folder = unique(drafts.getFoldersByName(name), "There are duplicate private contributions for this recipe.");
-    if (!folder && create) folder = drafts.createFolder(name);
+    const folder = unique(drafts.getFoldersByName(name), "There are duplicate private contributions for this recipe.");
     if (!folder) return null;
     const file = unique(folder.getFilesByName(recordName), "There are duplicate private contribution records.");
     const record = file && readJson(file);
@@ -285,11 +284,6 @@ const AppsScriptDrive = (() => {
     return records;
   }
 
-  function editable(actor, current, entry) {
-    return actor.role === "admin" || (actor.role === "writer" && entry?.record?.owner === actor.sub &&
-      (!current || entry.record.publishedFileId === current.file.getId()));
-  }
-
   function seesPending(actor, entry) {
     return entry?.record?.pending && (actor.role === "admin" || (actor.role === "writer" && actor.sub === entry.record.owner));
   }
@@ -305,7 +299,7 @@ const AppsScriptDrive = (() => {
       const current = matches[0];
       const entry = records.get(id);
       if (seesPending(actor, entry)) recipes.push(pendingView(entry.record.pending));
-      else if (current) recipes.push(visible(current.recipe, matches.length === 1 && editable(actor, current, entry)));
+      else if (current) recipes.push(visible(current.recipe, matches.length === 1 && actor.role !== "reader"));
     }
     return {recipes, settings:readSettings(root).value};
   }
@@ -378,51 +372,45 @@ const AppsScriptDrive = (() => {
     return files.length === 1 ? files[0] : null;
   }
 
-  function draftRecipe(actor, id, input, previous) {
+  function recipeForSave(actor, id, input, previous) {
     if (!isRecipe(input) || input.id !== id || !input.title.trim()) throw invalid("A recipe needs its original ID and a title.");
     const fields = recipeFields(input, true);
-    if (actor.role !== "admin" && typeof input.human === "boolean" && input.human !== (previous?.human === true)) {
-      throw failure(403, "humanMarkerOwnerRequired", "Only a cookbook admin can change the Human marker.");
-    }
     const recipe = {...previous, ...fields, id, title:fields.title.trim()};
     recipe.ingredients = recipe.ingredients ?? [];
     recipe.steps = recipe.steps ?? [];
     if (!recipe.category?.trim()) recipe.category = "Uncategorized";
     if (!previous) recipe.author = actor.email;
-    if (actor.role !== "admin") {
-      if (previous && has(previous, "human")) recipe.human = previous.human;
-      else delete recipe.human;
-    }
     if (!recipe.advance_prep || !recipe.advance_prep_note?.trim()) delete recipe.advance_prep_note;
     delete recipe.canModify;
     delete recipe.pending;
     return recipe;
   }
 
-  function writeDraft(actor, id, input, location, entry) {
-    const original = entry.record?.pending?.recipe || location?.recipe;
-    const recipe = draftRecipe(actor, id, input, original);
+  function writeRecipeVersion(actor, id, input, root, location, entry) {
+    const pending = seesPending(actor, entry) ? entry.record.pending : null;
+    const original = pending?.recipe || location?.recipe;
+    const recipe = recipeForSave(actor, id, input, original);
     const {paths, uploads} = imagesFor(input.image_paths, original?.image_paths);
     recipe.image_paths = paths;
-    const pending = entry.record?.pending;
-    const record = {
-      id, owner:entry.record?.owner || actor.sub,
-      publishedFileId:entry.record?.publishedFileId,
-      pending:{base:pending ? pending.base : location ? keyed(JSON.stringify(location.recipe)) : null, recipe}
-    };
+    const folder = pending ? entry.folder : location?.folder || updatedLocation(root, recipe);
     for (const {name, bytes, mime} of uploads) {
-      if (!namedImage(entry.folder, name)) entry.folder.createFile(Utilities.newBlob(bytes, mime, name));
+      if (!namedImage(folder, name)) folder.createFile(Utilities.newBlob(bytes, mime, name));
     }
-    const file = writeJson(entry.folder, entry.file, recordName, record);
-    return {record, file, folder:entry.folder};
+    if (pending) {
+      const updated = {...pending, recipe};
+      writeJson(folder, entry.file, recordName, {...entry.record, pending:updated});
+      return pendingView(updated);
+    }
+    writeJson(folder, location?.file, `${slug(recipe.title)}.json`, recipe);
+    return visible(recipe, true);
   }
 
-  function updatedLocation(root, recipe, entry) {
+  function updatedLocation(root, recipe) {
     const recipes = unique(root.getFoldersByName("recipes"), "The cookbook has duplicate recipes folders.") || root.createFolder("recipes");
     const categoryName = slug(recipe.category);
     const category = unique(recipes.getFoldersByName(categoryName), "The cookbook has duplicate category folders.") || recipes.createFolder(categoryName);
     // Use a recipe-specific folder so a retry can find uploads left behind by a failed save.
-    const name = `recipe-${keyed(entry.record.id).slice(0, 22)}`;
+    const name = `recipe-${keyed(recipe.id).slice(0, 22)}`;
     return unique(category.getFoldersByName(name), "The cookbook has duplicate folders for this recipe.") || category.createFolder(name);
   }
 
@@ -435,7 +423,7 @@ const AppsScriptDrive = (() => {
     if (currentVersion !== targetVersion && ((current && currentVersion !== base) || (!current && base !== null))) {
       throw conflict("The published recipe changed after submission. Withdraw this draft and submit it again.");
     }
-    const folder = current?.folder || updatedLocation(root, recipe, entry);
+    const folder = current?.folder || updatedLocation(root, recipe);
     for (const name of new Set(recipe.image_paths || [])) {
       if (!assetName.test(name) || namedImage(folder, name)) continue;
       const photo = namedImage(entry.folder, name);
@@ -459,14 +447,8 @@ const AppsScriptDrive = (() => {
       const prior = recordFor(drafts, id);
       if (creating && (location || prior?.record?.pending)) throw failure(409, "recipeAlreadyExists", "A recipe with this ID already exists.");
       if (!creating && !location && !seesPending(actor, prior)) throw missing();
-      if (!creating && !editable(actor, location, prior)) {
-        throw failure(403, "recipeOwnedByAnotherAuthor", "Only this recipe's verified creator or a cookbook admin can edit it.");
-      }
       rateLimit(actor);
-      const entry = prior || recordFor(drafts, id, true);
-      const saved = writeDraft(actor, id, input, location, entry);
-      if (actor.role === "admin" && !prior?.record?.pending) return publishEntry(root, saved, location);
-      return pendingView(saved.record.pending);
+      return writeRecipeVersion(actor, id, input, root, location, prior);
     });
   }
 
@@ -496,13 +478,9 @@ const AppsScriptDrive = (() => {
       const location = matches[0];
       const prior = recordFor(drafts, id);
       if (!location && !seesPending(actor, prior)) throw missing();
-      if (!editable(actor, location, prior)) throw failure(403, "recipeOwnedByAnotherAuthor", "You can only rate your own recipes.");
       rateLimit(actor);
-      const original = prior?.record?.pending?.recipe || location.recipe;
-      const entry = prior || recordFor(drafts, id, true);
-      const saved = writeDraft(actor, id, {...original, rating}, location, entry);
-      if (actor.role === "admin" && !prior?.record?.pending) return publishEntry(root, saved, location);
-      return pendingView(saved.record.pending);
+      const original = seesPending(actor, prior) ? prior.record.pending.recipe : location.recipe;
+      return writeRecipeVersion(actor, id, {...original, rating}, root, location, prior);
     });
   }
 
@@ -523,13 +501,13 @@ const AppsScriptDrive = (() => {
         }
         if (!entry.record.publishedFileId) entry.folder.setTrashed(true);
         else writeJson(entry.folder, entry.file, recordName, {id, owner:entry.record.owner, publishedFileId:entry.record.publishedFileId});
-        return {publishedChanged:false, recipe:current ? visible(current.recipe, matches.length === 1 && editable(actor, current, entry)) : null};
+        return {publishedChanged:false, recipe:current ? visible(current.recipe, matches.length === 1) : null};
       }
-      requireAdmin(actor);
       if (!matches.length) throw missing();
       if (matches.length > 1) throw conflict("Resolve duplicate recipes before deleting this ID.");
+      rateLimit(actor);
       matches[0].file.setTrashed(true);
-      if (entry) entry.folder.setTrashed(true);
+      if (entry && !entry.record?.pending) entry.folder.setTrashed(true);
       return {publishedChanged:true, recipe:null};
     });
   }

@@ -3,6 +3,10 @@ const cookbookFrontendURLPattern = /^https:\/\/[a-z\d][a-z\d.-]*\.[a-z]{2,}(?:\/
 const cookbookDriveIdPattern = /^[A-Za-z0-9_-]+$/;
 const cookbookHandoffErrors = new Set(["invalid_state", "denied", "google_error", "google_unavailable", "unverified_identity"]);
 const cookbookMaxRequestBytes = 24 * 1024 * 1024;
+const cookbookPublicRevisionProperty = "COOKBOOK_PUBLIC_REVISION";
+const cookbookCatalogCacheSeconds = 120;
+const cookbookCatalogChunkSize = 96 * 1024;
+const cookbookCatalogMaxChunks = 16;
 
 function cookbookConfig_() {
   const values = PropertiesService.getScriptProperties().getProperties();
@@ -14,16 +18,16 @@ function cookbookConfig_() {
     googleClientId:get("GOOGLE_CLIENT_ID"),
     googleClientSecret:get("GOOGLE_CLIENT_SECRET"),
     authKey:get("AUTH_KEY"),
-    exportKey:get("EXPORT_KEY"),
     driveFolderId:get("DRIVE_FOLDER_ID"),
     draftsFolderId:get("DRAFTS_FOLDER_ID"),
+    publicRevision:values[cookbookPublicRevisionProperty] || "initial",
     adminEmails:list("ADMIN_EMAILS"),
     adminSubjects:list("ADMIN_SUBJECTS")
   };
   if (!cookbookFrontendURLPattern.test(config.frontendURL) || !cookbookScriptURLPattern.test(config.redirectUri) ||
       !/^[A-Za-z0-9_-]+\.apps\.googleusercontent\.com$/.test(config.googleClientId) || !config.googleClientSecret ||
-      !cookbookAuthOpaqueValue.test(config.authKey) || (config.exportKey && (!cookbookAuthOpaqueValue.test(config.exportKey) || config.authKey === config.exportKey)) ||
-      !cookbookDriveIdPattern.test(config.driveFolderId) || !cookbookDriveIdPattern.test(config.draftsFolderId) ||
+      !cookbookAuthOpaqueValue.test(config.authKey) || !cookbookDriveIdPattern.test(config.driveFolderId) ||
+      !cookbookDriveIdPattern.test(config.draftsFolderId) ||
       config.driveFolderId === config.draftsFolderId) {
     throw cookbookAuthError_(503, "setupRequired", "Configure the cookbook's Apps Script properties.");
   }
@@ -76,35 +80,73 @@ function cookbookRequest_(event) {
   throw cookbookAuthError_(400, "invalidRequest", "This cookbook request could not be read.");
 }
 
-function cookbookPublicationQueued_() {
-  try { return requestCookbookPublication_() === true; }
-  catch { return false; }
+function cookbookPublicCatalogChanged_(savedRecipe) {
+  // A concurrent read of an earlier revision can only fill that older cache key.
+  try {
+    PropertiesService.getScriptProperties().setProperty(cookbookPublicRevisionProperty, Utilities.getUuid());
+  } catch {
+    throw Object.assign(cookbookAuthError_(503, "catalogRefreshFailed",
+      "Your change was saved, but the public catalog could not refresh yet."), {savedRecipe});
+  }
 }
 
-function cookbookAfterRecipeSave_(recipe, actor) {
-  if (actor.role === "admin" && !recipe.pending) return {...recipe, publicationQueued:cookbookPublicationQueued_()};
+function cookbookAfterRecipeSave_(recipe) {
+  if (!recipe.pending) cookbookPublicCatalogChanged_(recipe);
   return recipe;
 }
 
-function cookbookExport_(request) {
-  const properties = PropertiesService.getScriptProperties();
-  const exportKey = properties.getProperty("COOKBOOK_EXPORT_KEY")?.trim() || "";
-  const driveFolderId = properties.getProperty("COOKBOOK_DRIVE_FOLDER_ID")?.trim() || "";
-  if (!cookbookAuthOpaqueValue.test(exportKey) || !cookbookDriveIdPattern.test(driveFolderId) || driveFolderId === "root") {
-    throw cookbookAuthError_(503, "exportNotConfigured", "Configure the cookbook's export key and Drive folder.");
+function cookbookReadCachedCatalog_(cache, key) {
+  try {
+    const count = Number(cache.get(key));
+    if (!Number.isInteger(count) || count < 1 || count > cookbookCatalogMaxChunks) return null;
+    const keys = Array.from({length:count}, (_, index) => `${key}:${index}`);
+    const chunks = cache.getAll(keys);
+    if (keys.some(chunk => !chunks[chunk])) return null;
+    const bytes = Utilities.base64Decode(keys.map(chunk => chunks[chunk]).join(""));
+    const blob = Utilities.ungzip(Utilities.newBlob(bytes, "application/gzip"));
+    return JSON.parse(blob.getDataAsString("UTF-8"));
+  } catch {
+    return null;
   }
-  if (!cookbookAuthEqual_(request.exportKey, exportKey)) {
-    throw cookbookAuthError_(401, "exportUnauthorized", "The cookbook export key is required.");
-  }
-  const config = {driveFolderId, draftsFolderId:properties.getProperty("COOKBOOK_DRAFTS_FOLDER_ID")?.trim()};
-  if (request.action === "exportCatalog") return AppsScriptDrive.exportCatalog(config);
-  return AppsScriptDrive.exportPhoto(config, request.recipeId, request.name, request.key);
+}
+
+function cookbookCacheCatalog_(cache, key, catalog) {
+  try {
+    const blob = Utilities.gzip(Utilities.newBlob(JSON.stringify(catalog), "application/json"));
+    const packed = Utilities.base64Encode(blob.getBytes());
+    const count = Math.ceil(packed.length / cookbookCatalogChunkSize);
+    if (count > cookbookCatalogMaxChunks) return;
+    const entries = {[key]:String(count)};
+    for (let index = 0; index < count; index++) {
+      const start = index * cookbookCatalogChunkSize;
+      entries[`${key}:${index}`] = packed.slice(start, start + cookbookCatalogChunkSize);
+    }
+    cache.putAll(entries, cookbookCatalogCacheSeconds);
+  } catch { /* Drive can still serve the current catalog if its cache is unavailable. */ }
+}
+
+function cookbookPublicCatalog_(config) {
+  const key = `cookbook-public:v1:${config.driveFolderId}:${config.draftsFolderId}:${config.publicRevision}`;
+  const cache = CacheService.getScriptCache();
+  const cached = cookbookReadCachedCatalog_(cache, key);
+  if (cached) return cached;
+
+  const {recipes, settings, assets} = AppsScriptDrive.exportCatalog(config);
+  const photoNames = new Set(assets.map(photo => JSON.stringify([photo.recipeId, photo.name])));
+  const catalog = {settings, assets, recipes:recipes.map(recipe => ({
+    ...recipe,
+    image_paths:recipe.image_paths.filter(name => /^https:\/\//i.test(name) || photoNames.has(JSON.stringify([recipe.id, name])))
+  }))};
+  cookbookCacheCatalog_(cache, key, catalog);
+  return catalog;
 }
 
 function cookbookAction_(request, config) {
   const {action, token, id, recipe, name} = request;
   switch (action) {
     case "probe": return {ready:true};
+    case "publicCatalog": return cookbookPublicCatalog_(config);
+    case "publicImage": return AppsScriptDrive.exportPhoto(config, request.recipeId, name, request.key);
     case "start": return {url:cookbookAuthStart_(request.challenge, config)};
     case "exchange": return cookbookAuthExchange_(request.code, request.verifier, config);
     case "logout": return cookbookAuthLogout_(token, config);
@@ -122,17 +164,18 @@ function cookbookAction_(request, config) {
   cookbookRequireContributor_(actor);
   switch (action) {
     case "list": return AppsScriptDrive.list(actor, config);
-    case "create": return cookbookAfterRecipeSave_(AppsScriptDrive.create(actor, recipe, config), actor);
-    case "update": return cookbookAfterRecipeSave_(AppsScriptDrive.update(actor, id, recipe, config), actor);
-    case "rate": return cookbookAfterRecipeSave_(AppsScriptDrive.rate(actor, id, request.rating, config), actor);
+    case "create": return cookbookAfterRecipeSave_(AppsScriptDrive.create(actor, recipe, config));
+    case "update": return cookbookAfterRecipeSave_(AppsScriptDrive.update(actor, id, recipe, config));
+    case "rate": return cookbookAfterRecipeSave_(AppsScriptDrive.rate(actor, id, request.rating, config));
     case "remove": {
       const result = AppsScriptDrive.remove(actor, id, config);
-      return result?.publishedChanged ? {...result, publicationQueued:cookbookPublicationQueued_()} : result;
+      if (result?.publishedChanged) cookbookPublicCatalogChanged_();
+      return result;
     }
     case "getSettings": return AppsScriptDrive.getSettings(actor, config);
     case "settings": {
       const settings = AppsScriptDrive.settings(actor, request.draft, request.baseline, config);
-      cookbookPublicationQueued_();
+      cookbookPublicCatalogChanged_();
       return settings;
     }
     case "image": return AppsScriptDrive.image(actor, id, name, config);
@@ -142,7 +185,7 @@ function cookbookAction_(request, config) {
       if (typeof request.revision !== "string" || !cookbookAuthOpaqueValue.test(request.revision)) {
         throw cookbookAuthError_(409, "reviewRequired", "Open and review the current draft before publishing.");
       }
-      return cookbookAfterRecipeSave_(AppsScriptDrive.publish(actor, id, config, request.revision), actor);
+      return cookbookAfterRecipeSave_(AppsScriptDrive.publish(actor, id, config, request.revision));
     }
     default: throw cookbookAuthError_(400, "invalidAction", "This cookbook action is unavailable.");
   }
@@ -151,13 +194,12 @@ function cookbookAction_(request, config) {
 function doPost(event) {
   try {
     const request = cookbookRequest_(event);
-    const data = request.action === "exportCatalog" || request.action === "exportPhoto"
-      ? cookbookExport_(request)
-      : cookbookAction_(request, cookbookConfig_());
+    const data = cookbookAction_(request, cookbookConfig_());
     return cookbookJson_({ok:true, data});
   } catch (error) {
     if (Number.isInteger(error?.status) && error.status >= 400 && error.status < 600 && typeof error.reason === "string") {
-      return cookbookJson_({ok:false, status:error.status, reason:error.reason, message:error.message});
+      return cookbookJson_({ok:false, status:error.status, reason:error.reason, message:error.message,
+        ...(error.savedRecipe && {savedRecipe:error.savedRecipe})});
     }
     return cookbookJson_({ok:false, status:500, reason:"cookbookUnavailable", message:"The cookbook could not complete this request. Try again or contact a cookbook admin."});
   }
