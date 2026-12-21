@@ -434,10 +434,10 @@ function recipeId(value="") {
       </details>
     </div>`;
   }
-  function bindIngredientReordering(manager,onMove) {
+  function bindRowReordering(manager,{rowSelector,handleSelector},onMove) {
     function move(row,target,after,focusHandle=false) {
       if(!target||target===row||(after?target.nextElementSibling:target.previousElementSibling)===row) return;
-      const handle=row.querySelector("[data-ingredient-drag]");
+      const handle=row.querySelector(handleSelector);
       const restoreFocus=focusHandle||document.activeElement===handle;
       if(after) target.after(row);
       else target.before(row);
@@ -445,10 +445,10 @@ function recipeId(value="") {
       onMove(row);
     }
     manager.addEventListener("keydown",event=>{
-      const handle=event.target.closest("[data-ingredient-drag]");
+      const handle=event.target.closest(handleSelector);
       if(!handle||!["ArrowUp","ArrowDown"].includes(event.key)) return;
       event.preventDefault();
-      const row=handle.closest(".ingredient-manager");
+      const row=handle.closest(rowSelector);
       const down=event.key==="ArrowDown";
       move(row,down?row.nextElementSibling:row.previousElementSibling,down,true);
     });
@@ -481,15 +481,15 @@ function recipeId(value="") {
       endDrag();
     }
     manager.addEventListener("dragstart",event=>{
-      const handle=event.target.closest("[data-ingredient-drag]");
+      const handle=event.target.closest(handleSelector);
       if(!handle) return;
       if(touchDrag) { event.preventDefault(); return; }
-      startDrag(handle.closest(".ingredient-manager"));
+      startDrag(handle.closest(rowSelector));
       event.dataTransfer.effectAllowed="move";
-      event.dataTransfer.setData("text/plain","ingredient");
+      event.dataTransfer.setData("text/plain","reorder");
     });
     manager.addEventListener("dragover",event=>{
-      if(!dragged||touchDrag||!previewDrop(event.target.closest(".ingredient-manager"),event.clientY)) return;
+      if(!dragged||touchDrag||!previewDrop(event.target.closest(rowSelector),event.clientY)) return;
       event.preventDefault();
       event.dataTransfer.dropEffect="move";
     });
@@ -504,14 +504,14 @@ function recipeId(value="") {
     manager.addEventListener("dragend",endDrag);
 
     function previewTouchDrop(event) {
-      const row=document.elementFromPoint(event.clientX,event.clientY)?.closest(".ingredient-manager");
+      const row=document.elementFromPoint(event.clientX,event.clientY)?.closest(rowSelector);
       previewDrop(manager.contains(row)?row:null,event.clientY);
     }
     manager.addEventListener("pointerdown",event=>{
       if(!event.isPrimary||event.pointerType==="mouse"||event.button!==0) return;
-      const handle=event.target.closest("[data-ingredient-drag]");
+      const handle=event.target.closest(handleSelector);
       if(!handle) return;
-      touchDrag={id:event.pointerId,row:handle.closest(".ingredient-manager"),x:event.clientX,y:event.clientY};
+      touchDrag={id:event.pointerId,row:handle.closest(rowSelector),x:event.clientX,y:event.clientY};
       handle.setPointerCapture(event.pointerId);
     });
     manager.addEventListener("pointermove",event=>{
@@ -816,7 +816,7 @@ function recipeId(value="") {
       updateDraftState();
     });
     form.addEventListener("change",updateDraftState);
-    bindIngredientReordering(ingredientManager,row=>{
+    bindRowReordering(ingredientManager,{rowSelector:".ingredient-manager",handleSelector:"[data-ingredient-drag]"},row=>{
       const rows=[...ingredientManager.querySelectorAll(".ingredient-manager")];
       const name=row.querySelector(".ingredient-summary-name").textContent;
       reorderStatus.textContent=`${name} moved to position ${rows.indexOf(row)+1} of ${rows.length}.`;
@@ -918,5 +918,5 @@ function recipeId(value="") {
     });
     return hasUnsavedChanges;
   }
-  return {renderEditor,renderEditorActions,bindEditor,bindSaveFeedback,openSelector,escapeHtml,recipeId,ingredientId,ingredientName,ingredientTerms,permanentIngredients,stepIngredients,preparedComponents,stepPreparedInputs,stepOutput,stepStageLabel,stepDurationSeconds,stepInstruction,normalizeTemperatures,highlightRecipeText,highlightIngredients,mentionedIngredients,sectionName,sectionGroups,meatTypes};
+  return {renderEditor,renderEditorActions,bindEditor,bindSaveFeedback,bindRowReordering,openSelector,escapeHtml,recipeId,ingredientId,ingredientName,ingredientTerms,permanentIngredients,stepIngredients,preparedComponents,stepPreparedInputs,stepOutput,stepStageLabel,stepDurationSeconds,stepInstruction,normalizeTemperatures,highlightRecipeText,highlightIngredients,mentionedIngredients,sectionName,sectionGroups,meatTypes};
 })();

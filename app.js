@@ -1202,6 +1202,7 @@ const App = (() => {
   }
   function categorySettingRow(name="") {
     return `<div class="cookbook-category-row"${name?"":" data-new-category"}>
+      <button type="button" class="category-drag-handle" data-category-drag draggable="true" aria-label="Reorder ${Forms.escapeHtml(name||"new category")}" aria-describedby="category-reorder-help" title="Reorder category">⋮⋮</button>
       <input class="input cookbook-category-name" value="${Forms.escapeHtml(name)}" placeholder="Category name" aria-label="Category name" maxlength="80" required>
       <button type="button" class="icon-button category-remove" data-remove-category aria-label="${Forms.escapeHtml(name?`Remove ${name} category option`:"Remove category option")}" title="Remove category option">
         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3m3 0-1 13H7L6 7m4 4v5m4-5v5"/></svg>
@@ -1219,7 +1220,9 @@ const App = (() => {
       <h2 id="cookbook-settings-heading">Cookbook</h2>
       <p class="settings-scope">Shared with everyone using this cookbook.</p>
       <fieldset class="cookbook-categories-field"><legend>Categories</legend>
+        <p class="section-help" id="category-reorder-help">Drag a handle, or focus it and press Up or Down, to change the order on Home.</p>
         <div id="cookbook-categories">${cookbook.categories.map(categorySettingRow).join("")}</div>
+        <p class="sr-only" id="category-reorder-status" role="status"></p>
         <button type="button" class="button button-ghost" id="add-category">＋ Add category</button>
       </fieldset>
       <h3>Cuisine colors</h3>
@@ -1239,6 +1242,15 @@ const App = (() => {
     const categoryList=document.getElementById("cookbook-categories");
     const addCategory=document.getElementById("add-category");
     const categoryInputs=()=>[...categoryList.querySelectorAll(".cookbook-category-name")];
+    const reorderStatus=document.getElementById("category-reorder-status");
+    Forms.bindRowReordering(categoryList,{rowSelector:".cookbook-category-row",handleSelector:"[data-category-drag]"},row=>{
+      const inputs=categoryInputs();
+      const input=row.querySelector(".cookbook-category-name");
+      const name=input.value.trim()||"New category";
+      reorderStatus.textContent=`${name} moved to position ${inputs.indexOf(input)+1} of ${inputs.length}.`;
+      markEdited();
+      saveCategories();
+    });
     addCategory.addEventListener("click",()=>{
       markEdited();
       categoryList.insertAdjacentHTML("beforeend",categorySettingRow());
@@ -1248,7 +1260,9 @@ const App = (() => {
       categoryInputs().forEach(input=>input.setCustomValidity(""));
       if(event.target.matches(".cookbook-category-name")) {
         const name=event.target.value.trim();
-        event.target.closest(".cookbook-category-row").querySelector("[data-remove-category]").setAttribute("aria-label",name?`Remove ${name} category option`:"Remove category option");
+        const row=event.target.closest(".cookbook-category-row");
+        row.querySelector("[data-category-drag]").setAttribute("aria-label",`Reorder ${name||"new category"}`);
+        row.querySelector("[data-remove-category]").setAttribute("aria-label",name?`Remove ${name} category option`:"Remove category option");
       }
     });
     categoryList.addEventListener("change",saveCategories);

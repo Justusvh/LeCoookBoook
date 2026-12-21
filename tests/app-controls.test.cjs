@@ -182,24 +182,24 @@ test("removing a permanent ingredient clears matching pending input while keepin
   assert.equal(updates,3);
 });
 
-test("shared settings autosave serializes in-flight edits and preserves unrelated colors",async()=>{
+test("shared settings autosave serializes category reorders and preserves unrelated colors",async()=>{
   const write=deferred();
-  const original={categories:["Dinner"],originColors:{Italy:"#009246",France:"#0055A4"}};
+  const original={categories:["Dinner","Breakfast","Dessert"],originColors:{Italy:"#009246",France:"#0055A4"}};
   const shown={...original,originColors:{Italy:original.originColors.Italy}};
-  const first={...shown,categories:["Supper"]};
-  const latest={...first,categories:["Lunch"],originColors:{Italy:"#112233"}};
+  const first={...shown,categories:["Dessert","Dinner","Breakfast"]};
+  const latest={...first,categories:["Breakfast","Dessert","Dinner"],originColors:{Italy:"#112233"}};
   const ui=controls({hash:"#/settings",connected:true,admin:true,cookbookSettings:original,saveCookbookSettings:()=>write.promise});
   const status=ui.node("cookbook-save-status");
   ui.node("retry-cookbook-save");
   ui.api.queueCookbookSave(shown,first);
   ui.api.queueCookbookSave(first,latest);
-  assert.deepEqual(ui.cookbookWrites,[{...original,categories:["Supper"]}]);
+  assert.deepEqual(ui.cookbookWrites,[{...original,categories:first.categories}]);
   assert.match(status.textContent,/Saving/);
   write.resolve();
   await settle();
   assert.deepEqual(ui.cookbookWrites,[
-    {...original,categories:["Supper"]},
-    {categories:["Lunch"],originColors:{Italy:"#112233",France:"#0055A4"}}
+    {...original,categories:first.categories},
+    {categories:latest.categories,originColors:{Italy:"#112233",France:"#0055A4"}}
   ]);
   assert.equal(status.textContent,"Cookbook settings saved.");
   assert.equal(ui.browserEvents.has("beforeunload"),false);
