@@ -163,9 +163,9 @@ function recipeId(value="") {
       if(!closing) return null;
       end+=closing[0].length;
     } else if(!/^[^\S\r\n]*(?:\/|,|or)[^\S\r\n]*$/i.test(between)) return null;
-    // Keep independently qualified oven settings even when their numbers are close.
+    // A trailing setting label applies to both equivalent values joined by a slash.
     const setting=/^\s*(?:\(\s*)?(?:fan|convection|conventional|electric|static|gas)\b/i;
-    if(setting.test(source.slice(end))) return null;
+    if(between.trim()!=="/"&&setting.test(source.slice(end))) return null;
     return end;
   }
   function normalizeTemperatures(text) {

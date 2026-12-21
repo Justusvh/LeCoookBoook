@@ -455,6 +455,14 @@ test("recipe and shopping displays retain common fractions in cups, spoons and c
   assert.equal(units.formatRecipeQuantity("2 cups","original",1/3,"Kalamata olives"),"⅔ cup");
 });
 
+test("liquid cups and butter from the catalogue convert to metric measures",()=>{
+  const units=unitsWithSettings();
+  assert.equal(units.formatRecipeQuantity("1/3 cup","metric",1,"Dry white wine"),"78.9 mL");
+  assert.equal(units.formatRecipeQuantity("1 cup","metric",1,"Heavy cream"),"237 mL");
+  assert.equal(units.formatRecipeQuantity("1/2 cup","metric",1,"Unsalted butter"),"113 g");
+  assert.equal(units.formatRecipeQuantity("1/2 cup","original",1,"Unsalted butter"),"1/2 cup");
+});
+
 test("preserved cup labels use displayed totals despite floating point accumulation",()=>{
   const units=unitsWithSettings();
   let total=units.parseAmount("½ cup").amount;

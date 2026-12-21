@@ -293,6 +293,7 @@ test("Fahrenheit conversion retains source Celsius equivalents and distinct oven
     ["350°F (180°C)","180°C"],["180 °C / 350°F","180 °C"],["350°F/180°C","180°C"],
     ["350 degrees Fahrenheit (180 degrees Celsius)","180 degrees Celsius"],
     ["350℉","177°C"],["50 ° F","10°C"],["180–200°C / 350–400°F","180–200°C"],
+    ["200°C/400°F (180°C/350°F fan)","200°C (180°C fan)"],
     ["180°C fan / 350°F conventional","180°C fan / 177°C conventional"],
     ["350°F or 180°C fan","177°C or 180°C fan"],
     ["350°F (170°C)","177°C (170°C)"],
@@ -301,6 +302,12 @@ test("Fahrenheit conversion retains source Celsius equivalents and distinct oven
     assert.equal(normalize(text),expected,text);
     assert.equal(normalize(expected),expected,expected);
   }
+});
+
+test("slash-separated equivalents share an oven setting when displayed in Fahrenheit",()=>{
+  const highlight=runInNewContext(dependencies+"\nForms.highlightRecipeText;");
+  const html=highlight("Bake at 200°C/400°F (180°C/350°F fan).","imperial");
+  assert.equal(html,'Bake at <span class="temperature-mention">400°F</span> (<span class="temperature-mention">350°F</span> fan).');
 });
 
 test("degree temperatures are highlighted while explicit rotation angles stay plain",()=>{
