@@ -89,19 +89,17 @@ test("loopback is supported and invalid configuration and reused outputs are rej
   assert.equal(existsSync(invalid), false);
 });
 
-test("the Apps Script build exposes only the public contributor URL and excludes legacy Drive configuration", t => {
+test("the Apps Script build configures the live endpoint without staging recipes or legacy Drive configuration", t => {
   const folder = fixture(t);
   const appsScriptURL = "https://script.google.com/macros/s/test-deployment/exec";
   const output = stagePages({output:join(folder, "site"), appsScriptURL});
   const settings = config(output);
   assert.equal(settings.appsScriptUrl, appsScriptURL);
-  assert.equal(settings.appsScriptCatalogMode, "");
+  assert.equal(Object.hasOwn(settings, "appsScriptCatalogMode"), false);
+  assert.equal(existsSync(join(output, "public-cookbook")), false);
   for (const field of ["googleAuthBackendUrl", "googleDriveFolderId", "googleOAuthClientId", "googleOAuthRedirectUri"]) {
     assert.equal(settings[field], "");
   }
   assert.throws(() => stagePages({output:join(folder, "developer"), appsScriptURL:appsScriptURL.replace("/exec", "/dev")}), /ending in \/exec/);
   assert.throws(() => stagePages({output:join(folder, "mixed"), appsScriptURL, backendOrigin:"https://api.example.com"}), /one cookbook service/);
-  const guestSite = stagePages({output:join(folder, "guest-site"), appsScriptURL, readOnly:true});
-  assert.equal(config(guestSite).appsScriptCatalogMode, "read-only");
-  assert.throws(() => stagePages({output:join(folder, "missing-script"), readOnly:true}), /Apps Script URL/);
 });

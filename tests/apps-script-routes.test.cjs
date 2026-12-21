@@ -3,13 +3,15 @@ const {readFileSync} = require("node:fs");
 const {join} = require("node:path");
 const {test} = require("node:test");
 const {runInNewContext} = require("node:vm");
+const {randomBytes} = require("node:crypto");
+const {gzipSync, gunzipSync} = require("node:zlib");
 
 const source = ["Code.gs","Members.gs"].map(file=>readFileSync(join(__dirname,"../apps-script",file),"utf8")).join("\n");
 const frontend = "https://justusvh.github.io/LeCoookBoook/";
 const scriptURL = "https://script.google.com/macros/s/mock_id/exec";
-const code = "c".repeat(43), token = "t".repeat(43), exportKey = "e".repeat(43), revision = "r".repeat(43);
+const code = "c".repeat(43), token = "t".repeat(43), revision = "r".repeat(43);
 
-function routes(t, role = "writer", exportOnly = false) {
+function routes(t, role = "writer") {
   const user = {sub:"verified-subject",email:"cook@gmail.com",role};
   const identity = {sub:user.sub,email:user.email,authoritative:true};
   const drive = {
@@ -23,23 +25,40 @@ function routes(t, role = "writer", exportOnly = false) {
     image:t.mock.fn(()=>({mimeType:"image/jpeg",base64:"bytes"})),
     background:t.mock.fn(()=>({mimeType:"image/jpeg",base64:"bytes"})),
     publish:t.mock.fn((_actor, id)=>({id})),
-    exportCatalog:t.mock.fn(()=>({assets:[],recipes:[]})),
+    exportCatalog:t.mock.fn(()=>({assets:[],recipes:[],settings:{categories:["Soup"]}})),
     exportPhoto:t.mock.fn(()=>({mimeType:"image/jpeg",base64:"bytes"}))
   };
-  const publish = t.mock.fn(()=>true);
+  const cached = {};
+  const cache = {
+    get:key=>cached[key] ?? null,
+    getAll:keys=>Object.fromEntries(keys.filter(key=>cached[key]).map(key=>[key,cached[key]])),
+    putAll:entries=>Object.assign(cached,entries)
+  };
+  const blob = contents => {
+    const bytes = Buffer.from(contents);
+    return {getBytes:()=>bytes,getDataAsString:()=>bytes.toString("utf8")};
+  };
+  let version = 0;
   const properties = {
-    COOKBOOK_EXPORT_KEY:exportKey, COOKBOOK_DRIVE_FOLDER_ID:"public-folder",
-    ...(!exportOnly && {
-      COOKBOOK_FRONTEND_URL:frontend, COOKBOOK_SCRIPT_URL:scriptURL,
-      COOKBOOK_GOOGLE_CLIENT_ID:"cookbook.apps.googleusercontent.com", COOKBOOK_GOOGLE_CLIENT_SECRET:"fake-secret-for-test",
-      COOKBOOK_AUTH_KEY:"s".repeat(43), COOKBOOK_DRAFTS_FOLDER_ID:"private-drafts"
-    })
+    COOKBOOK_DRIVE_FOLDER_ID:"public-folder",
+    COOKBOOK_FRONTEND_URL:frontend, COOKBOOK_SCRIPT_URL:scriptURL,
+    COOKBOOK_GOOGLE_CLIENT_ID:"cookbook.apps.googleusercontent.com", COOKBOOK_GOOGLE_CLIENT_SECRET:"fake-secret-for-test",
+    COOKBOOK_AUTH_KEY:"s".repeat(43), COOKBOOK_DRAFTS_FOLDER_ID:"private-drafts"
   };
   const fake = {
     PropertiesService:{getScriptProperties:()=>({
       getProperty:name=>properties[name] ?? null,
-      getProperties:()=>properties
+      getProperties:()=>({...properties}),
+      setProperty:(name,value)=>properties[name]=value
     })},
+    CacheService:{getScriptCache:()=>cache},
+    Utilities:{
+      newBlob:blob,getUuid:()=>String(++version),
+      gzip:value=>blob(gzipSync(value.getBytes())),
+      ungzip:value=>blob(gunzipSync(value.getBytes())),
+      base64Encode:bytes=>Buffer.from(bytes).toString("base64"),
+      base64Decode:value=>Buffer.from(value,"base64")
+    },
     ContentService:{MimeType:{JSON:"json"},createTextOutput(text){ return {text,setMimeType(){return this;}}; }},
     HtmlService:{createHtmlOutput(html){ return {html,setTitle(){return this;},addMetaTag(){return this;}}; }},
     cookbookAuthOpaqueValue:/^[A-Za-z0-9_-]{43}$/,
@@ -64,11 +83,10 @@ function routes(t, role = "writer", exportOnly = false) {
     cookbookAuthWithLock_:operation=>operation(),
     cookbookIsAdmin_:()=>role === "admin",
     cookbookAuthLogout_:t.mock.fn(),
-    requestCookbookPublication_:publish,
     AppsScriptDrive:drive
   };
   const {doGet,doPost} = runInNewContext(`${source}\n({doGet,doPost})`, fake);
-  return {fake,user,drive,publish,get:(parameter,parameters)=>doGet({parameter,parameters}).html,
+  return {fake,user,drive,cached,get:(parameter,parameters)=>doGet({parameter,parameters}).html,
     post:(request,type="text/plain;charset=UTF-8")=>JSON.parse(doPost({postData:{type,contents:JSON.stringify(request)}}).text),
     raw:(postData, parameter)=>JSON.parse(doPost({postData,parameter}).text)};
 }
@@ -87,8 +105,8 @@ test("Apps Script uses the configured top-level return for Google callback", t =
   assert.equal(post({action:"exchange",code,verifier:"verifier"}).data.token,token);
 });
 
-test("contributor routes authenticate before Drive, ignore supplied identity and require admins to publish", t => {
-  const {post,raw,fake,drive,user,publish} = routes(t);
+test("contributor routes authenticate before Drive, ignore supplied identity and require admins to publish legacy drafts", t => {
+  const {post,raw,fake,drive,user} = routes(t);
   assert.equal(post({action:"list"}).status,401);
   assert.equal(drive.list.mock.callCount(),0);
   assert.equal(post({action:"probe"},"application/json").status,400);
@@ -98,29 +116,35 @@ test("contributor routes authenticate before Drive, ignore supplied identity and
   assert.equal(drive.create.mock.calls[0].arguments[0],user);
   assert.equal(post({action:"publish",token,id:"recipe",revision,role:"admin"}).status,403);
   assert.equal(drive.publish.mock.callCount(),0);
-  assert.equal(publish.mock.callCount(),0);
   assert.deepEqual(post({action:"list",token}),{ok:true,data:{recipes:[]}});
   assert.deepEqual(post({action:"logout",token}),{ok:true});
   assert.equal(fake.cookbookAuthLogout_.mock.calls[0].arguments[0],token);
 });
 
-test("export keys come from POST bodies and work independently of contributor sign-in", t => {
-  const {post,raw,fake,drive} = routes(t,"writer",true);
-  assert.equal(post({action:"start",challenge:"browser"}).reason,"setupRequired");
-  assert.equal(post({action:"list",exportKey}).reason,"setupRequired");
-  assert.equal(post({action:"create",exportKey,recipe:{title:"Test"}}).reason,"setupRequired");
-  assert.equal(drive.create.mock.callCount(),0);
-  assert.equal(post({action:"exportCatalog",token}).status,401);
-  assert.equal(post({action:"exportCatalog",exportKey:"wrong"}).status,401);
-  assert.equal(raw({type:"text/plain",contents:'{"action":"exportCatalog"}'},{exportKey}).status,401);
-  assert.equal(drive.exportCatalog.mock.callCount(),0);
-  assert.deepEqual(post({action:"exportCatalog",exportKey}),{ok:true,data:{assets:[],recipes:[]}});
-  assert.deepEqual(post({action:"exportPhoto",exportKey,recipeId:"recipe",name:"photo.jpg",key:revision}).data,
+test("anonymous readers get the sanitized Drive catalog and request only linked public photos", t => {
+  const {post,fake,drive,cached} = routes(t);
+  const recipe = {id:"recipe",title:"Test",image_paths:["photo.jpg","missing.jpg","https://example.test/one.jpg","http://example.test/two.jpg"]};
+  const asset = {recipeId:recipe.id,name:"photo.jpg",key:revision,mimeType:"image/jpeg"};
+  drive.exportCatalog.mock.mockImplementation(()=>({assets:[asset],recipes:[recipe],settings:{categories:["Soup"]}}));
+  const catalog = post({action:"publicCatalog"});
+  assert.deepEqual(catalog,{
+    ok:true,data:{assets:[asset],recipes:[{...recipe,image_paths:["photo.jpg","https://example.test/one.jpg"]}],settings:{categories:["Soup"]}}
+  });
+  assert.deepEqual(post({action:"publicCatalog"}),catalog);
+  assert.equal(drive.exportCatalog.mock.callCount(),1);
+  const firstChunk = Object.keys(cached).find(key=>key.endsWith(":0"));
+  assert.ok(firstChunk);
+  delete cached[firstChunk];
+  assert.deepEqual(post({action:"publicCatalog"}),catalog);
+  assert.equal(drive.exportCatalog.mock.callCount(),2);
+  assert.deepEqual(post({action:"publicImage",recipeId:"recipe",name:"photo.jpg",key:revision}).data,
     {mimeType:"image/jpeg",base64:"bytes"});
   const [config, ...args] = drive.exportPhoto.mock.calls[0].arguments;
   assert.equal(config.driveFolderId,"public-folder");
+  assert.equal(config.draftsFolderId,"private-drafts");
   assert.deepEqual(args,["recipe","photo.jpg",revision]);
   assert.equal(fake.cookbookAuthSessionIdentity_.mock.callCount(),0);
+  assert.equal(post({action:"exportCatalog",token}).reason,"invalidAction");
 });
 
 test("a signed-in reader can check their role but cannot access private Drive or the contributor list", t => {
@@ -138,17 +162,68 @@ test("a signed-in reader can check their role but cannot access private Drive or
   assert.ok(Object.values(drive).every(method=>method.mock.callCount()===0));
 });
 
-test("publication runs after successful public writes only and a dispatch failure leaves the save successful", t => {
-  const {post,drive,publish} = routes(t,"admin");
+test("a larger public catalog can be read from multiple cache entries", t => {
+  const {post,drive,cached} = routes(t);
+  const recipe = {id:"recipe",title:"Test",image_paths:[],
+    steps:[{action:randomBytes(160 * 1024).toString("base64")}]};
+  drive.exportCatalog.mock.mockImplementation(()=>({assets:[],recipes:[recipe],settings:{categories:["Soup"]}}));
+  assert.deepEqual(post({action:"publicCatalog"}).data.recipes,[recipe]);
+  assert.ok(Object.keys(cached).some(key=>key.endsWith(":1")));
+  assert.deepEqual(post({action:"publicCatalog"}).data.recipes,[recipe]);
+  assert.equal(drive.exportCatalog.mock.callCount(),1);
+});
+
+test("public catalog reads see each successful public write while private writes keep the current cache", t => {
+  const {post,drive} = routes(t,"admin");
+  const refresh = () => post({action:"publicCatalog"});
+  refresh();
   assert.equal(post({action:"publish",token,id:"recipe"}).status,409);
   assert.equal(drive.publish.mock.callCount(),0);
-  assert.deepEqual(post({action:"publish",token,id:"recipe",revision}).data,{id:"recipe",publicationQueued:true});
+  refresh();
+  assert.equal(drive.exportCatalog.mock.callCount(),1);
+  assert.deepEqual(post({action:"publish",token,id:"recipe",revision}).data,{id:"recipe"});
   assert.equal(drive.publish.mock.calls[0].arguments[3],revision);
+  refresh();
+  assert.equal(drive.exportCatalog.mock.callCount(),2);
   post({action:"update",token,id:"recipe",recipe:{id:"recipe",pending:true}});
   post({action:"remove",token,id:"draft"});
-  assert.equal(publish.mock.callCount(),1);
-  post({action:"remove",token,id:"published"});
-  assert.equal(publish.mock.callCount(),2);
-  publish.mock.mockImplementation(()=>{ throw new Error("Dispatch unavailable"); });
-  assert.deepEqual(post({action:"create",token,recipe:{id:"new"}}),{ok:true,data:{id:"new",publicationQueued:false}});
+  refresh();
+  assert.equal(drive.exportCatalog.mock.callCount(),2);
+  const recipe = {id:"new",title:"Latest recipe",image_paths:[]};
+  drive.exportCatalog.mock.mockImplementation(()=>({assets:[],recipes:[recipe],settings:{categories:["Soup"]}}));
+  assert.deepEqual(post({action:"create",token,recipe}),{ok:true,data:recipe});
+  assert.deepEqual(refresh().data.recipes,[recipe]);
+  for (const [index, mutation] of [
+    {action:"update",id:recipe.id,recipe},
+    {action:"rate",id:recipe.id,rating:5},
+    {action:"settings",draft:{categories:["Dinner"]}},
+    {action:"remove",id:"published"}
+  ].entries()) {
+    assert.equal(post({token,...mutation}).ok,true);
+    refresh();
+    assert.equal(drive.exportCatalog.mock.callCount(),4+index,mutation.action);
+  }
+});
+
+test("a contributor's published save also invalidates the anonymous catalog", t => {
+  const {post,drive} = routes(t,"writer");
+  post({action:"publicCatalog"});
+  assert.equal(post({action:"create",token,recipe:{id:"new",title:"New recipe",image_paths:[]}}).ok,true);
+  post({action:"publicCatalog"});
+  assert.equal(drive.exportCatalog.mock.callCount(),2);
+});
+
+test("a recipe save still reports its saved data if the public catalog generation cannot be updated", t => {
+  const {fake,post} = routes(t);
+  const properties = fake.PropertiesService.getScriptProperties();
+  fake.PropertiesService.getScriptProperties = () => ({
+    ...properties,
+    setProperty(){ throw new Error("Properties service unavailable"); }
+  });
+  const recipe = {id:"saved",title:"New recipe",image_paths:[]};
+  const response = post({action:"create",token,recipe});
+  assert.equal(response.status,503);
+  assert.equal(response.reason,"catalogRefreshFailed");
+  assert.match(response.message,/Your change was saved/);
+  assert.deepEqual(response.savedRecipe,recipe);
 });
