@@ -302,10 +302,12 @@ const App = (() => {
   }
   function route() {
     const nextHash=location.hash==="#/import" ? "#/add/import" : location.hash||"#/";
+    const routeChanged=nextHash!==renderedHash;
     const nextIndex=history.state?.recipeRouteIndex;
-    if (nextHash===renderedHash && draftCheck) return;
-    if (nextHash!==renderedHash && !canLeaveDraft()) {
-      if (Number.isInteger(nextIndex) && nextIndex!==routeIndex) history.go(routeIndex-nextIndex);
+    const hasRouteIndex=Number.isInteger(nextIndex);
+    if (!routeChanged && draftCheck) return;
+    if (routeChanged && !canLeaveDraft()) {
+      if (hasRouteIndex && nextIndex!==routeIndex) history.go(routeIndex-nextIndex);
       else history.replaceState({recipeRouteIndex:routeIndex},"",renderedHash);
       return;
     }
@@ -319,7 +321,7 @@ const App = (() => {
     cookActionObserver?.disconnect();
     cookActionObserver=null;
     CookMode.close();
-    if (Number.isInteger(nextIndex)) routeIndex=nextIndex;
+    if (hasRouteIndex) routeIndex=nextIndex;
     else if (renderedHash!==null) routeIndex++;
     renderedHash=nextHash;
     history.replaceState({...history.state,recipeRouteIndex:routeIndex},"",location.hash==="#/import" ? nextHash : location.href);
@@ -348,7 +350,10 @@ const App = (() => {
           renderDetail(id);
         }
       }
-      else renderDetail(id);
+      else {
+        renderDetail(id);
+        if(routeChanged&&!hasRouteIndex&&(recipe||draft)) window.scrollTo(0,0);
+      }
     } else if(hash.startsWith("/cook/"))renderCook(decodeURIComponent(hash.split("/")[2]));
     else if(hash==="/shopping-list")renderShoppingList();
     else if(hash==="/settings")renderSettings();
