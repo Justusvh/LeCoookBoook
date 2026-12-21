@@ -120,7 +120,7 @@ const CookbookConnection = (() => {
   }
 
   async function loadPublicCatalog() {
-    const catalog = validatePublicCatalog(await scriptRequest("publicCatalog", {}, {timeout:20000}));
+    const catalog = validatePublicCatalog(await scriptRequest("publicCatalog", {}, {timeout:45000}));
     try { localStorage.setItem(PUBLIC_CATALOG_KEY, JSON.stringify({origin:scriptURL(), catalog})); }
     catch { /* The live cookbook is still usable without browser storage. */ }
     return catalog;
