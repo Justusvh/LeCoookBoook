@@ -18,13 +18,13 @@ function routes(t, role = "writer") {
     list:t.mock.fn(()=>({recipes:[]})),
     create:t.mock.fn((_actor, recipe)=>recipe),
     update:t.mock.fn((_actor, _id, recipe)=>recipe),
-    rate:t.mock.fn((_actor, id, rating)=>({id,rating})),
+    rate:t.mock.fn((_actor, id, rating)=>({id,title:"Latest recipe",rating,image_paths:[]})),
     remove:t.mock.fn((_actor, id)=>({publishedChanged:id === "published"})),
     getSettings:t.mock.fn(()=>({categories:["Soup"]})),
     settings:t.mock.fn((_actor, draft)=>draft),
     image:t.mock.fn(()=>({mimeType:"image/jpeg",base64:"bytes"})),
     background:t.mock.fn(()=>({mimeType:"image/jpeg",base64:"bytes"})),
-    publish:t.mock.fn((_actor, id)=>({id})),
+    publish:t.mock.fn((_actor, id)=>({id,title:"Approved recipe",image_paths:[]})),
     exportCatalog:t.mock.fn(()=>({assets:[],recipes:[],settings:{categories:["Soup"]}})),
     exportPhoto:t.mock.fn(()=>({mimeType:"image/jpeg",base64:"bytes"}))
   };
@@ -32,13 +32,15 @@ function routes(t, role = "writer") {
   const cache = {
     get:key=>cached[key] ?? null,
     getAll:keys=>Object.fromEntries(keys.filter(key=>cached[key]).map(key=>[key,cached[key]])),
-    putAll:entries=>Object.assign(cached,entries)
+    putAll:entries=>Object.assign(cached,entries),
+    remove:key=>delete cached[key]
   };
   const blob = contents => {
     const bytes = Buffer.from(contents);
     return {getBytes:()=>bytes,getDataAsString:()=>bytes.toString("utf8")};
   };
   let version = 0;
+  let now = Date.now();
   const properties = {
     COOKBOOK_DRIVE_FOLDER_ID:"public-folder",
     COOKBOOK_FRONTEND_URL:frontend, COOKBOOK_SCRIPT_URL:scriptURL,
@@ -52,6 +54,8 @@ function routes(t, role = "writer") {
       setProperty:(name,value)=>properties[name]=value
     })},
     CacheService:{getScriptCache:()=>cache},
+    LockService:{getScriptLock:()=>({tryLock:()=>true,releaseLock(){}})},
+    Date:class extends Date { static now() { return now; } },
     Utilities:{
       newBlob:blob,getUuid:()=>String(++version),
       gzip:value=>blob(gzipSync(value.getBytes())),
@@ -86,7 +90,7 @@ function routes(t, role = "writer") {
     AppsScriptDrive:drive
   };
   const {doGet,doPost} = runInNewContext(`${source}\n({doGet,doPost})`, fake);
-  return {fake,user,drive,cached,get:(parameter,parameters)=>doGet({parameter,parameters}).html,
+  return {fake,user,drive,cached,tick:milliseconds=>{now+=milliseconds;},get:(parameter,parameters)=>doGet({parameter,parameters}).html,
     post:(request,type="text/plain;charset=UTF-8")=>JSON.parse(doPost({postData:{type,contents:JSON.stringify(request)}}).text),
     raw:(postData, parameter)=>JSON.parse(doPost({postData,parameter}).text)};
 }
@@ -173,7 +177,7 @@ test("a larger public catalog can be read from multiple cache entries", t => {
   assert.equal(drive.exportCatalog.mock.callCount(),1);
 });
 
-test("public catalog reads see each successful public write while private writes keep the current cache", t => {
+test("public catalog reads see each successful public write without rescanning a warm catalog", t => {
   const {post,drive} = routes(t,"admin");
   const refresh = () => post({action:"publicCatalog"});
   refresh();
@@ -181,36 +185,66 @@ test("public catalog reads see each successful public write while private writes
   assert.equal(drive.publish.mock.callCount(),0);
   refresh();
   assert.equal(drive.exportCatalog.mock.callCount(),1);
-  assert.deepEqual(post({action:"publish",token,id:"recipe",revision}).data,{id:"recipe"});
+  const approved = {id:"recipe",title:"Approved recipe",image_paths:[]};
+  assert.deepEqual(post({action:"publish",token,id:"recipe",revision}).data,approved);
   assert.equal(drive.publish.mock.calls[0].arguments[3],revision);
-  refresh();
-  assert.equal(drive.exportCatalog.mock.callCount(),2);
+  assert.deepEqual(refresh().data.recipes,[{...approved,canModify:false}]);
   post({action:"update",token,id:"recipe",recipe:{id:"recipe",pending:true}});
   post({action:"remove",token,id:"draft"});
-  refresh();
-  assert.equal(drive.exportCatalog.mock.callCount(),2);
-  const recipe = {id:"new",title:"Latest recipe",image_paths:[]};
-  drive.exportCatalog.mock.mockImplementation(()=>({assets:[],recipes:[recipe],settings:{categories:["Soup"]}}));
+  assert.deepEqual(refresh().data.recipes,[{...approved,canModify:false}]);
+  const recipe = {id:"published",title:"Latest recipe",image_paths:[],author:"private@example.test"};
   assert.deepEqual(post({action:"create",token,recipe}),{ok:true,data:recipe});
-  assert.deepEqual(refresh().data.recipes,[recipe]);
-  for (const [index, mutation] of [
-    {action:"update",id:recipe.id,recipe},
-    {action:"rate",id:recipe.id,rating:5},
-    {action:"settings",draft:{categories:["Dinner"]}},
-    {action:"remove",id:"published"}
-  ].entries()) {
-    assert.equal(post({token,...mutation}).ok,true);
-    refresh();
-    assert.equal(drive.exportCatalog.mock.callCount(),4+index,mutation.action);
-  }
+  const visible = {id:recipe.id,title:recipe.title,image_paths:[],canModify:false};
+  assert.deepEqual(refresh().data.recipes.at(-1),visible);
+  assert.ok(post({action:"update",token,id:recipe.id,recipe:{...recipe,title:"Updated recipe"}}).ok);
+  assert.equal(refresh().data.recipes.at(-1).title,"Updated recipe");
+  assert.ok(post({action:"rate",token,id:recipe.id,rating:5}).ok);
+  assert.equal(refresh().data.recipes.at(-1).rating,5);
+  assert.ok(post({action:"settings",token,draft:{categories:["Dinner"]}}).ok);
+  assert.deepEqual(refresh().data.settings,{categories:["Dinner"]});
+  assert.ok(post({action:"remove",token,id:recipe.id}).ok);
+  assert.deepEqual(refresh().data.recipes,[{...approved,canModify:false}]);
+  assert.equal(drive.exportCatalog.mock.callCount(),1);
 });
 
-test("a contributor's published save also invalidates the anonymous catalog", t => {
-  const {post,drive} = routes(t,"writer");
+test("a contributor save warms the catalog only while its underlying Drive scan is recent", t => {
+  const {post,drive,tick} = routes(t,"writer");
   post({action:"publicCatalog"});
-  assert.equal(post({action:"create",token,recipe:{id:"new",title:"New recipe",image_paths:[]}}).ok,true);
-  post({action:"publicCatalog"});
+  tick(14*60*1000);
+  const recipe = {id:"new",title:"New recipe",image_paths:[]};
+  assert.ok(post({action:"create",token,recipe}).ok);
+  assert.deepEqual(post({action:"publicCatalog"}).data.recipes,[{...recipe,canModify:false}]);
+  assert.equal(drive.exportCatalog.mock.callCount(),1);
+  tick(60*1000);
+  drive.exportCatalog.mock.mockImplementation(()=>({assets:[],recipes:[recipe],settings:{categories:["Changed in Drive"]}}));
+  assert.deepEqual(post({action:"publicCatalog"}).data.settings,{categories:["Changed in Drive"]});
   assert.equal(drive.exportCatalog.mock.callCount(),2);
+});
+
+test("saves with an unindexed photo or a concurrent revision refresh directly from Drive", t => {
+  const {post,drive,fake} = routes(t);
+  const catalog = {assets:[],recipes:[],settings:{categories:["Soup"]}};
+  drive.exportCatalog.mock.mockImplementation(()=>catalog);
+  post({action:"publicCatalog"});
+  const recipe = {id:"new",title:"New recipe",image_paths:["new.jpg"]};
+  assert.ok(post({action:"create",token,recipe}).ok);
+  const asset = {recipeId:recipe.id,name:"new.jpg",key:revision,mimeType:"image/jpeg"};
+  catalog.recipes = [recipe];
+  catalog.assets = [asset];
+  assert.deepEqual(post({action:"publicCatalog"}).data.assets,[asset]);
+  assert.equal(drive.exportCatalog.mock.callCount(),2);
+  assert.ok(post({action:"update",token,id:recipe.id,recipe:{...recipe,title:"Updated recipe"}}).ok);
+  assert.deepEqual(post({action:"publicCatalog"}).data.assets,[asset]);
+  assert.equal(drive.exportCatalog.mock.callCount(),2);
+  const another = {id:"concurrent",title:"Concurrent write",image_paths:[]};
+  drive.create.mock.mockImplementation(()=> {
+    fake.PropertiesService.getScriptProperties().setProperty("COOKBOOK_PUBLIC_REVISION","another-request");
+    catalog.recipes.push(another);
+    return another;
+  });
+  assert.ok(post({action:"create",token,recipe:another}).ok);
+  assert.ok(post({action:"publicCatalog"}).data.recipes.some(item=>item.id===another.id));
+  assert.equal(drive.exportCatalog.mock.callCount(),3);
 });
 
 test("a recipe save still reports its saved data if the public catalog generation cannot be updated", t => {
