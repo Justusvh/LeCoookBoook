@@ -343,13 +343,43 @@ textarea { min-height:96px; padding:12px; resize:vertical; }
 .settings-head h1 { margin:0; }
 .help-page { max-width:var(--width-md); }
 .help-page h1 { color:var(--page-heading-color,#FFF3DB); text-shadow:var(--page-heading-shadow,0 1px 3px #1C1917); }
+.help-current { display:flex; align-items:center; min-height:var(--button-size); }
 .help-card { padding:clamp(16px,4vw,28px); }
 .help-card + .help-card { margin-top:16px; }
 .help-card h2 { margin-bottom:12px; }
-.help-card p:last-child { margin-bottom:0; }
-.help-card ol { margin:0 0 20px; padding-inline-start:24px; }
+.help-card :is(ol,ul) { margin:0 0 16px; padding-inline-start:24px; }
+.help-card :is(p,ol,ul):last-child { margin-bottom:0; }
 .help-card li + li { margin-top:8px; }
 .help-card .button { text-decoration:none; }
+.help-dialog {
+  width:min(580px,calc(100% - 24px));
+  max-height:calc(100dvh - 24px);
+  margin:auto;
+  padding:0;
+  border:1px solid var(--border);
+  border-radius:var(--radius-lg);
+  background:var(--surface);
+  color:var(--text-primary);
+  box-shadow:var(--shadow-lg);
+  overscroll-behavior:contain;
+}
+.help-dialog::backdrop { background:rgba(28,25,23,.64); }
+.help-dialog-header {
+  position:sticky;
+  top:0;
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:12px;
+  padding:12px clamp(16px,4vw,24px);
+  border-bottom:1px solid var(--border);
+  background:var(--surface);
+}
+.help-dialog-header h1 { margin:0; font-size:24px; }
+#help-dialog-content { padding:clamp(16px,4vw,24px); }
+.help-dialog .help-card { padding:0; border:0; border-radius:0; box-shadow:none; }
+.help-dialog .help-card + .help-card { padding-top:16px; border-top:1px solid var(--border); }
+.help-dialog .help-card h2 { font-size:20px; }
 .filter-toggle { background:var(--surface); }
 .shopping-page { max-width:1100px; padding-top:24px; }
 .shopping-heading { margin-bottom:20px; }
@@ -595,6 +625,8 @@ textarea { min-height:96px; padding:12px; resize:vertical; }
   opacity:var(--app-bg-opacity);
 }
 .cooking-header { flex-shrink:0; height:64px; border-bottom:1px solid var(--border); background:var(--surface); display:flex; align-items:center; justify-content:space-between; padding:0 24px; }
+.cooking-header-actions { flex:none; display:flex; align-items:center; gap:8px; }
+.cooking-help { padding:0 8px; font-size:13px; }
 .progress-wrap { flex:1; max-width:400px; margin:0 24px; }
 .progress-track { height:8px; border-radius:999px; background:var(--border); overflow:hidden; }
 .progress-bar { height:100%; background:var(--primary); transition:.3s; }

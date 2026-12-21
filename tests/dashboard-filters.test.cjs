@@ -27,11 +27,13 @@ function dashboard(recipes = samples(), config) {
   const nodes = new Map(),storage = new Map();
   const instructions=[];
   let session=null;
+  const canCreateRecipe=()=>["writer","admin"].includes(session?.actor.role);
   const node = () => {
     const listeners = new Map();
     return {
-      innerHTML:"",dataset:{},addEventListener:(type,listener)=>listeners.set(type,listener),
+      innerHTML:"",dataset:{},open:false,addEventListener:(type,listener)=>listeners.set(type,listener),
       fire(type) { return listeners.get(type)?.({target:this}); },
+      showModal() { this.open=true; },
       classList:{toggle(){}},
       setAttribute(){},focus(){},querySelector(){return null;},querySelectorAll(){return [];}
     };
@@ -44,8 +46,8 @@ function dashboard(recipes = samples(), config) {
   const api = runInNewContext(`${dependencies}\n${instrumented}\nApp;`,{
     document,window:{LECOOOKBOOOK_CONFIG:config,addEventListener(){}},location:{hash:"#/"},Intl,
     localStorage:{getItem:key=>storage.get(key)??null,setItem:(key,value)=>storage.set(key,value)},
-    RecipePhotos:{cover:()=>"",bindArtwork(){}},
-    RecipeService:{canModifyRecipe:()=>true,canCreateRecipe:()=>["writer","admin"].includes(session?.actor.role)},
+    RecipePhotos:{cover:()=>"",deferredCover:()=>"",bindArtwork(){}},
+    RecipeService:{canModifyRecipe:()=>!config?.appsScriptUrl||canCreateRecipe(),canRateRecipe:canCreateRecipe,canCreateRecipe,canManageCookbook:()=>session?.actor.role==="admin"},
     ShoppingList:{hasRecipe:()=>false}
   });
   api.setRecipes(recipes);
@@ -59,6 +61,7 @@ function dashboard(recipes = samples(), config) {
     click(id) { document.getElementById(id).fire("click"); },
     render() { api.renderDashboard(); return document.getElementById("app").innerHTML; },
     help() { api.renderHelp(); return document.getElementById("app").innerHTML; },
+    openHelp() { this.click("page-help"); return document.getElementById("help-dialog-content").innerHTML; },
     detail(id) { api.renderDetail(id); return document.getElementById("app").innerHTML; },
     ids() { return [...this.render().matchAll(/<article\b[^>]*\bdata-id="([^"]*)"/g)].map(match=>match[1]).sort(); },
     options(key) {
@@ -75,26 +78,43 @@ function dashboard(recipes = samples(), config) {
 test("recipe creation shortcuts follow the signed-in contributor's access",()=>{
   const page=dashboard([],{appsScriptUrl:"https://script.example.com/exec"});
   const actions=/id="(?:add-recipe|empty-add)"/;
-  const helpLinks=/href="#\/add(?:\/manual)?"/;
+  const creationHelp=/Add Recipe|Import a recipe with AI|Add a recipe manually|Copy prompt|href="#\/add(?:\/manual)?"/;
 
   assert.doesNotMatch(page.render(),actions);
-  assert.doesNotMatch(page.help(),helpLinks);
+  assert.doesNotMatch(page.openHelp(),creationHelp);
+  assert.doesNotMatch(page.help(),creationHelp);
 
   page.signIn("reader");
   assert.doesNotMatch(page.render(),actions);
-  assert.doesNotMatch(page.help(),helpLinks);
+  assert.doesNotMatch(page.openHelp(),creationHelp);
+  assert.doesNotMatch(page.help(),creationHelp);
 
   page.signIn("writer");
   const home=page.render();
   assert.match(home,/id="add-recipe"/);
   assert.match(home,/id="empty-add"/);
+  assert.match(page.openHelp(),/Choose <strong>Add Recipe<\/strong>/);
   const help=page.help();
+  assert.match(help,/Import a recipe with AI/);
+  assert.match(help,/Add a recipe manually/);
   assert.match(help,/href="#\/add"/);
   assert.match(help,/href="#\/add\/manual"/);
 
   page.signIn("writer",Date.now()-1);
   assert.doesNotMatch(page.render(),actions);
-  assert.doesNotMatch(page.help(),helpLinks);
+  assert.doesNotMatch(page.openHelp(),creationHelp);
+  assert.doesNotMatch(page.help(),creationHelp);
+});
+
+test("Help opens over the rendered recipe with recipe-specific guidance",()=>{
+  const page=dashboard(samples(),{appsScriptUrl:"https://script.example.com/exec"});
+  const detail=page.detail("vegetarian-dinner");
+  const help=page.openHelp();
+  assert.equal(page.element("help-dialog").open,true);
+  assert.equal(page.element("app").innerHTML,detail);
+  assert.match(help,/Reading a recipe/);
+  assert.match(help,/Start cooking/);
+  assert.doesNotMatch(help,/Finding recipes|Using the shopping list|Import a recipe/);
 });
 
 test("recipe cards show one vegan label without rewriting their classification",() => {

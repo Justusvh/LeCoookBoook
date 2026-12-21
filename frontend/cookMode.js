@@ -1,9 +1,9 @@
 const CookMode = (() => {
   let timer=null, remaining=0, state=null;
-  function open(recipe,onExit) {
+  function open(recipe,onExit,onHelp) {
     close();
     const steps=Array.isArray(recipe.steps)?recipe.steps.filter(Boolean):[];
-    const session={recipe,steps,components:Forms.preparedComponents(steps),index:0,prepared:new Set(),onExit,wakeLock:null,wakeRequest:null,wakeRelease:null,wakeStatus:wakeLockSupported()?"off":"unavailable",fullscreen:false,audioContext:null,alarmSource:null,alarm:false};
+    const session={recipe,steps,components:Forms.preparedComponents(steps),index:0,prepared:new Set(),onExit,onHelp,wakeLock:null,wakeRequest:null,wakeRelease:null,wakeStatus:wakeLockSupported()?"off":"unavailable",fullscreen:false,audioContext:null,alarmSource:null,alarm:false};
     state=session;
     remaining=0;
     render();
@@ -173,7 +173,10 @@ const CookMode = (() => {
       <div class="cooking-overlay" id="cooking-overlay" role="dialog" aria-modal="true" aria-label="Cooking mode">
         <header class="cooking-header"><button class="icon-button" id="cook-close" aria-label="Exit cooking mode">←</button>
           <div class="progress-wrap"><div class="progress-text">Step ${state.index+1} of ${count}</div><div class="progress-track"><div class="progress-bar" style="width:${((state.index+1)/count)*100}%"></div></div></div>
-          <button type="button" class="screen-awake-toggle" id="screen-toggle" aria-pressed="false"><span aria-hidden="true">☀</span><span id="screen-status" aria-live="polite">Screen awake: Off</span></button>
+          <div class="cooking-header-actions">
+            <button type="button" class="screen-awake-toggle" id="screen-toggle" aria-pressed="false"><span aria-hidden="true">☀</span><span id="screen-status" aria-live="polite">Screen awake: Off</span></button>
+            ${state.onHelp?'<button type="button" class="button button-ghost cooking-help" id="cook-help" aria-haspopup="dialog">Help</button>':""}
+          </div>
         </header>
         <div class="cooking-body${prep?" prep-step":""}">
           ${prep?prepChecklist():instruction(step,ingredients,output)}
@@ -205,6 +208,7 @@ const CookMode = (() => {
   }
   function bind() {
     document.getElementById("cook-close").addEventListener("click",leave);
+    document.getElementById("cook-help")?.addEventListener("click",state.onHelp);
     document.getElementById("screen-toggle").addEventListener("click",()=>{
       if(state.wakeLock||state.wakeRequest) releaseWakeLock(state);
       else requestWakeLock(state);

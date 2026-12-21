@@ -35,6 +35,7 @@ const App = (() => {
   function managedDrive() { return appsScriptDrive()||Boolean(window.LECOOOKBOOOK_CONFIG?.googleAuthBackendUrl); }
   function appsScriptReader() { return appsScriptDrive()&&managedAuthorization?.actor.role==="reader"; }
   function canAddRecipe() { return !managedDrive()||(driveConnected&&!driveSessionExpired()&&RecipeService.canCreateRecipe()); }
+  function canInviteContributors() { return appsScriptDrive()&&canAddRecipe(); }
   function canRateRecipe(recipe) { return !managedDrive()||RecipeService.canRateRecipe(recipe); }
   function sessionExpiredMessage() { return managedDrive()?"Your cookbook session expired. Sign in again and retry.":driveExpiredMessage; }
   function editPermissionMessage() {
@@ -183,7 +184,7 @@ const App = (() => {
     if(managedDrive()) return Boolean(managedAuthorization&&managedAuthorization.expiresAt<=Date.now());
     return driveAuthorization!==null&&!DriveOAuthCache.usable(driveAuthorization);
   }
-  function canRefreshApp() { return driveConnected&&!driveSessionExpired()&&RecipeService.canManageCookbook(); }
+  function canManageCookbook() { return driveConnected&&!driveSessionExpired()&&RecipeService.canManageCookbook(); }
   function driveButtonLabel() {
     if(managedDrive()) {
       if(connectingDrive) return "Connecting…";
@@ -230,7 +231,7 @@ const App = (() => {
     const preferenceFields=document.getElementById("personal-preferences");
     if(preferenceFields) preferenceFields.inert=managedDrive()&&(connectingDrive||managedCatalogStatus==="loading");
     const devSettings=document.getElementById("dev-settings");
-    if(devSettings) devSettings.hidden=!canRefreshApp();
+    if(devSettings) devSettings.hidden=!canManageCookbook();
   }
   function shell(content) {
     const helpActive=isActive("/help");
@@ -247,14 +248,17 @@ const App = (() => {
         <button class="nav-link ${isActive("/")?"active":""}" data-nav="#/">Home</button>
         <button class="nav-link ${isActive("/shopping-list")?"active":""}" data-nav="#/shopping-list">Shopping list</button>
         <button class="nav-link ${isActive("/settings")?"active":""}" data-nav="#/settings">Settings</button>
-        <button class="nav-link ${helpActive?"active":""}" data-nav="#/help"${helpActive?' aria-current="page"':""}>Help</button>
+        ${helpActive?'<span class="nav-link active help-current" aria-current="page">Help</span>':'<button type="button" class="nav-link" id="page-help" aria-haspopup="dialog">Help</button>'}
         ${appInstall?.available()?'<button class="nav-link nav-install" type="button" data-install-entry aria-haspopup="dialog">Install app</button>':""}
         <button class="button button-ghost auth-button" id="drive-auth" ${signInBusy()?"disabled":""}>${driveButtonLabel()}</button>
       </nav></div></header>${content}${privacy}</div>`;
   }
-  function bindShell() {
+  function bindShell(helpTopic="home") {
     if(appsScriptDrive()) RecipePhotos.bindArtwork(app);
     document.querySelectorAll("[data-nav]").forEach(b=>b.addEventListener("click",()=>navigate(b.dataset.nav)));
+    document.getElementById("page-help")?.addEventListener("click",()=>{
+      openHelp(typeof helpTopic==="function"?helpTopic():helpTopic);
+    });
     const menuToggle=document.getElementById("menu-toggle");
     const nav=document.getElementById("nav-links");
     menuToggle?.addEventListener("click",()=>{
@@ -306,6 +310,8 @@ const App = (() => {
 
     applyTheme();
     EmojiPicker.close();
+    const helpDialog=document.getElementById("help-dialog");
+    if(helpDialog?.open) helpDialog.close();
     watchDraft();
     document.querySelector(".selector-modal")?.remove();
     cookActionObserver?.disconnect();
@@ -909,7 +915,7 @@ const App = (() => {
         </section>`:""}
       </div>
     </main>`);
-    bindShell();
+    bindShell(draft?.error?"draft":"recipe");
     bindRecipeRating(id);
     document.getElementById("publish-recipe")?.addEventListener("click",event=>void publishReviewedRecipe(saved,event.currentTarget));
     bindRecipeUnits(r,steps.instructions);
@@ -988,7 +994,7 @@ const App = (() => {
       ${draft?.error?`<p class="recipe-save-status" data-state="error">${Forms.escapeHtml(draft.error)}</p>`:""}
       ${Forms.renderEditor(recipe,cuisineNames)}
     </main>`);
-    bindShell();
+    bindShell(()=>!driveSessionExpired()&&(savedRecipe?canModifyRecipe(savedRecipe):canAddRecipe())?"editor":"access");
     const form=document.getElementById("recipe-form");
     const isDirty=Forms.bindEditor(recipe,{
       ...(draft?{savedRecipe}:{}),
@@ -1070,7 +1076,7 @@ const App = (() => {
         <a class="button button-ghost" href="#/">Back to recipes</a>
       </section>
     </main>`);
-    bindShell();
+    bindShell("access");
     document.getElementById("add-google-auth")?.addEventListener("click",connectDrive);
   }
   function renderInvite(secret) {
@@ -1097,7 +1103,7 @@ const App = (() => {
         <p id="invite-status" role="status" aria-live="polite"></p>
       </section>
     </main>`);
-    bindShell();
+    bindShell(available?"invitation":"home");
     document.getElementById("invite-sign-in")?.addEventListener("click",connectDrive);
     document.getElementById("accept-invite")?.addEventListener("click",async event=>{
       const button=event.currentTarget;
@@ -1130,7 +1136,6 @@ const App = (() => {
       <button type="button" class="button add-recipe-alternative" id="recipe-entry-method" aria-controls="recipe-import-panel recipe-manual-panel">Enter manually</button>
       <div id="recipe-manual-panel" hidden>${Forms.renderEditor(null,cuisineNames)}</div>
     </main>`);
-    bindShell();
     const heading=document.getElementById("add-recipe-heading");
     const editorActions=document.getElementById("recipe-editor-actions");
     const methodButton=document.getElementById("recipe-entry-method");
@@ -1138,6 +1143,10 @@ const App = (() => {
     const manualPanel=document.getElementById("recipe-manual-panel");
     const manualForm=document.getElementById("recipe-form");
     const importForm=document.getElementById("import-recipe-form");
+    bindShell(()=>{
+      if(!canAddRecipe()) return "access";
+      return manualPanel.hidden?"import":"manual";
+    });
 
     function showMethod(manual) {
       editorActions.hidden=!manual;
@@ -1172,41 +1181,75 @@ const App = (() => {
   }
   function renderShoppingList() {
     app.innerHTML=shell(ShoppingList.render(recipes));
-    bindShell();
+    bindShell("shopping");
     ShoppingList.bind(recipes,{toast});
   }
+  function helpCard(title,content) {
+    return `<section class="card help-card"><h2>${title}</h2>${content}</section>`;
+  }
+  function helpTopicContent(topic,{shortcuts=false}={}) {
+    switch(topic) {
+      case "home":
+        return helpCard("Finding recipes",`<p>Search by recipe name, cuisine, or category. Open <strong>Filters</strong> to narrow results by time, rating, or other details. Use <strong>Clear filters</strong> to remove the selected filters.</p>
+          <p>Switch between <strong>Grid view</strong> and <strong>List view</strong> next to the search box. Select a recipe to see its ingredients and steps.</p>
+          ${canAddRecipe()?"<p>Choose <strong>Add Recipe</strong> to import a recipe or enter one manually.</p>":""}
+          ${appInstall?.available()?'<button class="button button-ghost" type="button" data-install-entry aria-haspopup="dialog">Add to Home Screen</button>':""}`);
+      case "recipe":
+        return helpCard("Reading a recipe",`<p>When available, adjust <strong>Servings</strong> to scale ingredient quantities or use the units button to change how amounts are displayed.</p>
+          <p>Select an ingredient to highlight the steps that use it. Choose <strong>Add to shopping list</strong> to add amounts for the current servings, or <strong>Start cooking</strong> to follow the steps one at a time.</p>`);
+      case "draft":
+        return canAddRecipe()?helpCard("Recovering a recipe draft",`<p>Choose <strong>Edit draft</strong> to reopen your submitted changes and photos. Review the error before trying <strong>Save Recipe</strong> again.</p>`):helpTopicContent("access");
+      case "shopping":
+        return helpCard("Using the shopping list",`<p>Search for recipes to add and adjust their servings. The list combines compatible ingredient amounts and saves in this browser.</p>
+          <p>Check off items as you shop. Use <strong>Show relevant recipe</strong> to see which recipes use each ingredient. Choose <strong>Copy list</strong> for unchecked items or <strong>Print</strong> for a paper list.</p>`);
+      case "cooking":
+        return helpCard("Cooking mode",`<p>Check off prep tasks, then choose <strong>Next</strong> to begin cooking. Each step shows its ingredients when they’re linked to the instructions.</p>
+          <p>On a timed step, tap the timer to start or pause it. Adjust the countdown with the minute and second buttons. Use <strong>Screen awake</strong> to keep the screen on when supported.</p>
+          <p>Choose <strong>Finish</strong> at the end to record the recipe in cooking history on this device.</p>`);
+      case "settings": {
+        const canInvite=canInviteContributors();
+        const preferenceScope=!managedDrive()?"Your preferences are saved in this browser."
+          :managedAuthorization&&!driveSessionExpired()?"Changes sync to your Google account."
+          :"Sign in with Google to sync your preferences across devices.";
+        return helpCard("Your preferences",`<p>Set your default units and servings, change the background, or customize how ingredients, times, and temperatures are highlighted.</p>
+          <p>${preferenceScope}</p>`)
+          +(canInvite?helpCard("Contributors",`<p>Under <strong>Invite a contributor</strong>, enter their Google account email and choose <strong>Create invitation</strong>. Share the link privately if they use an address outside Gmail or Google Workspace.</p>`):"")
+          +(canManageCookbook()?helpCard("Shared cookbook settings",`<p>Use <strong>Cookbook</strong> to manage categories and cuisine colors. Drag category handles or use the arrow keys to reorder them on Home.</p>
+            ${canInvite?"<p>In <strong>Contributors</strong>, you can remove contributors or cancel pending invitations.</p>":""}`):"");
+      }
+      case "import":
+        return helpCard("Import a recipe with AI",`<ol>
+          <li>Select <strong>Copy prompt</strong> and send it to your AI tool with the recipe link, text, or photos. If clipboard access is unavailable, copy the selected prompt and choose <strong>I’ve copied the prompt</strong>.</li>
+          <li>Copy the complete JSON from the reply and choose <strong>Paste output</strong>. Use <strong>Paste manually or upload a file</strong> if needed, or <strong>I already have JSON</strong> to skip the prompt.</li>
+          <li>Check ingredient amounts, servings, and timing against the source. Add photos if you like, then select <strong>Import recipe</strong>. If there’s an error, correct the JSON and try again.</li>
+        </ol>${shortcuts?'<a class="button button-ghost" href="#/add">Open recipe import</a>':""}`);
+      case "manual":
+      case "editor":
+        return helpCard(topic==="manual"?"Add a recipe manually":"Editing a recipe",`<ul>
+          <li>Set the original servings so quantities can scale. Use <strong>Requires advance prep</strong> for work that needs to happen hours or days before cooking.</li>
+          <li>Give ingredients a quantity and unit, such as <em>200 g</em>. Add prep notes for the cooking checklist and use section names to group ingredients.</li>
+          <li>Write steps in order, set timers where useful, and use <strong>Choose ingredients</strong> to link ingredients. If a step makes a component you’ll use later, name it in <strong>Prepares (optional)</strong> and link it from the later step.</li>
+          <li>Upload, paste, or link a photo under <strong>Photos</strong>, then choose <strong>Save Recipe</strong>.</li>
+        </ul>${shortcuts?'<a class="button button-ghost" href="#/add/manual">Enter a recipe manually</a>':""}`);
+      case "invitation":
+        return helpCard("Joining the cookbook",`<p>Use the Google account that matches the invitation. If you’re signed in with a different account, sign out and choose the invited account.</p>
+          <p>If the invitation has expired or the link is incomplete, ask the contributor to send a new one.</p>`);
+      case "access":
+        return helpCard("Recipe access",appsScriptDrive()?`<p>Ask a contributor for an invitation. Sign in with the invited Gmail or Google Workspace account, or open the private invitation link if you use another email address.</p>`:`<p>To change the shared cookbook, sign in with an account that has permission to edit it.</p>`);
+    }
+  }
+  function openHelp(topic) {
+    const dialog=document.getElementById("help-dialog");
+    document.getElementById("help-dialog-content").innerHTML=helpTopicContent(topic);
+    dialog.querySelector("[data-install-entry]")?.addEventListener("click",()=>appInstall.open());
+    dialog.showModal();
+  }
   function renderHelp() {
-    const canAdd=canAddRecipe();
+    const topics=["home","recipe","shopping","cooking","settings"];
+    if(canAddRecipe()) topics.push("import","manual");
     app.innerHTML=shell(`<main class="main help-page">
       <h1>Help</h1>
-      <section class="card help-card" aria-labelledby="help-overview">
-        <h2 id="help-overview">Using the cookbook</h2>
-        <p>Find a recipe on Home and open it to adjust servings, start cooking, or add its ingredients to your shopping list. Change your preferred units or default servings in Settings.</p>
-        ${appsScriptDrive()?"<p>Once you’re invited, sign in with the invited Gmail or Google Workspace address. For other addresses, open the private invitation link to join. Recipe additions and edits go live when you save.</p>":managedDrive()?"<p>Choose <strong>Sign in with Google</strong> in the navigation to contribute. Approved contributors can add recipes and edit their own.</p>":"<p>Choose <strong>Connect Drive</strong> before saving a recipe to share it with your cookbook. Recipes saved while disconnected stay in this browser.</p>"}
-        ${appInstall?.available()?'<button class="button button-ghost" type="button" data-install-entry aria-haspopup="dialog">Add to Home Screen</button>':""}
-      </section>
-      <section class="card help-card" aria-labelledby="help-import">
-        <h2 id="help-import">Import a recipe with AI</h2>
-        <ol>
-          <li>On Home, select <strong>Add Recipe</strong> and choose <strong>Copy prompt</strong>. If clipboard access is unavailable, copy the selected text and choose <strong>I’ve copied the prompt</strong>.</li>
-          <li>Paste the prompt into your AI tool and include the source recipe as a website link, pasted text, or attached photos. Send it and copy the complete JSON from the reply.</li>
-          <li>Return to the cookbook and select <strong>Paste output</strong>. You can also choose <strong>Paste manually or upload a file</strong> to paste into the <strong>Recipe JSON</strong> box or select a <code>.json</code> file. If you already have JSON, select <strong>I already have JSON</strong> to go straight to this form.</li>
-          <li>Check the ingredient amounts, servings, and cooking times against your source. Add recipe photos in the import form if you want them on the saved recipe, then select <strong>Import recipe</strong>. If the importer flags a problem, correct the JSON or ask the AI tool for a corrected version and try again.</li>
-        </ol>
-        ${canAdd?'<a class="button button-ghost" href="#/add">Open recipe import</a>':""}
-      </section>
-      <section class="card help-card" aria-labelledby="help-manual">
-        <h2 id="help-manual">Add a recipe manually</h2>
-        <ol>
-          <li>On Home, select <strong>Add Recipe</strong> and choose <strong>Enter manually</strong>.</li>
-          <li>Enter the recipe name, cuisine, category, meat type, cook time, and pot or pan count. Add the original number of servings if you want to scale quantities later. Select <strong>Spicy</strong> to show a chilli on the recipe card. For work that needs to happen ahead of time, select <strong>Requires advance prep</strong> and optionally add a timing note.</li>
-          <li>Enter each ingredient with its quantity and unit, such as <em>200 g</em>. Use <strong>Add ingredient</strong> for more rows. Add a prep note such as <em>finely chopped</em> to show it in the opening cooking checklist. Give adjacent ingredients the same optional section title to group them.</li>
-          <li>Write each step in order, including any heat levels or temperatures in the instructions. Use <strong>Choose ingredients</strong> to link ingredients, and set a timer in minutes and seconds as needed. Use <strong>Add step</strong> for more rows and optional section titles such as <em>Day before</em> or <em>Cooking</em> to group them.</li>
-          <li>When a step makes something you use later, such as a sauce, name it in <strong>Prepares (optional)</strong>. In a later step, pick it from <strong>Prepared in earlier steps</strong> under <strong>Choose ingredients</strong>.</li>
-          <li>In <strong>Photos</strong>, you can choose image files, paste an image, or add an image URL. Select <strong>Save Recipe</strong> to save and open the recipe.</li>
-        </ol>
-        ${canAdd?'<a class="button button-ghost" href="#/add/manual">Enter a recipe manually</a>':""}
-      </section>
+      ${topics.map(topic=>helpTopicContent(topic,{shortcuts:true})).join("")}
     </main>`);
     bindShell();
   }
@@ -1548,7 +1591,7 @@ const App = (() => {
     return `${localHint}@${domainName.length>1?domainName[0]:""}•••${suffix}`;
   }
   function renderContributorSettings() {
-    if(!appsScriptDrive()||!driveConnected||appsScriptReader()) return "";
+    if(!canInviteContributors()) return "";
     return `<section class="card settings-card contributor-settings" id="contributor-settings" aria-labelledby="contributor-settings-heading">
       <h2 id="contributor-settings-heading">Contributors</h2>
       <div class="contributors-layout">
@@ -1660,7 +1703,7 @@ const App = (() => {
       : Inventory.getSettings();
     const permanentIngredients=Forms.permanentIngredients(settings);
     const background=backgroundAppearance(settings);
-    const showCookbook=driveConnected&&RecipeService.canManageCookbook();
+    const showCookbook=canManageCookbook();
     const cookbook=showCookbook?(pendingCookbookSave?.draft||CookbookSettings.normalize({...RecipeService.getCookbookSettings(),originColors:Inventory.originColors(recipes)})):null;
     const configuredFolder=window.LECOOOKBOOOK_CONFIG?.googleDriveFolderId||"";
     app.innerHTML=shell(`<main class="main settings-page">
@@ -1702,7 +1745,7 @@ const App = (() => {
           <button type="button" class="button button-ghost" id="retry-preferences-save" hidden>Retry sync</button>
           <h3>${managedDrive()?"Google sign-in":"Google Drive"}</h3>${managedDrive()?"":`<p class="small">${configuredFolder?"Folder configured: "+Forms.escapeHtml(configuredFolder):"No Google Drive folder configured."}</p>`}<p class="small" id="drive-status">${Forms.escapeHtml(driveStatusText())}</p>
           <button type="button" class="button button-primary" id="settings-drive-auth" ${signInBusy()?"disabled":""}>${driveButtonLabel()}</button>
-          <section class="dev-settings" id="dev-settings" aria-labelledby="dev-settings-heading" ${canRefreshApp()?"":"hidden"}>
+          <section class="dev-settings" id="dev-settings" aria-labelledby="dev-settings-heading" ${canManageCookbook()?"":"hidden"}>
             <h3 id="dev-settings-heading">Developer</h3>
             <p class="small">Reload the latest app files. Saved recipes, preferences, shopping lists, and your Drive sign-in are kept.</p>
             <button type="button" class="button button-ghost" id="dev-refresh">Dev: Refresh app</button>
@@ -1712,7 +1755,7 @@ const App = (() => {
       </div>
       ${renderContributorSettings()}
     </main>`);
-    bindShell();
+    bindShell("settings");
     document.getElementById("settings-drive-auth")?.addEventListener("click",connectDrive);
     bindContributorSettings();
     bindDevRefresh();
@@ -1835,7 +1878,7 @@ const App = (() => {
     const button=document.getElementById("dev-refresh");
     const status=document.getElementById("dev-refresh-status");
     button.addEventListener("click",async()=>{
-      if(!canRefreshApp()||refreshingApp||button.disabled) return;
+      if(!canManageCookbook()||refreshingApp||button.disabled) return;
       if(savingSettings||sendingAccountPreferences||pendingRecipeChange!==null||pendingRatings.size||connectingDrive) {
         toast("Wait for the current save or Drive connection to finish, then refresh the app.");
         return;
@@ -1851,7 +1894,7 @@ const App = (() => {
       app.inert=true;
       try {
         await DevRefresh.refresh({navigate:url=>{
-          if(canRefreshApp()&&button.isConnected&&location.hash===startHash) location.replace(url);
+          if(canManageCookbook()&&button.isConnected&&location.hash===startHash) location.replace(url);
         }});
       } catch(error) {
         if(status.isConnected) {
@@ -1908,7 +1951,7 @@ const App = (() => {
       }
     };
     app.replaceChildren();
-    CookMode.open(r,leaveCooking);
+    CookMode.open(r,leaveCooking,()=>openHelp("cooking"));
   }
   async function persistRecipe(recipe) {
     const names=cuisineOptions(Inventory.originColors(recipes));
@@ -2082,11 +2125,14 @@ const App = (() => {
   function refreshViewAfterDriveConnection() {
     void flushCookbookSave();
     const cookbookPanel=document.getElementById("cookbook-settings");
-    if(cookbookPanel) cookbookPanel.hidden=!RecipeService.canManageCookbook();
+    if(cookbookPanel) cookbookPanel.hidden=!canManageCookbook();
     const contributorPanel=document.getElementById("contributor-settings");
-    if(contributorPanel) contributorPanel.hidden=!driveConnected||appsScriptReader();
+    if(contributorPanel) contributorPanel.hidden=!canInviteContributors();
     const settingsEdited=document.getElementById("settings-fields")?.dataset?.edited==="true";
-    if(location.hash===renderedHash&&(settingsEdited||draftCheck?.())) return;
+    if(location.hash===renderedHash&&(settingsEdited||draftCheck?.())) {
+      document.querySelector("#help-dialog[open]")?.close();
+      return;
+    }
     if(managedDrive()&&location.hash===renderedHash&&document.getElementById("cooking-overlay")) {
       const id=decodeURIComponent(renderedHash.split("/")[2]);
       if(managedCatalogStatus==="loading"||recipes.some(recipe=>recipe.id===id)) return;
