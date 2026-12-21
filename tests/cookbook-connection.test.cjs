@@ -22,14 +22,14 @@ function page({hash="#/recipe/a%20b", appsScriptUrl="", sessionStorage=storage()
   const navigations = [];
   const location = new URL(frontend+hash);
   location.assign = url => navigations.push(url);
-  const window = {LECOOOKBOOOK_CONFIG:{googleAuthBackendUrl:backend,appsScriptUrl},caches,isSecureContext:true,addEventListener(){}};
+  const window = {LECOOOKBOOOK_CONFIG:{googleAuthBackendUrl:backend,appsScriptUrl},caches,isSecureContext:true,addEventListener(){},removeEventListener(){}};
   const scripts = ["inventory.js","cookbookSettings.js","cookbookConnection.js","recipeService.js"].map(source);
   const browser = {};
   if(render) {
-    scripts.push(source("driveOAuthCache.js"),source("app.js").replace("  function route() {",`  function route() {
+    scripts.push(source("driveOAuthCache.js"),source("recipeUnits.js"),source("forms.js"),source("app.js").replace("  function route() {",`  function route() {
     render({recipes,canAdd:canAddRecipe(),signInLabel:driveButtonLabel()});
   }
-  function browserRoute() {`));
+  function browserRoute() {`).replace("return {init,toast};","return {init,toast,connectManaged,queueAccountPreferences};"));
     browser.render = render;
     browser.setTimeout = ()=>0;
     browser.matchMedia = ()=>({matches:false});
@@ -40,7 +40,7 @@ function page({hash="#/recipe/a%20b", appsScriptUrl="", sessionStorage=storage()
       documentElement:{dataset:{},style:{setProperty(){},removeProperty(){}}}
     };
   }
-  const context = runInNewContext(`${scripts.join("\n")}\n({connection:CookbookConnection,recipes:RecipeService,app:typeof App==="undefined"?null:App})`,{
+  const context = runInNewContext(`${scripts.join("\n")}\n({connection:CookbookConnection,recipes:RecipeService,inventory:Inventory,app:typeof App==="undefined"?null:App})`,{
     window,location,history:{state:{},replaceState(_state,_title,fragment){ location.hash=fragment; }},
     crypto:webcrypto,btoa,atob,Blob,Response,TextEncoder,URL,URLSearchParams,AbortController,AbortSignal,setTimeout,clearTimeout,sessionStorage,localStorage,fetch:fetchImpl,
     ...browser
@@ -54,7 +54,7 @@ const soupPhoto = {recipeId:"soup",name:"soup.png",key:"p".repeat(43),mimeType:"
 const photoBytes = {mimeType:"image/png",base64:"AQID"};
 const publicCatalog = (recipes=[soup],assets=[soupPhoto]) => ({recipes,settings:{},assets});
 
-function contributorStartup() {
+function contributorStartup(preferencesReply={ok:true,data:{preferences:null}}) {
   const actor = {sub:"contributor-account",email:"writer@example.org",role:"writer"};
   const localStorage = storage();
   localStorage.setItem("lecoookboook.apps-script-session.v1",JSON.stringify({token,origin:appsScriptUrl,expiresAt:Date.now()+60000,actor}));
@@ -76,6 +76,7 @@ function contributorStartup() {
     }
     assert.equal(request.token,token);
     if(request.action==="session") return session.promise;
+    if(request.action==="getPreferences") return response(preferencesReply);
     if(request.action==="list") return list.promise;
     if(request.action==="image") {
       assert.deepEqual(request,{action:"image",token,id:"soup",name:"draft.png"});
@@ -106,7 +107,7 @@ test("a signed-in refresh renders live public recipes while contributor access l
 
   session.resolve(ok({actor}));
   await nextTurn();
-  assert.deepEqual(requests,["publicCatalog","session","publicImage","list"]);
+  assert.deepEqual([...requests].sort(),["getPreferences","list","publicCatalog","publicImage","session"]);
   assert.deepEqual(renders.at(-1).recipes.map(recipe=>recipe.title),[soup.title]);
   assert.equal(renders.at(-1).canAdd,false);
   assert.equal(recipes.canCreateRecipe(),false);
@@ -143,6 +144,138 @@ test("a session rejected on refresh leaves the live public cookbook open",async(
   assert.equal(recipes.canCreateRecipe(),false);
   assert.deepEqual(renders.at(-1).recipes.map(recipe=>recipe.title),[soup.title]);
   assert.deepEqual([...requests].sort(),["publicCatalog","session"]);
+});
+
+test("an expired preferences session removes contributor recipes even if their load succeeded",async()=>{
+  const {actor,connection,recipes,renders,catalog,session,list,startup}=contributorStartup({ok:false,status:401,reason:"sessionExpired"});
+  catalog.resolve(ok(publicCatalog()));
+  session.resolve(response({ok:true,data:{actor}}));
+  list.resolve(response({ok:true,data:{recipes:[{id:"soup",title:"Private soup draft",pending:true,canModify:true}],settings:{}}}));
+  await startup;
+  assert.equal(connection.load(),null);
+  assert.equal(recipes.canCreateRecipe(),false);
+  assert.equal(renders.at(-1).signInLabel,"Sign in again");
+  assert.deepEqual(renders.at(-1).recipes.map(recipe=>recipe.title),[soup.title]);
+});
+
+test("an Apps Script reader loads saved account preferences across browsers without overwriting device settings",async()=>{
+  const reader={sub:"reader-account",email:"reader@example.org",role:"reader"};
+  const secondSessionToken="u".repeat(43);
+  const otherAccountToken="v".repeat(43);
+  const preferences={theme:"dark",defaultUnitSystem:"metric",permanentIngredients:[]};
+  const storedPreferences=new Map([[token,preferences],[secondSessionToken,preferences],[otherAccountToken,{theme:"system"}]]);
+  const requests=[];
+  const fetchImpl=async(url,options)=>{
+    assert.equal(url,appsScriptUrl);
+    const request=JSON.parse(options.body);
+    if(request.action==="publicCatalog") return ok(publicCatalog());
+    assert.ok(storedPreferences.has(request.token));
+    requests.push(request);
+    if(request.action==="logout") return response({ok:true});
+    assert.equal(request.action,"getPreferences");
+    return response({ok:true,data:{preferences:storedPreferences.get(request.token)}});
+  };
+  const settingsKey="lecoookboook.settings.v1";
+  function signIn(localStorage,sessionToken,actor=reader) {
+    localStorage.setItem("lecoookboook.apps-script-session.v1",JSON.stringify({
+      token:sessionToken,origin:appsScriptUrl,expiresAt:Date.now()+60000,actor
+    }));
+    return page({hash:"#/",appsScriptUrl,localStorage,render:()=>{},fetchImpl});
+  }
+
+  const deviceStorage=storage();
+  const deviceSettings={theme:"light",backgroundFile:"easter.png",recipeServingCounts:{soup:6}};
+  deviceStorage.setItem(settingsKey,JSON.stringify(deviceSettings));
+  const firstBrowser=signIn(deviceStorage,token);
+  await firstBrowser.app.init();
+  const signedIn=firstBrowser.inventory.getSettings();
+  assert.equal(signedIn.theme,"dark");
+  assert.equal(signedIn.defaultUnitSystem,"metric");
+  assert.deepEqual(plain(signedIn.permanentIngredients),[]);
+  assert.equal(signedIn.backgroundFile,undefined);
+  assert.equal(signedIn.recipeServingCounts.soup,6);
+  assert.equal(firstBrowser.recipes.canCreateRecipe(),false);
+  assert.deepEqual(JSON.parse(deviceStorage.getItem(settingsKey)),deviceSettings);
+
+  const secondBrowser=signIn(storage(),secondSessionToken);
+  await secondBrowser.app.init();
+  const onNewDevice=secondBrowser.inventory.getSettings();
+  assert.equal(onNewDevice.theme,"dark");
+  assert.equal(onNewDevice.defaultUnitSystem,"metric");
+  assert.equal(onNewDevice.recipeServingCounts,undefined);
+  assert.equal(secondBrowser.localStorage.getItem(settingsKey),null);
+
+  await firstBrowser.app.connectManaged();
+  assert.equal(firstBrowser.connection.load(),null);
+  assert.equal(firstBrowser.inventory.getSettings().theme,"light");
+  assert.equal(firstBrowser.inventory.getSettings().backgroundFile,"easter.png");
+  assert.equal(firstBrowser.inventory.getSettings().defaultUnitSystem,undefined);
+
+  const otherAccount=signIn(deviceStorage,otherAccountToken,{...reader,sub:"other-account",email:"other@example.org"});
+  await otherAccount.app.init();
+  assert.equal(otherAccount.inventory.getSettings().theme,"system");
+  assert.equal(otherAccount.inventory.getSettings().defaultUnitSystem,undefined);
+  assert.deepEqual(requests,[
+    {action:"getPreferences",token},
+    {action:"getPreferences",token:secondSessionToken},
+    {action:"logout",token},
+    {action:"getPreferences",token:otherAccountToken}
+  ]);
+});
+
+test("preference autosave carries over browser defaults once and queues edits during a save",async()=>{
+  const localStorage=storage();
+  const settingsKey="lecoookboook.settings.v1";
+  const deviceSettings={theme:"light",permanentIngredients:["Salt","Paprika"],recipeServingCounts:{soup:6}};
+  localStorage.setItem(settingsKey,JSON.stringify(deviceSettings));
+  localStorage.setItem("lecoookboook.apps-script-session.v1",JSON.stringify({
+    token,origin:appsScriptUrl,expiresAt:Date.now()+60000,actor:{sub:"reader-account",email:"reader@example.org",role:"reader"}
+  }));
+  const firstSave=Promise.withResolvers();
+  const saves=[];
+  const {app,inventory}=page({hash:"#/settings",appsScriptUrl,localStorage,render:()=>{},fetchImpl:async(url,options)=>{
+    assert.equal(url,appsScriptUrl);
+    const request=JSON.parse(options.body);
+    if(request.action==="publicCatalog") return ok(publicCatalog([],[]));
+    if(request.action==="getPreferences") return response({ok:true,data:{preferences:null}});
+    assert.equal(request.action,"savePreferences");
+    saves.push(request);
+    if(saves.length===1) return firstSave.promise;
+    return response({ok:true,data:{preferences:{theme:"dark",permanentIngredients:["Salt","Paprika"],...request.preferences}}});
+  }});
+  await app.init();
+  app.queueAccountPreferences({theme:"dark"});
+  app.queueAccountPreferences({backgroundOpacity:50});
+  app.queueAccountPreferences({defaultServings:3});
+  assert.equal(saves.length,1);
+  assert.deepEqual(saves[0].preferences,{theme:"dark"});
+  assert.deepEqual(saves[0].initialPreferences.permanentIngredients,["Salt","Paprika"]);
+  assert.equal(Object.hasOwn(saves[0].initialPreferences,"recipeServingCounts"),false);
+
+  firstSave.resolve(response({ok:true,data:{preferences:{theme:"dark",permanentIngredients:["Salt","Paprika"]}}}));
+  await nextTurn();
+  assert.deepEqual(saves[1],{action:"savePreferences",token,preferences:{backgroundOpacity:50,defaultServings:3}});
+  assert.equal(inventory.getSettings().theme,"dark");
+  assert.equal(inventory.getSettings().defaultServings,3);
+  assert.equal(inventory.getSettings().recipeServingCounts.soup,6);
+  assert.deepEqual(JSON.parse(localStorage.getItem(settingsKey)),deviceSettings);
+});
+
+test("account preferences use signed-in Apps Script actions for reads and writes",async()=>{
+  const calls=[];
+  const {connection}=page({appsScriptUrl,fetchImpl:async(url,options)=>{
+    assert.equal(url,appsScriptUrl);
+    const request=JSON.parse(options.body);
+    calls.push(request);
+    return response({ok:true,data:{preferences:request.preferences??null}});
+  }});
+  const preferences={theme:"dark",backgroundFile:null};
+  const initialPreferences={theme:"light",defaultUnitSystem:"metric"};
+  await assert.rejects(connection.request("/api/preferences"),{status:401});
+  assert.deepEqual(plain(await connection.request("/api/preferences",{token})),{preferences:null});
+  const result=await connection.request("/api/preferences",{token,method:"PUT",body:{preferences,initialPreferences}});
+  assert.deepEqual(plain(result),{preferences});
+  assert.deepEqual(calls,[{action:"getPreferences",token},{action:"savePreferences",token,preferences,initialPreferences}]);
 });
 
 test("an invitation returns from Google to the original link and is accepted only with an authenticated request",async()=>{

@@ -8,9 +8,9 @@ Recipes are grouped by category on the dashboard and can be filtered by category
 
 In the recipe editor, **Card emoji → Choose emoji** opens the full picker with search, categories, and skin-tone choices. The picker and emoji data are bundled locally; **Use default** clears a custom choice. Ratings are managed on the recipe detail page, and editing a recipe preserves its existing rating.
 
-Select **Spicy** in the editor to add a chilli to the recipe card. An Apps Script contributor, a server-managed cookbook administrator, or the Drive folder owner in legacy mode can mark **Human-written or tested** to show a person on the card. That marker stays with the recipe when other authors edit it.
+Select **Spicy** in the editor to add a chilli to the recipe card. An Apps Script contributor, a server-managed cookbook administrator, or the folder owner with a direct Google Drive connection can mark **Human-written or tested** to show a person on the card. That marker stays with the recipe when other authors edit it.
 
-Select one of the five stars on a recipe to save its rating. Stars fill from the left. Apps Script contributors can rate any shared recipe. In the server-managed backend, admins can rate all shared recipes and writers can rate their own. Readers see the saved rating. The legacy direct Drive connection allows any connected viewer to rate. Arrow keys, Home, and End also select a rating. Each recipe stores the last saved rating. Connected shared recipes save the rating to Drive. Disconnected ratings and device-only recipes stay in this browser. Rating saves preserve the recipe's author, ingredients, sections, and photos. Failed saves restore the previous stars.
+Select one of the five stars on a recipe to save its rating. Stars fill from the left. Apps Script contributors can rate any shared recipe. In the server-managed backend, admins can rate all shared recipes and writers can rate their own. Readers see the saved rating. The direct Google Drive connection allows any connected viewer to rate. Arrow keys, Home, and End also select a rating. Each recipe stores the last saved rating. Connected shared recipes save the rating to Drive. Disconnected ratings and device-only recipes stay in this browser. Rating saves preserve the recipe's author, ingredients, sections, and photos. Failed saves restore the previous stars.
 
 Use **Section (optional)** on ingredient and step rows to name components such as Sauce or Toppings, or timing groups such as Day before and Cooking. The recipe view groups ingredients with the same section title and keeps their order within that section. The cooking prep checklist groups adjacent rows with the same title, and the recipe and cooking mode follow the written order of steps. Suggestions reuse titles already entered in the recipe. Recipes without sections retain their usual layout.
 
@@ -30,7 +30,9 @@ Category, Cuisine, and Meat support multiple selections. Recipes can match any s
 
 Selecting **Vegetarian** also checks **Vegan** by default. You can then adjust either checkbox independently: Vegetarian alone shows Vegetarian recipes, and Vegan alone shows Vegan recipes. Cards and recipe details display only the saved classification (**Vegan** for Vegan recipes), while vegetarian search still includes Vegan recipes.
 
-Manage shared categories and cuisine colors in **Settings → Cookbook** as a cookbook administrator in server-managed mode, or as the Drive folder owner in legacy mode. These settings live in the folder's `cookbook-settings.json` file. New cuisines receive a saved palette color. Connected saves check for conflicting remote changes before writing. **Your preferences** keeps theme, background appearance, default servings, and default units personal to this browser.
+Manage shared categories and cuisine colors in **Settings → Cookbook** as a cookbook administrator in server-managed mode, or as the folder owner with a direct Google Drive connection. These settings live in the folder's `cookbook-settings.json` file. New cuisines receive a saved palette color. Connected saves check for conflicting remote changes before writing.
+
+**Your preferences** syncs color mode, background appearance, cooking text colors, permanent ingredients, default units, and default servings when you sign in with Google through Apps Script or the managed backend. Your first preference change while signed in also brings over the other preferences already saved in that browser if your account has none yet. Sign in with the same Google account on a new device to load your settings. Signed-out and direct Google Drive sessions save preferences in the current browser.
 
 Enter any nonnegative whole-number pot count in the recipe editor or import. New import prompts use `cuisine`, and older JSON with `origin` still imports.
 
@@ -40,13 +42,13 @@ Compatible quantities combine automatically. Ingredient quantities are always vi
 
 The ingredient catalogue keeps each ingredient's preferred measure and optional weight reference together. Known baking references come from the [King Arthur Baking ingredient weight chart](https://www.kingarthurbaking.com/learn/ingredient-weight-chart): a US cup of plain/all-purpose flour displays approximately 120 g, while a cup of stock displays approximately 237 mL. Recipe ingredients and cooking prep preserve source tsp/tbsp, including when servings change or Metric/Imperial is selected. Shopping totals made entirely from dry spoon amounts stay in spoons below ¼ US cup (4 tbsp); larger totals convert to weight only when a reliable ingredient reference exists. An explicit weight contribution keeps the combined total in weight units. Dry or unknown ingredients without a weight reference retain their volume measures, and ground pepper and whole peppercorns have separate identities. Imports preserve source spoon measures and prefer source metric amounts for larger quantities. Display conversions preserve the saved recipe quantities and the original-units option; existing recipes are not rewritten.
 
-In **Settings → Default units**, choose **Recipe default**, **Metric**, or **Imperial**. The initial **Recipe default** keeps recipe measurements as written; Metric and Imperial apply conversions to recipe ingredients and cooking prep. The preference saves in this browser. You can still swap units on an individual recipe or change the shopping-list switch. Changing Default units resets these overrides to the new default, while preserving recipe data, serving counts, and checked shopping items.
+In **Settings → Default units**, choose **Recipe default**, **Metric**, or **Imperial**. The initial **Recipe default** keeps recipe measurements as written; Metric and Imperial apply conversions to recipe ingredients and cooking prep. You can also swap units on an individual recipe or change the shopping-list switch. Changing Default units resets these overrides to the new default, while preserving recipe data, serving counts, and checked shopping items.
 
 In cooking mode, the opening checklist shows only ingredients with prep notes. **Back** from this opening screen returns to the recipe. Each step’s ingredient panel repeats any prep notes for those ingredients. On roomy screens, the current step is centered, the timer sits in the upper right, and the step ingredients are anchored in the lower left. On narrow or short screens, the panels stack. Ingredient amounts follow the selected servings and units.
 
 Click the timer to start or pause. Use the **1 min** and **10 sec** buttons to add or subtract time. When time runs out, a chime repeats until you select **Stop alarm**, change steps, close cooking mode, or adjust the timer. **Screen awake** shows whether the browser is keeping the screen on. Hover for help or click to turn it on or off. **Finish** marks the recipe as cooked and returns to the recipe. Cooking history remains saved on this device.
 
-In **Settings → Your preferences → Cooking text**, choose colors for instructions, ingredients, temperature, and time. The labels and example update as you make changes, and **Save Settings** remembers your light and dark colors separately in this browser. **Reset** previews the default colors for the current color mode. The **Permanent ingredients** list starts with Salt and Pepper. Add one ingredient at a time from the suggestions or enter your own name. Use the remove button on a row to take it off the list, then save to apply the highlights across recipes on this browser.
+In **Settings → Your preferences → Cooking text**, choose colors for instructions, ingredients, temperature, and time. The labels and example update as you make changes, and light and dark colors save separately. **Reset** restores the default colors for the current color mode. The **Permanent ingredients** list starts with Salt and Pepper. Choose an ingredient from the suggestions or enter your own name, then select **Add**. Use the remove button on a row to take it off the list. Changes apply across recipes.
 
 Open **Help** from the navigation for a cookbook overview and step-by-step guides to entering a recipe manually or importing one with AI.
 
@@ -58,7 +60,7 @@ Serve this folder with a static HTTP server on port 8000, then open `http://loca
 
 The bottom-left version badge identifies the loaded build. Local source shows `v0.1.0-dev`; published builds show `v0.1.<deployment-run-number>` and a short commit ID. Hover for the build time, or click the published badge to open its exact commit.
 
-**Settings → Developer → Dev: Refresh app** fetches the latest app page, scripts, and styles, refreshes loaded local assets, and reloads the current route. It preserves Google Drive authorization, recipes, preferences, shopping lists, and cooking history. Save settings changes before refreshing. A failed refresh stays on the page with an error so you can retry.
+Cookbook administrators can use **Settings → Developer → Dev: Refresh app** to fetch the latest app page, scripts, and styles, refresh loaded local assets, and reload the current route. It preserves Google Drive authorization, recipes, preferences, shopping lists, and cooking history. A failed refresh stays on the page with an error so you can retry.
 
 ## Deploy to GitHub Pages
 
@@ -87,13 +89,13 @@ The [Apps Script deployment guide](docs/apps-script.md) connects GitHub Pages to
 
 ## Server-managed Google sign-in and Drive
 
-With `PUBLIC_COOKBOOK=true` on the server, the shared recipes and photos load for everyone when they open the site. Visitors can browse, cook, and build shopping lists right away. **Add Recipe** prompts for Google sign-in when needed, and only approved writers and admins can save to the shared cookbook. The source Drive folder stays private.
+With `PUBLIC_COOKBOOK=true` on the server, the shared recipes and photos load for everyone when they open the site. Visitors can browse, cook, and build shopping lists right away. Use **Sign in with Google** in the navigation. Approved writers and admins can then use **Add Recipe** to save to the shared cookbook. The source Drive folder stays private.
 
 Follow the [Google sign-in and Drive setup guide](docs/google-auth-drive.md) to configure the visitor and storage projects, deploy the backend, validate Drive operations, and test with Safari on an iPad. Set `googleAuthBackendUrl` in `config.js` only after staging succeeds. Until then, the current **Connect Drive** flow remains active.
 
 For deployment, follow the [staging and production rollout](docs/google-auth-drive.md#staging-and-production-rollout). It includes the isolated preview build, Linux service configuration, HTTPS checks, and cutover steps.
 
-## Legacy direct Drive setup during migration
+## Direct Google Drive setup
 
 Because this app uses Google OAuth in the browser, it must run on an HTTP(S) origin (not `file://`).
 
@@ -143,6 +145,6 @@ If the Google Auth Platform **Audience** is set to **External → Testing**, Dri
 
 Choose **Default**, **Christmas**, or **Easter** from the visual picker in **Settings → Your preferences → Background**. The selection saves only in this browser. Until a personal choice is saved, the app uses `appBackgroundFile` in `config.js`, currently `default.png`. Built-in images live in `backgrounds/`. Default uses the bright original artwork; lower Saturation to soften its colors. A matching filename in the shared Drive `backgrounds` folder overrides the selected built-in image while connected; when it is absent, the selected built-in image remains visible.
 
-**Visibility** (0–100%) fades the image into the theme background: 0% hides it and 100% shows it fully. **Saturation** (0–150%) runs from grayscale through original color at 100% to boosted color at 150%. Image choices and sliders preview immediately; **Save Settings** saves the selection and appearance only in this browser, and leaving Settings without saving restores the saved background. **Reset** previews the configured background plus theme defaults—100% visibility and 88% saturation in light mode or 82% in dark mode—then Save Settings keeps the reset. These controls apply to the page and cooking mode without changing image files or shared cookbook settings.
+**Visibility** (0–100%) fades the image into the theme background: 0% hides it and 100% shows it fully. **Saturation** (0–150%) runs from grayscale through original color at 100% to boosted color at 150%. Image choices and slider adjustments preview immediately and save automatically in this browser. **Reset** restores the configured background with 100% visibility and theme-default saturation of 88% in light mode or 82% in dark mode. These controls apply to the page and cooking mode without changing image files or shared cookbook settings.
 
 Google Drive edit access and permission for the OAuth app are separate. The configured shared-folder workflow uses Google's full `drive` scope because the app needs access to a folder and files that it did not create. The account must still be shared on the folder with edit access. In Google Auth Platform's **Data Access** page, ensure the Google Drive scope is declared for the OAuth consent screen.

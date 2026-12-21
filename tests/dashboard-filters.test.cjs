@@ -8,7 +8,7 @@ const dependencies = ["inventory.js","cookbookSettings.js","recipeUnits.js","for
   .map(file => readFileSync(join(__dirname,"..",file),"utf8")).join("\n");
 const appSource = readFileSync(join(__dirname,"..","app.js"),"utf8");
 const instrumented = appSource.replace("return {init,toast};",
-  "return {renderDashboard,renderDetail,card,dietaryLabels,ingredientRows,detailSteps,advancePrepNotice,updateFilterSelection,getFilter:()=>filter,setRecipes:value=>{recipes=value;}};");
+  "return {renderDashboard,renderDetail,renderHelp,card,dietaryLabels,ingredientRows,detailSteps,advancePrepNotice,updateFilterSelection,getFilter:()=>filter,setRecipes:value=>{recipes=value;},setSession:session=>{managedAuthorization=session;driveConnected=Boolean(session);}};");
 const plain = value => JSON.parse(JSON.stringify(value));
 
 function recipe(id,fields = {}) {
@@ -23,8 +23,9 @@ function samples() {
     recipe("vegan-dinner",{origin:"France",meat_type:"Vegan"})
   ];
 }
-function dashboard(recipes = samples()) {
+function dashboard(recipes = samples(), config) {
   const nodes = new Map(),storage = new Map();
+  let session=null;
   const node = () => {
     const listeners = new Map();
     return {
@@ -39,16 +40,23 @@ function dashboard(recipes = samples()) {
     querySelectorAll:() => [],querySelector:selector => [".navbar",".detail-header"].includes(selector)?{offsetHeight:64}:null,activeElement:null
   };
   const api = runInNewContext(`${dependencies}\n${instrumented}\nApp;`,{
-    document,window:{addEventListener(){}},location:{hash:"#/"},Intl,
+    document,window:{LECOOOKBOOOK_CONFIG:config,addEventListener(){}},location:{hash:"#/"},Intl,
     localStorage:{getItem:key=>storage.get(key)??null,setItem:(key,value)=>storage.set(key,value)},
-    RecipePhotos:{cover:()=>""},RecipeService:{canModifyRecipe:()=>true},ShoppingList:{hasRecipe:()=>false}
+    RecipePhotos:{cover:()=>"",bindArtwork(){}},
+    RecipeService:{canModifyRecipe:()=>true,canCreateRecipe:()=>["writer","admin"].includes(session?.actor.role)},
+    ShoppingList:{hasRecipe:()=>false}
   });
   api.setRecipes(recipes);
   return {
     api,recipes,
+    signIn(role,expiresAt=Date.now()+60000) {
+      session={actor:{role},expiresAt};
+      api.setSession(session);
+    },
     select(key,value,checked = true) { api.updateFilterSelection(key,String(value),checked); },
     click(id) { document.getElementById(id).fire("click"); },
     render() { api.renderDashboard(); return document.getElementById("app").innerHTML; },
+    help() { api.renderHelp(); return document.getElementById("app").innerHTML; },
     detail(id) { api.renderDetail(id); return document.getElementById("app").innerHTML; },
     ids() { return [...this.render().matchAll(/<article\b[^>]*\bdata-id="([^"]*)"/g)].map(match=>match[1]).sort(); },
     options(key) {
@@ -61,6 +69,31 @@ function dashboard(recipes = samples()) {
     }
   };
 }
+
+test("recipe creation shortcuts follow the signed-in contributor's access",()=>{
+  const page=dashboard([],{appsScriptUrl:"https://script.example.com/exec"});
+  const actions=/id="(?:add-recipe|empty-add)"/;
+  const helpLinks=/href="#\/add(?:\/manual)?"/;
+
+  assert.doesNotMatch(page.render(),actions);
+  assert.doesNotMatch(page.help(),helpLinks);
+
+  page.signIn("reader");
+  assert.doesNotMatch(page.render(),actions);
+  assert.doesNotMatch(page.help(),helpLinks);
+
+  page.signIn("writer");
+  const home=page.render();
+  assert.match(home,/id="add-recipe"/);
+  assert.match(home,/id="empty-add"/);
+  const help=page.help();
+  assert.match(help,/href="#\/add"/);
+  assert.match(help,/href="#\/add\/manual"/);
+
+  page.signIn("writer",Date.now()-1);
+  assert.doesNotMatch(page.render(),actions);
+  assert.doesNotMatch(page.help(),helpLinks);
+});
 
 test("recipe cards show one vegan label without rewriting their classification",() => {
   const original = recipe("buffalo-sauce",{category:"Sauce",meat_type:"Vegan"});

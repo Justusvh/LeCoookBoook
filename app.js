@@ -22,6 +22,9 @@ const App = (() => {
     time:"--time-color"
   };
   let filtersExpanded=false, savingSettings=false, refreshingApp=false;
+  let pendingCookbookSave=null;
+  let pendingAccountPreferences=null, sendingAccountPreferences=null;
+  let accountPreferencesMessage="", accountPreferencesFailed=false, accountPreferencesStored=false;
   let driveAuthorization=null, driveExpiryTimer=null;
   let managedAuthorization=null, managedExpired=false, managedCatalogStatus=null, managedWriteUnavailable=false;
   let leavingForGoogle=false;
@@ -32,7 +35,6 @@ const App = (() => {
   function managedDrive() { return appsScriptDrive()||Boolean(window.LECOOOKBOOOK_CONFIG?.googleAuthBackendUrl); }
   function appsScriptReader() { return appsScriptDrive()&&managedAuthorization?.actor.role==="reader"; }
   function canAddRecipe() { return !managedDrive()||(driveConnected&&!driveSessionExpired()&&RecipeService.canCreateRecipe()); }
-  function showAddRecipeAction() { return !managedDrive()||managedAuthorization?.actor?.role!=="reader"; }
   function canRateRecipe(recipe) { return !managedDrive()||RecipeService.canRateRecipe(recipe); }
   function sessionExpiredMessage() { return managedDrive()?"Your cookbook session expired. Sign in again and retry.":driveExpiredMessage; }
   function editPermissionMessage() {
@@ -58,7 +60,7 @@ const App = (() => {
       await connectManagedOnLoad(handoff);
       return;
     }
-    loadLegacyGoogle();
+    loadDirectGoogleDriveClient();
     const redirected=consumeDriveRedirect();
     route();
     if(redirected?.error) toast(redirected.error);
@@ -150,12 +152,12 @@ const App = (() => {
     });
   }
   function warnBeforeUnload(event) {
-    if (!manualRecipeDrafts.size&&!draftCheck?.()) return;
+    if (!manualRecipeDrafts.size&&!draftCheck?.()&&!pendingAccountPreferences&&!sendingAccountPreferences&&!(pendingCookbookSave&&!pendingCookbookSave.error)) return;
     event.preventDefault();
     event.returnValue="";
   }
   function syncDraftWarning() {
-    if (manualRecipeDrafts.size||draftCheck?.()) window.addEventListener("beforeunload",warnBeforeUnload);
+    if (manualRecipeDrafts.size||draftCheck?.()||pendingAccountPreferences||sendingAccountPreferences||(pendingCookbookSave&&!pendingCookbookSave.error)) window.addEventListener("beforeunload",warnBeforeUnload);
     else window.removeEventListener("beforeunload",warnBeforeUnload);
   }
   function watchDraft(check=null) {
@@ -174,6 +176,7 @@ const App = (() => {
     if(managedDrive()) return Boolean(managedAuthorization&&managedAuthorization.expiresAt<=Date.now());
     return driveAuthorization!==null&&!DriveOAuthCache.usable(driveAuthorization);
   }
+  function canRefreshApp() { return driveConnected&&!driveSessionExpired()&&RecipeService.canManageCookbook(); }
   function driveButtonLabel() {
     if(managedDrive()) {
       if(connectingDrive) return "Connecting…";
@@ -198,13 +201,15 @@ const App = (() => {
     return driveConnected?"Connected. New saves go to Google Drive.":"Connect Drive to save recipes to the shared folder.";
   }
   function signInBusy() {
-    return connectingDrive||savingSettings||managedCatalogStatus==="loading";
+    return connectingDrive||savingSettings||Boolean(sendingAccountPreferences)||managedCatalogStatus==="loading";
   }
   function updateDriveButton() {
-    const button=document.getElementById("drive-auth");
-    if(button) {
-      button.textContent=driveButtonLabel();
-      button.disabled=signInBusy();
+    for(const id of ["drive-auth","settings-drive-auth"]) {
+      const button=document.getElementById(id);
+      if(button) {
+        button.textContent=driveButtonLabel();
+        button.disabled=signInBusy();
+      }
     }
     const addButton=document.getElementById("add-google-auth");
     if(addButton) {
@@ -215,6 +220,10 @@ const App = (() => {
     if(inviteButton) inviteButton.disabled=signInBusy();
     const status=document.getElementById("drive-status");
     if(status) status.textContent=driveStatusText();
+    const preferenceFields=document.getElementById("personal-preferences");
+    if(preferenceFields) preferenceFields.inert=managedDrive()&&(connectingDrive||managedCatalogStatus==="loading");
+    const devSettings=document.getElementById("dev-settings");
+    if(devSettings) devSettings.hidden=!canRefreshApp();
   }
   function shell(content) {
     const helpActive=isActive("/help");
@@ -301,8 +310,8 @@ const App = (() => {
     history.replaceState({...history.state,recipeRouteIndex:routeIndex},"",location.hash==="#/import" ? nextHash : location.href);
 
     const hash=nextHash.slice(1);
-    if(hash==="/add" || hash==="/add/import") {
-      if(canAddRecipe()) renderAddRecipe(hash.endsWith("/import") ? "import" : "manual");
+    if(hash==="/add" || hash==="/add/import" || hash==="/add/manual") {
+      if(canAddRecipe()) renderAddRecipe(hash==="/add/manual");
       else renderAddRecipeAccess();
     }
     else if(hash==="/invite"||hash.startsWith("/invite/")) renderInvite(hash.slice("/invite/".length));
@@ -337,6 +346,7 @@ const App = (() => {
     return Number.isSafeInteger(count)&&count>=0?count:null;
   }
   function renderDashboard() {
+    const canAdd=canAddRecipe();
     const categories=CookbookSettings.categories(recipes);
     const potCounts=[...new Set(recipes.map(recipePotCount).filter(value=>value!==null))].sort((a,b)=>a-b);
     filter.category=[...new Set(filter.category.map(value=>CookbookSettings.categoryName(value)).filter(value=>categories.includes(value)))];
@@ -374,7 +384,7 @@ const App = (() => {
     app.innerHTML=shell(`<main class="main dashboard-page">
       <header class="dashboard-head">
         <h1 class="dashboard-title"><img src="assets/recipes-title.png" alt="Recipes"></h1>
-        ${showAddRecipeAction()?`<button class="button button-primary" id="add-recipe"><span aria-hidden="true">＋</span> Add Recipe</button>`:""}
+        ${canAdd?`<button class="button button-primary" id="add-recipe"><span aria-hidden="true">＋</span> Add Recipe</button>`:""}
       </header>
       ${renderManagedCatalogNotice()}
       ${renderManualRecipeDrafts()}
@@ -392,7 +402,7 @@ const App = (() => {
           ${filterMenus}
         </div>
       </div>
-      ${filtered.length?`<div class="recipe-groups">${groups.map((group,index)=>`<section class="recipe-category-group" aria-labelledby="recipe-category-${index}"><h2 class="recipe-category-heading" id="recipe-category-${index}">${Forms.escapeHtml(group.category)}</h2><div class="recipe-grid ${layout==="list"?"list":""}" id="${index?`recipe-grid-${index}`:"recipe-grid"}">${group.items.map(({recipe,cuisine})=>card(recipe,cuisine,cuisineColors)).join("")}</div></section>`).join("")}</div>`:managedCatalogNotice()&&!recipes.length?"":`<div class="empty-state"><div class="empty-icon" aria-hidden="true">🥣</div><h2>${recipes.length?"No recipes match your search and filters.":canAddRecipe()?"Add your first recipe to get started.":"No recipes have been added yet."}</h2>${canAddRecipe()?'<button class="button button-primary" id="empty-add">Add Recipe</button>':""}</div>`}</main>`);
+      ${filtered.length?`<div class="recipe-groups">${groups.map((group,index)=>`<section class="recipe-category-group" aria-labelledby="recipe-category-${index}"><h2 class="recipe-category-heading" id="recipe-category-${index}">${Forms.escapeHtml(group.category)}</h2><div class="recipe-grid ${layout==="list"?"list":""}" id="${index?`recipe-grid-${index}`:"recipe-grid"}">${group.items.map(({recipe,cuisine})=>card(recipe,cuisine,cuisineColors)).join("")}</div></section>`).join("")}</div>`:managedCatalogNotice()&&!recipes.length?"":`<div class="empty-state"><div class="empty-icon" aria-hidden="true">🥣</div><h2>${recipes.length?"No recipes match your search and filters.":canAdd?"Add your first recipe to get started.":"No recipes have been added yet."}</h2>${canAdd?'<button class="button button-primary" id="empty-add">Add Recipe</button>':""}</div>`}</main>`);
     bindShell();
     document.getElementById("add-recipe")?.addEventListener("click",()=>location.hash="#/add");
     document.getElementById("empty-add")?.addEventListener("click",()=>location.hash="#/add");
@@ -915,6 +925,7 @@ const App = (() => {
       }
     } finally {
       pendingRecipeChange=null;
+      void flushCookbookSave();
       if(button.isConnected) { button.disabled=false; route(); }
       else refreshDashboardIfVisible();
     }
@@ -991,6 +1002,7 @@ const App = (() => {
         return;
       } finally {
         pendingRecipeChange=null;
+        void flushCookbookSave();
       }
       if(restored) rememberSavedRecipe(restored);
       else {
@@ -1065,64 +1077,55 @@ const App = (() => {
       }
     });
   }
-  function renderAddRecipe(initialTab) {
+  function renderAddRecipe(startManual) {
     const cuisineNames=cuisineOptions(Inventory.originColors(recipes));
     const canMarkHuman=RecipeService.canManageCookbook()||(appsScriptDrive()&&canAddRecipe());
     app.innerHTML=shell(`<main class="main recipe-editor-page add-recipe-page">
-      <header class="recipe-editor-header"><h1>Add Recipe</h1>${Forms.renderEditorActions()}</header>
-      <div class="add-recipe-tabs" role="tablist" aria-label="Ways to add a recipe">
-        <button type="button" class="add-recipe-tab" id="recipe-manual-tab" role="tab" aria-controls="recipe-manual-panel">Enter manually</button>
-        <button type="button" class="add-recipe-tab" id="recipe-import-tab" role="tab" aria-controls="recipe-import-panel">Import</button>
-      </div>
-      <div id="recipe-manual-panel" role="tabpanel" aria-labelledby="recipe-manual-tab">${Forms.renderEditor(null,cuisineNames,{canMarkHuman})}</div>
-      <div id="recipe-import-panel" role="tabpanel" aria-labelledby="recipe-import-tab">${RecipeImport.render(recipes)}</div>
+      <header class="recipe-editor-header"><h1 id="add-recipe-heading" tabindex="-1">Add Recipe</h1>${Forms.renderEditorActions()}</header>
+      <div id="recipe-import-panel">${RecipeImport.render(recipes)}</div>
+      <button type="button" class="button add-recipe-alternative" id="recipe-entry-method" aria-controls="recipe-import-panel recipe-manual-panel">Enter manually</button>
+      <div id="recipe-manual-panel" hidden>${Forms.renderEditor(null,cuisineNames,{canMarkHuman})}</div>
     </main>`);
     bindShell();
-    const tabs=[document.getElementById("recipe-manual-tab"),document.getElementById("recipe-import-tab")];
-    const panels=tabs.map(tab=>document.getElementById(tab.getAttribute("aria-controls")));
+    const heading=document.getElementById("add-recipe-heading");
     const editorActions=document.getElementById("recipe-editor-actions");
+    const methodButton=document.getElementById("recipe-entry-method");
+    const importPanel=document.getElementById("recipe-import-panel");
+    const manualPanel=document.getElementById("recipe-manual-panel");
     const manualForm=document.getElementById("recipe-form");
     const importForm=document.getElementById("import-recipe-form");
 
-    function selectTab(index) {
-      editorActions.hidden=index!==0;
-      tabs.forEach((tab,i)=>{
-        const selected=i===index;
-        tab.setAttribute("aria-selected",String(selected));
-        tab.tabIndex=selected?0:-1;
-        panels[i].hidden=!selected;
-      });
-      renderedHash=index===0 ? "#/add" : "#/add/import";
-      if (location.hash!==renderedHash) history.replaceState(history.state,"",renderedHash);
+    function showMethod(manual) {
+      editorActions.hidden=!manual;
+      importPanel.hidden=manual;
+      manualPanel.hidden=!manual;
+      methodButton.textContent=manual ? "Use recipe prompt" : "Enter manually";
     }
+
+    showMethod(startManual);
+    methodButton.addEventListener("click",()=>{
+      const manual=manualPanel.hidden;
+      showMethod(manual);
+      renderedHash=manual ? "#/add/manual" : "#/add";
+      history.replaceState(history.state,"",renderedHash);
+      heading.focus();
+    });
 
     const manualDirty=Forms.bindEditor(null,{
       canMarkHuman,
       onCancel:()=>navigate("#/"),
       onSave:(recipe,isCurrent,editingId)=>saveManualRecipe(recipe,manualForm,{
-        isCurrent:()=>isCurrent()&&!panels[0].hidden&&!importDirty(),editingId
+        isCurrent:()=>isCurrent()&&!manualPanel.hidden&&!importDirty(),editingId
       }),
       onDraftStateChange:syncDraftWarning
     });
     const importDirty=RecipeImport.bind(
       (recipe,isCurrent,editingId)=>saveAndOpen(recipe,"Recipe imported",importForm,{
-        isCurrent:()=>isCurrent()&&!panels[1].hidden&&!manualDirty(),editingId
+        isCurrent:()=>isCurrent()&&!importPanel.hidden&&!manualDirty(),editingId
       }),
       toast,syncDraftWarning,()=>recipes
     );
     watchDraft(()=>manualDirty() || importDirty());
-
-    tabs.forEach((tab,i)=>{
-      tab.addEventListener("click",()=>selectTab(i));
-      tab.addEventListener("keydown",event=>{
-        const next={ArrowLeft:1-i,ArrowRight:1-i,Home:0,End:1}[event.key];
-        if (next===undefined) return;
-        event.preventDefault();
-        selectTab(next);
-        tabs[next].focus();
-      });
-    });
-    selectTab(initialTab==="import"?1:0);
   }
   function renderShoppingList() {
     app.innerHTML=shell(ShoppingList.render(recipes));
@@ -1130,13 +1133,24 @@ const App = (() => {
     ShoppingList.bind(recipes,{toast});
   }
   function renderHelp() {
+    const canAdd=canAddRecipe();
     app.innerHTML=shell(`<main class="main help-page">
       <h1>Help</h1>
       <section class="card help-card" aria-labelledby="help-overview">
         <h2 id="help-overview">Using the cookbook</h2>
         <p>Find a recipe on Home and open it to adjust servings, start cooking, or add its ingredients to your shopping list. Change your preferred units or default servings in Settings.</p>
-        ${appsScriptDrive()?"<p>Open an invitation from a cookbook contributor and sign in with Google to join. Recipe additions and edits go live when you save.</p>":managedDrive()?"<p>Choose <strong>Add Recipe</strong> and sign in with Google to contribute. Approved contributors can add recipes and edit their own.</p>":"<p>Choose <strong>Connect Drive</strong> before saving a recipe to share it with your cookbook. Recipes saved while disconnected stay in this browser.</p>"}
+        ${appsScriptDrive()?"<p>Open an invitation from a cookbook contributor and sign in with Google to join. Recipe additions and edits go live when you save.</p>":managedDrive()?"<p>Choose <strong>Sign in with Google</strong> in the navigation to contribute. Approved contributors can add recipes and edit their own.</p>":"<p>Choose <strong>Connect Drive</strong> before saving a recipe to share it with your cookbook. Recipes saved while disconnected stay in this browser.</p>"}
         ${appInstall?.available()?'<button class="button button-ghost" type="button" data-install-entry aria-haspopup="dialog">Add to Home Screen</button>':""}
+      </section>
+      <section class="card help-card" aria-labelledby="help-import">
+        <h2 id="help-import">Import a recipe with AI</h2>
+        <ol>
+          <li>On Home, select <strong>Add Recipe</strong> and choose <strong>Copy prompt</strong>. If clipboard access is unavailable, copy the selected text and choose <strong>I’ve copied the prompt</strong>.</li>
+          <li>Paste the prompt into your AI tool and include the source recipe as a website link, pasted text, or attached photos. Send it and copy the complete JSON from the reply.</li>
+          <li>Return to the cookbook and select <strong>Paste output</strong>. You can also choose <strong>Paste manually or upload a file</strong> to paste into the <strong>Recipe JSON</strong> box or select a <code>.json</code> file. If you already have JSON, select <strong>I already have JSON</strong> to go straight to this form.</li>
+          <li>Check the ingredient amounts, servings, and cooking times against your source. Add recipe photos in the import form if you want them on the saved recipe, then select <strong>Import recipe</strong>. If the importer flags a problem, correct the JSON or ask the AI tool for a corrected version and try again.</li>
+        </ol>
+        ${canAdd?'<a class="button button-ghost" href="#/add">Open recipe import</a>':""}
       </section>
       <section class="card help-card" aria-labelledby="help-manual">
         <h2 id="help-manual">Add a recipe manually</h2>
@@ -1148,23 +1162,13 @@ const App = (() => {
           <li>When a step makes something you use later, such as a sauce, name it in <strong>Prepares (optional)</strong>. In a later step, pick it from <strong>Prepared in earlier steps</strong> under <strong>Choose ingredients</strong>.</li>
           <li>In <strong>Photos</strong>, you can choose image files, paste an image, or add an image URL. Select <strong>Save Recipe</strong> to save and open the recipe.</li>
         </ol>
-        <a class="button button-ghost" href="#/add">Enter a recipe manually</a>
-      </section>
-      <section class="card help-card" aria-labelledby="help-import">
-        <h2 id="help-import">Import a recipe with AI</h2>
-        <ol>
-          <li>On Home, select <strong>Add Recipe</strong>, open <strong>Import</strong>, and select <strong>Copy prompt</strong>. If clipboard access is unavailable, copy the selected text and choose <strong>I’ve copied the prompt</strong>.</li>
-          <li>Paste the prompt into your AI tool and include the source recipe as a website link, pasted text, or attached photos. Send it and copy the complete JSON from the reply.</li>
-          <li>Return to the cookbook and select <strong>Paste output</strong>. You can also choose <strong>Paste manually or upload a file</strong> to paste into the <strong>Recipe JSON</strong> box or select a <code>.json</code> file. If you already have JSON, select <strong>I already have JSON</strong> to go straight to this form.</li>
-          <li>Check the ingredient amounts, servings, and cooking times against your source. Add recipe photos in the import form if you want them on the saved recipe, then select <strong>Import recipe</strong>. If the importer flags a problem, correct the JSON or ask the AI tool for a corrected version and try again.</li>
-        </ol>
-        <a class="button button-ghost" href="#/add/import">Open recipe import</a>
+        ${canAdd?'<a class="button button-ghost" href="#/add/manual">Enter a recipe manually</a>':""}
       </section>
     </main>`);
     bindShell();
   }
   function categorySettingRow(name="") {
-    return `<div class="cookbook-category-row">
+    return `<div class="cookbook-category-row"${name?"":" data-new-category"}>
       <input class="input cookbook-category-name" value="${Forms.escapeHtml(name)}" placeholder="Category name" aria-label="Category name" maxlength="80" required>
       <button type="button" class="icon-button category-remove" data-remove-category aria-label="${Forms.escapeHtml(name?`Remove ${name} category option`:"Remove category option")}" title="Remove category option">
         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3m3 0-1 13H7L6 7m4 4v5m4-5v5"/></svg>
@@ -1188,9 +1192,17 @@ const App = (() => {
       <h3>Cuisine colors</h3>
       <div id="cuisine-colors">${Object.entries(cookbook.originColors).map(([name,color])=>cuisineColorRow(name,color)).join("")}</div>
       <button type="button" class="button button-ghost" id="add-cuisine">＋ Add cuisine</button>
+      <p class="small" id="cookbook-save-status" role="status"></p>
+      <button type="button" class="button button-ghost" id="retry-cookbook-save" hidden>Retry saving cookbook settings</button>
     </section>`;
   }
   function bindCookbookSettings(cookbook,markEdited) {
+    let draft=cookbook;
+    function commit(changes) {
+      const next=CookbookSettings.normalize({...draft,...changes});
+      queueCookbookSave(draft,next);
+      draft=next;
+    }
     const categoryList=document.getElementById("cookbook-categories");
     const addCategory=document.getElementById("add-category");
     const categoryInputs=()=>[...categoryList.querySelectorAll(".cookbook-category-name")];
@@ -1206,6 +1218,7 @@ const App = (() => {
         event.target.closest(".cookbook-category-row").querySelector("[data-remove-category]").setAttribute("aria-label",name?`Remove ${name} category option`:"Remove category option");
       }
     });
+    categoryList.addEventListener("change",saveCategories);
     categoryList.addEventListener("click",event=>{
       const remove=event.target.closest("[data-remove-category]");
       if(!remove) return;
@@ -1215,6 +1228,7 @@ const App = (() => {
       row.remove();
       categoryInputs().forEach(input=>input.setCustomValidity(""));
       next.focus();
+      saveCategories();
     });
     const cuisineList=document.getElementById("cuisine-colors");
     document.getElementById("add-cuisine").addEventListener("click",()=>{
@@ -1222,8 +1236,8 @@ const App = (() => {
       cuisineList.insertAdjacentHTML("beforeend",cuisineColorRow());
       cuisineList.lastElementChild.querySelector("input").focus();
     });
-    return baseline=>{
-      const inputs=categoryInputs();
+    function saveCategories() {
+      const inputs=categoryInputs().filter(input=>input.value.trim()||!input.closest("[data-new-category]"));
       const seenCategories=new Set();
       inputs.forEach(input=>input.setCustomValidity(""));
       for(const input of inputs) {
@@ -1235,8 +1249,12 @@ const App = (() => {
           if(seenCategories.has(key)) throw new Error("This category already exists. Choose another name.");
           seenCategories.add(key);
         } catch(error) { input.setCustomValidity(error.message); }
-        if(!input.reportValidity()) return null;
+        if(!input.reportValidity()) return;
       }
+      inputs.forEach(input=>input.closest(".cookbook-category-row").removeAttribute("data-new-category"));
+      commit({categories:inputs.map(input=>input.value)});
+    }
+    cuisineList.addEventListener("change",()=>{
       const editedCuisines=new Map();
       const knownCuisines=cuisineOptions(cookbook.originColors);
       cuisineList.querySelectorAll(".cuisine-color-row").forEach(row=>{
@@ -1244,8 +1262,15 @@ const App = (() => {
         const key=Inventory.originKey(name);
         if(key&&!editedCuisines.has(key)) editedCuisines.set(key,[name,row.querySelector(".cuisine-color").value]);
       });
-      return CookbookSettings.normalize({...baseline,categories:inputs.map(input=>input.value),originColors:Object.fromEntries(editedCuisines.values())});
-    };
+      commit({originColors:Object.fromEntries(editedCuisines.values())});
+    });
+    document.getElementById("retry-cookbook-save").addEventListener("click",()=>{
+      if(!pendingCookbookSave) return;
+      pendingCookbookSave.error="";
+      syncDraftWarning();
+      void flushCookbookSave();
+    });
+    updateCookbookSaveStatus();
   }
   function permanentIngredientRows(ingredients) {
     return ingredients.map((name,index)=>{
@@ -1259,7 +1284,7 @@ const App = (() => {
     const catalogue=Inventory.ingredients.map(({name})=>name).sort((a,b)=>a.localeCompare(b));
     return `<section class="permanent-ingredients-field" aria-labelledby="permanent-ingredients-heading">
       <h4 id="permanent-ingredients-heading">Permanent ingredients</h4>
-      <p class="small" id="permanent-ingredients-help">Highlight these words wherever they appear in recipe instructions and Cooking mode. Saved in this browser.</p>
+      <p class="small" id="permanent-ingredients-help">Highlight these words wherever they appear in recipe instructions and Cooking mode.</p>
       <ul class="permanent-ingredient-list" id="permanent-ingredients" role="list">${permanentIngredientRows(ingredients)}</ul>
       <p class="small" id="permanent-ingredients-empty"${ingredients.length?" hidden":""}>No permanent ingredients.</p>
       <form class="permanent-ingredient-add" id="permanent-ingredient-form">
@@ -1269,7 +1294,7 @@ const App = (() => {
       </form>
     </section>`;
   }
-  function bindPermanentIngredients(initialIngredients,markEdited) {
+  function bindPermanentIngredients(initialIngredients,save) {
     let ingredients=[...initialIngredients];
     const list=document.getElementById("permanent-ingredients");
     const empty=document.getElementById("permanent-ingredients-empty");
@@ -1279,7 +1304,7 @@ const App = (() => {
     function updateList() {
       list.innerHTML=permanentIngredientRows(ingredients);
       empty.hidden=ingredients.length>0;
-      markEdited();
+      save([...ingredients]);
     }
     function addIngredient() {
       const terms=Forms.ingredientTerms(input.value);
@@ -1309,23 +1334,149 @@ const App = (() => {
       const next=list.children[Math.min(index,ingredients.length-1)]?.querySelector(removeSelector)||input;
       next.focus();
     });
-    return ()=>{
-      if(input.value.trim()&&!addIngredient()) return null;
-      return [...ingredients];
-    };
   }
-  let pendingSettingsDraft=null;
-  function personalSettingsDraft(settings) {
+  const sameSetting=(first,second)=>JSON.stringify(first)===JSON.stringify(second);
+  function updateCookbookSaveStatus(message="") {
+    const status=document.getElementById("cookbook-save-status");
+    if(!status) return;
+    const pending=pendingCookbookSave;
+    status.textContent=pending?.error||(pending?"Saving cookbook settings…":message);
+    document.getElementById("retry-cookbook-save").hidden=!pending?.error||driveSessionExpired();
+  }
+  function queueCookbookSave(before,draft) {
+    if(sameSetting(before,draft)) return;
+    pendingCookbookSave={baseline:pendingCookbookSave?.baseline||before,draft,error:""};
+    syncDraftWarning();
+    void flushCookbookSave();
+  }
+  async function flushCookbookSave() {
+    const submission=pendingCookbookSave;
+    if(!submission||submission.error||savingSettings) return;
+    updateCookbookSaveStatus();
+    if(connectingDrive||pendingRecipeChange!==null) return;
+    savingSettings=true;
+    updateDriveButton();
+    try {
+      if(driveSessionExpired()) throw new Error(sessionExpiredMessage());
+      const {baseline,draft}=submission;
+      const current=RecipeService.getCookbookSettings();
+      const shared={...current,originColors:{...current.originColors}};
+      if(!sameSetting(baseline.categories,draft.categories)) shared.categories=draft.categories;
+      for(const name of new Set([...Object.keys(baseline.originColors),...Object.keys(draft.originColors)])) {
+        const color=draft.originColors[name];
+        if(color===baseline.originColors[name]) continue;
+        if(color===undefined) delete shared.originColors[name];
+        else shared.originColors[name]=color;
+      }
+      if(!sameSetting(shared,current)) await RecipeService.saveCookbookSettings(shared);
+      if(pendingCookbookSave===submission) pendingCookbookSave=null;
+      else pendingCookbookSave.baseline=draft;
+    } catch(error) {
+      const message=`Could not save cookbook settings. ${driveErrorMessage(error)}`;
+      pendingCookbookSave.error=message;
+      if(!document.getElementById("cookbook-save-status")) toast(message);
+      void reconcileContributorError(error);
+    } finally {
+      savingSettings=false;
+      updateDriveButton();
+      syncDraftWarning();
+    }
+    updateCookbookSaveStatus("Cookbook settings saved.");
+    if(pendingCookbookSave&&!pendingCookbookSave.error) void flushCookbookSave();
+  }
+  function preferenceSnapshot(settings) {
     return {
-      theme:settings.theme,
+      theme:["system","light","dark"].includes(settings.theme)?settings.theme:"system",
       backgroundFile:normalizeBackgroundFile(settings.backgroundFile),
       backgroundSaturation:backgroundPercent(settings.backgroundSaturation,150),
       backgroundOpacity:backgroundPercent(settings.backgroundOpacity,100),
-      cookingTextColors:{...settings.cookingTextColors},
+      cookingTextColors:settings.cookingTextColors||{},
       permanentIngredients:Forms.permanentIngredients(settings),
       defaultUnitSystem:RecipeUnits.defaultSystem(settings),
       defaultServings:RecipeUnits.servingCount(settings.defaultServings)
     };
+  }
+  function mergePreferenceChanges(previous,changes) {
+    const merged={...previous,...changes};
+    if(changes?.cookingTextColors) merged.cookingTextColors={...previous?.cookingTextColors,...changes.cookingTextColors};
+    return merged;
+  }
+  function previewPreferences(settings,changes) {
+    const updated=mergePreferenceChanges(settings,changes);
+    if(updated.cookingTextColors) {
+      updated.cookingTextColors=Object.fromEntries(Object.entries(updated.cookingTextColors).filter(([,colors])=>colors!==null));
+      if(!Object.keys(updated.cookingTextColors).length) delete updated.cookingTextColors;
+    }
+    for(const key of Object.keys(changes)) {
+      if(updated[key]===null) delete updated[key];
+    }
+    return updated;
+  }
+  function updateAccountPreferencesStatus() {
+    const status=document.getElementById("preferences-save-status");
+    if(!status) return;
+    status.textContent=sendingAccountPreferences?"Saving preferences to your Google account…":accountPreferencesMessage;
+    document.getElementById("retry-preferences-save").hidden=!pendingAccountPreferences||!accountPreferencesFailed;
+  }
+  async function flushAccountPreferences() {
+    const authorization=managedAuthorization;
+    if(!authorization||!pendingAccountPreferences||sendingAccountPreferences||accountPreferencesFailed) return;
+    const submission=pendingAccountPreferences;
+    pendingAccountPreferences=null;
+    sendingAccountPreferences=submission;
+    updateAccountPreferencesStatus();
+    updateDriveButton();
+    syncDraftWarning();
+    const previousUnitSystem=RecipeUnits.defaultSystem();
+    try {
+      const body={preferences:submission};
+      if(!accountPreferencesStored) {
+        body.initialPreferences=preferenceSnapshot(Inventory.getSettings());
+        for(const key of Object.keys(submission)) {
+          if(key!=="cookingTextColors") delete body.initialPreferences[key];
+        }
+      }
+      const result=await CookbookConnection.request("/api/preferences",{token:authorization.token,method:"PUT",body});
+      if(managedAuthorization?.token!==authorization.token) return;
+      useAccountPreferences(result);
+      accountPreferencesMessage="Preferences saved to your Google account.";
+      if(previousUnitSystem!==RecipeUnits.defaultSystem()) {
+        try { ShoppingList.resetUnitsToDefault(); }
+        catch { accountPreferencesMessage="Preferences saved. Could not update shopping list units."; }
+      }
+      if(location.hash!=="#/settings") {
+        applyTheme();
+        void refreshBackgroundImage();
+      }
+    } catch(error) {
+      if(managedAuthorization?.token!==authorization.token) return;
+      if(driveErrorStatus(error)===401) {
+        void expireManagedConnection(authorization.token);
+        toast("Your preferences could not sync. Sign in again to continue.");
+        return;
+      }
+      pendingAccountPreferences=mergePreferenceChanges(submission,pendingAccountPreferences);
+      accountPreferencesFailed=true;
+      accountPreferencesMessage=`Could not sync your preferences. ${error.message}`;
+    } finally {
+      if(sendingAccountPreferences===submission) sendingAccountPreferences=null;
+      updateAccountPreferencesStatus();
+      updateDriveButton();
+      syncDraftWarning();
+    }
+    if(pendingAccountPreferences&&!accountPreferencesFailed) void flushAccountPreferences();
+  }
+  function queueAccountPreferences(changes) {
+    pendingAccountPreferences=mergePreferenceChanges(pendingAccountPreferences,changes);
+    accountPreferencesFailed=false;
+    void flushAccountPreferences();
+  }
+  function useAccountPreferences({preferences}) {
+    if(preferences!==null&&(!preferences||typeof preferences!=="object"||Array.isArray(preferences))) {
+      throw new Error("The cookbook returned invalid account preferences.");
+    }
+    Inventory.setAccountPreferences(preferences);
+    accountPreferencesStored=preferences!==null;
   }
   function legacyContributorEmailHint(email) {
     // Older Apps Script deployments return the address instead of the hint.
@@ -1447,23 +1598,22 @@ const App = (() => {
     });
   }
   function renderSettings() {
-    let openedSubmission=pendingSettingsDraft;
-    const savedSettings=Inventory.getSettings();
-    let personalBaseline=personalSettingsDraft(savedSettings);
-    const settings={...savedSettings,...openedSubmission?.personal};
+    const settings=managedAuthorization
+      ? previewPreferences(Inventory.getSettings(),mergePreferenceChanges(sendingAccountPreferences,pendingAccountPreferences))
+      : Inventory.getSettings();
     const permanentIngredients=Forms.permanentIngredients(settings);
     const background=backgroundAppearance(settings);
     const showCookbook=driveConnected&&RecipeService.canManageCookbook();
-    let cookbookBaseline=showCookbook?CookbookSettings.normalize({...RecipeService.getCookbookSettings(),originColors:Inventory.originColors(recipes)}):null;
-    const cookbook=showCookbook?(openedSubmission?.cookbook||cookbookBaseline):null;
+    const cookbook=showCookbook?(pendingCookbookSave?.draft||CookbookSettings.normalize({...RecipeService.getCookbookSettings(),originColors:Inventory.originColors(recipes)})):null;
     const configuredFolder=window.LECOOOKBOOOK_CONFIG?.googleDriveFolderId||"";
     app.innerHTML=shell(`<main class="main settings-page">
-      <div class="settings-head"><h1 class="page-title-art"><img src="assets/settings.png" alt="Settings"></h1><button class="button button-primary" id="save-settings" ${savingSettings?'disabled aria-busy="true"':""}>${savingSettings?"Saving…":"Save Settings"}</button></div>
+      <div class="settings-head"><h1 class="page-title-art"><img src="assets/settings.png" alt="Settings"></h1></div>
       <div class="settings-grid" id="settings-fields">
         ${cookbook?renderCookbookSettings(cookbook):""}
         <section class="card settings-card" aria-labelledby="personal-settings-heading">
           <h2 id="personal-settings-heading">Your preferences</h2>
-          <div class="settings-preferences">
+          <p class="settings-scope">${!managedDrive()?"Saved in this browser.":managedAuthorization?"Changes sync to your Google account.":"Sign in with Google to sync preferences across devices."}</p>
+          <div class="settings-preferences" id="personal-preferences" ${managedDrive()&&(connectingDrive||managedCatalogStatus==="loading")?"inert":""}>
             <div>
               <div class="field"><label for="theme">Color mode</label><select id="theme" class="input">${[["system","System"],["light","Light"],["dark","Dark"]].map(([value,label])=>`<option value="${value}" ${settings.theme===value?"selected":""}>${label}</option>`).join("")}</select></div>
               <section class="background-settings" aria-labelledby="background-settings-heading">
@@ -1491,10 +1641,13 @@ const App = (() => {
               </div>
             </div>
           </div>
+          <p class="small" id="preferences-save-status" role="status"></p>
+          <button type="button" class="button button-ghost" id="retry-preferences-save" hidden>Retry sync</button>
           <h3>${managedDrive()?"Google sign-in":"Google Drive"}</h3>${managedDrive()?"":`<p class="small">${configuredFolder?"Folder configured: "+Forms.escapeHtml(configuredFolder):"No Google Drive folder configured."}</p>`}<p class="small" id="drive-status">${Forms.escapeHtml(driveStatusText())}</p>
-          <section class="dev-settings" aria-labelledby="dev-settings-heading">
+          <button type="button" class="button button-primary" id="settings-drive-auth" ${signInBusy()?"disabled":""}>${driveButtonLabel()}</button>
+          <section class="dev-settings" id="dev-settings" aria-labelledby="dev-settings-heading" ${canRefreshApp()?"":"hidden"}>
             <h3 id="dev-settings-heading">Developer</h3>
-            <p class="small">Reload the latest app files. Saved recipes, preferences, shopping lists, and your Drive sign-in are kept. Save any settings changes first.</p>
+            <p class="small">Reload the latest app files. Saved recipes, preferences, shopping lists, and your Drive sign-in are kept.</p>
             <button type="button" class="button button-ghost" id="dev-refresh">Dev: Refresh app</button>
             <p class="dev-refresh-status" id="dev-refresh-status" role="status" aria-live="polite" hidden></p>
           </section>
@@ -1503,15 +1656,44 @@ const App = (() => {
       ${renderContributorSettings()}
     </main>`);
     bindShell();
+    document.getElementById("settings-drive-auth")?.addEventListener("click",connectDrive);
     bindContributorSettings();
     bindDevRefresh();
-    if(openedSubmission) applyTheme(settings);
     const fields=document.getElementById("settings-fields");
     const markEdited=()=>{fields.dataset.edited="true";};
-    fields.addEventListener("input",markEdited);
-    fields.addEventListener("change",markEdited);
-    const readCookbookDraft=cookbook?bindCookbookSettings(cookbook,markEdited):null;
-    const readPermanentIngredients=bindPermanentIngredients(permanentIngredients,markEdited);
+    if(cookbook) {
+      document.getElementById("cookbook-settings").addEventListener("input",markEdited);
+      bindCookbookSettings(cookbook,markEdited);
+    }
+    const preferenceStatus=document.getElementById("preferences-save-status");
+    document.getElementById("retry-preferences-save").addEventListener("click",()=>{
+      accountPreferencesFailed=false;
+      void flushAccountPreferences();
+    });
+    if(managedAuthorization) updateAccountPreferencesStatus();
+    let pendingPreferences={};
+    function savePreferences(changes) {
+      if(managedAuthorization) {
+        queueAccountPreferences(changes);
+        return;
+      }
+      pendingPreferences=mergePreferenceChanges(pendingPreferences,changes);
+      const current=Inventory.getSettings();
+      const updated=previewPreferences(current,pendingPreferences);
+      try {
+        if(!sameSetting(current,updated)) Inventory.saveSettings(updated);
+      } catch(error) {
+        preferenceStatus.textContent=`Could not save your preferences. ${localSaveErrorMessage(error)}`;
+        return;
+      }
+      pendingPreferences={};
+      preferenceStatus.textContent="Preferences saved on this device.";
+      if(RecipeUnits.defaultSystem(current)!==RecipeUnits.defaultSystem(updated)) {
+        try { ShoppingList.resetUnitsToDefault(); }
+        catch { preferenceStatus.textContent="Preferences saved. Could not update shopping list units."; }
+      }
+    }
+    bindPermanentIngredients(permanentIngredients,permanentIngredients=>savePreferences({permanentIngredients}));
     const backgroundDraft={backgroundFile:normalizeBackgroundFile(settings.backgroundFile),backgroundSaturation:backgroundPercent(settings.backgroundSaturation,150),backgroundOpacity:backgroundPercent(settings.backgroundOpacity,100)};
     const cookingColors={...settings.cookingTextColors};
     const colorInputs=Object.entries(cookingColorProperties).map(([key,property])=>({key,property,input:document.getElementById(`cook-color-${key}`)}));
@@ -1537,129 +1719,67 @@ const App = (() => {
     document.querySelectorAll('[name="background-file"]').forEach(input=>input.addEventListener("change",()=>{
       backgroundDraft.backgroundFile=input.value;
       previewAppearance();
+      savePreferences({backgroundFile:backgroundDraft.backgroundFile});
       void refreshBackgroundImage({...settings,...backgroundDraft});
     }));
-    opacitySlider.addEventListener("input",()=>{backgroundDraft.backgroundOpacity=Number(opacitySlider.value);previewAppearance();});
-    saturationSlider.addEventListener("input",()=>{backgroundDraft.backgroundSaturation=Number(saturationSlider.value);previewAppearance();});
-    themeInput.addEventListener("change",previewAppearance);
+    for(const [slider,key] of [[opacitySlider,"backgroundOpacity"],[saturationSlider,"backgroundSaturation"]]) {
+      function previewSlider() {
+        backgroundDraft[key]=Number(slider.value);
+        previewAppearance();
+      }
+      slider.addEventListener("input",previewSlider);
+      slider.addEventListener("change",()=>{
+        previewSlider();
+        savePreferences({[key]:backgroundDraft[key]});
+      });
+    }
+    themeInput.addEventListener("change",()=>{
+      previewAppearance();
+      savePreferences({theme:themeInput.value});
+    });
     document.getElementById("reset-background").addEventListener("click",()=>{
-      markEdited();
       backgroundDraft.backgroundFile=null;backgroundDraft.backgroundSaturation=null;backgroundDraft.backgroundOpacity=null;
       previewAppearance();
+      savePreferences(backgroundDraft);
       void refreshBackgroundImage({...settings,...backgroundDraft});
     });
-    for(const {key,input} of colorInputs) input.addEventListener("input",()=>{
-      const mode=document.documentElement.dataset.theme;
-      cookingColors[mode]={...cookingColors[mode],[key]:input.value};
-      applyCookingTextColors(cookingColors[mode]);
-    });
+    for(const {key,input} of colorInputs) {
+      function previewColor() {
+        const mode=document.documentElement.dataset.theme;
+        cookingColors[mode]={...cookingColors[mode],[key]:input.value};
+        applyCookingTextColors(cookingColors[mode]);
+      }
+      input.addEventListener("input",previewColor);
+      input.addEventListener("change",()=>{
+        previewColor();
+        const mode=document.documentElement.dataset.theme;
+        savePreferences({cookingTextColors:{[mode]:cookingColors[mode]}});
+      });
+    }
     document.getElementById("reset-cooking-text").addEventListener("click",()=>{
-      markEdited();
-      delete cookingColors[document.documentElement.dataset.theme];
+      const mode=document.documentElement.dataset.theme;
+      delete cookingColors[mode];
       applyCookingTextColors();
       showCookingColorValues();
+      savePreferences({cookingTextColors:{[mode]:null}});
     });
     showCookingColorValues();
-    document.getElementById("save-settings").addEventListener("click",async event=>{
-      const button=event.currentTarget;
-      if(button.disabled||savingSettings) return;
-      if(connectingDrive) { toast("Wait for Google Drive to finish connecting, then save settings."); return; }
-      if(pendingRecipeChange!==null) { toast("Wait for the recipe change to finish, then save settings."); return; }
-      if(openedSubmission) {
-        if(openedSubmission.cookbookSaved) cookbookBaseline=openedSubmission.cookbook;
-        if(openedSubmission.personalSaved) personalBaseline=openedSubmission.personal;
-        openedSubmission=null;
-      }
-      const servingInput=document.getElementById("default-target-servings");
-      if(!servingInput.reportValidity()) return;
-      if(servingInput.value&&!RecipeUnits.servingCount(servingInput.value)) { toast("Enter a whole number above zero for default servings."); return; }
-      const permanentDraft=readPermanentIngredients();
-      if(!permanentDraft) return;
-      const personal={
-        ...backgroundDraft,
-        cookingTextColors:{...cookingColors},
-        permanentIngredients:permanentDraft,
-        theme:themeInput.value,
-        defaultUnitSystem:document.getElementById("default-unit-system").value,
-        defaultServings:RecipeUnits.servingCount(servingInput.value)
-      };
-      const same=(first,second)=>JSON.stringify(first)===JSON.stringify(second);
-      const shared=readCookbookDraft&&RecipeService.canManageCookbook()?RecipeService.getCookbookSettings():null;
-      let cookbookDraft=null;
-      let cookbookChanged=false;
-      if(shared) {
-        try { cookbookDraft=readCookbookDraft(cookbookBaseline); }
-        catch(error) { toast(error.message); return; }
-        if(!cookbookDraft) return;
-        if(!same(cookbookDraft.categories,cookbookBaseline.categories)) {
-          shared.categories=cookbookDraft.categories;
-          cookbookChanged=true;
-        }
-        for(const name of new Set([...Object.keys(cookbookDraft.originColors),...Object.keys(cookbookBaseline.originColors)])) {
-          const color=cookbookDraft.originColors[name];
-          if(color===cookbookBaseline.originColors[name]) continue;
-          if(color===undefined) delete shared.originColors[name];
-          else shared.originColors[name]=color;
-          cookbookChanged=true;
-        }
-      }
-      if(cookbookChanged&&driveSessionExpired()) { toast(sessionExpiredMessage()); return; }
-      const personalChanges=Object.entries(personal).filter(([key,value])=>!same(value,personalBaseline[key]));
-      const submission={cookbook:cookbookDraft,personal,cookbookSaved:false,personalSaved:false};
-      pendingSettingsDraft=submission;
-      delete fields.dataset.edited;
-      savingSettings=true;updateDriveButton();
-      button.disabled=true;button.textContent="Saving…";button.setAttribute("aria-busy","true");
-      try {
-        if(cookbookChanged) {
-          await RecipeService.saveCookbookSettings(shared);
-          cookbookBaseline=cookbookDraft;
-        }
-        submission.cookbookSaved=true;
-        const updated=Inventory.getSettings();
-        const previousUnitSystem=RecipeUnits.defaultSystem(updated);
-        for(const [key,value] of personalChanges) {
-          if(value===null||key==="cookingTextColors"&&!Object.keys(value).length) delete updated[key];
-          else updated[key]=value;
-        }
-        if(personalChanges.length) Inventory.saveSettings(updated);
-        personalBaseline=personal;
-        submission.personalSaved=true;
-        let unitsSaved=true;
-        if(previousUnitSystem!==RecipeUnits.defaultSystem(updated)) {
-          try { ShoppingList.resetUnitsToDefault(); } catch { unitsSaved=false; }
-        }
-        const message=unitsSaved?(cookbookChanged?"Cookbook settings saved to Google Drive. Preferences saved on this device.":"Preferences saved on this device."):"Settings saved. Could not save the shopping-list unit change.";
-        const newerEdits=location.hash==="#/settings"&&document.getElementById("settings-fields")?.dataset.edited;
-        toast(newerEdits?`${message} Newer edits are still unsaved.`:message);
-      } catch(error) {
-        if(error?.reason==="cookbookOwnerRequired") document.getElementById("cookbook-settings")?.setAttribute("hidden","");
-        toast(!cookbookChanged?"Could not save your preferences in this browser.":submission.cookbookSaved?"Cookbook settings saved, but personal preferences could not be saved in this browser.":`Could not save cookbook settings. ${driveErrorMessage(error)}`);
-        if(cookbookChanged) void reconcileContributorError(error);
-      } finally {
-        pendingSettingsDraft=null;
-        savingSettings=false;updateDriveButton();
-        const activeSave=document.getElementById("save-settings");
-        const activeFields=document.getElementById("settings-fields");
-        if(location.hash==="#/settings"&&activeSave) {
-          if(submission.personalSaved&&!activeFields.dataset.edited&&!activeFields.contains(document.activeElement)) {
-            applyTheme();
-            renderSettings();
-          } else {
-            activeSave.disabled=false;
-            activeSave.textContent="Save Settings";
-            activeSave.removeAttribute("aria-busy");
-          }
-        } else if(submission.personalSaved) applyTheme();
-      }
+    const unitInput=document.getElementById("default-unit-system");
+    unitInput.addEventListener("change",()=>savePreferences({defaultUnitSystem:unitInput.value}));
+    const servingInput=document.getElementById("default-target-servings");
+    servingInput.addEventListener("input",()=>servingInput.setCustomValidity(""));
+    servingInput.addEventListener("change",()=>{
+      const count=RecipeUnits.servingCount(servingInput.value);
+      servingInput.setCustomValidity(servingInput.value&&!count?"Enter a whole number above zero for default servings.":"");
+      if(servingInput.reportValidity()) savePreferences({defaultServings:count});
     });
   }
   function bindDevRefresh() {
     const button=document.getElementById("dev-refresh");
     const status=document.getElementById("dev-refresh-status");
     button.addEventListener("click",async()=>{
-      if(refreshingApp||button.disabled) return;
-      if(savingSettings||pendingRecipeChange!==null||pendingRatings.size||connectingDrive) {
+      if(!canRefreshApp()||refreshingApp||button.disabled) return;
+      if(savingSettings||sendingAccountPreferences||pendingRecipeChange!==null||pendingRatings.size||connectingDrive) {
         toast("Wait for the current save or Drive connection to finish, then refresh the app.");
         return;
       }
@@ -1674,7 +1794,7 @@ const App = (() => {
       app.inert=true;
       try {
         await DevRefresh.refresh({navigate:url=>{
-          if(button.isConnected&&location.hash===startHash) location.replace(url);
+          if(canRefreshApp()&&button.isConnected&&location.hash===startHash) location.replace(url);
         }});
       } catch(error) {
         if(status.isConnected) {
@@ -1813,6 +1933,7 @@ const App = (() => {
       throw new Error(explanation+(!error?.recipeSaved&&form.isConnected?" Your changes are still here.":""));
     } finally {
       pendingRecipeChange=null;
+      void flushCookbookSave();
       if(draft?.error) refreshManualSaveView(detailHash);
     }
     rememberSavedRecipe(saved);
@@ -1902,6 +2023,7 @@ const App = (() => {
     return true;
   }
   function refreshViewAfterDriveConnection() {
+    void flushCookbookSave();
     const cookbookPanel=document.getElementById("cookbook-settings");
     if(cookbookPanel) cookbookPanel.hidden=!RecipeService.canManageCookbook();
     const contributorPanel=document.getElementById("contributor-settings");
@@ -1948,12 +2070,24 @@ const App = (() => {
     const cached=DriveOAuthCache.load();
     if(DriveOAuthCache.usable(cached)) await completeDriveConnection(cached,{silent:true});
   }
-  function loadLegacyGoogle() {
+  function loadDirectGoogleDriveClient() {
     const script=document.createElement("script");
     script.src="https://accounts.google.com/gsi/client";
     script.async=true;
     script.onerror=()=>{ script.remove(); };
     document.head.appendChild(script);
+  }
+  async function loadAccountPreferences(authorization) {
+    try {
+      const result=await CookbookConnection.request("/api/preferences",{token:authorization.token});
+      if(managedAuthorization?.token!==authorization.token) return;
+      useAccountPreferences(result);
+      accountPreferencesMessage="";
+    } catch(error) {
+      if(managedAuthorization?.token!==authorization.token) return;
+      if(driveErrorStatus(error)===401) return error;
+      accountPreferencesMessage="Could not load preferences from your Google account. Reload the page to try again.";
+    }
   }
   async function connectManagedOnLoad(handoff,{verified=false}={}) {
     if(handoff?.error) {
@@ -1967,7 +2101,7 @@ const App = (() => {
     updateDriveButton();
     const publicCatalog=appsScriptDrive()&&managedCatalogStatus==="loading"?CookbookConnection.loadPublicCatalog():null;
     const browsing=publicCatalog&&loadManagedGuest(publicCatalog);
-    let guestFallback=false, writeUnavailable=false, reader=false;
+    let guestFallback=false, writeUnavailable=false, reader=false, preferencesLoad;
     try {
       let authorization=cached||await CookbookConnection.exchange(handoff);
       managedAuthorization=authorization;
@@ -1977,14 +2111,19 @@ const App = (() => {
         managedAuthorization=authorization;
       }
       reader=appsScriptReader();
+      preferencesLoad=loadAccountPreferences(authorization);
       if(reader) {
         if(!browsing) resetManagedCatalog();
       } else {
         recipes=await RecipeService.initManaged(authorization,{publicCatalog:browsing&&browsing.then(()=>publicCatalog)});
         driveConnected=true;
         managedCatalogStatus="available";
-        void refreshBackgroundImage();
       }
+      const preferencesError=await preferencesLoad;
+      if(managedAuthorization?.token!==authorization.token) return;
+      if(preferencesError) throw preferencesError;
+      applyTheme();
+      if(driveConnected) void refreshBackgroundImage();
       managedExpired=false;
       managedWriteUnavailable=false;
       clearTimeout(driveExpiryTimer);
@@ -2003,11 +2142,15 @@ const App = (() => {
         toast(`Could not open the shared cookbook. ${error.message}`);
       } else if(!managedAuthorization) toast(error.message);
     } finally {
+      await preferencesLoad;
       connectingDrive=false;
       updateDriveButton();
     }
     if(browsing) {
-      if(guestFallback&&managedAuthorization) expireManagedConnection(managedAuthorization.token,{keepPublished:true});
+      if(guestFallback&&managedAuthorization) {
+        if(driveConnected) return expireManagedConnection(managedAuthorization.token,{publicCatalog});
+        expireManagedConnection(managedAuthorization.token,{keepPublished:true});
+      }
       await browsing;
       refreshViewAfterDriveConnection();
     } else if(guestFallback) {
@@ -2020,6 +2163,7 @@ const App = (() => {
     managedCatalogStatus="loading";
     const loading=RecipeService.initManaged(null,{publicCatalog});
     if(appsScriptDrive()) recipes=RecipeService.getCache();
+    updateDriveButton();
     refreshViewAfterDriveConnection();
     try {
       recipes=await loading;
@@ -2047,22 +2191,31 @@ const App = (() => {
   function resetManagedConnection({keepPublished=false}={}) {
     clearTimeout(driveExpiryTimer);
     managedAuthorization=null;
+    pendingAccountPreferences=null;
+    sendingAccountPreferences=null;
+    accountPreferencesFailed=false;
+    accountPreferencesStored=false;
+    accountPreferencesMessage="";
+    Inventory.setAccountPreferences(null);
     managedWriteUnavailable=false;
     if(!keepPublished) resetManagedCatalog();
+    applyTheme();
   }
-  function expireManagedConnection(token=managedAuthorization?.token,{keepPublished=false}={}) {
+  function expireManagedConnection(token=managedAuthorization?.token,{keepPublished=false,publicCatalog=null}={}) {
     CookbookConnection.clear(token);
     managedExpired=true;
     resetManagedConnection({keepPublished});
-    if(!keepPublished) return loadManagedGuest();
+    if(!keepPublished) return loadManagedGuest(publicCatalog);
   }
   async function connectManaged() {
     if((driveConnected||appsScriptReader())&&!driveSessionExpired()) {
-      if(!canLeaveDraft()||(manualRecipeDrafts.size&&!confirm("Discard your unsaved recipe drafts and sign out?"))) return;
+      if(!canLeaveDraft()) return;
+      if(pendingAccountPreferences&&!confirm("Discard your unsynced preferences and sign out?")) return;
+      if(manualRecipeDrafts.size&&!confirm("Discard your unsaved recipe drafts and sign out?")) return;
       manualRecipeDrafts.clear();
-      watchDraft();
       const token=managedAuthorization.token;
       resetManagedConnection();
+      watchDraft();
       const browsing=loadManagedGuest();
       try { await CookbookConnection.logout(token); toast("Signed out of the cookbook."); }
       catch { toast("Signed out in this tab. The server session will expire automatically."); }
@@ -2079,7 +2232,7 @@ const App = (() => {
   }
   function connectDrive() {
     if(connectingDrive||managedCatalogStatus==="loading") return;
-    if(pendingRatings.size||savingSettings||pendingRecipeChange!==null) {
+    if(pendingRatings.size||savingSettings||sendingAccountPreferences||pendingRecipeChange!==null) {
       toast("Wait for the current save to finish, then connect to Google Drive.");
       return;
     }
@@ -2095,7 +2248,7 @@ const App = (() => {
       return;
     }
     if(!window.google?.accounts?.oauth2){
-      if(!document.querySelector('script[src="https://accounts.google.com/gsi/client"]')) loadLegacyGoogle();
+      if(!document.querySelector('script[src="https://accounts.google.com/gsi/client"]')) loadDirectGoogleDriveClient();
       toast("Google sign-in is still loading. Try again.");
       return;
     }

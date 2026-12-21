@@ -258,6 +258,34 @@ test("legacy drafts stay private and still require an explicit admin approval", 
   assert.equal(f.storage.exportCatalog(config).assets[0].name, "salad.png");
 });
 
+test("account preferences are private to the verified subject and merge changes without replacing existing settings", () => {
+  const f = fixture();
+  const {storage} = f;
+  assert.deepEqual(plain(storage.getPreferences(reader,config)),{preferences:null});
+  assert.deepEqual(plain(storage.savePreferences(reader,{theme:"dark"}, {
+    defaultUnitSystem:"metric", cookingTextColors:{light:{ingredients:"#234ABC"}}
+  },config)),{preferences:{theme:"dark", defaultUnitSystem:"metric", cookingTextColors:{light:{ingredients:"#234ABC"}}}});
+  assert.deepEqual(plain(storage.savePreferences(reader,{defaultServings:4,cookingTextColors:{dark:{time:"#FF0066"}}}, {
+    theme:"light", defaultUnitSystem:"imperial"
+  },config)),{preferences:{theme:"dark",defaultUnitSystem:"metric",defaultServings:4,
+    cookingTextColors:{light:{ingredients:"#234ABC"},dark:{time:"#FF0066"}}}});
+  const sameSubject = {...reader,email:"another@example.test"};
+  storage.savePreferences(sameSubject,{cookingTextColors:{light:null}},undefined,config);
+  assert.deepEqual(plain(storage.getPreferences(reader,config)),{preferences:{theme:"dark",defaultUnitSystem:"metric",
+    defaultServings:4,cookingTextColors:{dark:{time:"#FF0066"}}}});
+  assert.deepEqual(plain(storage.getPreferences({...reader,sub:"other-id"},config)),{preferences:null});
+  assert.deepEqual(plain(storage.getPreferences(admin,config)),{preferences:null});
+  assert.equal(f.items.get("drafts").getFiles().hasNext(),true);
+  assert.equal(f.items.get("cookbook").getFiles().hasNext(),false);
+  assert.equal(storage.exportCatalog(config).recipes.length,0);
+  assert.equal(storage.list(admin,config).recipes.length,0);
+  denied(() => storage.savePreferences(reader,{backgroundOpacity:101},undefined,config),400,"invalidPreferences");
+  denied(() => storage.savePreferences(reader,{categories:["Dinner"]},undefined,config),400,"invalidPreferences");
+  denied(() => storage.savePreferences(reader,{}, {cookingTextColors:{dark:{time:"invalid"}}},config),400,"invalidPreferences");
+  f.items.get("drafts").access = "ANYONE";
+  denied(() => storage.getPreferences(reader,config),503,"draftsNotPrivate");
+});
+
 test("rejects malformed, duplicate and forward prepared component links", () => {
   const f = fixture();
   const make = {action:"Mix the sauce", produces:{id:"sauce", name:"Sauce"}};

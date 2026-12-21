@@ -73,11 +73,16 @@ function cookbookRequest_(event) {
   if (body.contents.length > cookbookMaxRequestBytes || Number(body.length) > cookbookMaxRequestBytes) {
     throw cookbookAuthError_(413, "bodyTooLarge", "This request is too large. Try smaller photos.");
   }
-  try {
-    const request = JSON.parse(body.contents);
-    if (request && typeof request === "object" && !Array.isArray(request)) return request;
-  } catch { /* Use the same error for all malformed requests. */ }
-  throw cookbookAuthError_(400, "invalidRequest", "This cookbook request could not be read.");
+  let request;
+  try { request = JSON.parse(body.contents); }
+  catch { /* Report malformed requests consistently. */ }
+  if (!request || typeof request !== "object" || Array.isArray(request)) {
+    throw cookbookAuthError_(400, "invalidRequest", "This cookbook request could not be read.");
+  }
+  if (request.action === "savePreferences" && (body.contents.length > 65536 || Number(body.length) > 65536)) {
+    throw cookbookAuthError_(413, "preferencesTooLarge", "The account preferences are too large to save.");
+  }
+  return request;
 }
 
 function cookbookCatalogKey_(config, revision = config.publicRevision) {
@@ -195,6 +200,8 @@ function cookbookAction_(request, config) {
   const actor = cookbookAuthActor_(identity, config);
   switch (action) {
     case "session": return {actor};
+    case "getPreferences": return AppsScriptDrive.getPreferences(actor, config);
+    case "savePreferences": return AppsScriptDrive.savePreferences(actor, request.preferences, request.initialPreferences, config);
     case "contributors": return cookbookContributors_(actor, config);
     case "inviteContributor": return cookbookInviteContributor_(identity, request.email, config);
     case "acceptInvite": return cookbookAcceptInvite_(identity, request.invitation, config);

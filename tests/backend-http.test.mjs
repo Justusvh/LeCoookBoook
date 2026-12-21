@@ -1,9 +1,13 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
+import { mkdtemp, rm } from "node:fs/promises";
 import { createServer } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
 import { createAuth } from "../backend/auth.mjs";
+import { createPreferencesStore } from "../backend/preferences.mjs";
 import { createHandler } from "../backend/server.mjs";
 
 const frontendOrigin = "https://example.github.io";
@@ -117,4 +121,57 @@ test("the public cookbook accepts only selected guest reads and still checks sup
     assert.equal(signedIn.status, 403, `${method} ${path}`);
     assert.equal((await signedIn.json()).reason, "readerOnly");
   }
+});
+
+test("reader preferences are durable and private to the verified account", async t => {
+  const directory = await mkdtemp(join(tmpdir(), "lecoookboook-preferences-"));
+  t.after(() => rm(directory, {recursive:true, force:true}));
+  const {authenticate} = createAuth({googleClientId:"client.apps.googleusercontent.com", googleClientSecret:"secret",
+    backendOrigin, frontendURL});
+  const reader = {role:"reader", sub:"reader-id", email:"first@example.test"};
+  const auth = {authenticate(header) {
+    if (header === "Bearer browser-one") return reader;
+    if (header === "Bearer browser-two") return {...reader, email:"changed@example.test"};
+    if (header === "Bearer another-account") return {...reader, sub:"different-id"};
+    return authenticate(header);
+  }};
+  const start = () => listen(t, {auth, preferences:createPreferencesStore({directory}), publicCookbook:true});
+  const url = await start();
+  const request = (base, token, body) => fetch(`${base}/api/preferences`, {
+    method:body ? "PUT" : "GET",
+    headers:{Origin:frontendOrigin, ...(token ? {Authorization:`Bearer ${token}`} : {}),
+      ...(body ? {"Content-Type":"application/json"} : {})},
+    body:body ? JSON.stringify(body) : undefined
+  });
+
+  assert.equal((await request(url)).status, 401);
+  assert.equal((await request(url, null, {preferences:{theme:"dark"}})).status, 401);
+  assert.deepEqual(await (await request(url, "browser-one")).json(), {preferences:null});
+
+  const initial = {theme:"light", defaultUnitSystem:"metric", cookingTextColors:{light:{time:"#010203"}}};
+  const saved = await request(url, "browser-one", {initialPreferences:initial, preferences:{theme:"dark"}});
+  assert.equal(saved.status, 200);
+  assert.equal(saved.headers.get("cache-control"), "no-store");
+  assert.deepEqual(await saved.json(), {preferences:{...initial, theme:"dark"}});
+  assert.deepEqual(await (await request(url, "another-account")).json(), {preferences:null});
+
+  const malformed = await request(url, "browser-one", {preferences:{originColors:{France:"#abc123"}}});
+  assert.equal(malformed.status, 400);
+  assert.equal((await malformed.json()).reason, "invalidPreferences");
+  const forged = await request(url, "another-account", {subject:reader.sub, preferences:{theme:"light"}});
+  assert.equal(forged.status, 400);
+
+  const restarted = await start();
+  const changedTheme = {cookingTextColors:{dark:{time:"#a1b2c3"}}};
+  const results = await Promise.all([
+    request(restarted, "browser-two", {initialPreferences:{theme:"light", defaultUnitSystem:"imperial"}, preferences:changedTheme}),
+    request(restarted, "browser-one", {preferences:{defaultServings:4}})
+  ]);
+  assert.deepEqual(results.map(result => result.status), [200, 200]);
+  const persisted = {...initial, theme:"dark", defaultServings:4,
+    cookingTextColors:{...initial.cookingTextColors, ...changedTheme.cookingTextColors}};
+  assert.deepEqual(await (await request(restarted, "browser-two")).json(), {preferences:persisted});
+  const reset = await request(restarted, "browser-two", {preferences:{cookingTextColors:{dark:null}, defaultServings:null}});
+  assert.equal(reset.status, 200);
+  assert.deepEqual(await reset.json(), {preferences:{...persisted, cookingTextColors:initial.cookingTextColors, defaultServings:null}});
 });

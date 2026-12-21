@@ -4,6 +4,8 @@ GitHub Pages hosts the app. A public read-only Apps Script endpoint reads recipe
 
 Google sign-in lets approved contributors create, edit, rate, and remove shared recipes. Contributors can send invitations through **Settings → Contributor access**. Invitations expire after seven days and can be accepted once with the invited Google account. Administrators manage categories and cuisine colors, remove contributors, and review drafts from the former approval flow. A cookbook session lasts seven days in the same browser.
 
+Signed-in readers and contributors can sync **Your preferences** across devices. The web app stores each account's preferences in the private contributions folder.
+
 ## Set up the Drive owner account
 
 1. Use the existing cookbook folder in Drive. The account that deploys Apps Script needs permission to read and modify recipes and photos in that folder. Keep Drive access restricted to the accounts that manage it.
@@ -34,6 +36,7 @@ node -e 'console.log(require("node:crypto").randomBytes(32).toString("base64url"
 2. Before deploying Pages, verify that an anonymous request to the Apps Script `/exec` URL with the `text/plain` JSON body `{"action":"publicCatalog"}` returns the cookbook. Verify that only shared recipes and their photos appear.
 3. In GitHub **Settings → Secrets and variables → Actions**, set the repository variable `COOKBOOK_CONTRIBUTOR_SCRIPT_URL` to that `/exec` URL. Set the optional `COOKBOOK_PRIVACY_POLICY_URL` to the published policy for contributor accounts. [Google OAuth branding](https://developers.google.com/identity/verification/authentication-verification)
 4. Merge the app changes to `main` or run **Deploy static content to Pages** in GitHub Actions. Open the Pages URL in a private browser window to verify anonymous browsing, photos, and cooking steps. On a test cookbook, sign in as a contributor, add a recipe, edit an existing recipe, and refresh the private window after each save. Use an administrator account to verify cookbook settings and contributor removal.
+5. To verify preference sync, sign in from a browser with device preferences and change a preference. Sign in with the same account from a second browser and confirm the preferences load.
 
 After the live deployment works, the legacy read-only exporter and its export key are no longer needed by Pages. Retire that deployment once older clients have refreshed.
 

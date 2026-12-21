@@ -184,6 +184,7 @@ const CookbookConnection = (() => {
     if (path === "/auth/logout") return send("logout");
     if (path === "/api/cookbook") return token ? send("list") : loadPublicCatalog();
     if (!token) throw responseError(401, {reason:"sessionRequired", message:"Sign in to change the cookbook."});
+    if (path === "/api/preferences") return method === "PUT" ? send("savePreferences", body) : send("getPreferences");
     if (path === "/api/settings") return method === "PUT" ? send("settings", body) : send("getSettings");
     if (path === "/api/recipes" && method === "POST") return send("create", {recipe:body});
     const {pathname,searchParams} = new URL(path,"https://cookbook.invalid");

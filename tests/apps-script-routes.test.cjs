@@ -22,6 +22,8 @@ function routes(t, role = "writer") {
     remove:t.mock.fn((_actor, id)=>({publishedChanged:id === "published"})),
     getSettings:t.mock.fn(()=>({categories:["Soup"]})),
     settings:t.mock.fn((_actor, draft)=>draft),
+    getPreferences:t.mock.fn(()=>({preferences:null})),
+    savePreferences:t.mock.fn((_actor, preferences)=>({preferences})),
     image:t.mock.fn(()=>({mimeType:"image/jpeg",base64:"bytes"})),
     background:t.mock.fn(()=>({mimeType:"image/jpeg",base64:"bytes"})),
     publish:t.mock.fn((_actor, id)=>({id,title:"Approved recipe",image_paths:[]})),
@@ -164,6 +166,27 @@ test("a signed-in reader can check their role but cannot access private Drive or
   assert.equal(post({action:"acceptInvite",invitation:revision}).status,401);
   assert.equal(post({action:"acceptInvite",token,invitation:"missing"}).reason,"inviteUnavailable");
   assert.ok(Object.values(drive).every(method=>method.mock.callCount()===0));
+});
+
+test("preference routes use the signed-in reader's identity and preserve the warm public catalog", t => {
+  const {post, raw, user, drive} = routes(t,"reader");
+  const catalog = post({action:"publicCatalog"});
+  const initialPreferences = {defaultUnitSystem:"metric"};
+  const preferences = {theme:"dark"};
+  assert.equal(post({action:"getPreferences"}).status,401);
+  assert.equal(post({action:"savePreferences",preferences}).status,401);
+  assert.equal(raw({type:"text/plain",contents:'{"action":"savePreferences"}',length:65537}).status,413);
+  assert.deepEqual(post({action:"getPreferences",token,sub:"other-account"}),{ok:true,data:{preferences:null}});
+  assert.deepEqual(post({action:"savePreferences",token,sub:"other-account",preferences,initialPreferences}),
+    {ok:true,data:{preferences}});
+  assert.equal(drive.getPreferences.mock.calls[0].arguments[0],user);
+  const [actor, patch, initial] = drive.savePreferences.mock.calls[0].arguments;
+  assert.equal(actor,user);
+  assert.deepEqual(JSON.parse(JSON.stringify(patch)),preferences);
+  assert.deepEqual(JSON.parse(JSON.stringify(initial)),initialPreferences);
+  assert.equal(drive.savePreferences.mock.callCount(),1);
+  assert.deepEqual(post({action:"publicCatalog"}),catalog);
+  assert.equal(drive.exportCatalog.mock.callCount(),1);
 });
 
 test("a larger public catalog can be read from multiple cache entries", t => {

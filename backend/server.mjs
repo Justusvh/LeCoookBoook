@@ -1,8 +1,10 @@
 import {createServer} from "node:http";
+import {join} from "node:path";
 import {pathToFileURL} from "node:url";
 import {createAuth} from "./auth.mjs";
 import {createDriveStore} from "./drive-store.mjs";
 import {createCatalog} from "./catalog.mjs";
+import {createPreferencesStore} from "./preferences.mjs";
 import {createStorageCredentials} from "./storage-credentials.mjs";
 
 const MAX_RECIPE_BYTES = 24 * 1024 * 1024;
@@ -31,7 +33,7 @@ async function readJson(request, maxBytes=65536) {
   throw error(400, "invalidJson", "The request must contain a JSON object.");
 }
 
-export function createHandler({frontendOrigin, auth, catalog, publicCookbook = false}) {
+export function createHandler({frontendOrigin, auth, catalog, preferences, publicCookbook = false}) {
   return async function handle(request, response) {
     const origin = request.headers.origin;
     const method = request.method;
@@ -69,6 +71,12 @@ export function createHandler({frontendOrigin, auth, catalog, publicCookbook = f
       const guestRead = publicCookbook && method === "GET" && request.headers.authorization === undefined
         && (pathname === "/api/cookbook" || pathname === "/api/settings" || recipePath?.[2] === "image");
       const actor = guestRead ? null : auth.authenticate(request.headers.authorization);
+      if (pathname === "/api/preferences") {
+        if (!preferences) throw error(503, "preferencesUnavailable", "Account preferences are temporarily unavailable.");
+        if (method === "GET") return send(200, {preferences:await preferences.get(actor.sub)});
+        if (method === "PUT") return send(200, {preferences:await preferences.save(actor.sub, await readJson(request))});
+        throw error(405, "methodNotAllowed", "This action is unavailable for account preferences.");
+      }
       if (actor?.role === "reader" && ["POST", "PUT", "PATCH", "DELETE"].includes(method)) {
         throw error(403, "readerOnly", "This account has read-only cookbook access.");
       }
@@ -127,7 +135,12 @@ export function createCookbookServer(env=process.env) {
   const store = createDriveStore({rootFolderId:required("DRIVE_FOLDER_ID"), auth:storageToken});
   const publicCookbook = env.PUBLIC_COOKBOOK === "true";
   const catalog = createCatalog(store, {publicCookbook});
-  return createServer({requestTimeout:30000}, createHandler({frontendOrigin:frontend.origin, auth, catalog, publicCookbook}));
+  const stateDirectory = env.STATE_DIRECTORY?.trim();
+  const preferences = createPreferencesStore({
+    directory:env.PREFERENCES_DIRECTORY?.trim() || (stateDirectory ? join(stateDirectory, "preferences") : undefined),
+    deploymentOrigin:backend.origin
+  });
+  return createServer({requestTimeout:30000}, createHandler({frontendOrigin:frontend.origin, auth, catalog, preferences, publicCookbook}));
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

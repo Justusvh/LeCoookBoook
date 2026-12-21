@@ -2,6 +2,9 @@ const Inventory = (() => {
   const HISTORY_KEY = "lecoookboook.cooking-history.v1";
   const LEGACY_HISTORY_KEY = "lecoookboook.pantry.v1";
   const SETTINGS_KEY = "lecoookboook.settings.v1";
+  const preferenceKeys = ["theme","backgroundFile","backgroundSaturation","backgroundOpacity","cookingTextColors",
+    "permanentIngredients","defaultUnitSystem","defaultServings"];
+  let accountPreferences = null;
   const regionNames = new Intl.DisplayNames("en", {type:"region", fallback:"none"});
   const originAliases = new Map([
     ["us", "United States"], ["usa", "United States"], ["unitedstates", "United States"],
@@ -117,11 +120,32 @@ const Inventory = (() => {
   function removeCookedRecipe(recipeId) {
     localStorage.setItem(HISTORY_KEY,JSON.stringify(getCookedHistory().filter(id=>id!==recipeId)));
   }
-  function getSettings() {
+  function getDeviceSettings() {
     const fallback = {theme:"system",originColors:{India:"#FF9933",France:"#0055A4",Italy:"#009246"}};
     try { return {...fallback,...JSON.parse(localStorage.getItem(SETTINGS_KEY))}; } catch { return fallback; }
   }
-  function saveSettings(settings) { localStorage.setItem(SETTINGS_KEY,JSON.stringify(settings)); }
+  function setAccountPreferences(preferences) {
+    accountPreferences = preferences === null ? null : Object.fromEntries(
+      preferenceKeys.filter(key=>Object.hasOwn(preferences,key)).map(key=>[key,preferences[key]])
+    );
+  }
+  function getSettings() {
+    const settings = getDeviceSettings();
+    if (accountPreferences === null) return settings;
+    for (const key of preferenceKeys) delete settings[key];
+    return {...settings,theme:"system",...accountPreferences};
+  }
+  function saveSettings(settings) {
+    if (accountPreferences !== null) {
+      const device = getDeviceSettings();
+      settings = {...settings};
+      for (const key of preferenceKeys) {
+        if (Object.hasOwn(device,key)) settings[key] = device[key];
+        else delete settings[key];
+      }
+    }
+    localStorage.setItem(SETTINGS_KEY,JSON.stringify(settings));
+  }
   function cleanOrigin(value) {
     return typeof value === "string" ? value.normalize("NFKC").trim().replace(/\s+/g, " ") : "";
   }
@@ -183,7 +207,7 @@ const Inventory = (() => {
   }
   return {
     ingredients,categories,ingredientInfo,getCookedHistory,completeCooking,removeCookedRecipe,
-    getSettings,saveSettings,originKey,originName,originColors,registerOrigin
+    getSettings,saveSettings,setAccountPreferences,originKey,originName,originColors,registerOrigin
   };
 })();
 

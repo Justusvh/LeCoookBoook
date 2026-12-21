@@ -7,10 +7,11 @@ const {runInNewContext}=require("node:vm");
 const source=readFileSync(join(__dirname,"..","app.js"),"utf8");
 const formsSource=readFileSync(join(__dirname,"..","forms.js"),"utf8");
 const exposed=source.replace("return {init,toast};",`return {
-  renderRecipeRating,bindRecipeRating,setRatingControls,bindDevRefresh,applyCookingTextColors,bindPermanentIngredients,bindGlobal,
+  renderRecipeRating,bindRecipeRating,setRatingControls,bindDevRefresh,applyCookingTextColors,bindPermanentIngredients,bindGlobal,updateDriveButton,queueCookbookSave,
   configure(options) {
     if(Object.hasOwn(options,"recipes")) recipes=options.recipes;
     if(Object.hasOwn(options,"connected")) driveConnected=options.connected;
+    if(Object.hasOwn(options,"authorization")) driveAuthorization=options.authorization;
     if(Object.hasOwn(options,"connecting")) connectingDrive=options.connecting;
     if(Object.hasOwn(options,"leavingForGoogle")) leavingForGoogle=options.leavingForGoogle;
     if(Object.hasOwn(options,"saving")) savingSettings=options.saving;
@@ -72,11 +73,24 @@ function controls(options={}) {
   devStatus.hidden=true;
   const location={hash:options.hash??"#/recipe/soup",replace:url=>navigations.push(url)};
   const initial=options.recipes??[recipe()];
+  const cookbookWrites=[];
+  let cookbookSettings=options.cookbookSettings;
   const browserEvents=new Map();
   const api=runInNewContext(formsSource+"\n"+exposed+"\nApp;",{
-    document,location,Error,setTimeout:()=>0,window:{addEventListener(name,listener){browserEvents.set(name,listener);}},
+    document,location,Error,setTimeout:()=>0,window:{
+      addEventListener(name,listener){browserEvents.set(name,listener);},
+      removeEventListener(name){browserEvents.delete(name);}
+    },
+    DriveOAuthCache:{usable:authorization=>authorization.expires_at>Date.now()},
     RecipeService:{
+      canManageCookbook:()=>options.admin??false,
       canModifyRecipe:()=>false,
+      getCookbookSettings:()=>plain(cookbookSettings),
+      async saveCookbookSettings(draft) {
+        cookbookWrites.push(plain(draft));
+        await options.saveCookbookSettings?.(draft);
+        cookbookSettings=plain(draft);
+      },
       async rate(id,rating) {writes.push({id,rating});return options.rate?await options.rate(id,rating):{...initial.find(item=>item.id===id),rating};}
     },
     DevRefresh:{async refresh(settings){refreshes.push(settings);return options.refresh?await options.refresh(settings):"https://cook.example/?_dev_reload=new#/settings";}}
@@ -99,7 +113,7 @@ function controls(options={}) {
   mountRating(initial[0]);
   api.bindDevRefresh();
   return {
-    api,document,location,messages,writes,refreshes,navigations,app,devButton,devStatus,mountRating,styles,node,browserEvents,
+    api,document,location,messages,writes,refreshes,navigations,app,devButton,devStatus,mountRating,styles,node,browserEvents,cookbookWrites,
     get group(){return group;},get buttons(){return buttons;},
     element:id=>elements.get(id),
     filled:()=>buttons.filter(button=>button.dataset.filled==="true").length,
@@ -107,15 +121,17 @@ function controls(options={}) {
   };
 }
 
-test("returning from Google through the browser back-forward cache re-enables sign-in",()=>{
+test("returning from Google through the browser back-forward cache re-enables both sign-in buttons",()=>{
   const {api,node,browserEvents}=controls();
-  const button=node("drive-auth");
-  button.disabled=true;
+  const navButton=node("drive-auth"),settingsButton=node("settings-drive-auth");
+  navButton.disabled=true;
+  settingsButton.disabled=true;
   api.configure({connecting:true,leavingForGoogle:true});
   api.bindGlobal();
   browserEvents.get("pageshow")({persisted:true});
   assert.equal(api.connecting(),false);
-  assert.equal(button.disabled,false);
+  assert.equal(navButton.disabled,false);
+  assert.equal(settingsButton.disabled,false);
 });
 
 test("cooking color settings apply separate overrides and reset to theme defaults",()=>{
@@ -164,6 +180,29 @@ test("removing a permanent ingredient clears matching pending input while keepin
   assert.equal(empty.hidden,true);
   assert.match(list.innerHTML,/<span>Za&#039;atar<\/span>/);
   assert.equal(updates,3);
+});
+
+test("shared settings autosave serializes in-flight edits and preserves unrelated colors",async()=>{
+  const write=deferred();
+  const original={categories:["Dinner"],originColors:{Italy:"#009246",France:"#0055A4"}};
+  const shown={...original,originColors:{Italy:original.originColors.Italy}};
+  const first={...shown,categories:["Supper"]};
+  const latest={...first,categories:["Lunch"],originColors:{Italy:"#112233"}};
+  const ui=controls({hash:"#/settings",connected:true,admin:true,cookbookSettings:original,saveCookbookSettings:()=>write.promise});
+  const status=ui.node("cookbook-save-status");
+  ui.node("retry-cookbook-save");
+  ui.api.queueCookbookSave(shown,first);
+  ui.api.queueCookbookSave(first,latest);
+  assert.deepEqual(ui.cookbookWrites,[{...original,categories:["Supper"]}]);
+  assert.match(status.textContent,/Saving/);
+  write.resolve();
+  await settle();
+  assert.deepEqual(ui.cookbookWrites,[
+    {...original,categories:["Supper"]},
+    {categories:["Lunch"],originColors:{Italy:"#112233",France:"#0055A4"}}
+  ]);
+  assert.equal(status.textContent,"Cookbook settings saved.");
+  assert.equal(ui.browserEvents.has("beforeunload"),false);
 });
 
 test("recipe rating renders five accessible stars filled from the left and permits a viewer's rating",async()=>{
@@ -303,7 +342,7 @@ test("Enter and Space keep native button activation without a duplicate keyboard
 });
 
 test("Dev refresh shows progress, makes the app inert and prevents duplicate refreshes",async()=>{
-  const operation=deferred(),ui=controls({hash:"#/settings",refresh:()=>operation.promise});
+  const operation=deferred(),ui=controls({hash:"#/settings",connected:true,admin:true,refresh:()=>operation.promise});
   const refreshing=ui.devButton.fire("click");
   assert.equal(ui.refreshes.length,1);
   assert.equal(ui.devButton.disabled,true);
@@ -329,7 +368,7 @@ test("Dev refresh shows progress, makes the app inert and prevents duplicate ref
 
 test("Dev refresh errors remain visible, restore controls and allow retry",async()=>{
   let attempts=0;
-  const ui=controls({hash:"#/settings",refresh:async()=>{if(++attempts===1) throw new Error("Check your connection and try again.");}});
+  const ui=controls({hash:"#/settings",connected:true,admin:true,refresh:async()=>{if(++attempts===1) throw new Error("Check your connection and try again.");}});
   await ui.devButton.fire("click");
   assert.equal(ui.devStatus.getAttribute("role"),"alert");
   assert.equal(ui.devStatus.hidden,false);
@@ -343,12 +382,13 @@ test("Dev refresh errors remain visible, restore controls and allow retry",async
   assert.equal(ui.devStatus.getAttribute("role"),"status");
 });
 
-test("a Dev refresh does not navigate away after the route or originating page changes",async()=>{
-  for(const change of ["route","page"]) {
-    const operation=deferred(),ui=controls({hash:"#/settings",refresh:()=>operation.promise});
+test("a Dev refresh does not navigate away after the route, page, or permission changes",async()=>{
+  for(const change of ["route","page","permission"]) {
+    const operation=deferred(),ui=controls({hash:"#/settings",connected:true,admin:true,refresh:()=>operation.promise});
     const refreshing=ui.devButton.fire("click");
     if(change==="route") ui.location.hash="#/recipe/soup";
-    else ui.devButton.isConnected=false;
+    if(change==="page") ui.devButton.isConnected=false;
+    if(change==="permission") ui.api.configure({connected:false});
     ui.refreshes[0].navigate("https://cook.example/?_dev_reload=new#/settings");
     operation.resolve();
     await refreshing;
@@ -359,12 +399,28 @@ test("a Dev refresh does not navigate away after the route or originating page c
 
 test("Dev refresh waits for settings saves, rating writes and Drive connections",async()=>{
   for(const flags of [{saving:true},{pending:["soup"]},{connecting:true}]) {
-    const ui=controls({hash:"#/settings"});
+    const ui=controls({hash:"#/settings",connected:true,admin:true});
     ui.api.configure(flags);
     await ui.devButton.fire("click");
     assert.deepEqual(ui.refreshes,[]);
     assert.equal(ui.app.inert,false);
     assert.equal(ui.devButton.disabled,false);
     assert.match(ui.messages.at(-1),/current save or Drive connection to finish/);
+  }
+});
+
+test("Developer settings and refresh require an active cookbook administrator",async()=>{
+  for(const options of [{}, {connected:true}, {connected:true,admin:true}]) {
+    const ui=controls({hash:"#/settings",...options});
+    const section=ui.node("dev-settings");
+    ui.api.updateDriveButton();
+    assert.equal(section.hidden,!options.admin);
+    if(options.admin) {
+      ui.api.configure({authorization:{expires_at:0}});
+      ui.api.updateDriveButton();
+      assert.equal(section.hidden,true);
+    }
+    await ui.devButton.fire("click");
+    assert.deepEqual(ui.refreshes,[]);
   }
 });

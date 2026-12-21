@@ -14,6 +14,9 @@ const AppsScriptDrive = (() => {
   const stepNumbers = ["duration", "duration_seconds"];
   const defaultCategories = ["Dinner", "Breakfast", "Starter", "Dessert", "Drink", "Sauce", "Bread"];
   const defaultColors = {India:"#FF9933", France:"#0055A4", Italy:"#009246"};
+  const maxPreferencesBytes = 65536;
+  const colorRoles = ["instructions", "ingredients", "temperature", "time"];
+  const colorModes = ["light", "dark"];
   const text = value => typeof value === "string";
   const number = value => Number.isFinite(value) || (text(value) && value.trim() !== "" && Number.isFinite(Number(value)));
   const flag = value => typeof value === "boolean";
@@ -558,6 +561,68 @@ const AppsScriptDrive = (() => {
     });
   }
 
+  function validPreferenceColors(value) {
+    return object(value) && Object.entries(value).every(([mode, colors]) => colorModes.includes(mode) &&
+      (colors === null || (object(colors) && Object.entries(colors).every(([role, color]) =>
+        colorRoles.includes(role) && text(color) && /^#[\da-f]{6}$/i.test(color)))));
+  }
+
+  function validPreferences(value) {
+    const percent = (number, limit) => number === null || (Number.isInteger(number) && number >= 0 && number <= limit);
+    const validators = {
+      theme:theme => ["system", "light", "dark"].includes(theme),
+      backgroundFile:name => [null, "", "default.png", "easter.png", "christmas.png"].includes(name),
+      backgroundOpacity:opacity => percent(opacity, 100),
+      backgroundSaturation:saturation => percent(saturation, 150),
+      cookingTextColors:validPreferenceColors,
+      permanentIngredients:names => Array.isArray(names) && names.length <= 100 && names.every(name =>
+        text(name) && name.trim() && name.length <= 160 && !/[\x00-\x1f\x7f]/.test(name)),
+      defaultUnitSystem:units => ["original", "metric", "imperial"].includes(units),
+      defaultServings:servings => servings === null || (Number.isSafeInteger(servings) && servings > 0)
+    };
+    return object(value) && Object.entries(value).every(([key, entry]) => has(validators, key) && validators[key](entry));
+  }
+
+  function readPreferences(actor, config) {
+    const {drafts} = targets(config);
+    const name = `account-preferences-${keyed(actor.sub)}.json`;
+    const file = unique(drafts.getFilesByName(name), "There are duplicate files for these account preferences.");
+    const preferences = file && file.getSize() <= maxPreferencesBytes ? readJson(file) : null;
+    if (file && !validPreferences(preferences)) {
+      throw failure(503, "preferencesUnavailable", "Could not read the saved account preferences.");
+    }
+    return {folder:drafts, file, name, preferences};
+  }
+
+  function getPreferences(actor, config) {
+    requireActor(actor);
+    return {preferences:readPreferences(actor, config).preferences};
+  }
+
+  function savePreferences(actor, patch, initial, config) {
+    requireActor(actor);
+    if (!validPreferences(patch) || (initial !== undefined && !validPreferences(initial))) {
+      throw failure(400, "invalidPreferences", "The account preferences have invalid values.");
+    }
+    return locked(() => {
+      const {folder, file, name, preferences} = readPreferences(actor, config);
+      if (file && !Object.keys(patch).length) return {preferences};
+      const base = preferences ?? initial;
+      const updated = {...base, ...patch};
+      if (has(updated, "cookingTextColors")) {
+        updated.cookingTextColors = {...base?.cookingTextColors, ...patch.cookingTextColors};
+        for (const mode of colorModes) {
+          if (updated.cookingTextColors[mode] === null) delete updated.cookingTextColors[mode];
+        }
+      }
+      if (Utilities.newBlob(JSON.stringify(updated)).getBytes().length > maxPreferencesBytes) {
+        throw failure(413, "preferencesTooLarge", "The account preferences are too large to save.");
+      }
+      writeJson(folder, file, name, updated);
+      return {preferences:updated};
+    });
+  }
+
   function assetKey(file) {
     return keyed(`${file.getId()}:${file.getLastUpdated().getTime()}:${file.getSize()}`);
   }
@@ -621,6 +686,6 @@ const AppsScriptDrive = (() => {
   return {
     list, create:(actor, recipe, config) => save(actor, recipe?.id, recipe, config, true),
     update:(actor, id, recipe, config) => save(actor, id, recipe, config, false), rate, remove,
-    image, background, getSettings, settings, publish, exportCatalog, exportPhoto
+    image, background, getSettings, settings, getPreferences, savePreferences, publish, exportCatalog, exportPhoto
   };
 })();
