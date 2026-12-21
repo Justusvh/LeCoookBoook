@@ -1,5 +1,7 @@
 const ShoppingList = (() => {
   const KEY = "lecoookboook.shopping-list.v1";
+  const waterQualifier = "(?:plain|tap|filtered|cold|cool|warm|hot|boiling|lukewarm|ice|iced|room-temperature)";
+  const plainWaterId = new RegExp(`^(?:${waterQualifier}-)*water(?:-${waterQualifier})*$`);
   const escape = value => Forms.escapeHtml(value);
   const defaultShoppingSystem = () => RecipeUnits.defaultSystem() === "imperial" ? "imperial" : "metric";
   const blank = (unitSystem = defaultShoppingSystem()) => ({selections:[], items:[], generated:"", unitSystem, defaultUnitSystem:RecipeUnits.defaultSystem()});
@@ -41,7 +43,7 @@ const ShoppingList = (() => {
     readError = false;
   }
   function signature(selections) {
-    return JSON.stringify({version:4,selections});
+    return JSON.stringify({version:5,selections});
   }
   function currentPlan(recipes,selections) {
     const byId = new Map(recipes.map(recipe => [recipe.id,recipe]));
@@ -61,8 +63,9 @@ const ShoppingList = (() => {
     for(const recipe of plan) {
       const scale = recipe.baseServings ? recipe.servings / recipe.baseServings : 1;
       for(const [ingredientIndex,ingredient] of recipe.ingredients.entries()) {
-        const parsed = measure(ingredient.quantity,ingredient.name);
         const info = Inventory.ingredientInfo(ingredient.name);
+        if(plainWaterId.test(info.id)) continue;
+        const parsed = measure(ingredient.quantity,ingredient.name);
         const quantity = String(RecipeUnits.formatShoppingQuantity(ingredient.quantity,unitSystem,scale,ingredient) ?? "").trim();
         const originalQuantity = String(RecipeUnits.formatQuantity(ingredient.quantity,"original",scale) ?? "").trim();
         const safe = parsed && Number.isFinite(parsed.amount * scale);
@@ -135,10 +138,7 @@ const ShoppingList = (() => {
     return updated;
   }
   function listText(state = getState()) {
-    const recipes = state.selections.map(recipe => `${recipe.title}${recipe.servings ? ` (${recipe.servings} servings)` : ""}`);
-    return ["Shopping list",recipes.length ? `Recipes: ${recipes.join(", ")}` : "","",...displayItems(state).map(item =>
-      `${item.checked ? "[x]" : "[ ]"} ${item.name} — ${item.quantity}${item.warning ? ` (${item.sources.filter(source => source.note).map(source => source.note).join("; ")})` : ""}`
-    )].join("\n");
+    return displayItems(state).filter(item => !item.checked).map(item => `${item.name} — ${item.quantity}`).join("\n");
   }
   function sourceText(item) {
     return item.sources.map(source => `${source.title}: ${source.quantity}${source.note ? ` (${source.note})` : ""}`).join(" · ");
@@ -183,9 +183,9 @@ const ShoppingList = (() => {
             <div class="shopping-unit-control"><span class="${unitSystem === "metric" ? "is-active" : ""}" aria-hidden="true">Metric</span><button type="button" class="shopping-unit-toggle" id="shopping-unit-toggle" role="switch" aria-label="Use imperial units" aria-checked="${unitSystem === "imperial"}"><span class="shopping-unit-track" aria-hidden="true"><span class="shopping-unit-thumb"></span></span></button><span class="${unitSystem === "imperial" ? "is-active" : ""}" aria-hidden="true">Imperial</span></div>
           </div>
           ${syncError ? `<p class="shopping-warning" role="alert">Could not update your shopping list. Check that browser storage is available.</p>` : ""}
-          <div class="shopping-actions"><button class="button button-ghost" type="button" id="shopping-copy" ${items.length ? "" : "disabled"}>Copy list</button><button class="button button-ghost" type="button" id="shopping-print" ${items.length ? "" : "disabled"}>Print</button><button class="button button-ghost" type="button" id="shopping-clear" ${items.length || plan.length ? "" : "disabled"}>Clear list</button><label class="shopping-source-control"><input type="checkbox" id="shopping-show-recipes">Show relevant recipe</label></div>
+          <div class="shopping-actions"><button class="button button-ghost" type="button" id="shopping-copy" ${items.some(item => !item.checked) ? "" : "disabled"}>Copy list</button><button class="button button-ghost" type="button" id="shopping-print" ${items.length ? "" : "disabled"}>Print</button><button class="button button-ghost" type="button" id="shopping-clear" ${items.length || plan.length ? "" : "disabled"}>Clear list</button><label class="shopping-source-control"><input type="checkbox" id="shopping-show-recipes">Show relevant recipe</label></div>
           <ul class="shopping-items" role="list">${renderItems(items)}</ul>
-          ${items.length ? "" : `<p class="shopping-empty">Search for a recipe to start your list.</p>`}
+          ${items.length ? "" : `<p class="shopping-empty">${plan.length ? "No ingredients to shop for." : "Search for a recipe to start your list."}</p>`}
           <textarea class="input shopping-copy-fallback" id="shopping-copy-fallback" aria-label="Shopping list to copy" readonly hidden></textarea>
         </section>
       </div>
@@ -204,6 +204,8 @@ const ShoppingList = (() => {
       .sort((a,b) => a.title.localeCompare(b.title));
     const checklist = page.querySelector(".shopping-items");
     const progress = page.querySelector(".shopping-progress");
+    const copyButton = page.querySelector("#shopping-copy");
+    const copyFallback = page.querySelector("#shopping-copy-fallback");
 
     function updateSearch() {
       const query = search.value.trim().toLocaleLowerCase();
@@ -214,6 +216,12 @@ const ShoppingList = (() => {
       </li>`).join("");
       searchResults.hidden = !matches.length;
       searchStatus.textContent = query ? (matches.length ? `${matches.length} ${matches.length === 1 ? "match" : "matches"}` : "No available recipes match your search.") : "";
+    }
+
+    function refreshProgress(items) {
+      progress.textContent = progressText(items);
+      copyButton.disabled = items.every(item => item.checked);
+      copyFallback.hidden = true;
     }
 
     function refreshAmounts() {
@@ -233,7 +241,7 @@ const ShoppingList = (() => {
         warning.textContent = item.warning;
         warning.hidden = !item.warning;
       });
-      progress.textContent = progressText(items);
+      refreshProgress(items);
       onChange();
     }
 
@@ -289,7 +297,7 @@ const ShoppingList = (() => {
         if(item) item.checked = input.checked;
         save(state);
       },() => {
-        progress.textContent = progressText(getState().items);
+        refreshProgress(getState().items);
         onChange();
       })) input.checked = !input.checked;
     });
@@ -302,14 +310,20 @@ const ShoppingList = (() => {
         redraw("#shopping-search");
       });
     });
-    page.querySelector("#shopping-copy").addEventListener("click",async () => {
+    copyButton.addEventListener("click",async () => {
+      const text = listText();
+      if(!text) return;
       try {
-        await navigator.clipboard.writeText(listText());
+        await navigator.clipboard.writeText(text);
+        copyFallback.hidden = true;
         toast("Shopping list copied");
       } catch {
-        const field = document.getElementById("shopping-copy-fallback");
-        if(!field) return;
-        field.value = listText(); field.hidden = false; field.focus(); field.select();
+        const remaining = listText();
+        if(!page.isConnected || !remaining) return;
+        copyFallback.value = remaining;
+        copyFallback.hidden = false;
+        copyFallback.focus();
+        copyFallback.select();
         toast("Select and copy the list below.");
       }
     });

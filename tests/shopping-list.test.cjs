@@ -194,6 +194,31 @@ test("saved flour lists migrate from volume to mass before checkboxes are used",
   assert.equal(JSON.parse(storage.get(KEY)).items[0].quantity,"120 g");
 });
 
+test("plain water is skipped in new and saved lists while other water ingredients remain",() => {
+  const storage = new Map();
+  const soup = recipe("soup",[
+    [" WATER ","500 mL"],["Plain water","as needed"],["Cold tap water","1 cup"],["Water (boiling)","1 L"],
+    ["Carrot","2"],["Coconut water","1 cup"],["Sparkling water","250 mL"]
+  ]);
+  shopping({storage}).setRecipe(soup);
+  const saved = JSON.parse(storage.get(KEY));
+  assert.deepEqual(saved.items.map(item => item.name),["Carrot","Coconut water","Sparkling water"]);
+  saved.generated = JSON.stringify({version:4,selections:saved.selections});
+  saved.items[0].checked = true;
+  saved.items.push({id:JSON.stringify(["water","volume",""]),name:"Water",quantity:"500 mL",checked:true,sources:[]});
+  storage.set(KEY,JSON.stringify(saved));
+
+  const list = shopping({storage});
+  const html = list.render([]);
+  assert.doesNotMatch(html,/<strong>Water<\/strong>/);
+  assert.match(html,/1 of 3 picked up/);
+  assert.equal(list.listText(),"Coconut water — 1 cup\nSparkling water — 250 mL");
+  const restored = JSON.parse(storage.get(KEY));
+  assert.deepEqual(restored.items.map(item => item.name),["Carrot","Coconut water","Sparkling water"]);
+  assert.equal(restored.items[0].checked,true);
+  assert.equal(restored.selections[0].ingredients[0].name,"WATER");
+});
+
 test("checked items survive regeneration only while their total amount stays the same",() => {
   const storage = new Map();
   const pasta = recipe("pasta",[["Pasta","250 g"]]);
@@ -221,7 +246,7 @@ test("opening a saved list automatically applies pending servings and updated re
   assert.equal(list.getState().items[0].quantity,"500 g");
   assert.equal(list.getState().items[0].checked,false);
   assert.equal(JSON.parse(storage.get(KEY)).items[0].quantity,"500 g");
-  assert.match(list.listText(),/4 servings/);
+  assert.equal(list.listText(),"Pasta — 500 g");
   list.render([recipe("pasta",[["Pasta","500 g"]])]);
   assert.equal(list.getState().items[0].quantity,"1 kg");
 });
@@ -244,16 +269,13 @@ test("switching units preserves checkmarks and raw recipe quantities and persist
   const sauce = recipe("sauce",[["Olive Oil","1/3 cup"],["Butter","1 kg"],["Salt","to taste"],["Canned Tomatoes","1 can (400 g)"]]);
   shopping({storage}).setRecipe(sauce,2);
   const saved = JSON.parse(storage.get(KEY));
-  saved.items.forEach(item => { item.checked = true; });
+  saved.items.find(item => item.name === "Butter").checked = true;
   storage.set(KEY,JSON.stringify(saved));
   const list = shopping({storage});
   const before = JSON.stringify(list.getState().items);
   list.setUnitSystem("imperial");
   assert.equal(list.getState().unitSystem,"imperial");
-  assert.match(list.listText(),/\[x\] Butter — 2.2 lb/);
-  assert.match(list.listText(),/\[x\] Olive Oil — 2.78 fl oz/);
-  assert.match(list.listText(),/\[x\] Canned Tomatoes — 1 can \(14.1 oz\)/);
-  assert.match(list.listText(),/\[x\] Salt — to taste/);
+  assert.equal(list.listText(),"Canned Tomatoes — 1 can (14.1 oz)\nOlive Oil — 2.78 fl oz\nSalt — to taste");
   assert.equal(shopping({storage}).getState().unitSystem,"imperial");
   for(let index = 0; index < 10; index++) {
     list.setUnitSystem("metric");
@@ -264,7 +286,7 @@ test("switching units preserves checkmarks and raw recipe quantities and persist
   assert.equal(list.getState().selections[0].ingredients[0].quantity,"1/3 cup");
   list.setRecipe(recipe("pasta",[["Pasta","250 g"]]),2);
   assert.equal(list.getState().unitSystem,"imperial");
-  assert.equal(list.getState().items.find(item => item.name === "Olive Oil").checked,true);
+  assert.equal(list.getState().items.find(item => item.name === "Butter").checked,true);
 });
 
 test("upgrading a saved spoon amount to metric keeps its checkmark",() => {
@@ -300,12 +322,12 @@ test("old millilitre and gram displays migrate to dry spoons without losing chec
   assert.ok(list.getState().items.every(item => item.quantity === "1 tsp" && item.checked));
   assert.ok(JSON.parse(storage.get(KEY)).items.every(item => item.quantity === "1 tsp" && item.checked));
   assert.doesNotMatch(html,/4\.93 mL|4 g/);
-  assert.equal(JSON.parse(list.getState().generated).version,4);
+  assert.equal(JSON.parse(list.getState().generated).version,5);
   list.setRecipe(sauce,4);
   assert.ok(list.getState().items.every(item => item.quantity === "2 tsp" && !item.checked));
 });
 
-test("dry spoon displays persist across reloads, unit switches, copying and printing",() => {
+test("checked dry spoon items stay on the checklist and are omitted from copies",() => {
   const storage = new Map();
   const sauce = recipe("sauce",[["Black Pepper","1/2 tsp"],["Baking powder","1 tbsp"]]);
   shopping({storage}).setRecipe(sauce,2);
@@ -315,15 +337,15 @@ test("dry spoon displays persist across reloads, unit switches, copying and prin
   const list = shopping({storage});
   for(const system of ["imperial","metric","imperial","metric"]) {
     list.setUnitSystem(system);
-    assert.match(list.listText(),/\[x\] Black Pepper — 0.5 tsp/);
-    assert.match(list.listText(),/\[x\] Baking [Pp]owder — 1 tbsp/);
+    assert.equal(list.listText(),"");
     const html = list.render([sauce]);
+    assert.match(html,/id="shopping-copy" disabled/);
     assert.match(html,/0\.5 tsp/);
     assert.match(html,/1 tbsp/);
     assert.doesNotMatch(html,/mL|fl oz|0\.423 oz/);
   }
   const restored = shopping({storage});
-  assert.match(restored.listText(),/\[x\] Black Pepper — 0.5 tsp/);
+  assert.equal(restored.listText(),"");
   assert.equal(restored.getState().selections[0].ingredients[0].quantity,"1/2 tsp");
 });
 
@@ -349,13 +371,11 @@ test("global unit defaults reset list display while manual switches and checked 
   list.render([pasta]);
   assert.equal(list.getState().defaultUnitSystem,"metric");
   setDefault("imperial");
-  list.render([pasta]);
+  assert.match(list.render([pasta]),/2.2 lb/);
   assert.equal(list.getState().unitSystem,"imperial");
-  assert.match(list.listText(),/\[x\] Pasta — 2.2 lb/);
   setDefault("original");
-  list.render([pasta]);
+  assert.match(list.render([pasta]),/1 kg/);
   assert.equal(list.getState().unitSystem,"metric");
-  assert.match(list.listText(),/\[x\] Pasta — 1 kg/);
   list.setUnitSystem("imperial");
   list.resetUnitsToDefault();
   assert.equal(list.getState().unitSystem,"metric");
@@ -373,14 +393,12 @@ test("storage failures do not falsely claim a list was saved",() => {
   assert.match(list.render([]),/saved list could not be read/);
 });
 
-test("stored user content is escaped and copied lists include quantities and checked state",() => {
+test("stored user content is escaped on the page and copied as ingredient and amount",() => {
   const list = shopping();
   list.setRecipe(recipe("<img src=x>",[["<script>alert(1)</script>","to taste"]]),4);
   const html = list.render([]);
   assert.doesNotMatch(html,/<script>/);
   assert.doesNotMatch(html,/<img src=x>/);
   assert.match(html,/&lt;script&gt;/);
-  const text = list.listText();
-  assert.match(text,/\[ \] .*to taste/);
-  assert.match(text,/4 servings/);
+  assert.equal(list.listText(),"<script>alert(1)</script> — to taste");
 });
