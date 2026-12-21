@@ -1,7 +1,6 @@
 window.LECOOOKBOOOK_CONFIG = Object.freeze({
   appBackgroundFile: "default.png",
   appsScriptUrl: "",
-  appsScriptCatalogMode: "",
   // Set to the HTTPS backend origin after the staged cookbook passes acceptance.
   googleAuthBackendUrl: "",
   privacyPolicyUrl: "",

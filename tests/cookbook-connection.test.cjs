@@ -10,6 +10,7 @@ const code = "c".repeat(43), token = "t".repeat(43);
 const frontend = "https://justusvh.github.io/LeCoookBoook/";
 const backend = "https://cookbook-api.example.com";
 const response = data => new Response(JSON.stringify(data),{headers:{"Content-Type":"application/json"}});
+const ok = data => response({ok:true,data});
 const plain = value => JSON.parse(JSON.stringify(value));
 
 function storage() {
@@ -17,11 +18,11 @@ function storage() {
   return {getItem:key=>entries.get(key)??null,setItem:(key,value)=>entries.set(key,String(value)),removeItem:key=>entries.delete(key)};
 }
 
-function page({hash="#/recipe/a%20b", appsScriptUrl="", appsScriptCatalogMode="", sessionStorage=storage(), localStorage=storage(), render, fetchImpl=async()=>{throw new Error("Unexpected request");}}={}) {
+function page({hash="#/recipe/a%20b", appsScriptUrl="", sessionStorage=storage(), localStorage=storage(), caches, render, fetchImpl=async()=>{throw new Error("Unexpected request");}}={}) {
   const navigations = [];
   const location = new URL(frontend+hash);
   location.assign = url => navigations.push(url);
-  const window = {LECOOOKBOOOK_CONFIG:{googleAuthBackendUrl:backend,appsScriptUrl,appsScriptCatalogMode},isSecureContext:true,addEventListener(){}};
+  const window = {LECOOOKBOOOK_CONFIG:{googleAuthBackendUrl:backend,appsScriptUrl},caches,isSecureContext:true,addEventListener(){}};
   const scripts = ["inventory.js","cookbookSettings.js","cookbookConnection.js","recipeService.js"].map(source);
   const browser = {};
   if(render) {
@@ -41,13 +42,17 @@ function page({hash="#/recipe/a%20b", appsScriptUrl="", appsScriptCatalogMode=""
   }
   const context = runInNewContext(`${scripts.join("\n")}\n({connection:CookbookConnection,recipes:RecipeService,app:typeof App==="undefined"?null:App})`,{
     window,location,history:{state:{},replaceState(_state,_title,fragment){ location.hash=fragment; }},
-    crypto:webcrypto,btoa,atob,Blob,TextEncoder,URL,URLSearchParams,AbortController,AbortSignal,setTimeout,clearTimeout,sessionStorage,localStorage,fetch:fetchImpl,
+    crypto:webcrypto,btoa,atob,Blob,Response,TextEncoder,URL,URLSearchParams,AbortController,AbortSignal,setTimeout,clearTimeout,sessionStorage,localStorage,fetch:fetchImpl,
     ...browser
   });
   return {...context,location,navigations,sessionStorage,localStorage};
 }
 
 const appsScriptUrl = "https://script.google.com/macros/s/fixture-deployment/exec";
+const soup = {id:"soup",title:"Public soup",canModify:false,image_paths:["soup.png"]};
+const soupPhoto = {recipeId:"soup",name:"soup.png",key:"p".repeat(43),mimeType:"image/png"};
+const photoBytes = {mimeType:"image/png",base64:"AQID"};
+const publicCatalog = (recipes=[soup],assets=[soupPhoto]) => ({recipes,settings:{},assets});
 
 function contributorStartup() {
   const actor = {sub:"contributor-account",email:"writer@example.org",role:"writer"};
@@ -57,15 +62,19 @@ function contributorStartup() {
   const catalog = Promise.withResolvers(), session = Promise.withResolvers();
   const list = Promise.withResolvers(), image = Promise.withResolvers();
   const ui = page({hash:"#/",appsScriptUrl,localStorage,render:view=>renders.push(plain(view)),fetchImpl:async(url,options)=>{
-    if(url===`${frontend}public-cookbook/catalog.json`) {
-      requests.push("public");
-      assert.equal(options.credentials,"omit");
+    assert.equal(url,appsScriptUrl);
+    assert.equal(options.credentials,"omit");
+    const request = JSON.parse(options.body);
+    requests.push(request.action);
+    if(request.action==="publicCatalog") {
+      assert.deepEqual(request,{action:"publicCatalog"});
       return catalog.promise;
     }
-    assert.equal(url,appsScriptUrl);
-    const request = JSON.parse(options.body);
+    if(request.action==="publicImage") {
+      assert.deepEqual(request,{action:"publicImage",recipeId:soup.id,name:soupPhoto.name,key:soupPhoto.key});
+      return ok(photoBytes);
+    }
     assert.equal(request.token,token);
-    requests.push(request.action);
     if(request.action==="session") return session.promise;
     if(request.action==="list") return list.promise;
     if(request.action==="image") {
@@ -80,61 +89,60 @@ function contributorStartup() {
 
 const nextTurn = () => new Promise(resolve=>setImmediate(resolve));
 
-test("a signed-in refresh renders the published cookbook while contributor access and recipes load",async()=>{
+test("a signed-in refresh renders live public recipes while contributor access loads, then enables editing before photos",async()=>{
   const {actor,recipes,requests,renders,catalog,session,list,image,startup} = contributorStartup();
   await nextTurn();
-  assert.deepEqual([...requests].sort(),["public","session"]);
+  assert.deepEqual([...requests].sort(),["publicCatalog","session"]);
 
-  const photo = `photos/v1-${"p".repeat(43)}.webp`;
-  catalog.resolve(response({recipes:[{id:"soup",title:"Published soup",image_paths:[photo]}],settings:{}}));
+  catalog.resolve(ok(publicCatalog()));
   await nextTurn();
-  assert.deepEqual(renders.at(-1).recipes.map(recipe=>recipe.title),["Published soup"]);
+  assert.deepEqual(renders.at(-1).recipes.map(recipe=>recipe.title),[soup.title]);
   assert.equal(renders.at(-1).canAdd,false);
   assert.equal(recipes.canCreateRecipe(),false);
-  assert.equal(recipes.imageSource("soup",photo),`${frontend}public-cookbook/${photo}`);
+  assert.equal(recipes.imageSource(soup.id,soupPhoto.name),"");
+  assert.equal(recipes.canLoadRecipeImage(soup.id,soupPhoto.name),true);
+  const publicSource=await recipes.loadRecipeImage(soup.id,soupPhoto.name);
+  assert.match(publicSource,/^blob:/);
 
-  session.resolve(response({ok:true,data:{actor}}));
+  session.resolve(ok({actor}));
   await nextTurn();
-  assert.equal(requests.filter(action=>action==="list").length,1);
-  assert.deepEqual(renders.at(-1).recipes.map(recipe=>recipe.title),["Published soup"]);
+  assert.deepEqual(requests,["publicCatalog","session","publicImage","list"]);
+  assert.deepEqual(renders.at(-1).recipes.map(recipe=>recipe.title),[soup.title]);
   assert.equal(renders.at(-1).canAdd,false);
   assert.equal(recipes.canCreateRecipe(),false);
-  assert.equal(recipes.canModifyRecipe({id:"soup"}),false);
-  assert.equal(recipes.imageSource("soup",photo),`${frontend}public-cookbook/${photo}`);
+  assert.equal(recipes.canModifyRecipe(soup),false);
+  assert.equal(recipes.imageSource(soup.id,soupPhoto.name),publicSource);
 
-  list.resolve(response({ok:true,data:{recipes:[{id:"soup",title:"Soup draft",pending:true,canModify:true,image_paths:["draft.png"]}],settings:{}}}));
-  await nextTurn();
-  assert.equal(requests.filter(action=>action==="image").length,1);
-  assert.deepEqual(renders.at(-1).recipes.map(recipe=>recipe.title),["Published soup"]);
-  assert.equal(renders.at(-1).canAdd,false);
-  assert.equal(recipes.canModifyRecipe({id:"soup"}),false);
-  assert.equal(recipes.imageSource("soup",photo),`${frontend}public-cookbook/${photo}`);
-  assert.equal(recipes.imageSource("soup","draft.png"),"");
-
-  image.resolve(response({ok:true,data:{mimeType:"image/png",base64:"AQID"}}));
+  list.resolve(ok({recipes:[{id:soup.id,title:"Soup draft",pending:true,canModify:true,image_paths:["draft.png"]}],settings:{}}));
   await startup;
   const view = renders.at(-1);
   assert.deepEqual(view.recipes.map(recipe=>[recipe.title,recipe.pending]),[["Soup draft",true]]);
   assert.equal(view.canAdd,true);
   assert.equal(recipes.canModifyRecipe(view.recipes[0]),true);
-  assert.match(recipes.imageSource("soup","draft.png"),/^blob:/);
-  assert.equal(requests.filter(action=>action==="public").length,1);
+  assert.equal(recipes.imageSource(soup.id,soupPhoto.name),"");
+  assert.equal(recipes.imageSource(soup.id,"draft.png"),"");
+  assert.equal(requests.includes("image"),false);
+  const draftPhoto=recipes.loadRecipeImage(soup.id,"draft.png");
+  assert.equal(requests.at(-1),"image");
+  image.resolve(ok(photoBytes));
+  assert.match(await draftPhoto,/^blob:/);
+  assert.equal(requests.filter(action=>action==="publicCatalog").length,1);
   recipes.disconnectDrive();
 });
 
-test("a session rejected on refresh leaves the published cookbook open",async()=>{
+test("a session rejected on refresh leaves the live public cookbook open",async()=>{
   const {connection,recipes,requests,renders,catalog,session,startup} = contributorStartup();
-  catalog.resolve(response({recipes:[{id:"soup",title:"Published soup"}],settings:{}}));
+  catalog.resolve(ok(publicCatalog()));
   await nextTurn();
-  assert.deepEqual(renders.at(-1).recipes.map(recipe=>recipe.title),["Published soup"]);
+  assert.deepEqual(renders.at(-1).recipes.map(recipe=>recipe.title),[soup.title]);
 
   session.resolve(response({ok:false,status:401,reason:"sessionExpired"}));
   await startup;
   assert.equal(connection.load(),null);
   assert.equal(renders.at(-1).signInLabel,"Sign in again");
   assert.equal(recipes.canCreateRecipe(),false);
-  assert.deepEqual(renders.at(-1).recipes.map(recipe=>recipe.title),["Published soup"]);
-  assert.deepEqual([...requests].sort(),["public","session"]);
+  assert.deepEqual(renders.at(-1).recipes.map(recipe=>recipe.title),[soup.title]);
+  assert.deepEqual([...requests].sort(),["publicCatalog","session"]);
 });
 
 test("an invitation returns from Google to the original link and is accepted only with an authenticated request",async()=>{
@@ -184,49 +192,99 @@ test("a remembered contributor role can be downgraded authoritatively without ch
   assert.equal(connection.load().actor.role,"reader");
 });
 
-test("read-only Pages mode loads the published catalog even with existing contributor credentials",async()=>{
-  const localStorage=storage();
-  const session={token,origin:appsScriptUrl,expiresAt:Date.now()+60000,actor:{email:"admin@example.com",role:"admin"}};
-  localStorage.setItem("lecoookboook.apps-script-session.v1",JSON.stringify(session));
+test("Apps Script guests refresh the live catalog and reuse the browser's last public recipes while it loads",async()=>{
+  const localStorage=storage(), renders=[];
+  const live=Promise.withResolvers();
   const requests=[];
-  const {connection,recipes,location}=page({appsScriptUrl,appsScriptCatalogMode:"read-only",hash:`#auth=${code}`,localStorage,
-    fetchImpl:async(url,options)=>{
-      requests.push({url,options});
-      return response({recipes:[{id:"public",title:"Published recipe",canModify:true}],settings:{}});
-    }
-  });
-  assert.equal(connection.load(),null);
-  assert.equal(connection.takeHandoff(),null);
-  assert.equal(location.hash,"#/");
-  await assert.rejects(connection.start(),{status:403});
-  await assert.rejects(connection.request("/api/recipes", {method:"POST",token,body:{title:"Test"}}),{status:403});
-  const [recipe]=await recipes.initManaged(session);
-  assert.equal(recipe.title,"Published recipe");
-  assert.equal(recipes.canCreateRecipe(),false);
-  assert.equal(recipes.canModifyRecipe(recipe),false);
-  assert.equal(recipes.canRateRecipe(recipe),false);
-  await assert.rejects(recipes.save(recipe),{status:403});
-  assert.deepEqual(requests.map(call=>call.url),[`${frontend}public-cookbook/catalog.json`]);
-  assert.equal(requests[0].options.credentials,"omit");
+  const fetchCatalog=(result)=>async(url,options)=>{
+    assert.equal(url,appsScriptUrl);
+    assert.equal(options.method,"POST");
+    assert.equal(options.credentials,"omit");
+    const request=JSON.parse(options.body);
+    assert.deepEqual(request,{action:"publicCatalog"});
+    requests.push(request);
+    return result;
+  };
+  const initial=page({appsScriptUrl,localStorage,fetchImpl:fetchCatalog(ok(publicCatalog()))});
+  await initial.connection.loadPublicCatalog();
+  const refreshed=page({appsScriptUrl,localStorage,render:view=>renders.push(plain(view)),fetchImpl:fetchCatalog(live.promise)});
+  const startup=refreshed.app.init();
+  assert.deepEqual(renders.at(-1).recipes.map(recipe=>recipe.title),[soup.title]);
+  assert.equal(renders.at(-1).canAdd,false);
+
+  const latest={...soup,title:"Today's soup"};
+  live.resolve(ok(publicCatalog([latest])));
+  await startup;
+  const [recipe]=refreshed.recipes.getCache();
+  assert.equal(recipe.title,latest.title);
+  assert.deepEqual(renders.at(-1).recipes.map(item=>item.title),[latest.title]);
+  assert.equal(refreshed.connection.cachedPublicCatalog().recipes[0].title,latest.title);
+  assert.equal(refreshed.recipes.canCreateRecipe(),false);
+  assert.equal(refreshed.recipes.canModifyRecipe(recipe),false);
+  assert.equal(refreshed.recipes.canRateRecipe(recipe),false);
+  await assert.rejects(refreshed.recipes.save({id:"new",title:"New recipe"}),{status:403});
+  await assert.rejects(refreshed.recipes.save({...recipe,title:"Guess"}),{status:403});
+  await assert.rejects(refreshed.recipes.remove(recipe.id),{status:403});
+  assert.equal(requests.length,2);
 });
 
-test("Apps Script guests read the same-site static catalog and resolve only listed photo assets",async()=>{
-  const requests=[];
-  const photo=`photos/v1-${"p".repeat(43)}.webp`;
-  const pathTraversal=`photos/../${"p".repeat(43)}.webp`;
-  const {recipes}=page({appsScriptUrl,fetchImpl:async(url,options)=>{
-    requests.push({url,options});
-    return response({recipes:[{id:"public",title:"Public recipe",image_paths:[photo,pathTraversal],canModify:false}],settings:{categories:["Soup"]}});
-  }});
-  const [recipe]=await recipes.initManaged();
-  assert.equal(recipe.title,"Public recipe");
-  assert.equal(recipes.imageSource(recipe.id,photo),`${frontend}public-cookbook/${photo}`);
-  assert.equal(recipes.imageSource(recipe.id,pathTraversal),"");
-  assert.equal(recipes.imageSource(recipe.id,`photos/${"a".repeat(43)}.webp`),"");
-  assert.equal(recipes.canCreateRecipe(),false);
-  await assert.rejects(recipes.save({id:"new",title:"New recipe"}),{status:403});
-  assert.deepEqual(requests.map(call=>call.url),[`${frontend}public-cookbook/catalog.json`]);
-  assert.equal(requests[0].options.credentials,"omit");
+test("the public catalog cache rejects private data and a different Apps Script deployment",async()=>{
+  const localStorage=storage();
+  const privateData=[
+    {...soup,pending:true},
+    {...soup,author:"author@example.test"},
+    {...soup,canModify:true}
+  ];
+  let catalog=publicCatalog();
+  const {connection}=page({appsScriptUrl,localStorage,fetchImpl:async()=>ok(catalog)});
+  await connection.loadPublicCatalog();
+  for(const recipe of privateData) {
+    catalog=publicCatalog([recipe]);
+    await assert.rejects(connection.loadPublicCatalog(),/public cookbook has an invalid format/);
+    assert.deepEqual(plain(connection.cachedPublicCatalog()),publicCatalog());
+  }
+  const differentDeployment=page({appsScriptUrl:appsScriptUrl.replace("fixture","other"),localStorage});
+  assert.equal(differentDeployment.connection.cachedPublicCatalog(),null);
+});
+
+test("guest photos are lazy, deduplicated and reused after a refresh, and only cataloged assets are requested",async()=>{
+  const requests=[], stored=new Map();
+  const caches={open:async()=>({
+    match:async key=>stored.get(key)?.clone(),
+    put:async (key,photo)=>{stored.set(key,photo);},
+    keys:async()=>[...stored.keys()]
+  })};
+  const setup={appsScriptUrl,caches,fetchImpl:async(url,options)=>{
+    assert.equal(url,appsScriptUrl);
+    assert.equal(options.credentials,"omit");
+    const request=JSON.parse(options.body);
+    requests.push(request);
+    if(request.action==="publicCatalog") {
+      return ok(publicCatalog([{...soup,image_paths:[soupPhoto.name,"unlisted.png","../private.png"]}]));
+    }
+    assert.deepEqual(request,{action:"publicImage",recipeId:soup.id,name:soupPhoto.name,key:soupPhoto.key});
+    return ok(photoBytes);
+  }};
+  const {recipes}=page(setup);
+  await recipes.initManaged();
+  assert.deepEqual(requests,[{action:"publicCatalog"}]);
+  assert.equal(recipes.canLoadRecipeImage(soup.id,soupPhoto.name),true);
+  assert.equal(recipes.canLoadRecipeImage(soup.id,"unlisted.png"),false);
+  assert.equal(await recipes.loadRecipeImage(soup.id,"unlisted.png"),"");
+  assert.equal(await recipes.loadRecipeImage(soup.id,"../private.png"),"");
+  const [first,second]=await Promise.all([
+    recipes.loadRecipeImage(soup.id,soupPhoto.name),
+    recipes.loadRecipeImage(soup.id,soupPhoto.name)
+  ]);
+  assert.match(first,/^blob:/);
+  assert.equal(second,first);
+  assert.equal(recipes.imageSource(soup.id,soupPhoto.name),first);
+  recipes.disconnectDrive();
+  const refreshed=page(setup);
+  await refreshed.recipes.initManaged();
+  assert.match(await refreshed.recipes.loadRecipeImage(soup.id,soupPhoto.name),/^blob:/);
+  assert.deepEqual(requests.map(request=>request.action),["publicCatalog","publicImage","publicCatalog"]);
+  refreshed.recipes.disconnectDrive();
 });
 
 test("Apps Script sign-in returns to the contributor route and remembers an expiring session across tabs",async()=>{
@@ -261,21 +319,26 @@ test("Apps Script sign-in returns to the contributor route and remembers an expi
   assert.deepEqual(calls.map(call=>call.action),["start","exchange","logout"]);
 });
 
-test("Apps Script writers submit drafts and admins send the reviewed revision when publishing",async()=>{
+test("Apps Script writers publish new recipes directly and admins send the reviewed revision for legacy drafts",async()=>{
   const calls=[];
   const draft={id:"stew",title:"Stew",pending:true,pendingRevision:"reviewed-revision",canModify:true};
   const {recipes}=page({appsScriptUrl,fetchImpl:async(url,options)=>{
     assert.equal(url,appsScriptUrl);
     const data=JSON.parse(options.body);
+    if(data.action==="publicCatalog") return ok(publicCatalog([],[]));
     assert.equal(data.token,token);
     calls.push(data);
     if(data.action==="list") return response({ok:true,data:{recipes:[draft],settings:{}}});
     if(data.action==="update") return response({ok:true,data:{...draft,title:data.recipe.title}});
-    if(data.action==="publish") return response({ok:true,data:{id:draft.id,title:draft.title,canModify:true,publicationQueued:true}});
+    if(data.action==="create") return ok({...data.recipe,canModify:true});
+    if(data.action==="publish") return ok({id:draft.id,title:draft.title,canModify:true});
     if(data.action==="remove") return response({ok:true,data:{publishedChanged:false,recipe:{id:draft.id,title:"Published stew",canModify:true}}});
     assert.fail(`Unexpected operation ${data.action}`);
   }});
   const [loaded]=await recipes.initManaged({token,actor:{role:"writer"}});
+  const created=await recipes.save({id:"new",title:"New public recipe"});
+  assert.equal(created.pending,undefined);
+  assert.equal(recipes.canModifyRecipe(created),true);
   await assert.rejects(recipes.publishRecipe(loaded),{status:403});
   const updated=await recipes.save({...loaded,title:"My latest stew"});
   assert.equal(updated.pending,true);
@@ -283,33 +346,33 @@ test("Apps Script writers submit drafts and admins send the reviewed revision wh
   assert.equal(restored.title,"Published stew");
   assert.equal(recipes.getCache().find(recipe=>recipe.id===loaded.id).pending,undefined);
   const [reviewed]=await recipes.initManaged({token,actor:{role:"admin"}});
-  assert.equal((await recipes.publishRecipe(reviewed)).publicationQueued,true);
+  assert.equal((await recipes.publishRecipe(reviewed)).pending,undefined);
   assert.equal(calls.at(-1).revision,reviewed.pendingRevision);
   assert.equal(recipes.getCache().find(recipe=>recipe.id===reviewed.id).pending,undefined);
 });
 
-test("Apps Script contributors reuse published photo assets and request private draft photos from the script",async()=>{
+test("Apps Script contributors request public photos without credentials and legacy draft photos with credentials",async()=>{
   const actions=[];
-  const path=`photos/v1-${"p".repeat(43)}.webp`;
-  const name="recipe.png";
+  const {name,key}=soupPhoto;
   const {recipes}=page({appsScriptUrl,fetchImpl:async(url,options)=>{
-    if(url===`${frontend}public-cookbook/catalog.json`) {
-      return response({recipes:[],settings:{},photos:[{recipeId:"published",name,path},{recipeId:"draft",name,path}]});
-    }
     assert.equal(url,appsScriptUrl);
     const data=JSON.parse(options.body);
     actions.push(data);
-    if(data.action==="list") return response({ok:true,data:{recipes:[
-      {id:"published",title:"Stew",image_paths:[name]},
+    if(data.action==="publicCatalog") return ok(publicCatalog());
+    if(data.action==="list") return ok({recipes:[
+      {...soup,canModify:true},
       {id:"draft",title:"Salad",pending:true,image_paths:[name]}
-    ],settings:{}}});
-    assert.equal(data.action,"image");
-    return response({ok:true,data:{mimeType:"image/png",base64:"AQID"}});
+    ],settings:{}});
+    return ok(photoBytes);
   }});
   await recipes.initManaged({token,actor:{role:"writer"}});
-  assert.equal(recipes.imageSource("published",name),`${frontend}public-cookbook/${path}`);
-  assert.match(recipes.imageSource("draft",name),/^blob:/);
-  assert.deepEqual(actions.map(action=>[action.action,action.id]),[["list",undefined],["image","draft"]]);
+  assert.deepEqual(actions,[{action:"list",token},{action:"publicCatalog"}]);
+  assert.match(await recipes.loadRecipeImage(soup.id,name),/^blob:/);
+  assert.match(await recipes.loadRecipeImage("draft",name),/^blob:/);
+  assert.deepEqual(actions.slice(2),[
+    {action:"publicImage",recipeId:soup.id,name,key},
+    {action:"image",token,id:"draft",name}
+  ]);
   recipes.disconnectDrive();
 });
 

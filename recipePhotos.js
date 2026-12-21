@@ -21,6 +21,55 @@ const RecipePhotos = (() => {
     return "";
   }
 
+  function deferredCover(recipe) {
+    for (const path of recipe.image_paths || []) {
+      if (source(recipe.id,path)) return "";
+      if (RecipeService.canLoadRecipeImage(recipe.id,path)) return path;
+    }
+    return "";
+  }
+
+  let photoObserver;
+  let activePhotos = 0;
+  const queuedPhotos = [];
+
+  function loadArtwork() {
+    while (activePhotos < 4 && queuedPhotos.length) {
+      const fallback = queuedPhotos.shift();
+      if (!fallback.isConnected) continue;
+      const {photoRecipe,photoPath,photoAlt} = fallback.dataset;
+      activePhotos++;
+      void RecipeService.loadRecipeImage(photoRecipe,photoPath).then(src => {
+        if (!src || !fallback.isConnected) return;
+        const image = document.createElement("img");
+        image.alt = photoAlt;
+        image.addEventListener("load", () => fallback.replaceWith(image), {once:true});
+        image.src = src;
+      }).finally(() => {
+        activePhotos--;
+        loadArtwork();
+      });
+    }
+  }
+
+  function bindArtwork(root) {
+    photoObserver?.disconnect();
+    for (const fallback of root.querySelectorAll("[data-photo-path]")) {
+      if (fallback.hasAttribute("data-lazy-photo") && "IntersectionObserver" in window) {
+        photoObserver ||= new IntersectionObserver(entries => {
+          for (const {target,isIntersecting} of entries) {
+            if (!isIntersecting) continue;
+            photoObserver.unobserve(target);
+            queuedPhotos.push(target);
+          }
+          loadArtwork();
+        }, {rootMargin:"180px"});
+        photoObserver.observe(fallback);
+      } else queuedPhotos.unshift(fallback);
+    }
+    loadArtwork();
+  }
+
   function render(fileId) {
     const urlId = `${fileId}-url`;
     return `<div class="recipe-photos" data-recipe-photos>
@@ -102,6 +151,14 @@ const RecipePhotos = (() => {
           fallback.hidden = false;
         });
         if (src) image.src = src;
+        else if (RecipeService.canLoadRecipeImage(recipe?.id,path)) {
+          void RecipeService.loadRecipeImage(recipe.id,path).then(loaded => {
+            if (!loaded || !row.isConnected) return;
+            image.hidden = false;
+            fallback.hidden = true;
+            image.src = loaded;
+          });
+        }
         const remove = document.createElement("button");
         remove.type = "button";
         remove.className = "icon-button photo-remove";
@@ -208,5 +265,5 @@ const RecipePhotos = (() => {
     };
   }
 
-  return {render, bind, cover};
+  return {render, bind, cover, deferredCover, bindArtwork};
 })();

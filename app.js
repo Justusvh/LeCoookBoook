@@ -28,15 +28,15 @@ const App = (() => {
   const inviteSecret=/^[A-Za-z0-9_-]{43}$/;
   let displayedBackgroundFile="";
 
-  function readOnlyCatalog() { return window.LECOOOKBOOOK_CONFIG?.appsScriptCatalogMode==="read-only"; }
-  function appsScriptDrive() { return readOnlyCatalog()||Boolean(window.LECOOOKBOOOK_CONFIG?.appsScriptUrl); }
+  function appsScriptDrive() { return Boolean(window.LECOOOKBOOOK_CONFIG?.appsScriptUrl); }
   function managedDrive() { return appsScriptDrive()||Boolean(window.LECOOOKBOOOK_CONFIG?.googleAuthBackendUrl); }
   function appsScriptReader() { return appsScriptDrive()&&managedAuthorization?.actor.role==="reader"; }
-  function canAddRecipe() { return !readOnlyCatalog()&&(!managedDrive()||(driveConnected&&!driveSessionExpired()&&RecipeService.canCreateRecipe())); }
-  function showAddRecipeAction() { return !readOnlyCatalog()&&(!managedDrive()||managedAuthorization?.actor?.role!=="reader"); }
+  function canAddRecipe() { return !managedDrive()||(driveConnected&&!driveSessionExpired()&&RecipeService.canCreateRecipe()); }
+  function showAddRecipeAction() { return !managedDrive()||managedAuthorization?.actor?.role!=="reader"; }
   function canRateRecipe(recipe) { return !managedDrive()||RecipeService.canRateRecipe(recipe); }
   function sessionExpiredMessage() { return managedDrive()?"Your cookbook session expired. Sign in again and retry.":driveExpiredMessage; }
   function editPermissionMessage() {
+    if(appsScriptDrive()) return "Contributor access is required to change this recipe.";
     return managedDrive()?"Only the verified recipe creator or a cookbook admin can change this recipe.":"Only the recipe author or cookbook owner can change this recipe.";
   }
 
@@ -186,13 +186,12 @@ const App = (() => {
     return driveConnected ? "Drive connected" : "Connect Drive";
   }
   function driveStatusText() {
-    if(readOnlyCatalog()) return managedCatalogNotice()||"Anyone can browse the cookbook without an account. Recipe contributions are currently unavailable.";
     if(managedDrive()) {
       if(appsScriptReader()) return `Signed in as ${managedAuthorization.actor.email}. You need an invitation to contribute.`;
       if(driveConnected) return `Signed in as ${managedAuthorization.actor.email} (${managedAuthorization.actor.role}).`;
-      if(managedWriteUnavailable) return "The published cookbook is available. Editing is temporarily unavailable.";
+      if(managedWriteUnavailable) return "The public cookbook is available. Editing is temporarily unavailable.";
       if(managedAuthorization&&!connectingDrive) return "Google sign-in succeeded. The shared cookbook could not be loaded.";
-      return managedCatalogNotice()||(appsScriptDrive()?"Anyone can browse recipes. Sign in with Google to submit a recipe for review.":"Anyone can browse recipes. Approved contributors can sign in to add recipes.");
+      return managedCatalogNotice()||(appsScriptDrive()?"Anyone can browse recipes. Contributors can sign in to add and edit recipes.":"Anyone can browse recipes. Approved contributors can sign in to add recipes.");
     }
     if(!window.LECOOOKBOOOK_CONFIG?.googleOAuthClientId) return "OAuth Web Client ID is not configured in config.js.";
     if(driveSessionExpired()) return "Reconnect Drive to resume saving to the shared folder.";
@@ -234,10 +233,11 @@ const App = (() => {
         <button class="nav-link ${isActive("/settings")?"active":""}" data-nav="#/settings">Settings</button>
         <button class="nav-link ${helpActive?"active":""}" data-nav="#/help"${helpActive?' aria-current="page"':""}>Help</button>
         ${appInstall?.available()?'<button class="nav-link nav-install" type="button" data-install-entry aria-haspopup="dialog">Install app</button>':""}
-        ${readOnlyCatalog()?"":`<button class="button button-ghost auth-button" id="drive-auth" ${signInBusy()?"disabled":""}>${driveButtonLabel()}</button>`}
+        <button class="button button-ghost auth-button" id="drive-auth" ${signInBusy()?"disabled":""}>${driveButtonLabel()}</button>
       </nav></div></header>${content}${privacy}</div>`;
   }
   function bindShell() {
+    if(appsScriptDrive()) RecipePhotos.bindArtwork(app);
     document.querySelectorAll("[data-nav]").forEach(b=>b.addEventListener("click",()=>navigate(b.dataset.nav)));
     const menuToggle=document.getElementById("menu-toggle");
     const nav=document.getElementById("nav-links");
@@ -482,9 +482,11 @@ const App = (() => {
     </details>`;
   }
   function recipeArtwork(recipe,fallbackClass,{lazy=false}={}) {
-    const source=RecipePhotos.cover(recipe);
+    const pending=appsScriptDrive()?RecipePhotos.deferredCover(recipe):"";
+    const source=pending?"":RecipePhotos.cover(recipe);
     if(source) return `<img src="${Forms.escapeHtml(source)}" alt="${Forms.escapeHtml(recipe.title)}" referrerpolicy="no-referrer"${lazy?' loading="lazy"':""}>`;
-    return `<span class="${fallbackClass}">${Forms.escapeHtml(recipe.imageEmoji||"🍽️")}</span>`;
+    const deferred=pending?` data-photo-path="${Forms.escapeHtml(pending)}" data-photo-recipe="${Forms.escapeHtml(recipe.id)}" data-photo-alt="${Forms.escapeHtml(recipe.title)}"${lazy?" data-lazy-photo":""}`:"";
+    return `<span class="${fallbackClass}"${deferred}>${Forms.escapeHtml(recipe.imageEmoji||"🍽️")}</span>`;
   }
   function dietaryLabels(meatType) { return meatType==="Vegan"?["Vegan","Vegetarian"]:[meatType]; }
   function advancePrepNotice(recipe) {
@@ -812,7 +814,7 @@ const App = (() => {
     const cuisine=Inventory.originName(r.origin,Object.keys(cuisineColors));
     const potCount=recipePotCount(r);
     const length=formatRecipeLength(r.cook_time);
-    const photo=RecipePhotos.cover(r);
+    const photo=RecipePhotos.cover(r)||(appsScriptDrive()&&RecipePhotos.deferredCover(r));
     const steps=detailSteps(r);
     app.innerHTML=shell(`<main class="main recipe-detail-page">
       <div class="detail-header">
@@ -904,7 +906,7 @@ const App = (() => {
     try {
       const published=await RecipeService.publishRecipe(recipe);
       rememberSavedRecipe(published);
-      toast(published.publicationQueued?"Recipe approved. The public cookbook will update after the Pages build.":"Recipe approved. The public cookbook will update when it is next published.");
+      toast("Recipe approved and available in the public cookbook.");
     } catch(error) {
       toast(`Could not publish the recipe. ${driveErrorMessage(error)}`);
       void reconcileContributorError(error);
@@ -920,7 +922,7 @@ const App = (() => {
   }
   function renderEditor(recipe,draft) {
     const cuisineNames=cuisineOptions(Inventory.originColors(recipes));
-    const canMarkHuman=RecipeService.canManageCookbook();
+    const canMarkHuman=RecipeService.canManageCookbook()||(appsScriptDrive()&&canAddRecipe());
     const savedRecipe=recipes.find(item=>item.id===recipe.id)??null;
     if(draft) recipe={...recipe,spicy:recipe.spicy??savedRecipe?.spicy,human:recipe.human??savedRecipe?.human};
     app.innerHTML=shell(`<main class="main recipe-editor-page">
@@ -1015,8 +1017,8 @@ const App = (() => {
     app.innerHTML=shell(`<main class="main recipe-editor-page add-recipe-page">
       <header class="recipe-editor-header"><h1>Add Recipe</h1></header>
       <section class="card recipe-save-status">
-        <p>${readOnlyCatalog()?"Recipe contributions are currently unavailable.":appsScriptDrive()?(reader?"Ask a cookbook contributor to invite you before you can add a recipe.":"Sign in with Google. You need an invitation before you can contribute."):(reader?"Your account has read-only access. Ask a cookbook admin for contributor access.":"Sign in with an approved Google account to add a recipe.")}</p>
-        ${reader||readOnlyCatalog()?"":`<button type="button" class="button button-primary" id="add-google-auth" ${signInBusy()?"disabled":""}>${addGoogleButtonLabel()}</button>`}
+        <p>${appsScriptDrive()?(reader?"Ask a cookbook contributor to invite you before you can add a recipe.":"Sign in with Google. You need an invitation before you can contribute."):(reader?"Your account has read-only access. Ask a cookbook admin for contributor access.":"Sign in with an approved Google account to add a recipe.")}</p>
+        ${reader?"":`<button type="button" class="button button-primary" id="add-google-auth" ${signInBusy()?"disabled":""}>${addGoogleButtonLabel()}</button>`}
         <a class="button button-ghost" href="#/">Back to recipes</a>
       </section>
     </main>`);
@@ -1024,7 +1026,7 @@ const App = (() => {
     document.getElementById("add-google-auth")?.addEventListener("click",connectDrive);
   }
   function renderInvite(secret) {
-    const available=appsScriptDrive()&&!readOnlyCatalog();
+    const available=appsScriptDrive();
     const valid=available&&inviteSecret.test(secret);
     const authorization=managedAuthorization;
     app.innerHTML=shell(`<main class="main recipe-editor-page">
@@ -1066,7 +1068,7 @@ const App = (() => {
   }
   function renderAddRecipe(initialTab) {
     const cuisineNames=cuisineOptions(Inventory.originColors(recipes));
-    const canMarkHuman=RecipeService.canManageCookbook();
+    const canMarkHuman=RecipeService.canManageCookbook()||(appsScriptDrive()&&canAddRecipe());
     app.innerHTML=shell(`<main class="main recipe-editor-page add-recipe-page">
       <header class="recipe-editor-header"><h1>Add Recipe</h1>${Forms.renderEditorActions()}</header>
       <div class="add-recipe-tabs" role="tablist" aria-label="Ways to add a recipe">
@@ -1134,10 +1136,10 @@ const App = (() => {
       <section class="card help-card" aria-labelledby="help-overview">
         <h2 id="help-overview">Using the cookbook</h2>
         <p>Find a recipe on Home and open it to adjust servings, start cooking, or add its ingredients to your shopping list. Change your preferred units or default servings in Settings.</p>
-        ${readOnlyCatalog()?"<p>Recipes are open to everyone. Recipe contributions are currently unavailable.</p>":appsScriptDrive()?"<p>Open an invitation from a cookbook contributor and sign in with Google to join. A cookbook administrator reviews submissions before visitors can see them.</p>":managedDrive()?"<p>Choose <strong>Add Recipe</strong> and sign in with Google to contribute. Approved contributors can add recipes and edit their own.</p>":"<p>Choose <strong>Connect Drive</strong> before saving a recipe to share it with your cookbook. Recipes saved while disconnected stay in this browser.</p>"}
+        ${appsScriptDrive()?"<p>Open an invitation from a cookbook contributor and sign in with Google to join. Recipe additions and edits go live when you save.</p>":managedDrive()?"<p>Choose <strong>Add Recipe</strong> and sign in with Google to contribute. Approved contributors can add recipes and edit their own.</p>":"<p>Choose <strong>Connect Drive</strong> before saving a recipe to share it with your cookbook. Recipes saved while disconnected stay in this browser.</p>"}
         ${appInstall?.available()?'<button class="button button-ghost" type="button" data-install-entry aria-haspopup="dialog">Add to Home Screen</button>':""}
       </section>
-      ${readOnlyCatalog()?"":`<section class="card help-card" aria-labelledby="help-manual">
+      <section class="card help-card" aria-labelledby="help-manual">
         <h2 id="help-manual">Add a recipe manually</h2>
         <ol>
           <li>On Home, select <strong>Add Recipe</strong> and choose <strong>Enter manually</strong>.</li>
@@ -1158,7 +1160,7 @@ const App = (() => {
           <li>Check the ingredient amounts, servings, and cooking times against your source. Add recipe photos in the import form if you want them on the saved recipe, then select <strong>Import recipe</strong>. If the importer flags a problem, correct the JSON or ask the AI tool for a corrected version and try again.</li>
         </ol>
         <a class="button button-ghost" href="#/add/import">Open recipe import</a>
-      </section>`}
+      </section>
     </main>`);
     bindShell();
   }
@@ -1490,10 +1492,10 @@ const App = (() => {
               </div>
             </div>
           </div>
-          <h3>${readOnlyCatalog()?"Shared cookbook":managedDrive()?"Google sign-in":"Google Drive"}</h3>${managedDrive()?"":`<p class="small">${configuredFolder?"Folder configured: "+Forms.escapeHtml(configuredFolder):"No Google Drive folder configured."}</p>`}<p class="small" id="drive-status">${Forms.escapeHtml(driveStatusText())}</p>
+          <h3>${managedDrive()?"Google sign-in":"Google Drive"}</h3>${managedDrive()?"":`<p class="small">${configuredFolder?"Folder configured: "+Forms.escapeHtml(configuredFolder):"No Google Drive folder configured."}</p>`}<p class="small" id="drive-status">${Forms.escapeHtml(driveStatusText())}</p>
           <section class="dev-settings" aria-labelledby="dev-settings-heading">
             <h3 id="dev-settings-heading">Developer</h3>
-            <p class="small">${readOnlyCatalog()?"Reload the latest app files. Your preferences and shopping list are kept.":"Reload the latest app files. Saved recipes, preferences, shopping lists, and your Drive sign-in are kept. Save any settings changes first."}</p>
+            <p class="small">Reload the latest app files. Saved recipes, preferences, shopping lists, and your Drive sign-in are kept. Save any settings changes first.</p>
             <button type="button" class="button button-ghost" id="dev-refresh">Dev: Refresh app</button>
             <p class="dev-refresh-status" id="dev-refresh-status" role="status" aria-live="polite" hidden></p>
           </section>
@@ -1692,9 +1694,9 @@ const App = (() => {
     });
   }
   function managedCatalogNotice() {
-    if(managedCatalogStatus==="loading") return "Loading shared recipes…";
+    if(managedCatalogStatus==="loading") return appsScriptDrive()&&recipes.length?"Updating shared recipes…":"Loading shared recipes…";
     if(managedCatalogStatus==="private") return "Sign in with Google to open the shared cookbook.";
-    if(managedCatalogStatus==="error") return "Could not load shared recipes.";
+    if(managedCatalogStatus==="error") return appsScriptDrive()&&recipes.length?"Could not refresh shared recipes.":"Could not load shared recipes.";
     return "";
   }
   function renderManagedCatalogNotice() {
@@ -1955,7 +1957,6 @@ const App = (() => {
     document.head.appendChild(script);
   }
   async function connectManagedOnLoad(handoff,{verified=false}={}) {
-    if(readOnlyCatalog()) return loadManagedGuest();
     if(handoff?.error) {
       toast(handoff.error);
       return loadManagedGuest();
@@ -2018,9 +2019,11 @@ const App = (() => {
   }
   async function loadManagedGuest(publicCatalog=null) {
     managedCatalogStatus="loading";
+    const loading=RecipeService.initManaged(null,{publicCatalog});
+    if(appsScriptDrive()) recipes=RecipeService.getCache();
     refreshViewAfterDriveConnection();
     try {
-      recipes=await RecipeService.initManaged(null,{publicCatalog});
+      recipes=await loading;
       managedCatalogStatus="available";
     } catch(error) {
       if(error.reason==="driveSessionChanged") return;
@@ -2076,7 +2079,6 @@ const App = (() => {
     catch(error) { leavingForGoogle=false; connectingDrive=false; updateDriveButton(); toast(error.message); }
   }
   function connectDrive() {
-    if(readOnlyCatalog()) return;
     if(connectingDrive||managedCatalogStatus==="loading") return;
     if(pendingRatings.size||savingSettings||pendingRecipeChange!==null) {
       toast("Wait for the current save to finish, then connect to Google Drive.");

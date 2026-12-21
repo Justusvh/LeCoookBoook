@@ -8,9 +8,9 @@ Recipes are grouped by category on the dashboard and can be filtered by category
 
 In the recipe editor, **Card emoji → Choose emoji** opens the full picker with search, categories, and skin-tone choices. The picker and emoji data are bundled locally; **Use default** clears a custom choice. Ratings are managed on the recipe detail page, and editing a recipe preserves its existing rating.
 
-Select **Spicy** in the editor to add a chilli to the recipe card. A cookbook administrator in server-managed mode, or the Drive folder owner in legacy mode, can mark **Human-written or tested** to show a person on the card. That marker stays with the recipe when other authors edit it.
+Select **Spicy** in the editor to add a chilli to the recipe card. An Apps Script contributor, a server-managed cookbook administrator, or the Drive folder owner in legacy mode can mark **Human-written or tested** to show a person on the card. That marker stays with the recipe when other authors edit it.
 
-Select one of the five stars on a recipe to save its rating. Stars fill from the left. In server-managed mode, admins can rate all shared recipes, writers can rate their own, and readers see the saved rating. The legacy direct Drive connection allows any connected viewer to rate. Arrow keys, Home, and End also select a rating. Each recipe stores the last saved rating. Connected shared recipes save the rating to Drive. Disconnected ratings and device-only recipes stay in this browser. Rating saves preserve the recipe's author, ingredients, sections, and photos. Failed saves restore the previous stars.
+Select one of the five stars on a recipe to save its rating. Stars fill from the left. Apps Script contributors can rate any shared recipe. In the server-managed backend, admins can rate all shared recipes and writers can rate their own. Readers see the saved rating. The legacy direct Drive connection allows any connected viewer to rate. Arrow keys, Home, and End also select a rating. Each recipe stores the last saved rating. Connected shared recipes save the rating to Drive. Disconnected ratings and device-only recipes stay in this browser. Rating saves preserve the recipe's author, ingredients, sections, and photos. Failed saves restore the previous stars.
 
 Use **Section (optional)** on ingredient and step rows to name components such as Sauce or Toppings, or timing groups such as Day before and Cooking. The recipe view groups ingredients with the same section title and keeps their order within that section. The cooking prep checklist groups adjacent rows with the same title, and the recipe and cooking mode follow the written order of steps. Suggestions reuse titles already entered in the recipe. Recipes without sections retain their usual layout.
 
@@ -83,7 +83,7 @@ After your next push, the site will be published at:
 
 ## Public cookbook with Apps Script
 
-The [Apps Script deployment guide](docs/apps-script.md) connects the existing Drive folder to GitHub Pages. Anyone can browse the published recipes and compressed photos, use the shopping list, and cook step by step. Google sign-in is for contributions, which an administrator reviews before publication.
+The [Apps Script deployment guide](docs/apps-script.md) connects GitHub Pages to the live Drive cookbook. Anyone can browse recipes and photos, use the shopping list, and cook step by step. Signed-in contributors can add, edit, rate, and remove shared recipes. Saved recipes appear for all visitors on their next refresh. Cookbook categories, cuisine colors, and removing contributors require an administrator.
 
 ## Server-managed Google sign-in and Drive
 
