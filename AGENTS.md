@@ -4,6 +4,10 @@
 
 Support only the current implementation and data formats. When replacing behavior, remove the superseded paths and their tests in the affected area. Breaking changes are allowed. Destructive changes to live data require separate authorization.
 
+## Google Apps Script
+
+Use `$cookbook-apps-script` whenever working on or deploying the cookbook's Apps Script web app.
+
 ## Finish a task
 
 - **`finalise` / `finalize`** means check, commit, and push all intended project updates, clean up Git, then archive the current Codex chat.
