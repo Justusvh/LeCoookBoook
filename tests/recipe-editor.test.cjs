@@ -886,8 +886,8 @@ test("a new recipe defaults to one pot even if cookbook settings used to define 
   assert.doesNotMatch(input,/\bmax=/);
 });
 
-test("recipe editors omit rating controls while ordinary edits preserve the rating and count",async()=>{
-  const original=recipe({rating:4.5,ratingCount:2,imageEmoji:"👩🏽‍🍳"});
+test("recipe editors omit rating controls while ordinary edits preserve the existing rating",async()=>{
+  const original=recipe({rating:5,imageEmoji:"👩🏽‍🍳"});
   const {api,fields,form,saved}=editor(original);
   for(const html of [api.renderEditor(),api.renderEditor(original)]) {
     assert.doesNotMatch(html,/<(?:select|input)\b[^>]*\bid="rating"/);
@@ -898,8 +898,7 @@ test("recipe editors omit rating controls while ordinary edits preserve the rati
   }
   fields.title.value="Updated curry";
   await form.fire("submit");
-  assert.equal(saved[0].rating,4.5);
-  assert.equal(saved[0].ratingCount,2);
+  assert.equal(saved[0].rating,5);
   assert.equal(saved[0].imageEmoji,"👩🏽‍🍳");
 });
 
@@ -923,14 +922,10 @@ test("the emoji picker saves complete Unicode sequences and announces draft chan
   }
 });
 
-test("creating or editing an unrated recipe leaves it unrated",async()=>{
-  for(const creating of [true,false]) {
-    const unrated=recipe();
-    delete unrated.rating;
-    const {form,saved}=editor(unrated,{},{creating});
-    await form.fire("submit");
-    assert.equal(Object.hasOwn(saved[0],"rating"),false);
-  }
+test("new recipes retain the default rating without an editor rating field",async()=>{
+  const {form,saved}=editor(recipe({rating:5}),{},{creating:true});
+  await form.fire("submit");
+  assert.equal(saved[0].rating,3);
 });
 
 test("recipe authors can clear Spicy and the editor omits the retired Human marker",async()=>{
