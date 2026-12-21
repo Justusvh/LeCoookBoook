@@ -50,9 +50,10 @@ function cookbookMembershipRecord_(raw) {
   } catch { return null; }
 }
 
-function cookbookMemberState_(properties, {prune = false} = {}) {
+function cookbookMemberState_(properties, {prune = false, includeSessions = false} = {}) {
   const members = [];
   const invitations = [];
+  const sessions = new Map();
   const now = Date.now();
   for (const [key, value] of Object.entries(properties.getProperties())) {
     if (key.startsWith(cookbookMemberPrefix)) {
@@ -63,9 +64,15 @@ function cookbookMemberState_(properties, {prune = false} = {}) {
       if (record?.email && record.sponsor?.sub && record.expiresAt > now) {
         invitations.push({id:key.slice(cookbookInvitePrefix.length), ...record});
       } else if (prune) properties.deleteProperty(key);
+    } else if (includeSessions && key.startsWith(cookbookSessionPrefix)) {
+      const session = cookbookSessionRecord_(value);
+      if (!session) continue;
+      const {sub} = session.identity;
+      const previous = sessions.get(sub);
+      if (!previous || session.expiresAt >= previous.expiresAt) sessions.set(sub, session);
     }
   }
-  return {members, invitations};
+  return {members, invitations, sessions:[...sessions.values()]};
 }
 
 function cookbookRequireContributor_(actor) {
@@ -76,15 +83,16 @@ function cookbookRequireContributor_(actor) {
 
 function cookbookRequireMembershipAdmin_(identity, config) {
   if (!cookbookIsAdmin_(identity, config)) {
-    throw cookbookAuthError_(403, "cookbookAdminRequired", "Only a cookbook admin can remove contributors or invitations.");
+    throw cookbookAuthError_(403, "cookbookAdminRequired", "Only a cookbook admin can grant or remove contributor access or cancel invitations.");
   }
 }
 
 function cookbookContributors_(actor, config) {
   cookbookRequireContributor_(actor);
-  const {members, invitations} = cookbookMemberState_(PropertiesService.getScriptProperties());
+  const isAdmin = actor.role === "admin";
+  const {members, invitations, sessions} = cookbookMemberState_(PropertiesService.getScriptProperties(), {includeSessions:isAdmin});
   const adminEmails = new Set(config.adminEmails.map(cookbookMembershipEmail_).filter(Boolean));
-  if (actor.role === "admin") adminEmails.add(actor.email);
+  if (isAdmin) adminEmails.add(actor.email);
   const contributors = members.map(({id, sub, email, authoritative, joinedAt}) => {
     const role = cookbookIsAdmin_({sub, email, authoritative}, config) ? "admin" : "writer";
     if (role === "admin") adminEmails.delete(email);
@@ -94,12 +102,25 @@ function cookbookContributors_(actor, config) {
     contributors.push({emailHint:cookbookContributorEmailHint_(email), role:"admin"});
   }
   contributors.sort((left, right) => left.emailHint.localeCompare(right.emailHint));
-  return {
+  const roster = {
     contributors,
-    invitations:invitations.filter(invite => actor.role === "admin" || invite.sponsor.sub === actor.sub)
+    invitations:invitations.filter(invite => isAdmin || invite.sponsor.sub === actor.sub)
       .map(({id, email, expiresAt}) => ({id, emailHint:cookbookContributorEmailHint_(email), expiresAt})),
-    canRemove:actor.role === "admin"
+    canRemove:isAdmin
   };
+  if (isAdmin) {
+    const memberSubjects = new Set(members.map(member => member.sub));
+    const invitedEmails = new Set(invitations.map(invite => invite.email));
+    roster.signedInReaders = sessions.filter(({identity}) => !memberSubjects.has(identity.sub) && !cookbookIsAdmin_(identity, config))
+      .map(({identity, expiresAt}) => ({
+        id:cookbookMemberId_(identity.sub),
+        emailHint:cookbookContributorEmailHint_(identity.email),
+        signedInAt:expiresAt - cookbookAuthSessionMilliseconds,
+        hasPendingInvitation:invitedEmails.has(identity.email)
+      }))
+      .sort((left, right) => right.signedInAt - left.signedInAt || left.emailHint.localeCompare(right.emailHint));
+  }
+  return roster;
 }
 
 function cookbookInviteContributor_(identity, value, config) {
@@ -178,16 +199,38 @@ function cookbookRedeemInvite_(identity, actor, invite, members, properties, con
     properties.deleteProperty(inviteKey);
     return actor;
   }
+  cookbookSaveContributor_(identity, invite, members, properties);
+  return {...actor, role:"writer"};
+}
+
+function cookbookSaveContributor_(identity, invite, members, properties) {
   if (members.length >= cookbookMemberCapacity) {
     throw cookbookAuthError_(409, "inviteCapacity", "The cookbook is at its contributor limit. Ask a cookbook admin for help.");
   }
   const {sub, email, authoritative} = identity;
   const joinedAt = Date.now();
-  properties.setProperties({
-    [cookbookMemberPrefix + cookbookMemberId_(sub)]:JSON.stringify({sub, email, authoritative, joinedAt}),
-    [inviteKey]:JSON.stringify({acceptedAt:joinedAt})
+  const updates = {[cookbookMemberPrefix + cookbookMemberId_(sub)]:JSON.stringify({sub, email, authoritative, joinedAt})};
+  if (invite) updates[cookbookInvitePrefix + invite.id] = JSON.stringify({acceptedAt:joinedAt});
+  properties.setProperties(updates);
+}
+
+function cookbookAddContributor_(identity, id, config) {
+  cookbookRequireMembershipAdmin_(identity, config);
+  const missing = () => cookbookAuthError_(404, "signedInReaderMissing", "This signed-in reader is no longer available. Refresh the list and try again.");
+  if (typeof id !== "string" || !cookbookAuthOpaqueValue.test(id)) throw missing();
+  return cookbookAuthWithLock_(() => {
+    const properties = PropertiesService.getScriptProperties();
+    const {members, invitations, sessions} = cookbookMemberState_(properties, {prune:true, includeSessions:true});
+    if (members.some(member => member.id === id)) return {added:true};
+    const session = sessions.find(({identity}) => cookbookMemberId_(identity.sub) === id);
+    if (!session || cookbookIsAdmin_(session.identity, config)) throw missing();
+    const {email} = session.identity;
+    if (members.some(member => member.email === email)) {
+      throw cookbookAuthError_(409, "contributorExists", "This email already belongs to a contributor.");
+    }
+    cookbookSaveContributor_(session.identity, invitations.find(invite => invite.email === email), members, properties);
+    return {added:true};
   });
-  return {...actor, role:"writer"};
 }
 
 function cookbookRemoveContributor_(identity, id, config) {

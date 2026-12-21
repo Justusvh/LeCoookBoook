@@ -461,6 +461,8 @@ textarea { min-height:96px; padding:12px; resize:vertical; }
 .contributor-email { font-weight:600; }
 .contributor-meta { display:block; color:var(--text-secondary); font-size:13px; }
 .contributor-entry .button { padding-inline:12px; }
+.contributor-readers { margin-top:24px; }
+.contributor-readers .settings-section-heading { flex-wrap:wrap; }
 .contributor-invite { padding:16px; border:1px solid var(--border); border-radius:var(--radius-md); background:var(--surface-raised); }
 .contributor-invite h3 { margin-top:0; }
 .contributor-invite .field { margin-bottom:12px; }

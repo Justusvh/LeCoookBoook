@@ -188,6 +188,7 @@ function cookbookAction_(request, config) {
     case "contributors": return cookbookContributors_(actor, config);
     case "inviteContributor": return cookbookInviteContributor_(identity, request.email, config);
     case "acceptInvite": return cookbookAcceptInvite_(identity, request.invitation, config);
+    case "addContributor": return cookbookAddContributor_(identity, id, config);
     case "removeContributor": return cookbookRemoveContributor_(identity, id, config);
   }
   cookbookRequireContributor_(actor);

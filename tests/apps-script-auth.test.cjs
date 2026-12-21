@@ -23,7 +23,7 @@ function fixture() {
       identity:(token, config)=>cookbookAuthSession_(token, config).identity,
       restore:cookbookRestoreSession_, logout:cookbookAuthLogout_,
       contributors:cookbookContributors_, invite:cookbookInviteContributor_, accept:cookbookAcceptInvite_,
-      remove:cookbookRemoveContributor_
+      add:cookbookAddContributor_, remove:cookbookRemoveContributor_
     })`,{
     Date:clock,
     Utilities:{getUuid:randomUUID, Charset:{UTF_8:"utf8"}, DigestAlgorithm:{SHA_256:"sha256"},
@@ -282,6 +282,67 @@ test("contributor rosters only include masked addresses for members and visible 
       assert.equal(JSON.stringify(roster).includes(email),false);
     }
   }
+});
+
+test("only admins see active signed-in readers and can grant access to the selected Google account",()=>{
+  const {api,signIn,advance,boot}=fixture();
+  const admin = signIn({sub:"bootstrap",email:"admin@gmail.com"});
+  const adminIdentity = api.identity(admin.token,config);
+  const writerClaims = {sub:"writer",email:"writer@gmail.com"};
+  api.invite(adminIdentity,writerClaims.email,config);
+  const writer = signIn(writerClaims);
+  const older = signIn({sub:"reader",email:"previous@external.example"});
+  advance(1000);
+  const reader = signIn({sub:"reader",email:"reader@external.example"});
+  const pending = api.invite(adminIdentity,reader.actor.email,config);
+  const unrelated = api.invite(adminIdentity,"reader@gmail.com",config);
+  assert.equal(api.restore(reader.token,config).actor.role,"reader");
+
+  const roster = copy(api.contributors(admin.actor,config));
+  assert.equal(roster.signedInReaders.length,1);
+  const [{id}] = roster.signedInReaders;
+  assert.match(id,/^[\w-]{43}$/);
+  assert.deepEqual(roster.signedInReaders,[{
+    id,emailHint:"re•••r@e•••.example",signedInAt:1780000001000,hasPendingInvitation:true
+  }]);
+  assert.equal(JSON.stringify(roster).includes(reader.actor.email),false);
+  assert.equal(Object.hasOwn(api.contributors(writer.actor,config),"signedInReaders"),false);
+  for (const account of [reader,writer]) {
+    assert.throws(()=>api.add(api.identity(account.token,config),id,config),{reason:"cookbookAdminRequired"});
+  }
+
+  api.add(adminIdentity,id,config);
+  api.add(adminIdentity,id,config);
+  const updatedScript = boot();
+  assert.equal(updatedScript.restore(reader.token,config).actor.role,"writer");
+  assert.equal(updatedScript.restore(older.token,config).actor.role,"writer");
+  assert.throws(()=>api.accept(api.identity(reader.token,config),pending.invitation,config),{reason:"inviteUnavailable"});
+  const updated = copy(updatedScript.contributors(admin.actor,config));
+  assert.equal(updated.contributors.filter(entry=>entry.id===id).length,1);
+  assert.deepEqual(updated.invitations.map(entry=>entry.id),[unrelated.id]);
+  assert.deepEqual(updated.signedInReaders,[]);
+  const otherAccount = signIn({sub:"another-subject",email:reader.actor.email});
+  const [otherReader] = api.contributors(admin.actor,config).signedInReaders;
+  assert.notEqual(otherReader.id,id);
+  assert.throws(()=>api.add(adminIdentity,otherReader.id,config),{reason:"contributorExists"});
+  assert.equal(api.restore(otherAccount.token,config).actor.role,"reader");
+});
+
+test("an admin grant rechecks session expiry and logout after the reader list loads",()=>{
+  const {api,signIn,advance}=fixture();
+  signIn({sub:"expiring",email:"expired@example.org"});
+  advance(1000);
+  const admin = signIn({sub:"bootstrap",email:"admin@gmail.com"});
+  const loggedOut = signIn({sub:"leaving",email:"leaver@example.org"});
+  const adminIdentity = api.identity(admin.token,config);
+  const {signedInReaders} = api.contributors(admin.actor,config);
+  assert.equal(signedInReaders.length,2);
+
+  api.logout(loggedOut.token,config);
+  advance(7 * 24 * 60 * 60000 - 1000);
+  assert.equal(api.contributors(admin.actor,config).signedInReaders.length,0);
+  for (const {id} of signedInReaders) assert.throws(()=>api.add(adminIdentity,id,config),{status:404});
+  assert.equal(api.contributors(admin.actor,config).contributors.some(entry=>entry.role==="writer"),false);
 });
 
 test("approved contributors can sponsor an invite, and revocation immediately ends writer rights and outstanding invites",()=>{

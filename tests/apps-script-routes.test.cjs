@@ -140,6 +140,9 @@ test("contributor routes authenticate before Drive, ignore supplied identity and
   assert.equal(post({action:"publish",token,id:"recipe",revision,role:"admin"}).status,403);
   assert.equal(drive.publish.mock.callCount(),0);
   assert.deepEqual(post({action:"list",token}),{ok:true,data:{recipes:[]}});
+  assert.equal(Object.hasOwn(post({action:"contributors",token,role:"admin"}).data,"signedInReaders"),false);
+  assert.equal(post({action:"addContributor",id:revision}).status,401);
+  assert.equal(post({action:"addContributor",token,id:revision,role:"admin"}).reason,"cookbookAdminRequired");
   assert.deepEqual(post({action:"logout",token}),{ok:true});
   assert.equal(fake.cookbookAuthLogout_.mock.calls[0].arguments[0],token);
 });
@@ -181,6 +184,7 @@ test("a signed-in reader can check their role but cannot access private Drive or
     assert.equal(result.reason,"contributorRequired",action);
   }
   assert.equal(post({action:"inviteContributor",token,email:"friend@gmail.com",role:"admin"}).reason,"contributorRequired");
+  assert.equal(post({action:"addContributor",token,id:revision,role:"admin"}).reason,"cookbookAdminRequired");
   assert.equal(post({action:"removeContributor",token,id:revision}).reason,"cookbookAdminRequired");
   assert.equal(post({action:"acceptInvite",invitation:revision}).status,401);
   assert.equal(post({action:"acceptInvite",token,invitation:"missing"}).reason,"inviteUnavailable");
