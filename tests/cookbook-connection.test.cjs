@@ -176,7 +176,7 @@ test("a signed-in refresh applies cached preferences before Google loads and the
   await refreshed.startup;
 });
 
-test("a signed-in reader becomes a contributor on refresh when the server accepts their invitation",async()=>{
+test("a signed-in reader becomes a contributor on refresh after an administrator grants contributor access",async()=>{
   const {actor,connection,requests,renders,catalog,session,list,startup} = contributorStartup(undefined,undefined,"reader");
   assert.equal(connection.load().actor.role,"reader");
   catalog.resolve(ok(publicCatalog()));
@@ -343,38 +343,6 @@ test("account preferences use signed-in Apps Script actions for reads and writes
   assert.deepEqual(calls,[{action:"getPreferences",token},{action:"savePreferences",token,preferences,initialPreferences}]);
 });
 
-test("an invitation returns from Google to the original link and is accepted only with an authenticated request",async()=>{
-  const secret="i".repeat(43);
-  const hash=`#/invite/${secret}`;
-  const expiresAt=Date.now()+60000;
-  const reader={sub:"reader-account",email:"reader@example.org",role:"reader"};
-  const calls=[];
-  const setup={appsScriptUrl,fetchImpl:async(url,settings)=>{
-    assert.equal(url,appsScriptUrl);
-    const data=JSON.parse(settings.body);
-    calls.push(data);
-    let responseData;
-    if(data.action==="start") responseData={url:scriptLoginURL(frontend)};
-    if(data.action==="exchange") responseData={token,expiresAt,actor:reader};
-    if(data.action==="acceptInvite") responseData={actor:{...reader,role:"writer"}};
-    return response({ok:true,data:responseData});
-  }};
-  const initial=page({...setup,hash});
-  await initial.connection.start();
-  assert.equal(new URL(initial.navigations[0]).href.includes(secret),false);
-  const search=`?${new URLSearchParams({code:googleCode,state:googleState})}`;
-  const returned=page({...setup,search,hash:"",sessionStorage:initial.sessionStorage,localStorage:initial.localStorage});
-  const session=await returned.connection.exchange(returned.connection.takeHandoff());
-  assert.equal(returned.location.hash,hash);
-  assert.equal(session.actor.role,"reader");
-  assert.deepEqual(calls.map(call=>call.action),["start","exchange"]);
-  const accepted=await returned.connection.contributorIdentity("acceptInvite",session,{invitation:secret});
-  assert.equal(accepted.actor.role,"writer");
-  assert.equal(accepted.expiresAt,expiresAt);
-  assert.equal(returned.connection.load().actor.role,"writer");
-  assert.deepEqual(calls.at(-1),{action:"acceptInvite",invitation:secret,token});
-});
-
 test("a remembered contributor role can be downgraded authoritatively without changing the saved expiry",async()=>{
   const localStorage=storage();
   const actor={sub:"same-account",email:"writer@example.org",role:"writer"};
@@ -385,7 +353,7 @@ test("a remembered contributor role can be downgraded authoritatively without ch
     assert.deepEqual(JSON.parse(options.body),{action:"session",token});
     return response({ok:true,data:{actor:{...actor,role:"reader"}}});
   }});
-  const verified=await connection.contributorIdentity("session",connection.load());
+  const verified=await connection.contributorIdentity(connection.load());
   assert.equal(verified.actor.role,"reader");
   assert.equal(verified.expiresAt,session.expiresAt);
   assert.equal(connection.load().actor.role,"reader");

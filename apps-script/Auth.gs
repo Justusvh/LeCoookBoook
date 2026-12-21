@@ -129,10 +129,9 @@ function cookbookCreateSession_(identity, config) {
   }
 
   const token = cookbookAuthSecret_("session", config.authKey);
-  const signedInAt = Date.now();
-  const expiresAt = signedInAt + cookbookAuthSessionMilliseconds;
+  const expiresAt = Date.now() + cookbookAuthSessionMilliseconds;
   properties.setProperty(cookbookSessionStorageKey_(token, config), JSON.stringify({identity, expiresAt}));
-  return {token, expiresAt, actor:cookbookAcceptMatchingInvite_(identity, config, signedInAt)};
+  return {token, expiresAt, actor:cookbookAuthActor_(identity, config)};
 }
 
 function cookbookAuthExchange_(state, code, verifier, config) {
@@ -180,13 +179,7 @@ function cookbookAuthSession_(token, config) {
 
 function cookbookRestoreSession_(token, config) {
   const {identity} = cookbookAuthSession_(token, config);
-  const actor = cookbookAuthActor_(identity, config);
-  if (actor.role !== "reader" || !identity.authoritative) return {actor};
-  return cookbookAuthWithLock_(() => {
-    const {identity, expiresAt} = cookbookAuthSession_(token, config);
-    const signedInAt = expiresAt - cookbookAuthSessionMilliseconds;
-    return {actor:cookbookAcceptMatchingInvite_(identity, config, signedInAt)};
-  });
+  return {actor:cookbookAuthActor_(identity, config)};
 }
 
 function cookbookAuthLogout_(token, config) {

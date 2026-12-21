@@ -70,7 +70,7 @@ The in-app [Help](https://justusvh.github.io/LeCoookBoook/#/help) covers manual 
 - Home groups recipes by category. The starting categories are Dinner, Breakfast, Starter, Dessert, Drink, Sauce, and Bread. Recipes without one appear under **Uncategorized**. Existing custom categories remain visible.
 - Category, Cuisine, and Meat allow multiple selections. Recipes match any selected value within a group and every active group. Time and Pot count apply one **Up to** limit each, and Rating applies one **At or above** threshold. Pot count options come from saved recipes. Each menu shows options that match the search and other filters, plus selected options so users can clear them.
 - Selecting **Vegetarian** also selects **Vegan** initially. Either checkbox can then be changed independently. Cards and recipe details display the saved classification.
-- Cookbook administrators and direct Drive folder owners manage categories and cuisine colors under **Settings → Cookbook**. The settings file is `cookbook-settings.json`. New cuisines get a saved palette color. Connected saves check for conflicting remote changes before writing.
+- Cookbook administrators and direct Drive folder owners manage categories and cuisine colors under **Settings → Cookbook**, below **Your preferences**. The settings file is `cookbook-settings.json`. New cuisines get a saved palette color. Connected saves check for conflicting remote changes before writing.
 
 ### Editor, import, and saves
 

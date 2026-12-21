@@ -550,8 +550,7 @@ test("the Contributors section and its help require an active Apps Script admini
 test("the administrator roster shows full email addresses and is removed when access changes",async()=>{
   const reload=deferred(), requests=[];
   const roster={
-    contributors:[{id:"member",email:"member@example.org",role:"writer"}],
-    invitations:[{id:"invitation",email:"invite&family@example.org",expiresAt:Date.now()+86_400_000}],
+    contributors:[{id:"member",email:"member&family@example.org",role:"writer"}],
     signedInReaders:[{id:"reader",email:"reader@example.org",signedInAt:Date.now()}]
   };
   const {api,node}=controls({appsScript:true,connected:true,admin:true,hash:"#/settings",contributorRequest:async action=>{
@@ -561,16 +560,13 @@ test("the administrator roster shows full email addresses and is removed when ac
   const authorization={actor:{role:"admin"},token:"session",expiresAt:Date.now()+60_000};
   api.configure({managedAuthorization:authorization,renderedHash:"#/settings"});
   const panel=node("contributor-settings"),list=node("contributor-list"),readerList=node("signed-in-reader-list");
-  const form=node("invite-contributor-form"),submit=node(),refresh=node("refresh-contributors");
-  form.querySelector=()=>submit;
-  for(const id of ["contributor-status","invite-result","invite-link","copy-invite-link"]) node(id);
-  node("invite-email").value="reader@example.org";
+  const refresh=node("refresh-contributors");
+  node("contributor-status");
   node("settings-fields").dataset.edited="true";
   api.bindContributorSettings();
   await settle();
-  assert.ok(list.innerHTML.includes('aria-label="Remove contributor member@example.org"'));
-  assert.ok(list.innerHTML.includes('<span class="contributor-email">member@example.org</span>'));
-  assert.ok(list.innerHTML.includes('<span class="contributor-email">invite&amp;family@example.org</span>'));
+  assert.ok(list.innerHTML.includes('aria-label="Remove contributor member&amp;family@example.org"'));
+  assert.ok(list.innerHTML.includes('<span class="contributor-email">member&amp;family@example.org</span>'));
   assert.ok(readerList.innerHTML.includes('<span class="contributor-email">reader@example.org</span>'));
   assert.ok(readerList.innerHTML.includes('aria-label="Add as contributor (reader@example.org)"'));
 
@@ -581,6 +577,6 @@ test("the administrator roster shows full email addresses and is removed when ac
   reload.resolve({...roster,contributors:[{id:"new",email:"new@example.org",role:"writer"}]});
   await settle();
   assert.equal(list.innerHTML.includes("new@example.org"),false);
-  await form.fire("submit");
+  await refresh.fire("click");
   assert.deepEqual(requests,["contributors","contributors"]);
 });

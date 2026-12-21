@@ -275,8 +275,8 @@ const CookbookConnection = (() => {
     return scriptRequest(action, {...fields, token:session.token});
   }
 
-  async function contributorIdentity(action, session, fields) {
-    const {actor} = await contributorRequest(action, session, fields);
+  async function contributorIdentity(session) {
+    const {actor} = await contributorRequest("session", session);
     const updated = {...session, actor};
     if (!validSession(updated) || typeof actor.sub !== "string" || (session.actor.sub && actor.sub !== session.actor.sub)) {
       throw new Error("The cookbook did not return this Google account. Sign in again to continue.");

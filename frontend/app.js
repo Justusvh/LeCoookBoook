@@ -28,7 +28,6 @@ const App = (() => {
   let driveAuthorization=null, driveExpiryTimer=null;
   let managedAuthorization=null, managedExpired=false, managedCatalogStatus=null, managedWriteUnavailable=false;
   let leavingForGoogle=false;
-  const inviteSecret=/^[A-Za-z0-9_-]{43}$/;
   let displayedBackgroundFile="";
 
   function appsScriptDrive() { return Boolean(window.LECOOOKBOOOK_CONFIG?.appsScriptUrl); }
@@ -225,8 +224,6 @@ const App = (() => {
       addButton.textContent=addGoogleButtonLabel();
       addButton.disabled=signInBusy();
     }
-    const inviteButton=document.getElementById("invite-sign-in");
-    if(inviteButton) inviteButton.disabled=signInBusy();
     const status=document.getElementById("drive-status");
     if(status) status.textContent=driveStatusText();
     const preferenceFields=document.getElementById("personal-preferences");
@@ -330,7 +327,6 @@ const App = (() => {
       if(canAddRecipe()) renderAddRecipe(hash==="/add/manual");
       else renderAddRecipeAccess();
     }
-    else if(hash==="/invite"||hash.startsWith("/invite/")) renderInvite(hash.slice("/invite/".length));
     else if(hash.startsWith("/recipe/")) {
       const parts=hash.split("/");
       const id=decodeURIComponent(parts[2]);
@@ -1093,62 +1089,13 @@ const App = (() => {
     app.innerHTML=shell(`<main class="main recipe-editor-page add-recipe-page">
       <header class="recipe-editor-header"><h1>Add Recipe</h1></header>
       <section class="card recipe-save-status">
-        <p>${appsScriptDrive()?(reader?"Ask a cookbook admin to add you as a contributor or send you an invitation.":"Sign in with Google, then ask a cookbook admin for contributor access. If you have an invitation, use the invited account."):(reader?"Your account has read-only access. Ask a cookbook admin for contributor access.":"Sign in with an approved Google account to add a recipe.")}</p>
+        <p>${appsScriptDrive()?(reader?"Ask a cookbook admin to add you as a contributor.":"Sign in with Google, then ask a cookbook admin for contributor access."):(reader?"Your account has read-only access. Ask a cookbook admin for contributor access.":"Sign in with an approved Google account to add a recipe.")}</p>
         ${reader?"":`<button type="button" class="button button-primary" id="add-google-auth" ${signInBusy()?"disabled":""}>${addGoogleButtonLabel()}</button>`}
         <a class="button button-ghost" href="#/">Back to recipes</a>
       </section>
     </main>`);
     bindShell("access");
     document.getElementById("add-google-auth")?.addEventListener("click",connectDrive);
-  }
-  function renderInvite(secret) {
-    const available=appsScriptDrive();
-    const valid=available&&inviteSecret.test(secret);
-    const authorization=managedAuthorization;
-    let instructions;
-    if(!valid) {
-      instructions=`<p>${available?"This invitation link is incomplete. Ask a cookbook admin to share the full link.":"Recipe contributions are currently unavailable."}</p>`;
-    } else if(!authorization) {
-      instructions=`<p>Sign in with the Google account that matches the email address on the invitation.</p>
-        <button type="button" class="button button-primary" id="invite-sign-in" ${signInBusy()?"disabled":""}>Continue with Google</button>`;
-    } else if(authorization.actor.role==="reader") {
-      instructions=`<p>Accept this invitation with <strong>${Forms.escapeHtml(authorization.actor.email)}</strong>. If the invitation went to a different address, sign out and choose that Google account.</p>
-        <button type="button" class="button button-primary" id="accept-invite" ${signInBusy()?"disabled":""}>Accept invitation</button>`;
-    } else {
-      instructions=`<p>You have contributor access as <strong>${Forms.escapeHtml(authorization.actor.email)}</strong>.</p>`;
-    }
-    app.innerHTML=shell(`<main class="main recipe-editor-page">
-      <header class="recipe-editor-header"><h1>Cookbook invitation</h1></header>
-      <section class="card recipe-save-status">
-        ${instructions}
-        <a class="button button-ghost" href="#/">Back to recipes</a>
-        <p id="invite-status" role="status" aria-live="polite"></p>
-      </section>
-    </main>`);
-    bindShell(available?"invitation":"home");
-    document.getElementById("invite-sign-in")?.addEventListener("click",connectDrive);
-    document.getElementById("accept-invite")?.addEventListener("click",async event=>{
-      const button=event.currentTarget;
-      const status=document.getElementById("invite-status");
-      button.disabled=true;
-      status.textContent="Accepting invitation…";
-      try {
-        const authorized=await CookbookConnection.contributorIdentity("acceptInvite",authorization,{invitation:secret});
-        if(managedAuthorization?.token!==authorization.token) return;
-        managedAuthorization=authorized;
-        if(button.isConnected) history.replaceState(history.state,"","#/");
-        toast("Invitation accepted. You can now submit recipes.");
-        await connectManagedOnLoad(null,{verified:true});
-      } catch(error) {
-        if(!button.isConnected) return;
-        if(driveErrorStatus(error)===401) {
-          toast(error.message);
-          await expireManagedConnection(authorization.token);
-        } else status.textContent=error.message;
-      } finally {
-        if(button.isConnected) button.disabled=false;
-      }
-    });
   }
   function renderAddRecipe(startManual) {
     const cuisineNames=cuisineOptions(Inventory.originColors(recipes));
@@ -1234,9 +1181,8 @@ const App = (() => {
           :"Sign in with Google to sync your preferences across devices.";
         return helpCard("Your preferences",`<p>Set your default units and servings, change the background, or customize how ingredients, times, and temperatures are highlighted.</p>
           <p>${preferenceScope}</p>`)
-          +(canManageContributors()?helpCard("Contributors",`<p>Under <strong>Invite a contributor</strong>, enter their Google account email and choose <strong>Create invitation</strong>. Share the link privately if they use an address outside Gmail or Google Workspace.</p>
-            <p>Find the person under <strong>Signed-in readers</strong> and choose <strong>Add as contributor</strong>. Ask them to reload the cookbook. You can also remove contributors or cancel pending invitations.</p>`):"")
-          +(canManageCookbook()?helpCard("Shared cookbook settings",`<p>Use <strong>Cookbook</strong> to manage categories and cuisine colors. Drag category handles or use the arrow keys to reorder them on Home.</p>`):"");
+          +(canManageContributors()?helpCard("Contributors",`<p>Ask the person to sign in with Google. Find them under <strong>Signed-in readers</strong> and choose <strong>Add as contributor</strong>. Ask them to reload the cookbook. Use <strong>Remove</strong> to revoke contributor access.</p>`):"")
+          +(canManageCookbook()?helpCard("Shared cookbook settings",`<p>Open <strong>Cookbook</strong> at the bottom of Settings to manage categories and cuisine colors. Drag category handles or use the arrow keys to reorder them on Home.</p>`):"");
       }
       case "import":
         return helpCard("Import a recipe with AI",`<ol>
@@ -1252,11 +1198,8 @@ const App = (() => {
           <li>Write steps in order, set timers where useful, and use <strong>Choose ingredients</strong> to link ingredients. If a step makes a component you’ll use later, name it in <strong>Prepares (optional)</strong> and link it from the later step.</li>
           <li>Upload, paste, or link a photo under <strong>Photos</strong>, then choose <strong>Save Recipe</strong>.</li>
         </ul>${shortcuts?'<a class="button button-ghost" href="#/add/manual">Enter a recipe manually</a>':""}`);
-      case "invitation":
-        return helpCard("Joining the cookbook",`<p>Use the Google account that matches the invitation. If you’re signed in with a different account, sign out and choose the invited account.</p>
-          <p>If the invitation has expired or the link is incomplete, ask a cookbook admin for a new one.</p>`);
       case "access":
-        return helpCard("Recipe access",appsScriptDrive()?`<p>Sign in with Google and ask a cookbook admin for contributor access. If you have an invitation, sign in with the exact invited Gmail or Google Workspace address, or open the private invitation link if you use another email address.</p>`:`<p>To change the shared cookbook, sign in with an account that has permission to edit it.</p>`);
+        return helpCard("Recipe access",appsScriptDrive()?`<p>Sign in with Google and ask a cookbook admin for contributor access.</p>`:`<p>To change the shared cookbook, sign in with an account that has permission to edit it.</p>`);
     }
   }
   function openHelp(topic) {
@@ -1285,23 +1228,34 @@ const App = (() => {
   }
   function cuisineColorRow(name="",color="#F59E0B") {
     return `<div class="cuisine-color-row">
-      <input class="input cuisine-name" value="${Forms.escapeHtml(name)}" placeholder="Cuisine" aria-label="Cuisine name">
+      <input class="cuisine-name" value="${Forms.escapeHtml(name)}" placeholder="Cuisine" aria-label="Cuisine name">
       <input type="color" class="cuisine-color" value="${Forms.escapeHtml(color)}" aria-label="${Forms.escapeDisplayText(name?`${name} color`:"Cuisine color")}">
     </div>`;
   }
   function renderCookbookSettings(cookbook) {
+    const cuisines=Object.entries(cookbook.originColors).sort(([a],[b])=>a.localeCompare(b));
     return `<section class="card settings-card" id="cookbook-settings" aria-labelledby="cookbook-settings-heading">
       <h2 id="cookbook-settings-heading">Cookbook</h2>
       <p class="settings-scope">Shared with everyone using this cookbook.</p>
-      <fieldset class="cookbook-categories-field"><legend>Categories</legend>
-        <p class="section-help" id="category-reorder-help">Drag a handle, or focus it and press Up or Down, to change the order on Home.</p>
-        <div id="cookbook-categories">${cookbook.categories.map(categorySettingRow).join("")}</div>
-        <p class="sr-only" id="category-reorder-status" role="status"></p>
-        <button type="button" class="button button-ghost" id="add-category">＋ Add category</button>
-      </fieldset>
-      <h3 id="cuisine-colors-heading">Cuisine colors</h3>
-      <div class="cuisine-color-list" id="cuisine-colors" role="region" aria-labelledby="cuisine-colors-heading" tabindex="0">${Object.entries(cookbook.originColors).map(([name,color])=>cuisineColorRow(name,color)).join("")}</div>
-      <button type="button" class="button button-ghost" id="add-cuisine">＋ Add cuisine</button>
+      <div class="cookbook-settings-layout">
+        <section aria-labelledby="cookbook-categories-heading">
+          <div class="settings-section-heading">
+            <h3 id="cookbook-categories-heading">Categories</h3>
+            <button type="button" class="button button-ghost" id="add-category">＋ Add category</button>
+          </div>
+          <p class="section-help" id="category-reorder-help">Drag a handle or focus it and press Up or Down.</p>
+          <div id="cookbook-categories">${cookbook.categories.map(categorySettingRow).join("")}</div>
+          <p class="sr-only" id="category-reorder-status" role="status"></p>
+        </section>
+        <section aria-labelledby="cuisine-colors-heading">
+          <div class="settings-section-heading">
+            <h3 id="cuisine-colors-heading">Cuisine colors</h3>
+            <button type="button" class="button button-ghost" id="add-cuisine">＋ Add cuisine</button>
+          </div>
+          <p class="section-help">Choose a swatch to change the cuisine color on recipe cards.</p>
+          <div class="cuisine-color-list" id="cuisine-colors">${cuisines.map(([name,color])=>cuisineColorRow(name,color)).join("")}</div>
+        </section>
+      </div>
       <p class="small" id="cookbook-save-status" role="status"></p>
       <button type="button" class="button button-ghost" id="retry-cookbook-save" hidden>Retry saving cookbook settings</button>
     </section>`;
@@ -1602,29 +1556,18 @@ const App = (() => {
   function renderContributorSettings() {
     if(!canManageContributors()) return "";
     return `<section class="card settings-card contributor-settings" id="contributor-settings" aria-labelledby="contributor-settings-heading">
-      <h2 id="contributor-settings-heading">Contributors</h2>
+      <div class="settings-section-heading">
+        <h2 id="contributor-settings-heading">Contributors</h2>
+        <button type="button" class="button button-ghost" id="refresh-contributors" aria-label="Refresh contributors and signed-in readers">Refresh</button>
+      </div>
       <div class="contributors-layout">
-        <div>
+        <section aria-labelledby="current-contributors-heading">
+          <h3 id="current-contributors-heading">Current contributors</h3>
           <div id="contributor-list"></div>
-          <section class="contributor-readers" aria-labelledby="signed-in-readers-heading">
-            <div class="settings-section-heading">
-              <h3 id="signed-in-readers-heading">Signed-in readers</h3>
-              <button type="button" class="button button-ghost" id="refresh-contributors" aria-label="Refresh signed-in readers">Refresh</button>
-            </div>
-            <div id="signed-in-reader-list"></div>
-          </section>
-        </div>
-        <section class="contributor-invite" aria-labelledby="invite-contributor-heading">
-          <h3 id="invite-contributor-heading">Invite a contributor</h3>
-          <form id="invite-contributor-form">
-            <div class="field"><label for="invite-email">Google account email</label><input id="invite-email" class="input" type="email" autocomplete="off" required maxlength="254"></div>
-            <button type="submit" class="button button-primary">Create invitation</button>
-          </form>
-          <div class="contributor-invite-result" id="invite-result" hidden>
-            <p class="small">They can sign in with the invited Gmail or Google Workspace address. If they’re already signed in or use another address, share this link privately.</p>
-            <div class="field"><label for="invite-link">Invitation link</label><input id="invite-link" class="input" type="text" readonly autocomplete="off"></div>
-            <button type="button" class="button button-ghost" id="copy-invite-link">Copy invitation link</button>
-          </div>
+        </section>
+        <section aria-labelledby="signed-in-readers-heading">
+          <h3 id="signed-in-readers-heading">Signed-in readers</h3>
+          <div id="signed-in-reader-list"></div>
         </section>
       </div>
       <p class="contributor-status small" id="contributor-status" role="status" aria-live="polite"></p>
@@ -1639,39 +1582,23 @@ const App = (() => {
     const readerList=document.getElementById("signed-in-reader-list");
     const refreshButton=document.getElementById("refresh-contributors");
     const status=document.getElementById("contributor-status");
-    const form=document.getElementById("invite-contributor-form");
-    const email=document.getElementById("invite-email");
-    const result=document.getElementById("invite-result");
-    const link=document.getElementById("invite-link");
-    let busy=false, createdInviteId;
-    function clearInviteLink() {
-      link.value="";
-      result.hidden=true;
-      createdInviteId=undefined;
-    }
-    function draw({contributors,invitations,signedInReaders}) {
-      const roster=(entries,pending)=>`<ul class="contributor-roster" role="list">${entries.map(entry=>{
+    let busy=false;
+    function draw({contributors,signedInReaders}) {
+      list.innerHTML=contributors.length?`<ul class="contributor-roster" role="list">${contributors.map(entry=>{
         const address=Forms.escapeHtml(entry.email);
-        const meta=pending
-          ? Number.isFinite(entry.expiresAt)?`Expires ${Forms.escapeHtml(new Date(entry.expiresAt).toLocaleDateString())}`:""
-          : entry.role==="admin"?"Administrator":"Contributor";
-        const action=pending?"Cancel invitation":"Remove";
-        const actionLabel=pending?`Cancel invitation for ${address}`:`Remove contributor ${address}`;
+        const admin=entry.role==="admin";
         return `<li class="contributor-entry">
-          <div><span class="contributor-email">${address}</span>${meta?`<small class="contributor-meta">${meta}</small>`:""}</div>
-          ${pending||entry.role!=="admin"?`<button type="button" class="button button-ghost" aria-label="${actionLabel}" data-remove-contributor="${Forms.escapeHtml(entry.id)}" data-pending="${pending}">${action}</button>`:""}
+          <div><span class="contributor-email">${address}</span><small class="contributor-meta">${admin?"Administrator":"Contributor"}</small></div>
+          ${admin?"":`<button type="button" class="button button-ghost" aria-label="Remove contributor ${address}" data-remove-contributor="${Forms.escapeHtml(entry.id)}">Remove</button>`}
         </li>`;
-      }).join("")}</ul>`;
-      list.innerHTML=`${contributors.length?roster(contributors,false):'<p class="small">No contributors to show.</p>'}
-        ${invitations.length?`<h3>Pending invitations</h3>${roster(invitations,true)}`:""}`;
-      if(createdInviteId&&!invitations.some(entry=>entry.id===createdInviteId)) clearInviteLink();
+      }).join("")}</ul>`:'<p class="small">No contributors to show.</p>';
 
       readerList.innerHTML=signedInReaders.length?`<ul class="contributor-roster" role="list">${signedInReaders.map(entry=>{
         const address=Forms.escapeHtml(entry.email);
         const signedInAt=Forms.escapeHtml(new Date(entry.signedInAt).toLocaleString(undefined,{dateStyle:"medium",timeStyle:"short"}));
         return `<li class="contributor-entry">
           <div><span class="contributor-email">${address}</span>
-            <small class="contributor-meta">Signed in ${signedInAt}${entry.hasPendingInvitation?" · Pending invitation":""}</small>
+            <small class="contributor-meta">Signed in ${signedInAt}</small>
           </div>
           <button type="button" class="button button-ghost" aria-label="Add as contributor (${address})" data-add-contributor="${Forms.escapeHtml(entry.id)}">Add as contributor</button>
         </li>`;
@@ -1686,7 +1613,6 @@ const App = (() => {
       if(busy||!isCurrent()) return;
       busy=true;
       panel.setAttribute("aria-busy","true");
-      form.querySelector("button").disabled=true;
       refreshButton.disabled=true;
       status.textContent=message;
       try { await action(); }
@@ -1696,7 +1622,6 @@ const App = (() => {
       } finally {
         busy=false;
         panel.removeAttribute("aria-busy");
-        form.querySelector("button").disabled=false;
         refreshButton.disabled=false;
       }
     }
@@ -1720,41 +1645,16 @@ const App = (() => {
         }
       });
     });
-    form.addEventListener("submit",event=>{
-      event.preventDefault();
-      const address=email.value.trim();
-      void run("Creating invitation…",async()=>{
-        const {id,invitation}=await CookbookConnection.contributorRequest("inviteContributor",authorization,{email:address});
-        if(!isCurrent()) return;
-        if(!inviteSecret.test(invitation)) throw new Error("Could not read the invitation link.");
-        const url=new URL(location.href);
-        url.search="";
-        url.hash=`/invite/${invitation}`;
-        link.value=url.href;
-        createdInviteId=id;
-        result.hidden=false;
-        email.value="";
-        status.textContent="Invitation created.";
-        await refresh();
-      });
-    });
-    document.getElementById("copy-invite-link").addEventListener("click",async()=>{
-      if(!isCurrent()) return;
-      try { await navigator.clipboard.writeText(link.value); status.textContent="Invitation link copied."; }
-      catch { link.focus(); link.select(); status.textContent="Copy the selected invitation link."; }
-    });
     list.addEventListener("click",event=>{
       const button=event.target.closest("[data-remove-contributor]");
       if(!button||busy||!isCurrent()) return;
-      const pending=button.dataset.pending==="true";
       const name=button.closest(".contributor-entry").querySelector(".contributor-email").textContent;
-      if(!confirm(pending?`Cancel the invitation for ${name}?`:`Remove contributor access for ${name}?`)) return;
-      void run(pending?"Canceling invitation…":"Removing contributor…",async()=>{
+      if(!confirm(`Remove contributor access for ${name}?`)) return;
+      void run("Removing contributor…",async()=>{
         const id=button.dataset.removeContributor;
         await CookbookConnection.contributorRequest("removeContributor",authorization,{id});
-        if(createdInviteId===id) clearInviteLink();
         await refresh();
-        status.textContent=pending?"Invitation canceled.":"Contributor removed.";
+        status.textContent="Contributor removed.";
       });
     });
   }
@@ -1770,7 +1670,6 @@ const App = (() => {
     app.innerHTML=shell(`<main class="main settings-page">
       <div class="settings-head"><h1 class="page-title-art"><img src="assets/settings.png" alt="Settings"></h1></div>
       <div class="settings-grid" id="settings-fields">
-        ${cookbook?renderCookbookSettings(cookbook):""}
         <section class="card settings-card" aria-labelledby="personal-settings-heading">
           <h2 id="personal-settings-heading">Your preferences</h2>
           <p class="settings-scope">${!managedDrive()?"Saved in this browser.":managedAuthorization?"Changes sync to your Google account.":"Sign in with Google to sync preferences across devices."}</p>
@@ -1806,15 +1705,16 @@ const App = (() => {
           <button type="button" class="button button-ghost" id="retry-preferences-save" hidden>Retry sync</button>
           <h3>${managedDrive()?"Google sign-in":"Google Drive"}</h3>${managedDrive()?"":`<p class="small">${configuredFolder?"Folder configured: "+Forms.escapeHtml(configuredFolder):"No Google Drive folder configured."}</p>`}<p class="small" id="drive-status">${Forms.escapeHtml(driveStatusText())}</p>
           <button type="button" class="button button-primary" id="settings-drive-auth" ${signInBusy()?"disabled":""}>${driveButtonLabel()}</button>
-          <section class="dev-settings" id="dev-settings" aria-labelledby="dev-settings-heading" ${canManageCookbook()?"":"hidden"}>
-            <h3 id="dev-settings-heading">Developer</h3>
-            <p class="small">Reload the latest app files. Saved recipes, preferences, shopping lists, and your Drive sign-in are kept.</p>
-            <button type="button" class="button button-ghost" id="dev-refresh">Dev: Refresh app</button>
-            <p class="dev-refresh-status" id="dev-refresh-status" role="status" aria-live="polite" hidden></p>
-          </section>
         </section>
+        ${renderContributorSettings()}
+        <section class="card settings-card" id="dev-settings" aria-labelledby="dev-settings-heading" ${showCookbook?"":"hidden"}>
+          <h2 id="dev-settings-heading">Developer</h2>
+          <p class="small">Reload the latest app files. Saved recipes, preferences, shopping lists, and your Drive sign-in are kept.</p>
+          <button type="button" class="button button-ghost" id="dev-refresh">Dev: Refresh app</button>
+          <p class="dev-refresh-status" id="dev-refresh-status" role="status" aria-live="polite" hidden></p>
+        </section>
+        ${cookbook?renderCookbookSettings(cookbook):""}
       </div>
-      ${renderContributorSettings()}
     </main>`);
     bindShell("settings");
     document.getElementById("settings-drive-auth")?.addEventListener("click",connectDrive);
@@ -2256,7 +2156,7 @@ const App = (() => {
       accountPreferencesMessage="Could not load preferences from your Google account. Reload the page to try again.";
     }
   }
-  async function connectManagedOnLoad(handoff,{verified=false,cached=handoff?null:(managedAuthorization||CookbookConnection.load())}={}) {
+  async function connectManagedOnLoad(handoff,{cached=handoff?null:(managedAuthorization||CookbookConnection.load())}={}) {
     if(handoff?.error) {
       toast(handoff.error);
       return loadManagedGuest();
@@ -2271,8 +2171,8 @@ const App = (() => {
     try {
       let authorization=cached||await CookbookConnection.exchange(handoff);
       managedAuthorization=authorization;
-      if(appsScriptDrive()&&cached&&!verified) {
-        authorization=await CookbookConnection.contributorIdentity("session",cached);
+      if(appsScriptDrive()&&cached) {
+        authorization=await CookbookConnection.contributorIdentity(cached);
         if(managedAuthorization!==cached) return;
         managedAuthorization=authorization;
       }

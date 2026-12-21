@@ -186,8 +186,6 @@ function cookbookAction_(request, config) {
     case "getPreferences": return AppsScriptDrive.getPreferences(actor, config);
     case "savePreferences": return AppsScriptDrive.savePreferences(actor, request.preferences, request.initialPreferences, config);
     case "contributors": return cookbookContributors_(identity, config);
-    case "inviteContributor": return cookbookInviteContributor_(identity, request.email, config);
-    case "acceptInvite": return cookbookAcceptInvite_(identity, request.invitation, config);
     case "addContributor": return cookbookAddContributor_(identity, id, config);
     case "removeContributor": return cookbookRemoveContributor_(identity, id, config);
   }
