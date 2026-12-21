@@ -37,4 +37,4 @@ node -e 'console.log(require("node:crypto").randomBytes(32).toString("base64url"
 
 After the live deployment works, the legacy read-only exporter and its export key are no longer needed by Pages. Retire that deployment once older clients have refreshed.
 
-Apps Script caches the public catalog to speed up browsing and invalidates the cache after a public write. Edits made directly in Drive can take up to about two minutes to show up. [Apps Script quotas](https://developers.google.com/apps-script/guides/services/quotas)
+Apps Script reuses a recent public catalog and updates it when a recipe changes. When the cache is cold or a save adds a new photo, the next reader loads the catalog from Drive. Edits made directly in Drive can take up to 15 minutes to appear. [Apps Script quotas](https://developers.google.com/apps-script/guides/services/quotas)
