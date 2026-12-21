@@ -17,20 +17,125 @@ function storage() {
   return {getItem:key=>entries.get(key)??null,setItem:(key,value)=>entries.set(key,String(value)),removeItem:key=>entries.delete(key)};
 }
 
-function page({hash="#/recipe/a%20b", appsScriptUrl="", appsScriptCatalogMode="", sessionStorage=storage(), localStorage=storage(), fetchImpl=async()=>{throw new Error("Unexpected request");}}={}) {
+function page({hash="#/recipe/a%20b", appsScriptUrl="", appsScriptCatalogMode="", sessionStorage=storage(), localStorage=storage(), render, fetchImpl=async()=>{throw new Error("Unexpected request");}}={}) {
   const navigations = [];
   const location = new URL(frontend+hash);
   location.assign = url => navigations.push(url);
-  const window = {LECOOOKBOOOK_CONFIG:{googleAuthBackendUrl:backend,appsScriptUrl,appsScriptCatalogMode},isSecureContext:true};
-  const body = ["inventory.js","cookbookSettings.js","cookbookConnection.js","recipeService.js"].map(source).join("\n");
-  const context = runInNewContext(`${body}\n({connection:CookbookConnection,recipes:RecipeService})`,{
+  const window = {LECOOOKBOOOK_CONFIG:{googleAuthBackendUrl:backend,appsScriptUrl,appsScriptCatalogMode},isSecureContext:true,addEventListener(){}};
+  const scripts = ["inventory.js","cookbookSettings.js","cookbookConnection.js","recipeService.js"].map(source);
+  const browser = {};
+  if(render) {
+    scripts.push(source("driveOAuthCache.js"),source("app.js").replace("  function route() {",`  function route() {
+    render({recipes,canAdd:canAddRecipe(),signInLabel:driveButtonLabel()});
+  }
+  function browserRoute() {`));
+    browser.render = render;
+    browser.setTimeout = ()=>0;
+    browser.matchMedia = ()=>({matches:false});
+    browser.document = {
+      addEventListener(){},
+      getElementById:id=>id==="toast-region"?{appendChild(){}}:null,
+      createElement:()=>({}),
+      documentElement:{dataset:{},style:{setProperty(){},removeProperty(){}}}
+    };
+  }
+  const context = runInNewContext(`${scripts.join("\n")}\n({connection:CookbookConnection,recipes:RecipeService,app:typeof App==="undefined"?null:App})`,{
     window,location,history:{state:{},replaceState(_state,_title,fragment){ location.hash=fragment; }},
-    crypto:webcrypto,btoa,atob,Blob,TextEncoder,URL,URLSearchParams,AbortController,AbortSignal,setTimeout,clearTimeout,sessionStorage,localStorage,fetch:fetchImpl
+    crypto:webcrypto,btoa,atob,Blob,TextEncoder,URL,URLSearchParams,AbortController,AbortSignal,setTimeout,clearTimeout,sessionStorage,localStorage,fetch:fetchImpl,
+    ...browser
   });
   return {...context,location,navigations,sessionStorage,localStorage};
 }
 
 const appsScriptUrl = "https://script.google.com/macros/s/fixture-deployment/exec";
+
+function contributorStartup() {
+  const actor = {sub:"contributor-account",email:"writer@example.org",role:"writer"};
+  const localStorage = storage();
+  localStorage.setItem("lecoookboook.apps-script-session.v1",JSON.stringify({token,origin:appsScriptUrl,expiresAt:Date.now()+60000,actor}));
+  const requests = [], renders = [];
+  const catalog = Promise.withResolvers(), session = Promise.withResolvers();
+  const list = Promise.withResolvers(), image = Promise.withResolvers();
+  const ui = page({hash:"#/",appsScriptUrl,localStorage,render:view=>renders.push(plain(view)),fetchImpl:async(url,options)=>{
+    if(url===`${frontend}public-cookbook/catalog.json`) {
+      requests.push("public");
+      assert.equal(options.credentials,"omit");
+      return catalog.promise;
+    }
+    assert.equal(url,appsScriptUrl);
+    const request = JSON.parse(options.body);
+    assert.equal(request.token,token);
+    requests.push(request.action);
+    if(request.action==="session") return session.promise;
+    if(request.action==="list") return list.promise;
+    if(request.action==="image") {
+      assert.deepEqual(request,{action:"image",token,id:"soup",name:"draft.png"});
+      return image.promise;
+    }
+    if(request.action==="background") return response({ok:false,status:404});
+    assert.fail(`Unexpected operation ${request.action}`);
+  }});
+  return {...ui,actor,requests,renders,catalog,session,list,image,startup:ui.app.init()};
+}
+
+const nextTurn = () => new Promise(resolve=>setImmediate(resolve));
+
+test("a signed-in refresh renders the published cookbook while contributor access and recipes load",async()=>{
+  const {actor,recipes,requests,renders,catalog,session,list,image,startup} = contributorStartup();
+  await nextTurn();
+  assert.deepEqual([...requests].sort(),["public","session"]);
+
+  const photo = `photos/v1-${"p".repeat(43)}.webp`;
+  catalog.resolve(response({recipes:[{id:"soup",title:"Published soup",image_paths:[photo]}],settings:{}}));
+  await nextTurn();
+  assert.deepEqual(renders.at(-1).recipes.map(recipe=>recipe.title),["Published soup"]);
+  assert.equal(renders.at(-1).canAdd,false);
+  assert.equal(recipes.canCreateRecipe(),false);
+  assert.equal(recipes.imageSource("soup",photo),`${frontend}public-cookbook/${photo}`);
+
+  session.resolve(response({ok:true,data:{actor}}));
+  await nextTurn();
+  assert.equal(requests.filter(action=>action==="list").length,1);
+  assert.deepEqual(renders.at(-1).recipes.map(recipe=>recipe.title),["Published soup"]);
+  assert.equal(renders.at(-1).canAdd,false);
+  assert.equal(recipes.canCreateRecipe(),false);
+  assert.equal(recipes.canModifyRecipe({id:"soup"}),false);
+  assert.equal(recipes.imageSource("soup",photo),`${frontend}public-cookbook/${photo}`);
+
+  list.resolve(response({ok:true,data:{recipes:[{id:"soup",title:"Soup draft",pending:true,canModify:true,image_paths:["draft.png"]}],settings:{}}}));
+  await nextTurn();
+  assert.equal(requests.filter(action=>action==="image").length,1);
+  assert.deepEqual(renders.at(-1).recipes.map(recipe=>recipe.title),["Published soup"]);
+  assert.equal(renders.at(-1).canAdd,false);
+  assert.equal(recipes.canModifyRecipe({id:"soup"}),false);
+  assert.equal(recipes.imageSource("soup",photo),`${frontend}public-cookbook/${photo}`);
+  assert.equal(recipes.imageSource("soup","draft.png"),"");
+
+  image.resolve(response({ok:true,data:{mimeType:"image/png",base64:"AQID"}}));
+  await startup;
+  const view = renders.at(-1);
+  assert.deepEqual(view.recipes.map(recipe=>[recipe.title,recipe.pending]),[["Soup draft",true]]);
+  assert.equal(view.canAdd,true);
+  assert.equal(recipes.canModifyRecipe(view.recipes[0]),true);
+  assert.match(recipes.imageSource("soup","draft.png"),/^blob:/);
+  assert.equal(requests.filter(action=>action==="public").length,1);
+  recipes.disconnectDrive();
+});
+
+test("a session rejected on refresh leaves the published cookbook open",async()=>{
+  const {connection,recipes,requests,renders,catalog,session,startup} = contributorStartup();
+  catalog.resolve(response({recipes:[{id:"soup",title:"Published soup"}],settings:{}}));
+  await nextTurn();
+  assert.deepEqual(renders.at(-1).recipes.map(recipe=>recipe.title),["Published soup"]);
+
+  session.resolve(response({ok:false,status:401,reason:"sessionExpired"}));
+  await startup;
+  assert.equal(connection.load(),null);
+  assert.equal(renders.at(-1).signInLabel,"Sign in again");
+  assert.equal(recipes.canCreateRecipe(),false);
+  assert.deepEqual(renders.at(-1).recipes.map(recipe=>recipe.title),["Published soup"]);
+  assert.deepEqual([...requests].sort(),["public","session"]);
+});
 
 test("an invitation returns from Google to the original link and is accepted only with an authenticated request",async()=>{
   const secret="i".repeat(43);
