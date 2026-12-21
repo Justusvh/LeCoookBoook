@@ -1059,7 +1059,7 @@ const App = (() => {
         <button type="button" class="add-recipe-tab" id="recipe-import-tab" role="tab" aria-controls="recipe-import-panel">Import</button>
       </div>
       <div id="recipe-manual-panel" role="tabpanel" aria-labelledby="recipe-manual-tab">${Forms.renderEditor(null,cuisineNames,{canMarkHuman})}</div>
-      <div id="recipe-import-panel" role="tabpanel" aria-labelledby="recipe-import-tab">${RecipeImport.render()}</div>
+      <div id="recipe-import-panel" role="tabpanel" aria-labelledby="recipe-import-tab">${RecipeImport.render(recipes)}</div>
     </main>`);
     bindShell();
     const tabs=[document.getElementById("recipe-manual-tab"),document.getElementById("recipe-import-tab")];
@@ -1092,7 +1092,7 @@ const App = (() => {
       (recipe,isCurrent,editingId)=>saveAndOpen(recipe,"Recipe imported",importForm,{
         isCurrent:()=>isCurrent()&&!panels[1].hidden&&!manualDirty(),editingId
       }),
-      toast,syncDraftWarning
+      toast,syncDraftWarning,()=>recipes
     );
     watchDraft(()=>manualDirty() || importDirty());
 

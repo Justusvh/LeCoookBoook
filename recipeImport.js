@@ -33,9 +33,15 @@ const RecipeImport = (() => {
       {section: "Serving", stage: "finish", action: "Fluff the cooked rice, spoon the roasted chickpea mixture over it, and finish with lemon juice.", ingredient_ids: ["rice", "lemon"], prepared_ids: ["chickpea-mixture"], duration_seconds: 0}
     ]
   };
-  function getPrompt() {
+  function getPrompt(recipes = []) {
     const fence = "```";
     const categories=CookbookSettings.categories();
+    const cuisines = Object.keys(Inventory.originColors(recipes))
+      .filter(name => name !== "Unspecified")
+      .sort((a, b) => a.localeCompare(b));
+    const cuisineContext = cuisines.length
+      ? ` Existing cookbook cuisines are ${cuisines.map(name => JSON.stringify(name)).join(", ")}. Reuse an existing name exactly when it fits. If none fits, use a new cuisine name that accurately describes the recipe.`
+      : "";
     const category=categories.includes("Dinner")?"Dinner":categories.find(name=>name!=="Uncategorized")||"Uncategorized";
     const sample={...example,category};
     return `Transcribe the recipe I provide into one JSON object for Le CoookBoook. I may provide recipe website links, text, photos, screenshots, or a mix of these. Apply only changes I explicitly request. If an essential ingredient, amount, or instruction is unreadable, missing, or conflicting, ask me to clarify before generating the JSON. When you have the details, return exactly one fenced code block labeled json containing a valid JSON object with double quotes. The user will use the code block's Copy button to import it. Do not wrap the object in quotation marks, serialize it as a JSON string, or add Markdown escaping or HTML entities. Use normal JSON escapes inside string values when needed. Do not add commentary, comments, or any text outside the code block.
@@ -49,7 +55,7 @@ Fields
 - schema_version: ${schemaVersion}.
 - title: a nonempty string for the recipe name.
 - category: exactly one of ${categories.map(name=>JSON.stringify(name)).join(", ")}. Choose the best fit, or "Uncategorized" when it is unclear.
-- cuisine: the full English name of the country or region whose cuisine the recipe represents, such as "United States", "South Korea", or "Mediterranean". Use standard capitalization and country names, including "United States" for USA, US, and United States of America. Use "Unspecified" if the cuisine is unknown.
+- cuisine: the full English name of the country or region whose cuisine the recipe represents, such as "United States", "South Korea", or "Mediterranean". Use standard capitalization and country names, including "United States" for USA, US, and United States of America.${cuisineContext} Use "Unspecified" if the cuisine is unknown.
 - cook_time: total elapsed minutes as a positive integer, including prep and resting. Account for work done in parallel. Use 90 for 1 hour 30 minutes.
 - servings: optional positive whole number. Use the number of people the amounts in the source recipe serve. Omit it if the source doesn't say how many people it serves.
 - rating: integer from 1 to 5. Use 3 if no rating is supplied.
@@ -296,8 +302,8 @@ Recipe to convert:
     };
   }
 
-  function render() {
-    const prompt=getPrompt();
+  function render(recipes) {
+    const prompt=getPrompt(recipes);
     return `<div class="card import-flow">
         <ol class="import-progress" role="list" aria-label="Import progress">
           <li aria-current="step">Copy prompt</li>
@@ -341,8 +347,8 @@ Recipe to convert:
     </div>`;
   }
 
-  function bind(save, toast, onDraftStateChange) {
-    let prompt=getPrompt();
+  function bind(save, toast, onDraftStateChange, getRecipes = () => []) {
+    let prompt=getPrompt(getRecipes());
     const copy = document.getElementById("copy-recipe-prompt");
     const paste = document.getElementById("paste-recipe-output");
     const back = document.getElementById("import-back-to-prompt");
@@ -418,7 +424,7 @@ Recipe to convert:
 
     copy.addEventListener("click", async () => {
       copy.disabled = true;
-      prompt=getPrompt();
+      prompt=getPrompt(getRecipes());
       promptPreview.textContent=prompt;
       try {
         await navigator.clipboard.writeText(prompt);
