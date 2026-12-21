@@ -134,30 +134,60 @@ function cookbookInviteContributor_(identity, value, config) {
 }
 
 function cookbookAcceptInvite_(identity, invitation, config) {
-  const unavailable = () => cookbookAuthError_(404, "inviteUnavailable", "This invitation expired, was revoked, or has already been used.");
-  if (typeof invitation !== "string" || !cookbookAuthOpaqueValue.test(invitation)) throw unavailable();
+  if (typeof invitation !== "string" || !cookbookAuthOpaqueValue.test(invitation)) throw cookbookInviteUnavailable_();
   return cookbookAuthWithLock_(() => {
     const properties = PropertiesService.getScriptProperties();
     const {members, invitations} = cookbookMemberState_(properties, {prune:true});
     const id = cookbookInviteId_(invitation);
     const invite = invitations.find(entry => entry.id === id);
-    if (!invite || cookbookAuthActor_(invite.sponsor, config).role === "reader") throw unavailable();
-    if (identity.email !== invite.email) {
-      throw cookbookAuthError_(403, "inviteEmailMismatch", "Sign in with the Google account that received this invitation.");
-    }
-    if (members.some(member => member.email === invite.email && member.sub !== identity.sub)) throw unavailable();
-    if (cookbookAuthActor_(identity, config).role === "reader") {
-      if (members.length >= cookbookMemberCapacity) {
-        throw cookbookAuthError_(409, "inviteCapacity", "The cookbook is at its contributor limit. Ask a cookbook admin for help.");
-      }
-      const {sub, email, authoritative} = identity;
-      properties.setProperties({
-        [cookbookMemberPrefix + cookbookMemberId_(sub)]:JSON.stringify({sub, email, authoritative, joinedAt:Date.now()}),
-        [cookbookInvitePrefix + id]:JSON.stringify({acceptedAt:Date.now()})
-      });
-    } else properties.deleteProperty(cookbookInvitePrefix + id);
-    return {actor:cookbookAuthActor_(identity, config)};
+    const actor = cookbookAuthActor_(identity, config);
+    return {actor:cookbookRedeemInvite_(identity, actor, invite, members, properties, config)};
   });
+}
+
+function cookbookAcceptMatchingInvite_(identity, config, signedInAt) {
+  // The caller holds the script lock for both invitation lookup and redemption.
+  const actor = cookbookAuthActor_(identity, config);
+  if (actor.role !== "reader" || !identity.authoritative) return actor;
+  const properties = PropertiesService.getScriptProperties();
+  const {members, invitations} = cookbookMemberState_(properties);
+  // A restored session can use the Google identity verified when that session began.
+  const invite = invitations.find(entry => entry.email === identity.email &&
+    entry.expiresAt - cookbookInviteMilliseconds <= signedInAt);
+  if (!invite) return actor;
+  try {
+    return cookbookRedeemInvite_(identity, actor, invite, members, properties, config);
+  } catch (error) {
+    if (error.reason === "inviteUnavailable" || error.reason === "inviteCapacity") return actor;
+    throw error;
+  }
+}
+
+function cookbookInviteUnavailable_() {
+  return cookbookAuthError_(404, "inviteUnavailable", "This invitation expired, was revoked, or has already been used.");
+}
+
+function cookbookRedeemInvite_(identity, actor, invite, members, properties, config) {
+  if (!invite || cookbookAuthActor_(invite.sponsor, config).role === "reader") throw cookbookInviteUnavailable_();
+  if (identity.email !== invite.email) {
+    throw cookbookAuthError_(403, "inviteEmailMismatch", "Sign in with the Google account that received this invitation.");
+  }
+  if (members.some(member => member.email === invite.email && member.sub !== identity.sub)) throw cookbookInviteUnavailable_();
+  const inviteKey = cookbookInvitePrefix + invite.id;
+  if (actor.role !== "reader") {
+    properties.deleteProperty(inviteKey);
+    return actor;
+  }
+  if (members.length >= cookbookMemberCapacity) {
+    throw cookbookAuthError_(409, "inviteCapacity", "The cookbook is at its contributor limit. Ask a cookbook admin for help.");
+  }
+  const {sub, email, authoritative} = identity;
+  const joinedAt = Date.now();
+  properties.setProperties({
+    [cookbookMemberPrefix + cookbookMemberId_(sub)]:JSON.stringify({sub, email, authoritative, joinedAt}),
+    [inviteKey]:JSON.stringify({acceptedAt:joinedAt})
+  });
+  return {...actor, role:"writer"};
 }
 
 function cookbookRemoveContributor_(identity, id, config) {

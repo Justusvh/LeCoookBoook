@@ -19,8 +19,9 @@ function fixture() {
   const boot = () => runInNewContext(`${source}
     ({
       start:cookbookAuthStart_, callback:cookbookAuthCallback_, exchange:cookbookAuthExchange_,
-      authenticate:(token, config)=>cookbookAuthActor_(cookbookAuthSessionIdentity_(token, config), config),
-      identity:cookbookAuthSessionIdentity_, logout:cookbookAuthLogout_,
+      authenticate:(token, config)=>cookbookAuthActor_(cookbookAuthSession_(token, config).identity, config),
+      identity:(token, config)=>cookbookAuthSession_(token, config).identity,
+      restore:cookbookRestoreSession_, logout:cookbookAuthLogout_,
       contributors:cookbookContributors_, invite:cookbookInviteContributor_, accept:cookbookAcceptInvite_,
       remove:cookbookRemoveContributor_
     })`,{
@@ -210,6 +211,53 @@ test("invites require a matching verified email and bind membership to the Googl
   assert.deepEqual(list.invitations,[]);
 });
 
+test("Google-hosted invitations become contributor access on ordinary sign-in",()=>{
+  const {api,selectProvider,signIn,start}=fixture();
+  const admin = signIn({sub:"bootstrap",email:"admin@gmail.com"});
+  const sponsor = api.identity(admin.token,config);
+  const gmail = api.invite(sponsor,"  COOK@gmail.com ",config);
+  const workspace = api.invite(sponsor,"cook@family.example",config);
+  const external = api.invite(sponsor,"cook@external.example",config);
+
+  const unverified = start();
+  selectProvider(unverified,{email:"cook@gmail.com",email_verified:false});
+  assert.equal(api.callback({state:unverified.state,code:"google-code"},config).error,"unverified_identity");
+  assert.equal(signIn({sub:"other",email:"cook+other@gmail.com"}).actor.role,"reader");
+  assert.equal(signIn({sub:"external",email:"cook@external.example"}).actor.role,"reader");
+  assert.deepEqual(copy(api.contributors(admin.actor,config).invitations.map(invite=>invite.id)),[gmail.id,workspace.id,external.id]);
+
+  const cook = signIn({sub:"cook",email:"cook@gmail.com"});
+  assert.equal(cook.actor.role,"writer");
+  assert.equal(api.authenticate(cook.token,config).role,"writer");
+  assert.equal(signIn({sub:"workspace",email:"cook@family.example",hd:"family.example"}).actor.role,"writer");
+  assert.equal(signIn({sub:"another-subject",email:"cook@gmail.com"}).actor.role,"reader");
+  assert.deepEqual(copy(api.contributors(admin.actor,config).invitations.map(invite=>invite.id)),[external.id]);
+});
+
+test("an existing reader session can use an invite issued before its sign-in",()=>{
+  const {api,signIn,properties,advance,boot}=fixture();
+  const admin = signIn({sub:"bootstrap",email:"admin@gmail.com"});
+  const claims = {sub:"reader",email:"reader@gmail.com"};
+  const older = signIn(claims);
+  advance(1000);
+  const invite = api.invite(api.identity(admin.token,config),claims.email,config);
+  assert.equal(api.restore(older.token,config).actor.role,"reader");
+
+  // Simulate a reader who signed in before automatic acceptance was available.
+  const key = `cookbook-invite:v1:${invite.id}`;
+  const pending = properties.get(key);
+  properties.delete(key);
+  advance(1000);
+  const reader = signIn(claims);
+  assert.equal(reader.actor.role,"reader");
+  properties.set(key,pending);
+
+  const updatedScript = boot();
+  assert.equal(updatedScript.restore(reader.token,config).actor.role,"writer");
+  assert.equal(updatedScript.restore(older.token,config).actor.role,"writer");
+  assert.deepEqual(copy(updatedScript.contributors(admin.actor,config).invitations),[]);
+});
+
 test("contributor rosters only include masked addresses for members and visible invitations",()=>{
   const {api,signIn}=fixture();
   const admin = signIn({sub:"bootstrap",email:"admin@gmail.com"});
@@ -256,11 +304,13 @@ test("approved contributors can sponsor an invite, and revocation immediately en
   assert.deepEqual(copy(api.remove(adminIdentity,member.id,config)),{removed:true});
   assert.equal(api.authenticate(person.token,config).role,"reader");
   assert.throws(()=>api.accept(api.identity(third.token,config),pending.invitation,config),{reason:"inviteUnavailable"});
+  assert.equal(signIn({sub:third.actor.sub,email:third.actor.email}).actor.role,"reader");
   assert.throws(()=>api.invite(sponsor,"no-longer-allowed@gmail.com",config),{reason:"contributorRequired"});
 
   const revocable = api.invite(adminIdentity,third.actor.email,config);
   api.remove(adminIdentity,revocable.id,config);
   assert.throws(()=>api.accept(api.identity(third.token,config),revocable.invitation,config),{reason:"inviteUnavailable"});
+  assert.equal(signIn({sub:third.actor.sub,email:third.actor.email}).actor.role,"reader");
 });
 
 test("expired invitations cannot be claimed, are pruned on the next change, and do not exhaust contributor capacity",()=>{
@@ -275,6 +325,7 @@ test("expired invitations cannot be claimed, are pruned on the next change, and 
   advance(7 * 24 * 60 * 60000);
   const replacementAdmin = signIn({sub:"bootstrap",email:"admin@gmail.com"});
   const recipient = signIn({sub:"recipient",email:"cook0@gmail.com"});
+  assert.equal(recipient.actor.role,"reader");
   assert.throws(()=>api.accept(api.identity(recipient.token,config),invites[0].invitation,config),{reason:"inviteUnavailable"});
   api.invite(api.identity(replacementAdmin.token,config),recipient.actor.email,config);
   assert.equal([...properties.keys()].filter(key=>key.startsWith("cookbook-invite:")).length,1);

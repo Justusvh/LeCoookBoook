@@ -174,9 +174,10 @@ function cookbookCreateSession_(identity, config) {
   }
 
   const token = cookbookAuthSecret_("session", config.authKey);
-  const expiresAt = Date.now() + cookbookAuthSessionMilliseconds;
+  const signedInAt = Date.now();
+  const expiresAt = signedInAt + cookbookAuthSessionMilliseconds;
   properties.setProperty(cookbookSessionStorageKey_(token, config), JSON.stringify({identity, expiresAt}));
-  return {token, expiresAt, actor:cookbookAuthActor_(identity, config)};
+  return {token, expiresAt, actor:cookbookAcceptMatchingInvite_(identity, config, signedInAt)};
 }
 
 function cookbookAuthExchange_(code, verifier, config) {
@@ -193,11 +194,22 @@ function cookbookAuthExchange_(code, verifier, config) {
   });
 }
 
-function cookbookAuthSessionIdentity_(token, config) {
+function cookbookAuthSession_(token, config) {
   const key = typeof token === "string" && cookbookAuthOpaqueValue.test(token) && cookbookSessionStorageKey_(token, config);
   const record = key && cookbookSessionRecord_(PropertiesService.getScriptProperties().getProperty(key));
   if (!record) throw cookbookAuthError_(401, "sessionExpired", "Sign in to the cookbook again to continue.");
-  return record.identity;
+  return record;
+}
+
+function cookbookRestoreSession_(token, config) {
+  const {identity} = cookbookAuthSession_(token, config);
+  const actor = cookbookAuthActor_(identity, config);
+  if (actor.role !== "reader" || !identity.authoritative) return {actor};
+  return cookbookAuthWithLock_(() => {
+    const {identity, expiresAt} = cookbookAuthSession_(token, config);
+    const signedInAt = expiresAt - cookbookAuthSessionMilliseconds;
+    return {actor:cookbookAcceptMatchingInvite_(identity, config, signedInAt)};
+  });
 }
 
 function cookbookAuthLogout_(token, config) {

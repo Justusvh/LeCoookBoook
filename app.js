@@ -1065,14 +1065,22 @@ const App = (() => {
     const available=appsScriptDrive();
     const valid=available&&inviteSecret.test(secret);
     const authorization=managedAuthorization;
+    let instructions;
+    if(!valid) {
+      instructions=`<p>${available?"This invitation link is incomplete. Ask the contributor to share the full link again.":"Recipe contributions are currently unavailable."}</p>`;
+    } else if(!authorization) {
+      instructions=`<p>Sign in with the Google account that matches the email address on the invitation.</p>
+        <button type="button" class="button button-primary" id="invite-sign-in" ${signInBusy()?"disabled":""}>Continue with Google</button>`;
+    } else if(authorization.actor.role==="reader") {
+      instructions=`<p>Accept this invitation with <strong>${Forms.escapeHtml(authorization.actor.email)}</strong>. If the invitation went to a different address, sign out and choose that Google account.</p>
+        <button type="button" class="button button-primary" id="accept-invite" ${signInBusy()?"disabled":""}>Accept invitation</button>`;
+    } else {
+      instructions=`<p>You have contributor access as <strong>${Forms.escapeHtml(authorization.actor.email)}</strong>.</p>`;
+    }
     app.innerHTML=shell(`<main class="main recipe-editor-page">
       <header class="recipe-editor-header"><h1>Cookbook invitation</h1></header>
       <section class="card recipe-save-status">
-        ${!valid?`<p>${available?"This invitation link is incomplete. Ask the contributor to share the full link again.":"Recipe contributions are currently unavailable."}</p>`:
-          authorization?`<p>Accept this invitation with <strong>${Forms.escapeHtml(authorization.actor.email)}</strong>. If the invitation went to a different address, sign out and choose that Google account.</p>
-            <button type="button" class="button button-primary" id="accept-invite" ${signInBusy()?"disabled":""}>Accept invitation</button>`:
-            `<p>Sign in with the Google account that matches the email address on the invitation.</p>
-            <button type="button" class="button button-primary" id="invite-sign-in" ${signInBusy()?"disabled":""}>Continue with Google</button>`}
+        ${instructions}
         <a class="button button-ghost" href="#/">Back to recipes</a>
         <p id="invite-status" role="status" aria-live="polite"></p>
       </section>
@@ -1164,7 +1172,7 @@ const App = (() => {
       <section class="card help-card" aria-labelledby="help-overview">
         <h2 id="help-overview">Using the cookbook</h2>
         <p>Find a recipe on Home and open it to adjust servings, start cooking, or add its ingredients to your shopping list. Change your preferred units or default servings in Settings.</p>
-        ${appsScriptDrive()?"<p>Open an invitation from a cookbook contributor and sign in with Google to join. Recipe additions and edits go live when you save.</p>":managedDrive()?"<p>Choose <strong>Sign in with Google</strong> in the navigation to contribute. Approved contributors can add recipes and edit their own.</p>":"<p>Choose <strong>Connect Drive</strong> before saving a recipe to share it with your cookbook. Recipes saved while disconnected stay in this browser.</p>"}
+        ${appsScriptDrive()?"<p>Once you’re invited, sign in with the invited Gmail or Google Workspace address. For other addresses, open the private invitation link to join. Recipe additions and edits go live when you save.</p>":managedDrive()?"<p>Choose <strong>Sign in with Google</strong> in the navigation to contribute. Approved contributors can add recipes and edit their own.</p>":"<p>Choose <strong>Connect Drive</strong> before saving a recipe to share it with your cookbook. Recipes saved while disconnected stay in this browser.</p>"}
         ${appInstall?.available()?'<button class="button button-ghost" type="button" data-install-entry aria-haspopup="dialog">Add to Home Screen</button>':""}
       </section>
       <section class="card help-card" aria-labelledby="help-import">
@@ -1528,7 +1536,7 @@ const App = (() => {
             <button type="submit" class="button button-primary">Create invitation</button>
           </form>
           <div class="contributor-invite-result" id="invite-result" hidden>
-            <p class="small">Share this link privately with the person you invited.</p>
+            <p class="small">They can sign in directly with the invited Gmail or Google Workspace address. For other addresses, share this link privately.</p>
             <div class="field"><label for="invite-link">Invitation link</label><input id="invite-link" class="input" type="text" readonly autocomplete="off"></div>
             <button type="button" class="button button-ghost" id="copy-invite-link">Copy invitation link</button>
           </div>
@@ -2130,7 +2138,7 @@ const App = (() => {
     try {
       let authorization=cached||await CookbookConnection.exchange(handoff);
       managedAuthorization=authorization;
-      if(appsScriptDrive()&&cached&&cached.actor.role!=="reader"&&!verified) {
+      if(appsScriptDrive()&&cached&&!verified) {
         authorization=await CookbookConnection.contributorIdentity("session",cached);
         if(managedAuthorization!==cached) return;
         managedAuthorization=authorization;

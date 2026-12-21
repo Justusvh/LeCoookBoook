@@ -78,9 +78,13 @@ function routes(t, role = "writer") {
       assert.ok(config.authKey);
       return {actor:user,token,expiresAt:Date.now()+1000};
     }),
-    cookbookAuthSessionIdentity_:t.mock.fn(value => {
+    cookbookAuthSession_:t.mock.fn(value => {
       if (value !== token) throw Object.assign(new Error("Sign in again."),{status:401,reason:"sessionExpired"});
-      return identity;
+      return {identity};
+    }),
+    cookbookRestoreSession_:t.mock.fn(value => {
+      if (value !== token) throw Object.assign(new Error("Sign in again."),{status:401,reason:"sessionExpired"});
+      return {actor:user};
     }),
     cookbookAuthActor_:t.mock.fn(value => {
       assert.equal(value,identity);
@@ -149,14 +153,16 @@ test("anonymous readers get the sanitized Drive catalog and request only linked 
   assert.equal(config.driveFolderId,"public-folder");
   assert.equal(config.draftsFolderId,"private-drafts");
   assert.deepEqual(args,["recipe","photo.jpg",revision]);
-  assert.equal(fake.cookbookAuthSessionIdentity_.mock.callCount(),0);
+  assert.equal(fake.cookbookAuthSession_.mock.callCount(),0);
+  assert.equal(fake.cookbookRestoreSession_.mock.callCount(),0);
   assert.equal(post({action:"exportCatalog",token}).reason,"invalidAction");
 });
 
 test("a signed-in reader can check their role but cannot access private Drive or the contributor list", t => {
-  const {post,drive,user} = routes(t,"reader");
+  const {post,drive,user,fake} = routes(t,"reader");
   assert.equal(post({action:"session"}).status,401);
   assert.deepEqual(post({action:"session",token}).data,{actor:user});
+  assert.equal(fake.cookbookRestoreSession_.mock.calls[1].arguments[0],token);
   for (const action of ["list","create","update","rate","remove","image","background","getSettings","settings","publish","contributors"]) {
     const result = post({action,token,role:"admin",sub:"forged"});
     assert.equal(result.reason,"contributorRequired",action);
