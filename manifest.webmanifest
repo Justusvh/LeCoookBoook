@@ -1,7 +1,7 @@
 {
   "name": "Le CoookBoook",
   "short_name": "CoookBoook",
-  "description": "Browse recipes, make a shopping list, and cook step by step.",
+  "description": "Browse recipes, make a shopping list, and coook step by step.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

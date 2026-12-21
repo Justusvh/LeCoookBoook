@@ -224,7 +224,7 @@ test("step section runs keep global numbering and repeat titles without moving s
   ]});
   const before=plain(original);
   const {html}=api.detailSteps(original);
-  assert.deepEqual([...html.matchAll(/<h3>(.*?)<\/h3>/g)].map(match=>match[1]),["Day before","Cook today","Day before"]);
+  assert.deepEqual([...html.matchAll(/<h3>(.*?)<\/h3>/g)].map(match=>match[1]),["Day before","Coook today","Day before"]);
   assert.deepEqual([...html.matchAll(/class="step-number">(\d+)/g)].map(match=>match[1]),["1","2","3","4"]);
   assert.ok(html.indexOf("Marinate")<html.indexOf("Sear"));
   assert.ok(html.indexOf("Rest")<html.indexOf("Written order &lt;retained&gt;"));
@@ -242,14 +242,14 @@ test("recipe instructions highlight ingredient names and keep legacy step instru
     {stage:"cook",action:"Stir in the garlic.\n<Keep stirring> and add salt.",ingredient_ids:["garlic-topping"],heat:"high",duration:2},
     {action:"Add garlic powder and salt.",ingredient_ids:[]},
     {action:"Simmer",ingredient_ids:["garlic-sauce"],heat:"low"},
-    {stage:"cook",action:"Fry",ingredient_ids:["garlic-powder"]}
+    {stage:"cook",action:"Cook",ingredient_ids:["garlic-powder"]}
   ]});
   const {html,ingredientSteps}=api.detailSteps(original);
   assert.match(html,/Stir in the <span class="cook-ingredient-mention">garlic<\/span>\.\n&lt;Keep stirring&gt;/);
   assert.match(html,/recipe-step-duration">2 min/);
   assert.match(html,/Simmer <span class="cook-ingredient-mention">Garlic<\/span>/);
-  assert.match(html,/Fry <span class="cook-ingredient-mention">Garlic powder<\/span>/);
-  assert.doesNotMatch(html,/step-meta|high|low|>Cook</);
+  assert.match(html,/Coook <span class="cook-ingredient-mention">Garlic powder<\/span>/);
+  assert.doesNotMatch(html,/step-meta|high|low|>Coook</);
   assert.deepEqual(original.ingredients.map(item=>plain(ingredientSteps.get(item))),[[3],[1],[2,4],[1,2]]);
   const rows=api.ingredientRows(original,"original",1,ingredientSteps);
   assert.deepEqual([...rows.matchAll(/aria-controls="([^"]+)"/g)].map(match=>match[1]),
@@ -469,6 +469,15 @@ test("pot filters use recorded counts and skip unknown values",() => {
   assert.deepEqual(page.ids(),["cold soup","stew"]);
   page.select("pots",125);
   assert.deepEqual(page.ids(),["big batch","cold soup","stew"]);
+});
+
+test("recipe search finds titles using their saved or displayed spelling",()=>{
+  const page=dashboard([recipe("cook-book",{title:"Cook's Book"}),recipe("cookbook",{title:"Cookbook"})]);
+  assert.match(page.render(),/<h3>Coook&#039;s Boook<\/h3>/);
+  for(const query of ["Cook's Book","Coook's Boook"]) {
+    page.api.getFilter().search=query;
+    assert.deepEqual(page.ids(),["cook-book"]);
+  }
 });
 
 test("available options follow both the search and the other active filter groups",() => {

@@ -123,11 +123,11 @@ const CookMode = (() => {
         const quantity=RecipeUnits.formatRecipeQuantity(ingredient.quantity,system,scale,ingredient);
         return `<li><label class="prep-ingredient">
           <input type="checkbox" data-prep-item="${index}" ${state.prepared.has(index)?"checked":""}>
-          <span><strong>${Forms.escapeHtml(ingredient.name)}</strong>${quantity?` <span class="prep-quantity">${Forms.escapeHtml(quantity)}</span>`:""}<span class="prep-note">${Forms.highlightRecipeText(prep,system)}</span></span>
+          <span><strong>${Forms.escapeDisplayText(ingredient.name)}</strong>${quantity?` <span class="prep-quantity">${Forms.escapeDisplayText(quantity)}</span>`:""}<span class="prep-note">${Forms.highlightRecipeText(prep,system)}</span></span>
         </label></li>`;
       }).join("");
       if(!items) return "";
-      const heading=hasSections?`<li class="prep-section-heading"><h3>${Forms.escapeHtml(group.title||"Other ingredients")}</h3></li>`:"";
+      const heading=hasSections?`<li class="prep-section-heading"><h3>${Forms.escapeDisplayText(group.title||"Other ingredients")}</h3></li>`:"";
       return heading+items;
     }).join("");
     const note=typeof state.recipe.advance_prep_note==="string"?state.recipe.advance_prep_note.trim():"";
@@ -146,7 +146,7 @@ const CookMode = (() => {
         const quantity=ingredient?RecipeUnits.formatRecipeQuantity(ingredient.quantity,system,scale,ingredient):"";
         const prep=ingredientPrepNote(ingredient);
         const note=stepNumber?`Prepared in step ${stepNumber} of the recipe`:Forms.highlightRecipeText(prep,system);
-        return `<li><span>${Forms.escapeHtml(name)}</span>${quantity?`<strong class="step-ingredient-quantity">${Forms.escapeHtml(quantity)}</strong>`:""}${note?`<small class="step-ingredient-prep">${note}</small>`:""}</li>`;
+        return `<li><span>${Forms.escapeDisplayText(name)}</span>${quantity?`<strong class="step-ingredient-quantity">${Forms.escapeDisplayText(quantity)}</strong>`:""}${note?`<small class="step-ingredient-prep">${note}</small>`:""}</li>`;
       }).join("")}</ul></section>`;
   }
   function instruction(step,ingredients,output) {
@@ -156,8 +156,8 @@ const CookMode = (() => {
     const recipeIngredients=Array.isArray(state.recipe.ingredients)?state.recipe.ingredients:[];
     const mentions=[...recipeIngredients,...ingredients.filter(({ingredient})=>!ingredient),...(output?[output]:[])];
     const section=Forms.sectionName(step.section);
-    const makes=output?`<p class="step-component-note">Makes <strong>${Forms.escapeHtml(output.name)}</strong></p>`:"";
-    return `<section class="step-card">${section?`<p class="cook-section-title">${Forms.escapeHtml(section)}</p>`:""}${stage?`<p class="eyebrow">${Forms.escapeHtml(stage)}</p>`:""}<h2 class="cook-step-instruction" id="cook-step-heading" tabindex="-1">${Forms.highlightIngredients(title,mentions,Forms.permanentIngredients(),system)}</h2>${makes}</section>`;
+    const makes=output?`<p class="step-component-note">Makes <strong>${Forms.escapeDisplayText(output.name)}</strong></p>`:"";
+    return `<section class="step-card">${section?`<p class="cook-section-title">${Forms.escapeDisplayText(section)}</p>`:""}${stage?`<p class="eyebrow">${Forms.escapeDisplayText(stage)}</p>`:""}<h2 class="cook-step-instruction" id="cook-step-heading" tabindex="-1">${Forms.highlightIngredients(title,mentions,Forms.permanentIngredients(),system)}</h2>${makes}</section>`;
   }
   function render() {
     const prep=state.index===0;

@@ -127,7 +127,7 @@ test("recipes without prep notes have a clear empty state and still reach cookin
   assert.match(session.html,/No ingredients need prep\. Continue to the cooking steps\./);
   assert.doesNotMatch(session.html,/class="prep-checklist"/);
   session.click("cook-next");
-  assert.match(session.html,/Cook the pasta/);
+  assert.match(session.html,/Coook the pasta/);
   const noSteps=cooking([]);
   assert.match(noSteps.html,/No ingredient prep notes\./);
 });
@@ -140,7 +140,7 @@ test("cooking prep retains section order and source indices while omitting group
     {name:"Garlic",quantity:"2 cloves",prep:"Mince",section:"Sauce"}
   ],steps:[
     {section:"Day <before>",stage:"prep",action:"Marinate",ingredient_ids:[],heat:"none",duration:0},
-    {section:"Cook today",stage:"cook",action:"Sear",ingredient_ids:[],heat:"high",duration:5}
+    {section:"Cook today",stage:"cook",action:"COOK for 5 minutes, then see the <book> or cookbook.",ingredient_ids:[],heat:"high",duration:5}
   ]};
   const before=JSON.stringify(recipe);
   const session=cooking([],{recipe});
@@ -155,8 +155,9 @@ test("cooking prep retains section order and source indices while omitting group
   assert.match(session.html,/<p class="eyebrow">Prep<\/p>/);
   assert.doesNotMatch(session.html,/No heat/);
   session.click("cook-next");
-  assert.match(session.html,/class="cook-section-title">Cook today/);
-  assert.match(session.html,/<p class="eyebrow">Cook<\/p>/);
+  assert.match(session.html,/class="cook-section-title">Coook today/);
+  assert.match(session.html,/<p class="eyebrow">Coook<\/p>/);
+  assert.match(session.html,/COOOK for <span class="time-mention">5 minutes<\/span>, then see the &lt;boook&gt; or cookbook\./);
   assert.doesNotMatch(session.html,/high heat/);
   session.click("cook-back");
   session.click("cook-back");
@@ -317,7 +318,7 @@ test("cooking instructions highlight temperatures and times alongside ingredient
   };
   const session=cooking([],{recipe});
   session.click("cook-next");
-  assert.match(session.html,/Cook the <span class="cook-ingredient-mention">steak<\/span> at <span class="temperature-mention">177°C<\/span> for <span class="time-mention">30 seconds<\/span>\.<\/h2>/);
+  assert.match(session.html,/Coook the <span class="cook-ingredient-mention">steak<\/span> at <span class="temperature-mention">177°C<\/span> for <span class="time-mention">30 seconds<\/span>\.<\/h2>/);
 });
 
 test("cooking prep and instructions use the current Imperial setting for temperatures",()=>{
@@ -350,7 +351,7 @@ test("steps without links use recipe ingredients and legacy actions still includ
   assert.match(session.html,/Add <span class="cook-ingredient-mention">Onion<\/span><\/h2>/);
   session.click("cook-next");
   assert.doesNotMatch(session.html,/<p class="eyebrow">/);
-  assert.match(session.html,/Add the <span class="cook-ingredient-mention">onion<\/span>\.\nCook until soft\.<\/h2>/);
+  assert.match(session.html,/Add the <span class="cook-ingredient-mention">onion<\/span>\.\nCoook until soft\.<\/h2>/);
 });
 
 test("ingredient tags and permanent names highlight alongside linked ingredients",()=>{

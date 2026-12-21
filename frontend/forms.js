@@ -39,6 +39,11 @@ function recipeId(value="") {
       ?? id;
   }
   function escapeHtml(value="") { return String(value).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#039;"}[c])); }
+  function displayText(value="") {
+    return String(value).replace(/(?<![\p{L}\p{M}\p{N}_])(?:cook|book)(?![\p{L}\p{M}\p{N}_])/giu,
+      word=>word.replace(/o/i,letter=>letter.repeat(2)));
+  }
+  function escapeDisplayText(value) { return escapeHtml(displayText(value)); }
   function stepIngredients(step,ingredients) {
     const items=Array.isArray(ingredients)?ingredients:[];
     const ids=Array.isArray(step.ingredient_ids)?new Set(step.ingredient_ids):[];
@@ -216,14 +221,14 @@ function recipeId(value="") {
     return result+renderPlain(source.slice(position));
   }
   function highlightRecipeText(text,system) {
-    return renderRecipeText(text,escapeHtml,system);
+    return renderRecipeText(text,escapeDisplayText,system);
   }
   function highlightIngredients(instruction,ingredients,permanent=permanentIngredients(),system) {
     const permanentMentions=ingredientTerms(permanent).map(name=>({name}));
     const pattern=ingredientMentionPattern([...ingredients,...permanentMentions]);
     if(!pattern) return highlightRecipeText(instruction,system);
     return renderRecipeText(instruction,plain=>plain.split(pattern).map((text,index)=>{
-      const escaped=escapeHtml(text);
+      const escaped=escapeDisplayText(text);
       return index%2?`<span class="cook-ingredient-mention">${escaped}</span>`:escaped;
     }).join(""),system);
   }
@@ -266,7 +271,7 @@ function recipeId(value="") {
     return `<div class="selector-modal" id="ingredient-modal" role="dialog" aria-modal="true" aria-label="Choose ingredients">
       <div class="selector-panel">
         <div class="selector-head"><h2>Choose ingredients</h2><button class="icon-button" data-close-selector aria-label="Close">×</button></div>
-        <div class="category-tabs">${categories.map(({id,label},i)=>`<button class="category-tab ${i===0?"active":""}" data-category="${escapeHtml(id)}">${escapeHtml(label)}</button>`).join("")}</div>
+        <div class="category-tabs">${categories.map(({id,label},i)=>`<button class="category-tab ${i===0?"active":""}" data-category="${escapeHtml(id)}">${escapeDisplayText(label)}</button>`).join("")}</div>
         <div class="ingredient-options"></div>
       </div>
     </div>`;
@@ -282,7 +287,7 @@ function recipeId(value="") {
     let chosen=new Set(selectedIds);
     function render(category=categories[0]?.id) {
       options.innerHTML=choices.filter(i=>i.category===category).map(i=>`
-        <button type="button" class="ingredient-option ${chosen.has(i.id)?"selected":""}" data-id="${escapeHtml(i.id)}" data-name="${escapeHtml(i.name)}">${escapeHtml(i.name)}</button>`).join("");
+        <button type="button" class="ingredient-option ${chosen.has(i.id)?"selected":""}" data-id="${escapeHtml(i.id)}" data-name="${escapeHtml(i.name)}">${escapeDisplayText(i.name)}</button>`).join("");
     }
     render();
     modal.querySelectorAll(".category-tab").forEach(tab=>tab.addEventListener("click",()=> {
@@ -313,7 +318,7 @@ function recipeId(value="") {
       if(!choices.some(item=>item.id===id)) choices.push({id,name:ingredientName([],id),missing:true});
     }
     const chosenPrepared=new Set(selectedPreparedIds);
-    const option=(id,label,selected,kind="")=>`<button type="button" class="ingredient-option ${selected?"selected":""}" data-id="${escapeHtml(id)}"${kind} aria-pressed="${selected}">${escapeHtml(label)}</button>`;
+    const option=(id,label,selected,kind="")=>`<button type="button" class="ingredient-option ${selected?"selected":""}" data-id="${escapeHtml(id)}"${kind} aria-pressed="${selected}">${escapeDisplayText(label)}</button>`;
     document.getElementById("modal-root").innerHTML=`<div class="selector-modal" id="ingredient-modal" role="dialog" aria-modal="true" aria-label="Choose step ingredients">
       <div class="selector-panel"><div class="selector-head"><h2>Choose step ingredients</h2><button type="button" class="icon-button" data-close-selector aria-label="Close">×</button></div>
         <p class="section-help">Choose ingredients from this recipe. Section names and amounts distinguish ingredients used in different parts.</p>
@@ -373,7 +378,7 @@ function recipeId(value="") {
         status.setAttribute("role","alert");
         status.setAttribute("aria-live","assertive");
         status.textContent=typeof error?.message==="string"&&error.message.trim()
-          ? error.message : "Could not save the recipe. Your changes are still here. Try again.";
+          ? displayText(error.message) : "Could not save the recipe. Your changes are still here. Try again.";
         status.hidden=false;
         status.scrollIntoView?.({block:"nearest"});
       }
@@ -389,9 +394,9 @@ function recipeId(value="") {
         <div class="field"><label for="title">Recipe name</label><input id="title" class="input" value="${escapeHtml(r.title)}" required placeholder="Grandma's soup"></div>
         <div class="form-grid">
           <div class="field"><label for="origin">Cuisine</label><input id="origin" class="input" value="${escapeHtml(origin)}" list="origin-list" required><datalist id="origin-list">${originNames.map(name=>`<option value="${escapeHtml(name)}"></option>`).join("")}</datalist></div>
-          <div class="field"><label for="category">Category</label><select id="category" class="input">${CookbookSettings.categories([r]).map(name=>`<option value="${escapeHtml(name)}" ${name===category?"selected":""}>${escapeHtml(name)}</option>`).join("")}</select></div>
+          <div class="field"><label for="category">Category</label><select id="category" class="input">${CookbookSettings.categories([r]).map(name=>`<option value="${escapeHtml(name)}" ${name===category?"selected":""}>${escapeDisplayText(name)}</option>`).join("")}</select></div>
           <div class="field"><label for="meat-type">Meat type</label><select id="meat-type" class="input">${meatTypes.map(v=>`<option ${v===r.meat_type?"selected":""}>${v}</option>`).join("")}</select></div>
-          <div class="field"><label for="cook-time">Cook time (minutes)</label><input id="cook-time" type="number" min="1" class="input" value="${escapeHtml(r.cook_time)}" required></div>
+          <div class="field"><label for="cook-time">Coook time (minutes)</label><input id="cook-time" type="number" min="1" class="input" value="${escapeHtml(r.cook_time)}" required></div>
           <div class="field"><label for="servings">Servings (optional)</label><input id="servings" type="number" min="1" max="${Number.MAX_SAFE_INTEGER}" step="1" class="input" value="${escapeHtml(r.servings??"")}" placeholder="e.g. 4"></div>
           <div class="field"><label for="pot-count">Pot / pan count</label><input id="pot-count" type="number" min="0" step="1" class="input" value="${escapeHtml(r.pot_count)}" required></div>
           <div class="field"><label for="choose-emoji">Card emoji</label><input id="emoji" type="hidden" value="${escapeHtml(r.imageEmoji||"")}"><button type="button" class="button button-ghost emoji-picker-trigger" id="choose-emoji" aria-haspopup="dialog" aria-label="${escapeHtml(r.imageEmoji?`Choose emoji. Current: ${r.imageEmoji}`:"Choose emoji. Using default.")}"><span data-emoji-preview aria-hidden="true">${escapeHtml(r.imageEmoji||"🍽️")}</span><span>Choose emoji</span></button></div>
@@ -429,9 +434,9 @@ function recipeId(value="") {
   function ingredientManagerRow(i={name:"",quantity:""},open=true) {
     const {name,meta}=ingredientPreview(i);
     return `<div class="ingredient-manager" data-id="${escapeHtml(i.id||"")}">
-      <button type="button" class="ingredient-drag-handle" data-ingredient-drag draggable="true" aria-label="Reorder ${escapeHtml(name)}" aria-describedby="ingredient-reorder-help" title="Reorder ingredient">⋮⋮</button>
+      <button type="button" class="ingredient-drag-handle" data-ingredient-drag draggable="true" aria-label="Reorder ${escapeDisplayText(name)}" aria-describedby="ingredient-reorder-help" title="Reorder ingredient">⋮⋮</button>
       <details class="ingredient-disclosure"${open?" open":""}>
-        <summary class="ingredient-disclosure-summary"><span class="ingredient-summary-name">${escapeHtml(name)}</span><span class="ingredient-summary-meta"${meta?"":" hidden"}>${escapeHtml(meta)}</span></summary>
+        <summary class="ingredient-disclosure-summary"><span class="ingredient-summary-name">${escapeDisplayText(name)}</span><span class="ingredient-summary-meta"${meta?"":" hidden"}>${escapeDisplayText(meta)}</span></summary>
         <div class="ingredient-fields">
           <label class="field"><span>Ingredient</span><input class="input ingredient-name" value="${escapeHtml(i.name)}" required></label>
           <label class="field"><span>Quantity</span><input class="input ingredient-quantity" value="${escapeHtml(i.quantity)}" placeholder="500 g"></label>
@@ -556,7 +561,7 @@ function recipeId(value="") {
       <summary class="step-disclosure-summary"><span class="step-summary-action">${stepPreview(s.action)}</span></summary>
       <div class="step-fields">
         <label class="field step-instructions"><span>Instructions</span><textarea class="step-action" rows="5" required>${escapeHtml(normalizeTemperatures(s.action))}</textarea></label>
-        <div class="field"><span>Ingredients</span><button type="button" class="button button-ghost step-ingredients" data-ids="${escapeHtml(ids.join(","))}" data-prepared-ids="${escapeHtml(JSON.stringify(prepared.map(item=>item.id)))}" title="Choose ingredients" aria-haspopup="dialog">${escapeHtml(selected)}</button></div>
+        <div class="field"><span>Ingredients</span><button type="button" class="button button-ghost step-ingredients" data-ids="${escapeHtml(ids.join(","))}" data-prepared-ids="${escapeHtml(JSON.stringify(prepared.map(item=>item.id)))}" title="Choose ingredients" aria-haspopup="dialog">${escapeDisplayText(selected)}</button></div>
         <label class="field"><span>Prepares (optional)</span><input class="input step-prepares" value="${escapeHtml(s.produces?.name||"")}" placeholder="e.g. Lemon sauce"></label>
         <div class="step-timing">
           <label class="field"><span>Timer minutes</span><input class="input step-duration-minutes" type="number" min="0" max="${maxStepMinutes}" step="1" value="${Math.floor(seconds/60)}"></label>
@@ -731,7 +736,7 @@ function recipeId(value="") {
       const usesSeconds=savedSeconds||stepDrafts.some(({step,changed})=>changed||hasExactStepDuration(step));
       const steps=stepDrafts.map(({step,button,duration},index)=>{
         const inputs=stepPreparedInputs(step,prepared,index);
-        button.textContent=stepIngredientSummary(ingredients,step.ingredient_ids,inputs);
+        button.textContent=displayText(stepIngredientSummary(ingredients,step.ingredient_ids,inputs));
         if(inputs.length) step.prepared_ids=inputs.map(item=>item.id);
         else delete step.prepared_ids;
         if(usesSeconds) {
@@ -793,11 +798,11 @@ function recipeId(value="") {
         quantity:row.querySelector(".ingredient-quantity").value,
         section:row.querySelector(".ingredient-section").value
       });
-      row.querySelector(".ingredient-summary-name").textContent=name;
+      row.querySelector(".ingredient-summary-name").textContent=displayText(name);
       const summaryMeta=row.querySelector(".ingredient-summary-meta");
-      summaryMeta.textContent=meta;
+      summaryMeta.textContent=displayText(meta);
       summaryMeta.hidden=!meta;
-      row.querySelector("[data-ingredient-drag]").setAttribute("aria-label",`Reorder ${name}`);
+      row.querySelector("[data-ingredient-drag]").setAttribute("aria-label",`Reorder ${displayText(name)}`);
     }
 
     cancelButton.addEventListener("click",()=>onCancel?.());
@@ -848,7 +853,7 @@ function recipeId(value="") {
       const ingredient=row.matches(".ingredient-manager");
       const message=ingredient?"Remove this ingredient from the recipe?":"Remove this step from the recipe?";
       const output=ingredient?"":sectionName(row.querySelector(".step-prepares").value);
-      if(!confirm(output?`${message} Later steps will also lose their links to ${output}.`:message)) return;
+      if(!confirm(output?`${message} Later steps will also lose their links to ${displayText(output)}.`:message)) return;
       const neighbor=row.nextElementSibling||row.previousElementSibling;
       row.remove();
       updateSectionTitles();
@@ -922,5 +927,5 @@ function recipeId(value="") {
     });
     return hasUnsavedChanges;
   }
-  return {renderEditor,renderEditorActions,bindEditor,bindSaveFeedback,bindRowReordering,openSelector,escapeHtml,recipeId,ingredientId,ingredientName,ingredientTerms,permanentIngredients,stepIngredients,preparedComponents,stepPreparedInputs,stepOutput,stepStageLabel,stepDurationSeconds,stepInstruction,normalizeTemperatures,hasTemperatures,highlightRecipeText,highlightIngredients,mentionedIngredients,sectionName,sectionGroups,meatTypes};
+  return {renderEditor,renderEditorActions,bindEditor,bindSaveFeedback,bindRowReordering,openSelector,escapeHtml,displayText,escapeDisplayText,recipeId,ingredientId,ingredientName,ingredientTerms,permanentIngredients,stepIngredients,preparedComponents,stepPreparedInputs,stepOutput,stepStageLabel,stepDurationSeconds,stepInstruction,normalizeTemperatures,hasTemperatures,highlightRecipeText,highlightIngredients,mentionedIngredients,sectionName,sectionGroups,meatTypes};
 })();

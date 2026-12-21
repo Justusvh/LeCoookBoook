@@ -6,6 +6,7 @@ const {runInNewContext} = require("node:vm");
 
 const unitsSource = readFileSync(join(__dirname,"..","frontend","recipeUnits.js"),"utf8");
 const inventorySource = readFileSync(join(__dirname,"..","frontend","inventory.js"),"utf8");
+const formsSource = readFileSync(join(__dirname,"..","frontend","forms.js"),"utf8");
 const shoppingSource = readFileSync(join(__dirname,"..","frontend","shoppingList.js"),"utf8");
 const KEY = "lecoookboook.shopping-list.v1";
 
@@ -14,8 +15,7 @@ function shopping({storage = new Map(),failRead = false,failWrite = false} = {})
     getItem:key => { if(failRead) throw Error("Denied"); return storage.get(key) ?? null; },
     setItem:(key,value) => { if(failWrite) throw Error("Quota exceeded"); storage.set(key,value); }
   };
-  const Forms = {escapeHtml:value => String(value).replace(/[&<>"']/g,char => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#039;"}[char]))};
-  return runInNewContext(`${unitsSource}\n${inventorySource}\n${shoppingSource}\nShoppingList;`,{localStorage,Forms,Intl});
+  return runInNewContext(`${unitsSource}\n${inventorySource}\n${formsSource}\n${shoppingSource}\nShoppingList;`,{localStorage,Intl});
 }
 const recipe = (id,ingredients,servings = 2) => ({id,title:id,servings,ingredients:ingredients.map(([name,quantity]) => ({name,quantity}))});
 
@@ -45,10 +45,10 @@ test("dry spoon amounts combine as spoons while liquids retain shopping volumes"
     recipe("stew",[["Black Pepper","1 1/2 tsp"],["Baking powder","1/2 tsp"],["Olive Oil","1 1/2 tsp"]])
   ];
   const rows = list.generate(recipes,[{id:"sauce",servings:2},{id:"stew",servings:2}]);
-  assert.equal(rows.find(row => row.name === "Black Pepper").quantity,"1.5 tbsp");
-  assert.equal(rows.find(row => /baking powder/i.test(row.name)).quantity,"1.5 tsp");
+  assert.equal(rows.find(row => row.name === "Black Pepper").quantity,"1 ½ tbsp");
+  assert.equal(rows.find(row => /baking powder/i.test(row.name)).quantity,"1 ½ tsp");
   assert.equal(rows.find(row => row.name === "Olive Oil").quantity,"22.2 mL");
-  assert.equal(rows.find(row => row.name === "Black Pepper").sources[1].quantity,"1.5 tsp");
+  assert.equal(rows.find(row => row.name === "Black Pepper").sources[1].quantity,"1 ½ tsp");
   assert.equal(rows.find(row => /baking powder/i.test(row.name)).sources[0].quantity,"1 tsp");
 });
 
@@ -56,7 +56,7 @@ test("unknown and dry ingredients without weight references keep volume units at
   const list = shopping();
   const recipes = [recipe("mix",[["Mystery seasoning","1 tsp"],["Mystery seasoning","1 tsp"],["Black Pepper","1 tbsp"],["Millet flour","1 cup"]])];
   const rows = list.generate(recipes,[{id:"mix",servings:8}]);
-  assert.equal(rows.find(row => row.name === "Mystery seasoning").quantity,"2.67 tbsp");
+  assert.equal(rows.find(row => row.name === "Mystery seasoning").quantity,"2 ⅔ tbsp");
   assert.equal(rows.find(row => row.name === "Black Pepper").quantity,"4 tbsp");
   assert.equal(rows.find(row => row.name === "Millet flour").quantity,"4 cups");
   assert.ok(rows.every(row => !/mL|\bg\b/.test(row.quantity)));
@@ -104,9 +104,41 @@ test("preserves ranges, package sizes and descriptive amounts instead of summing
   assert.equal(rows.find(row => row.name === "Salt").quantity,"to taste");
   assert.equal(rows.find(row => row.name === "Salt").warning,"Check recipe amounts");
   assert.equal(rows.find(row => row.name === "Carrot").quantity,"4–6");
+  assert.equal(rows.find(row => row.name === "Carrot").warning,"");
   assert.equal(rows.filter(row => row.name === "Canned Tomatoes").length,2);
   assert.equal(rows.find(row => row.quantity.includes("400 g")).quantity,"2 cans (400 g each)");
   assert.equal(rows.find(row => row.name === "Milk").quantity,"1,000 ml");
+  assert.equal(rows.find(row => row.name === "Milk").warning,"Check recipe amounts");
+});
+
+test("saved shopping lists scale custom units without combining unrelated amounts",() => {
+  const storage = new Map();
+  const sauce = recipe("sauce",[["Salt","2 schmeckles"]]);
+  const stew = recipe("stew",[["Salt","2 schmeckles"]]);
+  const first = shopping({storage});
+  first.setRecipe(sauce,4);
+  first.setRecipe(stew,2);
+  const saved = JSON.parse(storage.get(KEY));
+  saved.generated = JSON.stringify({version:6,selections:saved.selections});
+  const oldItem = saved.items.find(item => item.sources[0].title === "sauce");
+  oldItem.id = oldItem.id.replace("4 schmeckles","2 schmeckles");
+  oldItem.quantity = "2 schmeckles";
+  oldItem.sources[0].quantity = "2 schmeckles";
+  oldItem.sources[0].note = "Check amount for 4 servings";
+  oldItem.warning = "Check recipe amounts";
+  oldItem.checked = true;
+  storage.set(KEY,JSON.stringify(saved));
+
+  const list = shopping({storage});
+  list.render([sauce,stew]);
+  const rows = list.getState().items;
+  assert.deepEqual(Array.from(rows,item => item.quantity),["2 schmeckles","4 schmeckles"]);
+  const scaled = rows[1];
+  assert.equal(scaled.sources[0].quantity,"4 schmeckles");
+  assert.equal(scaled.sources[0].note,"");
+  assert.equal(scaled.warning,"");
+  assert.equal(scaled.checked,false);
+  assert.match(list.listText(),/Salt — 4 schmeckles/);
 });
 
 test("recipes without serving counts keep original quantities and zero quantities survive",() => {
@@ -322,9 +354,29 @@ test("old millilitre and gram displays migrate to dry spoons without losing chec
   assert.ok(list.getState().items.every(item => item.quantity === "1 tsp" && item.checked));
   assert.ok(JSON.parse(storage.get(KEY)).items.every(item => item.quantity === "1 tsp" && item.checked));
   assert.doesNotMatch(html,/4\.93 mL|4 g/);
-  assert.equal(JSON.parse(list.getState().generated).version,5);
+  assert.equal(JSON.parse(list.getState().generated).version,7);
   list.setRecipe(sauce,4);
   assert.ok(list.getState().items.every(item => item.quantity === "2 tsp" && !item.checked));
+});
+
+test("saved list keeps checks when rounded cups and counts become fractions",() => {
+  const storage = new Map();
+  const salad = recipe("salad",[["Kalamata olives","1/3 cup"],["Onion","1/3"]]);
+  shopping({storage}).setRecipe(salad,2);
+  const saved = JSON.parse(storage.get(KEY));
+  saved.generated = JSON.stringify({version:5,selections:saved.selections});
+  for(const item of saved.items) {
+    item.quantity = item.name === "Onion" ? "0.333" : "0.333 cups";
+    item.checked = true;
+  }
+  storage.set(KEY,JSON.stringify(saved));
+  const list = shopping({storage});
+  list.render([salad]);
+  const items = list.getState().items;
+  assert.deepEqual(Array.from(items,item => item.quantity),["⅓ cup","⅓"]);
+  assert.ok(items.every(item => item.checked));
+  list.setRecipe(salad,4);
+  assert.ok(list.getState().items.every(item => !item.checked));
 });
 
 test("checked dry spoon items stay on the checklist and are omitted from copies",() => {
@@ -340,7 +392,7 @@ test("checked dry spoon items stay on the checklist and are omitted from copies"
     assert.equal(list.listText(),"");
     const html = list.render([sauce]);
     assert.match(html,/id="shopping-copy" disabled/);
-    assert.match(html,/0\.5 tsp/);
+    assert.match(html,/½ tsp/);
     assert.match(html,/1 tbsp/);
     assert.doesNotMatch(html,/mL|fl oz|0\.423 oz/);
   }
@@ -395,10 +447,13 @@ test("storage failures do not falsely claim a list was saved",() => {
 
 test("stored user content is escaped on the page and copied as ingredient and amount",() => {
   const list = shopping();
-  list.setRecipe(recipe("<img src=x>",[["<script>alert(1)</script>","to taste"]]),4);
+  list.setRecipe(recipe("<img src=x> Cook",[["<script>alert(1)</script>","see Book"]]));
   const html = list.render([]);
   assert.doesNotMatch(html,/<script>/);
   assert.doesNotMatch(html,/<img src=x>/);
   assert.match(html,/&lt;script&gt;/);
-  assert.equal(list.listText(),"<script>alert(1)</script> — to taste");
+  assert.match(html,/&lt;img src=x&gt; Coook/);
+  assert.equal(list.listText(),"<script>alert(1)</script> — see Boook");
+  assert.equal(list.getState().selections[0].title,"<img src=x> Cook");
+  assert.equal(list.getState().selections[0].ingredients[0].quantity,"see Book");
 });

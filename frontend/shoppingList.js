@@ -43,19 +43,15 @@ const ShoppingList = (() => {
     readError = false;
   }
   function signature(selections) {
-    return JSON.stringify({version:5,selections});
+    return JSON.stringify({version:7,selections});
   }
   function currentPlan(recipes,selections) {
     const byId = new Map(recipes.map(recipe => [recipe.id,recipe]));
     return selections.map(selection => snapshot(byId.get(selection.id) || selection,selection.servings));
   }
   function measure(quantity, name) {
-    const raw = String(quantity ?? "").trim();
-    // Ranges, package sizes and descriptive amounts retain their complete text.
-    // In particular, a range must never be treated as its lower endpoint.
-    if(!/^(?:(?:\d+\s+)?\d+\s*[\/⁄]\s*\d+|(?:\d+\s*)?[¼½¾⅓⅔⅛⅜⅝⅞]|\d+(?:[.,]\d+)?|[.,]\d+)\s*(?:[a-z][a-z.\s]*)?$/i.test(raw)) return null;
     const info = Inventory.ingredientInfo(name);
-    return RecipeUnits.ingredientAmount(raw,name,info.unit);
+    return RecipeUnits.ingredientAmount(quantity,name,info.unit);
   }
   function generate(recipes,selections,unitSystem = "metric") {
     const plan = currentPlan(recipes,selections);
@@ -71,7 +67,8 @@ const ShoppingList = (() => {
         const safe = parsed && Number.isFinite(parsed.amount * scale);
         const dimension = parsed?.dimension === "count:tin" ? "count:can" : parsed?.dimension;
         const id = JSON.stringify([info.id || ingredient.name.toLowerCase(),safe ? dimension : "text",safe ? "" : [recipe.id,ingredientIndex,originalQuantity]]);
-        const note = !safe && scale !== 1 ? `Check amount for ${recipe.servings} servings` : "";
+        const note = !safe && scale !== 1 && !RecipeUnits.canScaleQuantity(ingredient.quantity,scale)
+          ? `Check amount for ${recipe.servings} servings` : "";
         if(!groups.has(id)) groups.set(id,{id,name:info.name || ingredient.name,amount:0,dimension:safe ? dimension : null,quantity,sourceUnits:[],sources:[],warning:"",checked:false});
         const group = groups.get(id);
         if(safe) {
@@ -92,16 +89,20 @@ const ShoppingList = (() => {
     const checks = new Map(previous.map(item => [item.id,item]));
     const items = generate(recipes,plan).map(item => {
       const previous = checks.get(item.id);
-      // Display rules may change while the underlying amount stays the same,
-      // for example a saved 4.93 mL of pepper now shown as 1 tsp. Compare the
-      // normalized measures at display precision before clearing a checkmark.
-      const before = previous && measure(previous.quantity,item.name);
-      const after = measure(item.quantity,item.name);
-      const unchanged = previous?.quantity === item.quantity || Boolean(before && after && before.dimension === after.dimension &&
-        RecipeUnits.formatShoppingAmount(before.amount,before.dimension,"metric") === RecipeUnits.formatShoppingAmount(after.amount,after.dimension,"metric"));
+      const unchanged = previous && (previous.quantity === item.quantity || sameDisplayedAmount(previous.quantity,item.quantity,item.name));
       return {...item,checked:previous?.checked === true && unchanged};
     });
     return {selections:plan,items,generated:signature(plan),unitSystem,defaultUnitSystem:RecipeUnits.defaultSystem()};
+  }
+  function sameDisplayedAmount(previous,quantity,name) {
+    const before = measure(previous,name);
+    const after = measure(quantity,name);
+    if(!before || !after || before.dimension !== after.dimension) return false;
+    // Compare using the original display precision when a decimal becomes a
+    // fraction, or use metric when the display unit itself changes.
+    const options = before.unit === after.unit ? {ingredient:name,sourceUnits:[after.unit],decimal:true} : undefined;
+    const display = amount => RecipeUnits.formatShoppingAmount(amount,before.dimension,"metric",options);
+    return display(before.amount) === display(after.amount);
   }
   function setRecipe(recipe,servings = RecipeUnits.recipeServings(recipe)) {
     const state = getState();
@@ -138,7 +139,8 @@ const ShoppingList = (() => {
     return updated;
   }
   function listText(state = getState()) {
-    return displayItems(state).filter(item => !item.checked).map(item => `${item.name} — ${item.quantity}`).join("\n");
+    const text = displayItems(state).filter(item => !item.checked).map(item => `${item.name} — ${item.quantity}`).join("\n");
+    return Forms.displayText(text);
   }
   function sourceText(item) {
     return item.sources.map(source => `${source.title}: ${source.quantity}${source.note ? ` (${source.note})` : ""}`).join(" · ");
@@ -146,9 +148,9 @@ const ShoppingList = (() => {
   function renderItems(items) {
     return items.map((item,index) => `<li class="shopping-item">
       <label class="shopping-item-label"><input type="checkbox" data-shopping-check="${index}" data-shopping-item-id="${escape(item.id)}" ${item.checked ? "checked" : ""}><span>
-        <strong>${escape(item.name)}</strong> <span class="shopping-item-quantity">${escape(item.quantity)}</span>
-        <small class="shopping-item-warning"${item.warning ? "" : " hidden"}>${escape(item.warning)}</small>
-        <small class="shopping-item-sources">${escape(sourceText(item))}</small>
+        <strong>${Forms.escapeDisplayText(item.name)}</strong> <span class="shopping-item-quantity">${Forms.escapeDisplayText(item.quantity)}</span>
+        <small class="shopping-item-warning"${item.warning ? "" : " hidden"}>${Forms.escapeDisplayText(item.warning)}</small>
+        <small class="shopping-item-sources">${Forms.escapeDisplayText(sourceText(item))}</small>
       </span></label>
     </li>`).join("");
   }
@@ -172,9 +174,9 @@ const ShoppingList = (() => {
           <p class="shopping-search-status" id="shopping-search-status" role="status"></p>
           <ul class="shopping-search-results" id="shopping-search-results" aria-label="Recipe search results" role="list" hidden></ul>
           ${plan.length ? `<ul class="shopping-selected" aria-label="Selected recipes" role="list">${plan.map(recipe => `<li class="shopping-recipe">
-            <strong>${escape(recipe.title)}</strong>
-            ${recipe.baseServings ? `<label class="shopping-recipe-controls">Servings<input class="input" data-shopping-servings="${escape(recipe.id)}" aria-label="Servings for ${escape(recipe.title)}" type="number" min="1" max="1000000" step="1" value="${recipe.servings}" required></label>` : `<small class="shopping-recipe-controls">Original amounts</small>`}
-            <button type="button" class="button button-ghost shopping-recipe-action" data-shopping-remove="${escape(recipe.id)}" aria-label="Remove ${escape(recipe.title)}">Remove</button>
+            <strong>${Forms.escapeDisplayText(recipe.title)}</strong>
+            ${recipe.baseServings ? `<label class="shopping-recipe-controls">Servings<input class="input" data-shopping-servings="${escape(recipe.id)}" aria-label="Servings for ${Forms.escapeDisplayText(recipe.title)}" type="number" min="1" max="1000000" step="1" value="${recipe.servings}" required></label>` : `<small class="shopping-recipe-controls">Original amounts</small>`}
+            <button type="button" class="button button-ghost shopping-recipe-action" data-shopping-remove="${escape(recipe.id)}" aria-label="Remove ${Forms.escapeDisplayText(recipe.title)}">Remove</button>
           </li>`).join("")}</ul>` : ""}
         </section>
         <section class="card shopping-list-card" aria-labelledby="shopping-list-heading">
@@ -209,10 +211,12 @@ const ShoppingList = (() => {
 
     function updateSearch() {
       const query = search.value.trim().toLocaleLowerCase();
-      const matches = query ? available.filter(recipe => recipe.title.toLocaleLowerCase().includes(query)) : [];
+      const matches = query ? available.filter(({title}) =>
+        title.toLocaleLowerCase().includes(query) || Forms.displayText(title).toLocaleLowerCase().includes(query)
+      ) : [];
       searchResults.innerHTML = matches.map(recipe => `<li class="shopping-recipe">
-        <strong>${escape(recipe.title)}</strong>
-        <button type="button" class="button button-ghost shopping-recipe-action" data-shopping-add="${escape(recipe.id)}" aria-label="Add ${escape(recipe.title)}">Add</button>
+        <strong>${Forms.escapeDisplayText(recipe.title)}</strong>
+        <button type="button" class="button button-ghost shopping-recipe-action" data-shopping-add="${escape(recipe.id)}" aria-label="Add ${Forms.escapeDisplayText(recipe.title)}">Add</button>
       </li>`).join("");
       searchResults.hidden = !matches.length;
       searchStatus.textContent = query ? (matches.length ? `${matches.length} ${matches.length === 1 ? "match" : "matches"}` : "No available recipes match your search.") : "";
@@ -235,10 +239,10 @@ const ShoppingList = (() => {
         const warning = row.querySelector(".shopping-item-warning");
         check.dataset.shoppingItemId = item.id;
         check.checked = item.checked;
-        row.querySelector("strong").textContent = item.name;
-        row.querySelector(".shopping-item-quantity").textContent = item.quantity;
-        row.querySelector(".shopping-item-sources").textContent = sourceText(item);
-        warning.textContent = item.warning;
+        row.querySelector("strong").textContent = Forms.displayText(item.name);
+        row.querySelector(".shopping-item-quantity").textContent = Forms.displayText(item.quantity);
+        row.querySelector(".shopping-item-sources").textContent = Forms.displayText(sourceText(item));
+        warning.textContent = Forms.displayText(item.warning);
         warning.hidden = !item.warning;
       });
       refreshProgress(items);

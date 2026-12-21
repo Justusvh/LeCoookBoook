@@ -7,6 +7,7 @@ const path = require("node:path");
 
 const source = readFileSync(path.join(__dirname, "..", "frontend", "recipeService.js"), "utf8");
 const appSource = readFileSync(path.join(__dirname, "..", "frontend", "app.js"), "utf8");
+const formsSource = readFileSync(path.join(__dirname, "..", "frontend", "forms.js"), "utf8");
 const configSource = readFileSync(path.join(__dirname, "..", "frontend", "config.js"), "utf8");
 const htmlSource = readFileSync(path.join(__dirname, "..", "index.html"), "utf8");
 const oauthCacheSource = readFileSync(path.join(__dirname, "..", "frontend", "driveOAuthCache.js"), "utf8");
@@ -340,7 +341,7 @@ function driveAuthorization({initialize=async()=>[recipe("shared")]}={}) {
   const appForTest=appSource.replace("function route() {","function route() { return;")
     .replace("return {init,toast};",`return {restoreDriveConnection,connectDrive,driveErrorMessage,recipes:()=>recipes};`);
   assert.notEqual(appForTest,appSource);
-  const {app:api,cache}=vm.runInContext(`${oauthCacheSource}\n${appForTest}\n({app:App,cache:DriveOAuthCache});`,context);
+  const {app:api,cache}=vm.runInContext(`${oauthCacheSource}\n${formsSource}\n${appForTest}\n({app:App,cache:DriveOAuthCache});`,context);
   cache.save({access_token:"cached-token",expires_at:1500});
   return {
     api,cache,driveButton,initializations,prompts,redirects,disconnects:()=>disconnects,

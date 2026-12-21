@@ -5,6 +5,7 @@ const {test} = require("node:test");
 const {runInNewContext} = require("node:vm");
 
 const source=readFileSync(join(__dirname,"..","frontend","app.js"),"utf8");
+const formsSource=readFileSync(join(__dirname,"..","frontend","forms.js"),"utf8");
 const draft={id:"spinach",title:"Creamed Spinach",origin:"Unspecified",ingredients:[],steps:[]};
 
 function saveWorkflow({shared=false,records=[],save=async recipe=>recipe,approve=true}={}) {
@@ -21,7 +22,7 @@ function saveWorkflow({shared=false,records=[],save=async recipe=>recipe,approve
     recovery:id=>manualRecipeDrafts.get(id)
   };`);
   assert.notEqual(exposed,source);
-  const api=runInNewContext(exposed+"\nApp;",{
+  const api=runInNewContext(`${formsSource}\n${exposed}\nApp;`,{
     Error,console,location,confirm:()=>{confirmations++;return approve;},
     document:{
       getElementById:id=>id==="toast-region" ? {appendChild:node=>messages.push(node.textContent)} : {},
@@ -29,7 +30,6 @@ function saveWorkflow({shared=false,records=[],save=async recipe=>recipe,approve
     },
     window:{addEventListener:(type,fn)=>listeners.set(type,fn),removeEventListener:type=>listeners.delete(type)},
     setTimeout:()=>0,
-    Forms:{recipeId:title=>title.toLowerCase().replace(/\s+/g,"-"),escapeHtml:value=>value.replaceAll("<","&lt;")},
     Inventory:{originKey:value=>value.toLowerCase(),originName:value=>value,originColors:()=>({}),registerOrigin(){}},
     RecipeService:{
       async save(recipe) { writes.push(recipe); return await save(recipe); },

@@ -295,10 +295,10 @@ const App = (() => {
   function approveRecipeOverwrite(conflict, draftTitle) {
     if(!conflict) return true;
     if(!canModifyRecipe(conflict)) {
-      alert(`A recipe named “${conflict.title}” already exists and belongs to another author. You can’t overwrite it.`);
+      alert(`A recipe named “${Forms.displayText(conflict.title)}” already exists and belongs to another author. You can’t overwrite it.`);
       return false;
     }
-    return confirm(`A recipe named “${conflict.title}” already exists.\n\nSaving “${draftTitle}” will overwrite it. Continue?`);
+    return confirm(`A recipe named “${Forms.displayText(conflict.title)}” already exists.\n\nSaving “${Forms.displayText(draftTitle)}” will overwrite it. Continue?`);
   }
   function route() {
     const nextHash=location.hash==="#/import" ? "#/add/import" : location.hash||"#/";
@@ -381,9 +381,11 @@ const App = (() => {
     const searchMatches=recipes.map(recipe=>{
       const cuisine=Inventory.originName(recipe.origin,cuisineNames);
       return {recipe,cuisine,cuisineKey:Inventory.originKey(cuisine),potCount:recipePotCount(recipe),category:CookbookSettings.categoryName(recipe.category)};
-    }).filter(({recipe,cuisine,category})=>!query||
-      `${recipe.title} ${recipe.origin} ${cuisine} ${dietaryLabels(recipe.meat_type).join(" ")} ${category}`.toLowerCase().includes(query)
-    ).map(item=>({
+    }).filter(({recipe,cuisine,category})=>{
+      if(!query) return true;
+      const text=`${recipe.title} ${recipe.origin} ${cuisine} ${dietaryLabels(recipe.meat_type).join(" ")} ${category}`;
+      return text.toLowerCase().includes(query)||Forms.displayText(text).toLowerCase().includes(query);
+    }).map(item=>({
       ...item,
       excludedBy:activeFilters.filter(key=>!filter[key].some(value=>filterGroups[key].matches(item,value)))
     }));
@@ -417,7 +419,7 @@ const App = (() => {
           ${filterMenus}
         </div>
       </div>
-      ${filtered.length?`<div class="recipe-groups">${groups.map((group,index)=>`<section class="recipe-category-group" aria-labelledby="recipe-category-${index}"><h2 class="recipe-category-heading" id="recipe-category-${index}">${Forms.escapeHtml(group.category)}</h2><div class="recipe-grid ${layout==="list"?"list":""}" id="${index?`recipe-grid-${index}`:"recipe-grid"}">${group.items.map(({recipe,cuisine})=>card(recipe,cuisine,cuisineColors)).join("")}</div></section>`).join("")}</div>`:managedCatalogNotice()&&!recipes.length?"":`<div class="empty-state"><div class="empty-icon" aria-hidden="true">🥣</div><h2>${recipes.length?"No recipes match your search and filters.":canAdd?"Add your first recipe to get started.":"No recipes have been added yet."}</h2>${canAdd?'<button class="button button-primary" id="empty-add">Add Recipe</button>':""}</div>`}</main>`);
+      ${filtered.length?`<div class="recipe-groups">${groups.map((group,index)=>`<section class="recipe-category-group" aria-labelledby="recipe-category-${index}"><h2 class="recipe-category-heading" id="recipe-category-${index}">${Forms.escapeDisplayText(group.category)}</h2><div class="recipe-grid ${layout==="list"?"list":""}" id="${index?`recipe-grid-${index}`:"recipe-grid"}">${group.items.map(({recipe,cuisine})=>card(recipe,cuisine,cuisineColors)).join("")}</div></section>`).join("")}</div>`:managedCatalogNotice()&&!recipes.length?"":`<div class="empty-state"><div class="empty-icon" aria-hidden="true">🥣</div><h2>${recipes.length?"No recipes match your search and filters.":canAdd?"Add your first recipe to get started.":"No recipes have been added yet."}</h2>${canAdd?'<button class="button button-primary" id="empty-add">Add Recipe</button>':""}</div>`}</main>`);
     bindShell();
     document.getElementById("add-recipe")?.addEventListener("click",()=>location.hash="#/add");
     document.getElementById("empty-add")?.addEventListener("click",()=>location.hash="#/add");
@@ -496,10 +498,10 @@ const App = (() => {
     const inputType=thresholdFilters.has(key)?"radio":"checkbox";
     const choices=options.map(value=>`<label class="filter-choice">
       <input type="${inputType}" name="filter-${key}" data-filter-option="${key}" value="${Forms.escapeHtml(value)}" ${selected.includes(value)?"checked":""}>
-      <span>${Forms.escapeHtml(filterOptionLabel(key,value))}</span>
+      <span>${Forms.escapeDisplayText(filterOptionLabel(key,value))}</span>
     </label>`).join("");
     return `<details class="filter-select" data-filter="${key}">
-      <summary class="input filter-summary" title="${Forms.escapeHtml(title)}"><span class="filter-summary-text">${Forms.escapeHtml(summary)}</span></summary>
+      <summary class="input filter-summary" title="${Forms.escapeDisplayText(title)}"><span class="filter-summary-text">${Forms.escapeDisplayText(summary)}</span></summary>
       <div class="filter-menu">
         ${choices?`<fieldset class="filter-choices"><legend class="sr-only">${Forms.escapeHtml(label)}</legend>${choices}</fieldset>`:`<p class="filter-empty">No matching options.</p>`}
         <button type="button" class="filter-clear" data-clear-filter="${key}" ${selected.length?"":"disabled"}>Clear selection</button>
@@ -509,9 +511,9 @@ const App = (() => {
   function recipeArtwork(recipe,fallbackClass,{lazy=false}={}) {
     const pending=appsScriptDrive()?RecipePhotos.deferredCover(recipe):"";
     const source=pending?"":RecipePhotos.cover(recipe);
-    if(source) return `<img src="${Forms.escapeHtml(source)}" alt="${Forms.escapeHtml(recipe.title)}" referrerpolicy="no-referrer"${lazy?' loading="lazy"':""}>`;
-    const deferred=pending?` data-photo-path="${Forms.escapeHtml(pending)}" data-photo-recipe="${Forms.escapeHtml(recipe.id)}" data-photo-alt="${Forms.escapeHtml(recipe.title)}"${lazy?" data-lazy-photo":""}`:"";
-    return `<span class="${fallbackClass}"${deferred}>${Forms.escapeHtml(recipe.imageEmoji||"🍽️")}</span>`;
+    if(source) return `<img src="${Forms.escapeHtml(source)}" alt="${Forms.escapeDisplayText(recipe.title)}" referrerpolicy="no-referrer"${lazy?' loading="lazy"':""}>`;
+    const deferred=pending?` data-photo-path="${Forms.escapeHtml(pending)}" data-photo-recipe="${Forms.escapeHtml(recipe.id)}" data-photo-alt="${Forms.escapeDisplayText(recipe.title)}"${lazy?" data-lazy-photo":""}`:"";
+    return `<span class="${fallbackClass}"${deferred}>${Forms.escapeDisplayText(recipe.imageEmoji||"🍽️")}</span>`;
   }
   function dietaryLabels(meatType) { return meatType==="Vegan"?["Vegan","Vegetarian"]:[meatType]; }
   function advancePrepText(recipe,system) {
@@ -525,9 +527,9 @@ const App = (() => {
   function card(r, cuisine, cuisineColors) {
     const length=formatRecipeLength(r.cook_time);
     const note=typeof r.advance_prep_note==="string"?r.advance_prep_note.trim():"";
-    const badge=r.advance_prep===true?`<span class="advance-prep-badge" title="${Forms.escapeHtml(note||"Prepare some steps hours or a day before cooking.")}"><span aria-hidden="true">◷</span> Advance prep</span>`:"";
+    const badge=r.advance_prep===true?`<span class="advance-prep-badge" title="${Forms.escapeDisplayText(note||"Prepare some steps hours or a day before cooking.")}"><span aria-hidden="true">◷</span> Advance prep</span>`:"";
     const spicy=r.spicy===true?`<span class="recipe-card-markers" role="img" aria-label="Spicy" title="Spicy">🌶️</span>`:"";
-    return `<article class="card recipe-card" data-id="${Forms.escapeHtml(r.id)}"><div class="cuisine-strip" style="background:${Forms.escapeHtml(cuisineColors[cuisine]||"#F59E0B")}"></div><div class="card-image">${recipeArtwork(r,"card-placeholder",{lazy:true})}${badge}</div><div class="card-body"><div class="card-title-row"><h3>${Forms.escapeHtml(r.title)}</h3><span class="rating">★ ${Forms.escapeHtml(r.rating)}</span></div><p class="recipe-category-label">${Forms.escapeHtml(CookbookSettings.categoryName(r.category))}</p><div class="card-meta">${length?`<span class="time-mention">${length}</span>`:""}<span class="card-diets">${Forms.escapeHtml(r.meat_type)}</span>${spicy}</div></div></article>`;
+    return `<article class="card recipe-card" data-id="${Forms.escapeHtml(r.id)}"><div class="cuisine-strip" style="background:${Forms.escapeHtml(cuisineColors[cuisine]||"#F59E0B")}"></div><div class="card-image">${recipeArtwork(r,"card-placeholder",{lazy:true})}${badge}</div><div class="card-body"><div class="card-title-row"><h3>${Forms.escapeDisplayText(r.title)}</h3><span class="rating">★ ${Forms.escapeHtml(r.rating)}</span></div><p class="recipe-category-label">${Forms.escapeDisplayText(CookbookSettings.categoryName(r.category))}</p><div class="card-meta">${length?`<span class="time-mention">${length}</span>`:""}<span class="card-diets">${Forms.escapeHtml(r.meat_type)}</span>${spicy}</div></div></article>`;
   }
   function detailStep(step,index,instruction,componentNotes) {
     const number=index+1;
@@ -539,7 +541,7 @@ const App = (() => {
     return `<div class="step-item" id="recipe-step-${number}"><div class="step-number">${number}</div><div><strong class="recipe-step-instruction cook-step-instruction">${instruction}</strong>${duration}${componentNotes}</div></div>`;
   }
   function detailIngredient(ingredient,index,system,scale,steps) {
-    const name=Forms.escapeHtml(ingredient.name);
+    const name=Forms.escapeDisplayText(ingredient.name);
     const linked=steps?.length>0;
     const tag=linked?"button":"div";
     const toggle=linked
@@ -549,7 +551,7 @@ const App = (() => {
     const prep=ingredient.prep ? `<small class="ingredient-prep" data-prep-index="${index}">${Forms.highlightRecipeText(ingredient.prep,system)}</small>` : "";
     return `<${tag} class="ingredient-row${linked?" ingredient-step-toggle":""}"${toggle}>
       <span>${name}${prep}</span>
-      <strong class="ingredient-amount" data-ingredient-index="${index}">${Forms.escapeHtml(RecipeUnits.formatRecipeQuantity(ingredient.quantity,system,scale,ingredient))}</strong>${stepLabel}
+      <strong class="ingredient-amount" data-ingredient-index="${index}">${Forms.escapeDisplayText(RecipeUnits.formatRecipeQuantity(ingredient.quantity,system,scale,ingredient))}</strong>${stepLabel}
     </${tag}>`;
   }
   function ingredientRows(recipe,system,scale,ingredientSteps=new Map()) {
@@ -562,7 +564,7 @@ const App = (() => {
     });
     const hasSections=[...groups.keys()].some(Boolean);
     return [...groups].map(([title,rows])=>{
-      return hasSections?`<section class="recipe-ingredient-section"><h3>${Forms.escapeHtml(title||"Other ingredients")}</h3>${rows}</section>`:rows;
+      return hasSections?`<section class="recipe-ingredient-section"><h3>${Forms.escapeDisplayText(title||"Other ingredients")}</h3>${rows}</section>`:rows;
     }).join("");
   }
   function detailSteps(recipe,system) {
@@ -588,14 +590,14 @@ const App = (() => {
         }
         const mentions=[...ingredients,...linked.filter(({ingredient})=>!ingredient),...preparedMentions];
         const componentNotes=[
-          ...prepared.map(({name,stepNumber})=>`Uses <strong>${Forms.escapeHtml(name)}</strong> from step ${stepNumber}`),
-          ...(output?[`Makes <strong>${Forms.escapeHtml(output.name)}</strong>`]:[])
+          ...prepared.map(({name,stepNumber})=>`Uses <strong>${Forms.escapeDisplayText(name)}</strong> from step ${stepNumber}`),
+          ...(output?[`Makes <strong>${Forms.escapeDisplayText(output.name)}</strong>`]:[])
         ].map(note=>`<p class="step-component-note">${note}</p>`).join("");
         const instruction=units=>Forms.highlightIngredients(action,mentions,permanent,units);
         instructions.push(instruction);
         return detailStep(item,index,instruction(system),componentNotes);
       }).join("");
-      return hasSections?`<section class="recipe-step-section"><h3>${Forms.escapeHtml(group.title||"Other steps")}</h3>${rows}</section>`:rows;
+      return hasSections?`<section class="recipe-step-section"><h3>${Forms.escapeDisplayText(group.title||"Other steps")}</h3>${rows}</section>`:rows;
     }).join("");
     return {html,ingredientSteps,instructions};
   }
@@ -658,7 +660,7 @@ const App = (() => {
       }
       amounts.forEach(amount=>{
         const ingredient=recipe.ingredients[Number(amount.dataset.ingredientIndex)];
-        amount.textContent=RecipeUnits.formatRecipeQuantity(ingredient.quantity,system,scale,ingredient);
+        amount.textContent=Forms.displayText(RecipeUnits.formatRecipeQuantity(ingredient.quantity,system,scale,ingredient));
       });
       syncShoppingButton(shoppingButton,ShoppingList.hasRecipe(recipe,servings));
     }
@@ -844,7 +846,7 @@ const App = (() => {
     if(!manualRecipeDrafts.size) return "";
     return `<section class="recipe-save-status recipe-save-drafts" aria-labelledby="recipe-save-drafts-heading">
       <h2 id="recipe-save-drafts-heading">Recipe drafts</h2>
-      <ul>${[...manualRecipeDrafts].map(([id,{recipe,error}])=>`<li><a href="#/recipe/${encodeURIComponent(id)}">${Forms.escapeHtml(recipe.title)}</a> <span>${error?"Save needs attention":"Saving…"}</span></li>`).join("")}</ul>
+      <ul>${[...manualRecipeDrafts].map(([id,{recipe,error}])=>`<li><a href="#/recipe/${encodeURIComponent(id)}">${Forms.escapeDisplayText(recipe.title)}</a> <span>${error?"Save needs attention":"Saving…"}</span></li>`).join("")}</ul>
     </section>`;
   }
   function renderPendingReview() {
@@ -853,7 +855,7 @@ const App = (() => {
     if(!pending.length) return "";
     return `<section class="card recipe-save-status recipe-save-drafts" aria-labelledby="pending-review-heading">
       <h2 id="pending-review-heading">Pending review</h2>
-      <ul>${pending.map(recipe=>`<li><a href="#/recipe/${encodeURIComponent(recipe.id)}">${Forms.escapeHtml(recipe.title)}</a></li>`).join("")}</ul>
+      <ul>${pending.map(recipe=>`<li><a href="#/recipe/${encodeURIComponent(recipe.id)}">${Forms.escapeDisplayText(recipe.title)}</a></li>`).join("")}</ul>
     </section>`;
   }
   function renderDetail(id) {
@@ -884,20 +886,20 @@ const App = (() => {
         </div>
       </div>
       ${draft?draft.error?`<section class="recipe-save-status" data-state="error" aria-label="Recipe draft">
-        <p role="alert">${Forms.escapeHtml(draft.error)}</p>
+        <p role="alert">${Forms.escapeDisplayText(draft.error)}</p>
         <p>Your submitted draft is available here, including its photos.</p>
         <button type="button" class="button button-ghost" id="discard-recipe-draft">Discard draft</button>
       </section>`:`<p class="recipe-save-status" id="recipe-save-pending" role="status">Saving recipe…</p>`:""}
       ${pendingReview?'<p class="recipe-save-status" role="status">Pending review. Visitors will see this version after it is approved and published.</p>':""}
       <header class="card recipe-overview ${photo?"with-photo":""}">
         <div class="recipe-summary">
-          ${photo?"":`<span class="recipe-mark" aria-hidden="true">${Forms.escapeHtml(r.imageEmoji||"🍽️")}</span>`}
+          ${photo?"":`<span class="recipe-mark" aria-hidden="true">${Forms.escapeDisplayText(r.imageEmoji||"🍽️")}</span>`}
           <div class="recipe-summary-text">
-            <h1>${Forms.escapeHtml(r.title)}</h1>
+            <h1>${Forms.escapeDisplayText(r.title)}</h1>
             <div class="recipe-facts">
-              <span class="tag">${Forms.escapeHtml(CookbookSettings.categoryName(r.category))}</span>
+              <span class="tag">${Forms.escapeDisplayText(CookbookSettings.categoryName(r.category))}</span>
               ${length?`<span class="tag time-mention">${length}</span>`:""}
-              <span class="tag" style="border-left:4px solid ${Forms.escapeHtml(cuisineColors[cuisine]||"#F59E0B")}">${Forms.escapeHtml(cuisine)}</span>
+              <span class="tag" style="border-left:4px solid ${Forms.escapeHtml(cuisineColors[cuisine]||"#F59E0B")}">${Forms.escapeDisplayText(cuisine)}</span>
               <span class="tag">${Forms.escapeHtml(r.meat_type)}</span>
               ${potCount===null?"":`<span class="tag">${potCount} ${potCount===1?"pot":"pots"}</span>`}
               ${renderRecipeRating(r,locked||!canRateRecipe(r))}
@@ -958,7 +960,7 @@ const App = (() => {
   async function publishReviewedRecipe(recipe,button) {
     if(pendingRecipeChange!==null||savingSettings||pendingRatings.has(recipe.id)) return;
     if(driveSessionExpired()) { toast(sessionExpiredMessage()); return; }
-    if(!confirm(`Publish “${recipe.title}” to the public cookbook?`)) return;
+    if(!confirm(`Publish “${Forms.displayText(recipe.title)}” to the public cookbook?`)) return;
     pendingRecipeChange=recipe.id;
     button.disabled=true;
     try {
@@ -995,7 +997,7 @@ const App = (() => {
         </div>
         ${Forms.renderEditorActions()}
       </header>
-      ${draft?.error?`<p class="recipe-save-status" data-state="error">${Forms.escapeHtml(draft.error)}</p>`:""}
+      ${draft?.error?`<p class="recipe-save-status" data-state="error">${Forms.escapeDisplayText(draft.error)}</p>`:""}
       ${Forms.renderEditor(recipe,cuisineNames)}
     </main>`);
     bindShell(()=>!driveSessionExpired()&&(savedRecipe?canModifyRecipe(savedRecipe):canAddRecipe())?"editor":"access");
@@ -1032,7 +1034,7 @@ const App = (() => {
       }
       if(connectingDrive) { toast("Wait for Google Drive to finish connecting, then try again."); return; }
       if(driveSessionExpired()) { toast(sessionExpiredMessage()); return; }
-      const warnings=[withdrawing?`Withdraw the draft for “${recipe.title}”?`:`Are you sure you want to delete “${recipe.title}”?`];
+      const warnings=[withdrawing?`Withdraw the draft for “${Forms.displayText(recipe.title)}”?`:`Are you sure you want to delete “${Forms.displayText(recipe.title)}”?`];
       if(driveConnected&&!withdrawing) warnings.push("This removes the recipe from the shared Google Drive collection.");
       if(isDirty()) warnings.push("Your unsaved changes will also be lost.");
       if(!confirm(warnings.join("\n\n"))) return;
@@ -1258,9 +1260,9 @@ const App = (() => {
   }
   function categorySettingRow(name="") {
     return `<div class="cookbook-category-row"${name?"":" data-new-category"}>
-      <button type="button" class="category-drag-handle" data-category-drag draggable="true" aria-label="Reorder ${Forms.escapeHtml(name||"new category")}" aria-describedby="category-reorder-help" title="Reorder category">⋮⋮</button>
+      <button type="button" class="category-drag-handle" data-category-drag draggable="true" aria-label="Reorder ${Forms.escapeDisplayText(name||"new category")}" aria-describedby="category-reorder-help" title="Reorder category">⋮⋮</button>
       <input class="input cookbook-category-name" value="${Forms.escapeHtml(name)}" placeholder="Category name" aria-label="Category name" maxlength="80" required>
-      <button type="button" class="icon-button category-remove" data-remove-category aria-label="${Forms.escapeHtml(name?`Remove ${name} category option`:"Remove category option")}" title="Remove category option">
+      <button type="button" class="icon-button category-remove" data-remove-category aria-label="${Forms.escapeDisplayText(name?`Remove ${name} category option`:"Remove category option")}" title="Remove category option">
         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3m3 0-1 13H7L6 7m4 4v5m4-5v5"/></svg>
       </button>
     </div>`;
@@ -1268,7 +1270,7 @@ const App = (() => {
   function cuisineColorRow(name="",color="#F59E0B") {
     return `<div class="cuisine-color-row">
       <input class="input cuisine-name" value="${Forms.escapeHtml(name)}" placeholder="Cuisine" aria-label="Cuisine name">
-      <input type="color" class="cuisine-color" value="${Forms.escapeHtml(color)}" aria-label="${Forms.escapeHtml(name?`${name} color`:"Cuisine color")}">
+      <input type="color" class="cuisine-color" value="${Forms.escapeHtml(color)}" aria-label="${Forms.escapeDisplayText(name?`${name} color`:"Cuisine color")}">
     </div>`;
   }
   function renderCookbookSettings(cookbook) {
@@ -1303,7 +1305,7 @@ const App = (() => {
       const inputs=categoryInputs();
       const input=row.querySelector(".cookbook-category-name");
       const name=input.value.trim()||"New category";
-      reorderStatus.textContent=`${name} moved to position ${inputs.indexOf(input)+1} of ${inputs.length}.`;
+      reorderStatus.textContent=`${Forms.displayText(name)} moved to position ${inputs.indexOf(input)+1} of ${inputs.length}.`;
       markEdited();
       saveCategories();
     });
@@ -1377,7 +1379,7 @@ const App = (() => {
   }
   function permanentIngredientRows(ingredients) {
     return ingredients.map((name,index)=>{
-      const label=Forms.escapeHtml(name);
+      const label=Forms.escapeDisplayText(name);
       return `<li class="permanent-ingredient-row"><span>${label}</span>
         <button type="button" class="permanent-ingredient-remove" data-remove-permanent-ingredient="${index}" aria-label="Remove ${label}">×</button>
       </li>`;
@@ -2424,7 +2426,7 @@ const App = (() => {
   }
   function toast(message) {
     const region=document.getElementById("toast-region");
-    const el=document.createElement("div");el.className="toast";el.textContent=message;region.appendChild(el);
+    const el=document.createElement("div");el.className="toast";el.textContent=Forms.displayText(message);region.appendChild(el);
     setTimeout(()=>el.remove(),3500);
   }
   return {init,toast};

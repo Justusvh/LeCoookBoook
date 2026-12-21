@@ -81,7 +81,7 @@ test("the alternate system converts the most amounts, with the first convertible
   assert.equal(units.alternateSystem(recipe(["2 cloves","to taste","1,000 mL","1 can (400 g)"])),"");
 });
 
-test("scales known measures and counts before converting",()=>{
+test("scales quantities before converting familiar measures",()=>{
   const units=unitsWithSettings();
   assert.equal(units.formatQuantity("2 tbsp","metric",0.5),"14.8 mL");
   assert.equal(units.formatQuantity("1–2 tbsp","metric",2),"29.6–59.1 mL");
@@ -92,9 +92,26 @@ test("scales known measures and counts before converting",()=>{
   assert.equal(units.formatQuantity("1 can (400 g)","metric",2),"2 cans (400 g each)");
   assert.equal(units.formatQuantity("2 cans (400 g each)","us",0.5),"1 can (400 g)");
   assert.equal(units.formatQuantity("1 can (400 g)","us"),"1 can (400 g)");
-  assert.equal(units.formatQuantity("2 handfuls, chopped","metric",2),"2 handfuls, chopped");
+  assert.equal(units.formatQuantity("2 handfuls, chopped","metric",2),"4 handfuls, chopped");
   assert.equal(units.formatQuantity("to taste","metric",2),"to taste");
   assert.equal(units.formatQuantity("250 g","metric",2),"500 g");
+});
+
+test("custom units scale in every recipe and shopping display",()=>{
+  const units=unitsWithSettings();
+  for(const system of ["original","metric","imperial"]) {
+    assert.equal(units.formatRecipeQuantity("2 schmeckles",system,1),"2 schmeckles");
+    assert.equal(units.formatRecipeQuantity("2 schmeckles",system,2),"4 schmeckles");
+    assert.equal(units.formatRecipeQuantity("½–1 Esslöffel",system,2),"1–2 Esslöffel");
+    assert.equal(units.formatShoppingQuantity("1⁄2 heaped scoop",system,2),"1 heaped scoop");
+  }
+  assert.equal(units.alternateSystem({ingredients:[{quantity:"2 schmeckles"}]}),"");
+  assert.equal(units.ingredientAmount("2 schmeckles","Salt"),null);
+  assert.equal(units.canScaleQuantity("2 schmeckles",2),true);
+  for(const quantity of ["to taste","1,000 ml","1/0 cup","3–2 tbsp","1 cup plus 2 tbsp","2 cups or ½ L","2 tbsp (30 mL)"]) {
+    assert.equal(units.formatRecipeQuantity(quantity,"metric",2),quantity);
+    assert.equal(units.canScaleQuantity(quantity,2),false);
+  }
 });
 
 test("serving defaults and overrides require a valid source count",()=>{
@@ -162,7 +179,9 @@ test("shopping helpers retain counts and descriptive quantities without inferrin
   assert.equal(units.formatShoppingQuantity(2,"imperial",2),"4");
   assert.equal(units.formatShoppingAmount(3,"count:clove","imperial"),"3 cloves");
   assert.equal(units.formatShoppingAmount(2,"count:piece"),"2");
-  for(const quantity of ["to taste","1 packed cup","1 cup chopped","1,000 ml","1/0 cup","3–2 tbsp"]) {
+  assert.equal(units.formatShoppingQuantity("1 packed cup","imperial",2),"2 packed cup");
+  assert.equal(units.formatShoppingQuantity("1 cup chopped","imperial",2),"2 cup chopped");
+  for(const quantity of ["to taste","1,000 ml","1/0 cup","3–2 tbsp"]) {
     assert.equal(units.formatShoppingQuantity(quantity,"imperial",2),quantity);
   }
 });
@@ -298,7 +317,7 @@ test("ingredient-aware metric quantities use flour weights while stock stays liq
   assert.equal(units.formatRecipeQuantity("1 cup","metric",1,{name:"Chicken stock"}),"237 mL");
   assert.equal(units.formatShoppingQuantity("1 tbsp","metric",1,"All-purpose flour"),"1 tbsp");
   assert.equal(units.formatShoppingQuantity("1 tsp","metric",1,"Baking powder"),"1 tsp");
-  assert.equal(units.formatShoppingQuantity("1/2 tsp","metric",1,"Baking soda"),"0.5 tsp");
+  assert.equal(units.formatShoppingQuantity("1/2 tsp","metric",1,"Baking soda"),"½ tsp");
 });
 
 test("different flour types use their own exact-name references without generic flour matching",()=>{
@@ -335,7 +354,7 @@ test("known ingredient identities never alter original amounts, descriptive text
   assert.equal(units.formatRecipeQuantity("1 cup","original",2,"Flour"),"2 cups");
   assert.equal(units.formatShoppingQuantity("1 cup","original",1,"Flour"),"1 cup");
   assert.equal(units.formatRecipeQuantity("to taste","metric",2,"Flour"),"to taste");
-  assert.equal(units.formatRecipeQuantity("1 packed cup","metric",2,"Flour"),"1 packed cup");
+  assert.equal(units.formatRecipeQuantity("1 packed cup","metric",2,"Flour"),"2 packed cup");
   assert.equal(units.formatRecipeQuantity("2","metric",2,"Flour"),"4");
   assert.equal(units.formatShoppingQuantity("1 cup","metric",1,null),"237 mL");
   assert.equal(units.formatShoppingQuantity("1 cup","metric",1,{id:"flour"}),"237 mL");
@@ -377,7 +396,7 @@ test("recipe spoons stay practical in every system for dry, liquid and unknown i
     for(const name of ["Black pepper","Baking powder","Flour","Olive oil","Custom seasoning"]) {
       assert.equal(units.formatRecipeQuantity("½ tsp",system,1,{name}),"½ tsp");
       assert.equal(units.formatRecipeQuantity("1 tbsp",system,2,{name}),"2 tbsp");
-      assert.equal(units.formatRecipeQuantity("1–2 teaspoons",system,0.5,{name}),"0.5–1 tsp");
+      assert.equal(units.formatRecipeQuantity("1–2 teaspoons",system,0.5,{name}),"½–1 tsp");
       assert.equal(units.formatRecipeQuantity("1 tablespoon",system,10,{name}),"10 tbsp");
     }
   }
@@ -420,6 +439,20 @@ test("dry and unknown volumes retain source units without assuming a density",()
   assert.equal(units.ingredientAmount("1 teaspoon","Baking powder").unit,"tsp");
   assert.equal(units.ingredientAmount("4 grams","Baking powder").unit,"g");
   assert.equal(units.formatRecipeQuantity("1 cup","metric",1,"Vegetable broth"),"237 mL");
+});
+
+test("recipe and shopping displays retain common fractions in cups, spoons and counts",()=>{
+  const units=unitsWithSettings();
+  for(const system of ["metric","imperial"]) {
+    assert.equal(units.formatRecipeQuantity("1/3 cups",system,1,"Kalamata olives"),"⅓ cup");
+    assert.equal(units.formatRecipeQuantity("1/3 cup",system,4,"Kalamata olives"),"1 ⅓ cups");
+    assert.equal(units.formatRecipeQuantity("1/3–2/3 cup",system,1,"Kalamata olives"),"⅓–⅔ cup");
+    assert.equal(units.formatRecipeQuantity("1/2",system,1,"Onion"),"½");
+    assert.equal(units.formatRecipeQuantity("1 tsp",system,1/3,"Black pepper"),"⅓ tsp");
+    assert.equal(units.formatShoppingQuantity("0.32 cup",system,1,"Kalamata olives"),"0.32 cups");
+  }
+  assert.equal(units.formatRecipeQuantity("1/3 cups","original",1,"Kalamata olives"),"1/3 cups");
+  assert.equal(units.formatRecipeQuantity("2 cups","original",1/3,"Kalamata olives"),"⅔ cup");
 });
 
 test("preserved cup labels use displayed totals despite floating point accumulation",()=>{
