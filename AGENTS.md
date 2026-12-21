@@ -4,6 +4,23 @@
 
 Use the [development guide](docs/development.md) for local preview, tests, deployment setup, and recipe behavior.
 
+## Repository map
+
+[index.html](index.html) loads the browser app. [manifest.webmanifest](manifest.webmanifest) defines its home-screen install settings. [version.js](version.js) holds build metadata at the public URL used for release verification.
+
+| Folder | Start here for |
+| --- | --- |
+| [frontend/](frontend/AGENTS.md) | Browser routes, recipe editor, shopping and cooking, styling, and public configuration |
+| [assets/](assets/AGENTS.md) | App icons, page artwork, and built-in backgrounds |
+| [apps-script/](apps-script/AGENTS.md) | Live cookbook catalog, Drive storage, and contributor sign-in |
+| [backend/](backend/AGENTS.md) | Managed Node server for Google sign-in and Drive |
+| [deploy/](deploy/AGENTS.md) | Managed backend service templates and smoke checks |
+| [scripts/](scripts/AGENTS.md) | Build stamping and Pages staging |
+| [.github/](.github/AGENTS.md) | GitHub Actions for tests and Pages releases |
+| [tests/](tests/AGENTS.md) | Browser logic, storage contracts, and build regression tests |
+| [docs/](docs/AGENTS.md) | Development, setup, and rollout guides |
+| [vendor/](vendor/AGENTS.md) | Bundled emoji picker and data |
+
 ## Early development
 
 Support only the current implementation and data formats. When replacing behavior, remove the superseded paths and their tests in the affected area. Breaking changes are allowed. Destructive changes to live data require separate authorization.

@@ -20,7 +20,7 @@ function fixture(t) {
 
 function config(root) {
   const context = {window:{}};
-  runInNewContext(readFileSync(join(root, "config.js"), "utf8"), context);
+  runInNewContext(readFileSync(join(root, "frontend", "config.js"), "utf8"), context);
   return context.window.LECOOOKBOOOK_CONFIG;
 }
 
@@ -28,14 +28,22 @@ test("the Pages CLI includes local entry points and copies the production config
   const output = join(fixture(t), "site");
   const result = spawnSync(process.execPath, [join(root, "scripts", "stage-pages.cjs"), output], {encoding:"utf8"});
   assert.equal(result.status, 0, result.stderr);
-  assert.deepEqual(readFileSync(join(output, "config.js")), readFileSync(join(root, "config.js")));
+  assert.deepEqual(readFileSync(join(output, "frontend", "config.js")), readFileSync(join(root, "frontend", "config.js")));
   const html = readFileSync(join(output, "index.html"), "utf8");
   const assets = [...html.matchAll(/(?:src|href)="([^"?:]+\.(?:js|css|png|webmanifest))(?:\?[^"\s]*)?"/g)];
   assert.ok(assets.length > 10);
-  assert.ok(assets.some(([, file]) => file === "appInstall.js"), "missing app install script reference");
+  assert.ok(assets.some(([, file]) => file === "frontend/appInstall.js"), "missing app install script reference");
   for (const [, file] of assets) assert.ok(existsSync(join(output, file)), `missing ${file}`);
 
   const pagesURL = new URL("https://example.test/LeCoookBoook/");
+  const stylesheet = readFileSync(join(output, "frontend", "styles.css"), "utf8");
+  const defaultBackground = stylesheet.match(/--app-bg-image:\s*url\("([^"]+)"\)/)?.[1];
+  assert.ok(defaultBackground, "missing default background URL");
+  assert.equal(new URL(defaultBackground, new URL("frontend/styles.css", pagesURL)).href,
+    new URL("assets/backgrounds/default.png", pagesURL).href);
+  for (const file of ["default.png", "christmas.png", "easter.png"]) {
+    assert.ok(existsSync(join(output, "assets", "backgrounds", file)), `missing background ${file}`);
+  }
   const manifestLink = html.match(/<link\b(?=[^>]*\brel="manifest")[^>]*\bhref="([^"]+)"/)?.[1];
   assert.ok(manifestLink, "missing manifest link");
   const manifestURL = new URL(manifestLink, pagesURL);
@@ -58,20 +66,22 @@ test("the Pages CLI includes local entry points and copies the production config
   for (const file of ["apps-script", "backend", ".env", ".github", "docs", "tests"]) assert.equal(existsSync(join(output, file)), false);
 });
 
-test("preview changes only the staged config and excludes extra files from asset directories", t => {
+test("preview changes only the staged config and excludes unlisted files from public directories", t => {
   const folder = fixture(t);
   const source = stagePages({output:join(folder, "source")});
-  const original = readFileSync(join(source, "config.js"), "utf8").replace(/\r?\n/g, "\r\n");
-  writeFileSync(join(source, "config.js"), original);
-  writeFileSync(join(source, "assets", "secret.json"), "do not publish");
+  const configPath = join("frontend", "config.js");
+  const original = readFileSync(join(source, configPath), "utf8").replace(/\r?\n/g, "\r\n");
+  writeFileSync(join(source, configPath), original);
+  const extras = ["frontend/AGENTS.md", "assets/secret.json", "assets/backgrounds/AGENTS.md", "vendor/AGENTS.md"];
+  for (const file of extras) writeFileSync(join(source, file), "do not publish");
   const output = stagePages({root:source, output:join(folder, "preview"), backendOrigin:"https://preview.example.com:8443/",
     privacyPolicyURL:"https://preview.example.com/privacy.html?a=b"});
   const settings = config(output);
   assert.equal(settings.googleAuthBackendUrl, "https://preview.example.com:8443");
   assert.equal(settings.privacyPolicyUrl, "https://preview.example.com/privacy.html?a=b");
-  assert.equal(readFileSync(join(source, "config.js"), "utf8"), original);
-  assert.doesNotMatch(readFileSync(join(output, "config.js"), "utf8"), /(?<!\r)\n/);
-  assert.equal(existsSync(join(output, "assets", "secret.json")), false);
+  assert.equal(readFileSync(join(source, configPath), "utf8"), original);
+  assert.doesNotMatch(readFileSync(join(output, configPath), "utf8"), /(?<!\r)\n/);
+  for (const file of extras) assert.equal(existsSync(join(output, file)), false, `published ${file}`);
 });
 
 test("loopback is supported and invalid configuration and reused outputs are rejected", t => {

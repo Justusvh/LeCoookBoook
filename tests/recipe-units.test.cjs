@@ -4,8 +4,8 @@ const {join} = require("node:path");
 const {test} = require("node:test");
 const {runInNewContext} = require("node:vm");
 
-const source=readFileSync(join(__dirname,"..","recipeUnits.js"),"utf8");
-const inventorySource=readFileSync(join(__dirname,"..","inventory.js"),"utf8");
+const source=readFileSync(join(__dirname,"..","frontend","recipeUnits.js"),"utf8");
+const inventorySource=readFileSync(join(__dirname,"..","frontend","inventory.js"),"utf8");
 
 function unitsWithSettings(initial={}) {
   let settings=initial;

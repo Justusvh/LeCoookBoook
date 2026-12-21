@@ -9,10 +9,10 @@ const {stamp} = require("../scripts/stamp-version.cjs");
 const commit="1234567890abcdef1234567890abcdef12345678";
 const builtAt="2026-12-07T12:00:00.000Z";
 const html=`<!doctype html>
-<link rel="stylesheet" href="styles.css?v=old">
+<link rel="stylesheet" href="frontend/styles.css?v=old">
 <script src="version.js?v=dev"></script>
-<script src="config.js?v=old"></script>
-<script src="app.js?v=old"></script>
+<script src="frontend/config.js?v=old"></script>
+<script src="frontend/app.js?v=old"></script>
 `;
 
 function fixture(t,content=html) {
@@ -50,7 +50,7 @@ test("successive deployment runs increment visible versions and stamp every loca
   const page=readFileSync(join(root,"index.html"),"utf8");
   assert.equal(page.match(new RegExp(next.cacheKey,"g")).length,4);
   assert.ok(!page.includes(first.cacheKey));
-  assert.deepEqual([...page.matchAll(/src="([^?"]+)/g)].map(match=>match[1]),["version.js","config.js","app.js"]);
+  assert.deepEqual([...page.matchAll(/src="([^?"]+)/g)].map(match=>match[1]),["version.js","frontend/config.js","frontend/app.js"]);
 });
 
 test("cache stamping preserves external resources, route hashes, query data, comments and inline scripts",t=>{

@@ -3,14 +3,17 @@ const { dirname, join, resolve } = require("node:path");
 const { parseArgs } = require("node:util");
 
 const projectRoot = resolve(__dirname, "..");
+const configFile = "frontend/config.js";
 const publicFiles = [
-  "index.html", "styles.css", "app.js", "config.js", "cookbookConnection.js", "cookbookSettings.js",
-  "manifest.webmanifest", "appInstall.js",
-  "cookMode.js", "devRefresh.js", "driveOAuthCache.js", "emojiPicker.js", "forms.js", "inventory.js",
-  "recipeImport.js", "recipePhotos.js", "recipeService.js", "recipeUnits.js", "shoppingList.js", "version.js", "versionBadge.js",
+  "index.html", "manifest.webmanifest", "version.js",
+  "frontend/app.js", "frontend/appInstall.js", configFile, "frontend/cookMode.js",
+  "frontend/cookbookConnection.js", "frontend/cookbookSettings.js", "frontend/devRefresh.js",
+  "frontend/driveOAuthCache.js", "frontend/emojiPicker.js", "frontend/forms.js", "frontend/inventory.js",
+  "frontend/recipeImport.js", "frontend/recipePhotos.js", "frontend/recipeService.js", "frontend/recipeUnits.js",
+  "frontend/shoppingList.js", "frontend/styles.css", "frontend/versionBadge.js",
   "assets/recipes-title.png", "assets/settings.png", "assets/shopping-list.png",
   "assets/app-icon-192.png", "assets/app-icon-512.png", "assets/app-icon-maskable-512.png", "assets/apple-touch-icon.png",
-  "backgrounds/christmas.png", "backgrounds/default.png", "backgrounds/easter.png",
+  "assets/backgrounds/christmas.png", "assets/backgrounds/default.png", "assets/backgrounds/easter.png",
   "vendor/README.md", "vendor/emoji-picker-element-1.30.0/LICENSE", "vendor/emoji-picker-element-1.30.0/database.js",
   "vendor/emoji-picker-element-1.30.0/picker.js", "vendor/emoji-picker-element-data-1.9.0/LICENSE",
   "vendor/emoji-picker-element-data-1.9.0/en.json"
@@ -25,7 +28,7 @@ function parsePublicURL(value, label) {
 
 function updateConfig(source, field, value) {
   const property = new RegExp(`^([\\t ]*${field}:[\\t ]*)"(?:[^"\\\\]|\\\\.)*"(?=[\\t ]*,?[\\t ]*\\r?$)`, "gm");
-  if ([...source.matchAll(property)].length !== 1) throw new Error(`Expected one ${field} string in config.js.`);
+  if ([...source.matchAll(property)].length !== 1) throw new Error(`Expected one ${field} string in ${configFile}.`);
   return source.replace(property, (_, prefix) => prefix + JSON.stringify(value));
 }
 
@@ -39,7 +42,7 @@ function stagePages({root = projectRoot, output, backendOrigin, appsScriptURL, p
     if (realpathSync(path) !== path || !statSync(path).isFile()) throw new Error(`Expected a regular public file at ${file}.`);
     return {path, file};
   });
-  let config = readFileSync(join(source, "config.js"), "utf8");
+  let config = readFileSync(join(source, configFile), "utf8");
   if (backendOrigin !== undefined) {
     const url = parsePublicURL(backendOrigin, "The backend origin");
     const local = url.protocol === "http:" && ["localhost", "127.0.0.1"].includes(url.hostname);
@@ -68,7 +71,7 @@ function stagePages({root = projectRoot, output, backendOrigin, appsScriptURL, p
   for (const {path, file} of files) {
     const destination = join(target, file);
     mkdirSync(dirname(destination), {recursive:true});
-    if (file === "config.js" && (backendOrigin !== undefined || appsScriptURL !== undefined || privacyPolicyURL !== undefined)) {
+    if (file === configFile && (backendOrigin !== undefined || appsScriptURL !== undefined || privacyPolicyURL !== undefined)) {
       writeFileSync(destination, config, "utf8");
     } else copyFileSync(path, destination);
   }

@@ -20,4 +20,4 @@ Ask a cookbook contributor for an invitation. Sign in with the invited Gmail or 
 
 ## Working on the project
 
-Local setup, tests, and deployment are covered in the [development guide](docs/development.md).
+Use the [repository map](AGENTS.md#repository-map) to find code and the [development guide](docs/development.md) for local setup, tests, and deployment.

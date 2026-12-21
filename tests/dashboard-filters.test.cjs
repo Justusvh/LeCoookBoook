@@ -5,8 +5,8 @@ const {test} = require("node:test");
 const {runInNewContext} = require("node:vm");
 
 const dependencies = ["inventory.js","cookbookSettings.js","recipeUnits.js","forms.js"]
-  .map(file => readFileSync(join(__dirname,"..",file),"utf8")).join("\n");
-const appSource = readFileSync(join(__dirname,"..","app.js"),"utf8");
+  .map(file => readFileSync(join(__dirname,"..","frontend",file),"utf8")).join("\n");
+const appSource = readFileSync(join(__dirname,"..","frontend","app.js"),"utf8");
 const instrumented = appSource.replace("return {init,toast};",
   "return {renderDashboard,renderDetail,renderHelp,card,dietaryLabels,ingredientRows,detailSteps,advancePrepNotice,updateFilterSelection,getFilter:()=>filter,setRecipes:value=>{recipes=value;},setSession:session=>{managedAuthorization=session;driveConnected=Boolean(session);}};");
 const plain = value => JSON.parse(JSON.stringify(value));

@@ -4,10 +4,11 @@ const {join}=require("node:path");
 const {test}=require("node:test");
 const {runInNewContext}=require("node:vm");
 
-const source=readFileSync(join(__dirname,"..","app.js"),"utf8");
-const formsSource=readFileSync(join(__dirname,"..","forms.js"),"utf8");
+const source=readFileSync(join(__dirname,"..","frontend","app.js"),"utf8");
+const formsSource=readFileSync(join(__dirname,"..","frontend","forms.js"),"utf8");
 const exposed=source.replace("return {init,toast};",`return {
   renderRecipeRating,bindRecipeRating,setRatingControls,bindDevRefresh,applyCookingTextColors,bindPermanentIngredients,bindGlobal,updateDriveButton,queueCookbookSave,
+  applyBackgroundImage,
   configure(options) {
     if(Object.hasOwn(options,"recipes")) recipes=options.recipes;
     if(Object.hasOwn(options,"connected")) driveConnected=options.connected;
@@ -38,6 +39,7 @@ function controls(options={}) {
   const styles=new Map();
   const document={
     getElementById:id=>elements.get(id)??null,activeElement:null,
+    baseURI:"https://cook.example/LeCoookBoook/",
     addEventListener(){},
     documentElement:{style:{setProperty:(name,value)=>styles.set(name,value),removeProperty:name=>styles.delete(name)}}
   };
@@ -77,7 +79,7 @@ function controls(options={}) {
   let cookbookSettings=options.cookbookSettings;
   const browserEvents=new Map();
   const api=runInNewContext(formsSource+"\n"+exposed+"\nApp;",{
-    document,location,Error,setTimeout:()=>0,window:{
+    document,location,URL,Error,setTimeout:()=>0,window:{
       addEventListener(name,listener){browserEvents.set(name,listener);},
       removeEventListener(name){browserEvents.delete(name);}
     },
@@ -145,6 +147,14 @@ test("cooking color settings apply separate overrides and reset to theme default
   assert.deepEqual(Object.fromEntries(styles),{"--temperature-color":"#B34D17"});
   api.applyCookingTextColors();
   assert.equal(styles.size,0);
+});
+
+test("the built-in background resolves from the page location on GitHub Pages",()=>{
+  const {api,styles}=controls();
+  api.applyBackgroundImage("", "easter.png");
+  assert.equal(styles.get("--app-bg-image"), 'url("https://cook.example/LeCoookBoook/assets/backgrounds/easter.png")');
+  api.applyBackgroundImage("blob:https://cook.example/drive-image", "easter.png");
+  assert.equal(styles.get("--app-bg-image"), 'url("blob:https://cook.example/drive-image")');
 });
 
 test("removing a permanent ingredient clears matching pending input while keeping other names",async()=>{

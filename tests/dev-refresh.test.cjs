@@ -4,17 +4,17 @@ const {join}=require("node:path");
 const {test}=require("node:test");
 const {runInNewContext}=require("node:vm");
 
-const source=readFileSync(join(__dirname,"..","devRefresh.js"),"utf8");
+const source=readFileSync(join(__dirname,"..","frontend","devRefresh.js"),"utf8");
 const html=`<!doctype html>
 <link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="stylesheet" href="styles.css?v=latest&amp;theme=all">
+<link rel="stylesheet" href="frontend/styles.css?v=latest&amp;theme=all">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Inter">
 <link rel="icon" href="favicon.png">
 <script src="version.js?v=latest"></script>
 <script src="https://accounts.google.com/gsi/client"></script>
-<script src="app.js?v=latest"></script>
-<script src="app.js?v=latest#duplicate"></script>
-<img src="backgrounds/default.png">
+<script src="frontend/app.js?v=latest"></script>
+<script src="frontend/app.js?v=latest#duplicate"></script>
+<img src="assets/backgrounds/default.png">
 `;
 
 // Node has no DOMParser. This test double supplies the DOM attribute-reading
@@ -90,9 +90,9 @@ test("refresh discovers newly deployed assets, skips external services and downl
   const target=await fixtureState.api.refresh({now:()=>12345});
   assert.deepEqual(fixtureState.calls.map(({url})=>url),[
     "https://cook.example/cookbook/?keep=1",
-    "https://cook.example/cookbook/styles.css?v=latest&theme=all",
+    "https://cook.example/cookbook/frontend/styles.css?v=latest&theme=all",
     "https://cook.example/cookbook/version.js?v=latest",
-    "https://cook.example/cookbook/app.js?v=latest"
+    "https://cook.example/cookbook/frontend/app.js?v=latest"
   ]);
   assert.equal(fixtureState.calls[0].settings.cache,"no-store");
   assert.ok(fixtureState.calls.slice(1).every(call=>call.settings.cache==="reload"));
@@ -107,12 +107,12 @@ test("refresh discovers newly deployed assets, skips external services and downl
 
 test("refresh also reloads already loaded app backgrounds and modules without fetching external, API or unused assets",async()=>{
   const resources=[
-    "https://cook.example/cookbook/backgrounds/default.png",
+    "https://cook.example/cookbook/assets/backgrounds/default.png",
     "https://cook.example/cookbook/vendor/emoji/database.js?v=old#one",
     "https://cook.example/cookbook/vendor/emoji/database.js?v=old#two",
     "https://cook.example/cookbook/vendor/emoji/en.json",
     "https://cook.example/cookbook/fonts/inter.woff2",
-    "https://cook.example/cookbook/app.js?v=latest#loaded",
+    "https://cook.example/cookbook/frontend/app.js?v=latest#loaded",
     "https://cook.example/cookbook/modules/feature.mjs",
     "https://cook.example/cookbook/photos/cover.JPEG",
     "https://cook.example/cookbook/api/recipe.json",
@@ -129,10 +129,10 @@ test("refresh also reloads already loaded app backgrounds and modules without fe
   const fixtureState=fixture({performance});
   await fixtureState.api.refresh();
   assert.deepEqual(fixtureState.calls.slice(1).map(call=>call.url),[
-    "https://cook.example/cookbook/styles.css?v=latest&theme=all",
+    "https://cook.example/cookbook/frontend/styles.css?v=latest&theme=all",
     "https://cook.example/cookbook/version.js?v=latest",
-    "https://cook.example/cookbook/app.js?v=latest",
-    "https://cook.example/cookbook/backgrounds/default.png",
+    "https://cook.example/cookbook/frontend/app.js?v=latest",
+    "https://cook.example/cookbook/assets/backgrounds/default.png",
     "https://cook.example/cookbook/vendor/emoji/database.js?v=old",
     "https://cook.example/cookbook/vendor/emoji/en.json",
     "https://cook.example/cookbook/fonts/inter.woff2",
@@ -146,12 +146,12 @@ test("refresh also reloads already loaded app backgrounds and modules without fe
 
 test("removed assets from the previous build cannot block loading the newly deployed app",async()=>{
   const fixtureState=fixture({
-    performance:{getEntriesByType:()=>[{name:"https://cook.example/cookbook/old-build-123.js"}]},
-    respond:async(url)=>url.endsWith("old-build-123.js")?{ok:false,status:404,url}:undefined
+    performance:{getEntriesByType:()=>[{name:"https://cook.example/cookbook/app.js?v=old"}]},
+    respond:async(url)=>url.endsWith("/app.js?v=old")?{ok:false,status:404,url}:undefined
   });
   await fixtureState.api.refresh();
-  assert.ok(fixtureState.calls.some(call=>call.url==="https://cook.example/cookbook/app.js?v=latest"));
-  assert.ok(fixtureState.calls.some(call=>call.url.endsWith("old-build-123.js")));
+  assert.ok(fixtureState.calls.some(call=>call.url==="https://cook.example/cookbook/frontend/app.js?v=latest"));
+  assert.ok(fixtureState.calls.some(call=>call.url==="https://cook.example/cookbook/app.js?v=old"));
   assert.equal(fixtureState.navigations.length,1);
   fixtureState.assertDataPreserved();
 });

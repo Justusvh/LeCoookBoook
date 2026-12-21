@@ -4,8 +4,8 @@ const {join} = require("node:path");
 const {test} = require("node:test");
 const {runInNewContext} = require("node:vm");
 
-const inventorySource = readFileSync(join(__dirname,"..","inventory.js"),"utf8");
-const settingsSource = readFileSync(join(__dirname,"..","cookbookSettings.js"),"utf8");
+const inventorySource = readFileSync(join(__dirname,"..","frontend","inventory.js"),"utf8");
+const settingsSource = readFileSync(join(__dirname,"..","frontend","cookbookSettings.js"),"utf8");
 const personalKey = "lecoookboook.settings.v1";
 const plain = value => JSON.parse(JSON.stringify(value));
 

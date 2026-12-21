@@ -4,7 +4,7 @@ const {join} = require("node:path");
 const {test} = require("node:test");
 const {runInNewContext} = require("node:vm");
 
-const source=["inventory.js","cookbookSettings.js","forms.js"].map(file=>readFileSync(join(__dirname,"..",file),"utf8")).join("\n");
+const source=["inventory.js","cookbookSettings.js","forms.js"].map(file=>readFileSync(join(__dirname,"..","frontend",file),"utf8")).join("\n");
 const plain=value=>JSON.parse(JSON.stringify(value));
 
 function node(value="",selectors={}) {

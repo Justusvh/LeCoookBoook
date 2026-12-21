@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import CookbookSettings from '../cookbookSettings.js';
+import CookbookSettings from '../frontend/cookbookSettings.js';
 import { folderMimeType, imageTypes, maxImageBytes, StorageError } from './drive-store.mjs';
 
 const settingsName = 'cookbook-settings.json';

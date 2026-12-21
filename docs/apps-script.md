@@ -31,6 +31,8 @@ node -e 'console.log(require("node:crypto").randomBytes(32).toString("base64url"
 
 ## Deploy or upgrade
 
+Find the active endpoint by reading `appsScriptUrl` in the configuration script loaded by the deployed Pages homepage. Builds from this layout load `frontend/config.js`, and the Pages workflow can set the value through `COOKBOOK_CONTRIBUTOR_SCRIPT_URL`.
+
 1. Before updating an existing deployment, register its `COOKBOOK_FRONTEND_URL` under **Authorized redirect URIs** on the existing Google OAuth client. Confirm that the registered URI matches the script property exactly, including its trailing slash.
 2. Update the contributor Apps Script project and select **Deploy → Manage deployments → Edit → New version → Deploy** on its active web app. Reuse the active `/exec` URL and keep the existing credentials and auth key to preserve saved sessions. [Manage Apps Script deployments](https://developers.google.com/apps-script/concepts/deployments)
 3. Before deploying Pages, verify that an anonymous request to the Apps Script `/exec` URL with the `text/plain` JSON body `{"action":"publicCatalog"}` returns the cookbook. Verify that only shared recipes and their photos appear.

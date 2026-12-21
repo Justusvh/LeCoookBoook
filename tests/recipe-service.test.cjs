@@ -5,13 +5,13 @@ const {test} = require("node:test");
 const vm = require("node:vm");
 const path = require("node:path");
 
-const source = readFileSync(path.join(__dirname, "..", "recipeService.js"), "utf8");
-const appSource = readFileSync(path.join(__dirname, "..", "app.js"), "utf8");
-const configSource = readFileSync(path.join(__dirname, "..", "config.js"), "utf8");
+const source = readFileSync(path.join(__dirname, "..", "frontend", "recipeService.js"), "utf8");
+const appSource = readFileSync(path.join(__dirname, "..", "frontend", "app.js"), "utf8");
+const configSource = readFileSync(path.join(__dirname, "..", "frontend", "config.js"), "utf8");
 const htmlSource = readFileSync(path.join(__dirname, "..", "index.html"), "utf8");
-const oauthCacheSource = readFileSync(path.join(__dirname, "..", "driveOAuthCache.js"), "utf8");
-const inventorySource = readFileSync(path.join(__dirname, "..", "inventory.js"), "utf8");
-const cookbookSettingsSource = readFileSync(path.join(__dirname, "..", "cookbookSettings.js"), "utf8");
+const oauthCacheSource = readFileSync(path.join(__dirname, "..", "frontend", "driveOAuthCache.js"), "utf8");
+const inventorySource = readFileSync(path.join(__dirname, "..", "frontend", "inventory.js"), "utf8");
+const cookbookSettingsSource = readFileSync(path.join(__dirname, "..", "frontend", "cookbookSettings.js"), "utf8");
 const folderType = "application/vnd.google-apps.folder";
 const rootId = "family-root";
 const cacheKey = "lecoookboook.recipes.v1";
@@ -320,10 +320,11 @@ function driveAuthorization({initialize=async()=>[recipe("shared")]}={}) {
   }}}};
   const origin="https://cook.example",pathname="/cookbook/";
   const context=vm.createContext({
-    Date:{now:()=>now},URLSearchParams,crypto:webcrypto,localStorage,sessionStorage:localStorage,google,
+    Date:{now:()=>now},URL,URLSearchParams,crypto:webcrypto,localStorage,sessionStorage:localStorage,google,
     location:{protocol:"https:",origin,pathname,hash:"#/",assign:url=>redirects.push(new URL(url))},
     window:{google,addEventListener(){},LECOOOKBOOOK_CONFIG:{googleOAuthClientId:"cookbook",googleOAuthRedirectUri:origin+pathname}},
     document:{
+      baseURI:origin+pathname,
       getElementById:id=>({app,"drive-auth":driveButton,"toast-region":toastRegion})[id]??null,
       documentElement:{style:{setProperty(){}}},createElement:()=>({remove(){}})
     },

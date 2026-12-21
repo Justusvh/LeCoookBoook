@@ -2,7 +2,7 @@ const EmojiPicker = (() => {
   let activeDialog=null, pickerModule=null;
 
   function loadPicker() {
-    if(!pickerModule) pickerModule=import("./vendor/emoji-picker-element-1.30.0/picker.js").catch(error=>{
+    if(!pickerModule) pickerModule=import("../vendor/emoji-picker-element-1.30.0/picker.js").catch(error=>{
       pickerModule=null;
       throw error;
     });

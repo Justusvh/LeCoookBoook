@@ -4,9 +4,9 @@ const {join} = require("node:path");
 const {test} = require("node:test");
 const {runInNewContext} = require("node:vm");
 
-const unitsSource = readFileSync(join(__dirname,"..","recipeUnits.js"),"utf8");
-const inventorySource = readFileSync(join(__dirname,"..","inventory.js"),"utf8");
-const shoppingSource = readFileSync(join(__dirname,"..","shoppingList.js"),"utf8");
+const unitsSource = readFileSync(join(__dirname,"..","frontend","recipeUnits.js"),"utf8");
+const inventorySource = readFileSync(join(__dirname,"..","frontend","inventory.js"),"utf8");
+const shoppingSource = readFileSync(join(__dirname,"..","frontend","shoppingList.js"),"utf8");
 const KEY = "lecoookboook.shopping-list.v1";
 
 function shopping({storage = new Map(),failRead = false,failWrite = false} = {}) {

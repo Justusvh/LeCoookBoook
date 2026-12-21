@@ -4,8 +4,8 @@ const {join} = require("node:path");
 const {test} = require("node:test");
 const {runInNewContext} = require("node:vm");
 
-const source=readFileSync(join(__dirname,"..","cookMode.js"),"utf8");
-const dependencies=["inventory.js","recipeUnits.js","forms.js"].map(file=>readFileSync(join(__dirname,"..",file),"utf8")).join("\n");
+const source=readFileSync(join(__dirname,"..","frontend","cookMode.js"),"utf8");
+const dependencies=["inventory.js","recipeUnits.js","forms.js"].map(file=>readFileSync(join(__dirname,"..","frontend",file),"utf8")).join("\n");
 
 function cooking(durations=[5,2,0],options={}) {
   const elements=new Map(),rendered=new Set(),intervals=new Map();

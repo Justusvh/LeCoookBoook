@@ -5,7 +5,7 @@ const {join} = require("node:path");
 const {test} = require("node:test");
 const {runInNewContext} = require("node:vm");
 
-const source = name => readFileSync(join(__dirname,"..",name),"utf8");
+const source = name => readFileSync(join(__dirname,"..","frontend",name),"utf8");
 const code = "c".repeat(43), token = "t".repeat(43);
 const frontend = "https://justusvh.github.io/LeCoookBoook/";
 const backend = "https://cookbook-api.example.com";
@@ -34,6 +34,7 @@ function page({search="", hash="#/recipe/a%20b", appsScriptUrl="", sessionStorag
     browser.setTimeout = ()=>0;
     browser.matchMedia = ()=>({matches:false});
     browser.document = {
+      baseURI:location.href,
       addEventListener(){},
       getElementById:id=>id==="toast-region"?{appendChild(){}}:null,
       createElement:()=>({}),

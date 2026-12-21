@@ -120,7 +120,7 @@ const App = (() => {
   }
   function applyBackgroundImage(source,file=selectedBackgroundFile()) {
     displayedBackgroundFile=file;
-    const imageSource=source||`backgrounds/${encodeURIComponent(file)}`;
+    const imageSource=source||new URL(`assets/backgrounds/${encodeURIComponent(file)}`,document.baseURI).href;
     document.documentElement.style.setProperty("--app-bg-image",`url("${imageSource}")`);
   }
   async function refreshBackgroundImage(settings=Inventory.getSettings()) {
@@ -203,7 +203,7 @@ const App = (() => {
       if(managedAuthorization&&!connectingDrive) return "Google sign-in succeeded. The shared cookbook could not be loaded.";
       return managedCatalogNotice()||(appsScriptDrive()?"Anyone can browse recipes. Contributors can sign in to add and edit recipes.":"Anyone can browse recipes. Approved contributors can sign in to add recipes.");
     }
-    if(!window.LECOOOKBOOOK_CONFIG?.googleOAuthClientId) return "OAuth Web Client ID is not configured in config.js.";
+    if(!window.LECOOOKBOOOK_CONFIG?.googleOAuthClientId) return "OAuth Web Client ID is not configured in frontend/config.js.";
     if(driveSessionExpired()) return "Reconnect Drive to resume saving to the shared folder.";
     return driveConnected?"Connected. New saves go to Google Drive.":"Connect Drive to save recipes to the shared folder.";
   }
@@ -1665,7 +1665,7 @@ const App = (() => {
               <div class="field"><label for="theme">Color mode</label><select id="theme" class="input">${[["system","System"],["light","Light"],["dark","Dark"]].map(([value,label])=>`<option value="${value}" ${settings.theme===value?"selected":""}>${label}</option>`).join("")}</select></div>
               <section class="background-settings" aria-labelledby="background-settings-heading">
                 <div class="settings-section-heading"><h3 id="background-settings-heading">Background</h3><button type="button" class="button button-ghost" id="reset-background" aria-label="Reset background">Reset</button></div>
-                <div class="background-picker" role="radiogroup" aria-labelledby="background-settings-heading">${backgrounds.map(({file,label})=>`<label class="background-option"><input type="radio" name="background-file" value="${file}" ${selectedBackgroundFile(settings)===file?"checked":""}><img src="backgrounds/${file}" alt="" loading="lazy" width="240" height="104"><span>${label}</span><svg class="background-selected" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 4 4L19 6"/></svg></label>`).join("")}</div>
+                <div class="background-picker" role="radiogroup" aria-labelledby="background-settings-heading">${backgrounds.map(({file,label})=>`<label class="background-option"><input type="radio" name="background-file" value="${file}" ${selectedBackgroundFile(settings)===file?"checked":""}><img src="assets/backgrounds/${file}" alt="" loading="lazy" width="240" height="104"><span>${label}</span><svg class="background-selected" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 4 4L19 6"/></svg></label>`).join("")}</div>
                 <div class="field"><div class="background-range-label"><label for="background-opacity">Visibility</label><output id="background-opacity-value" for="background-opacity">${background.opacity}%</output></div><input class="background-range" id="background-opacity" type="range" min="0" max="100" step="1" value="${background.opacity}" aria-valuetext="${background.opacity}% visibility"></div>
                 <div class="field"><div class="background-range-label"><label for="background-saturation">Saturation</label><output id="background-saturation-value" for="background-saturation">${background.saturation}%</output></div><input class="background-range" id="background-saturation" type="range" min="0" max="150" step="1" value="${background.saturation}" aria-valuetext="${background.saturation}% saturation"></div>
               </section>
@@ -2289,7 +2289,7 @@ const App = (() => {
     if(managedDrive()) { void connectManaged(); return; }
     const clientId=window.LECOOOKBOOOK_CONFIG?.googleOAuthClientId;
     if(!clientId){
-      toast("Configure googleOAuthClientId in config.js.");
+      toast("Configure googleOAuthClientId in frontend/config.js.");
       navigate("#/settings");
       return;
     }

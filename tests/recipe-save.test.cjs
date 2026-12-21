@@ -4,7 +4,7 @@ const {join} = require("node:path");
 const {test} = require("node:test");
 const {runInNewContext} = require("node:vm");
 
-const source=readFileSync(join(__dirname,"..","app.js"),"utf8");
+const source=readFileSync(join(__dirname,"..","frontend","app.js"),"utf8");
 const draft={id:"spinach",title:"Creamed Spinach",origin:"Unspecified",ingredients:[],steps:[]};
 
 function saveWorkflow({shared=false,records=[],save=async recipe=>recipe,approve=true}={}) {
