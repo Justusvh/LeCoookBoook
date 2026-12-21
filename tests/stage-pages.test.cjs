@@ -30,9 +30,30 @@ test("the Pages CLI includes local entry points and copies the production config
   assert.equal(result.status, 0, result.stderr);
   assert.deepEqual(readFileSync(join(output, "config.js")), readFileSync(join(root, "config.js")));
   const html = readFileSync(join(output, "index.html"), "utf8");
-  const assets = [...html.matchAll(/(?:src|href)="([^"?:]+\.(?:js|css))(?:\?[^"\s]*)?"/g)];
+  const assets = [...html.matchAll(/(?:src|href)="([^"?:]+\.(?:js|css|png|webmanifest))(?:\?[^"\s]*)?"/g)];
   assert.ok(assets.length > 10);
+  assert.ok(assets.some(([, file]) => file === "appInstall.js"), "missing app install script reference");
   for (const [, file] of assets) assert.ok(existsSync(join(output, file)), `missing ${file}`);
+
+  const pagesURL = new URL("https://example.test/LeCoookBoook/");
+  const manifestLink = html.match(/<link\b(?=[^>]*\brel="manifest")[^>]*\bhref="([^"]+)"/)?.[1];
+  assert.ok(manifestLink, "missing manifest link");
+  const manifestURL = new URL(manifestLink, pagesURL);
+  assert.equal(manifestURL.href, new URL("manifest.webmanifest", pagesURL).href);
+  const manifest = JSON.parse(readFileSync(join(output, "manifest.webmanifest"), "utf8"));
+  assert.equal(new URL(manifest.start_url, manifestURL).href, pagesURL.href);
+  assert.equal(new URL(manifest.scope, manifestURL).href, pagesURL.href);
+  assert.equal(manifest.display, "standalone");
+  for (const [size, purpose] of [[192, "any"], [512, "any"], [512, "maskable"]]) {
+    const icon = manifest.icons.find(icon => icon.sizes === `${size}x${size}` && (icon.purpose ?? "any") === purpose);
+    assert.ok(icon, `missing ${size}x${size} ${purpose} icon in the manifest`);
+    const iconURL = new URL(icon.src, manifestURL);
+    assert.ok(iconURL.href.startsWith(pagesURL.href), `${icon.src} must resolve within the Pages site`);
+    const png = readFileSync(join(output, iconURL.pathname.slice(pagesURL.pathname.length)));
+    assert.equal(png.toString("ascii", 12, 16), "IHDR");
+    assert.deepEqual([png.readUInt32BE(16), png.readUInt32BE(20)], [size, size]);
+  }
+  assert.match(html, /<link\b(?=[^>]*\brel="apple-touch-icon")[^>]*\bhref="assets\/apple-touch-icon\.png"/);
   assert.ok(existsSync(join(output, "vendor", "emoji-picker-element-data-1.9.0", "en.json")));
   for (const file of ["apps-script", "backend", ".env", ".github", "docs", "tests"]) assert.equal(existsSync(join(output, file)), false);
 });

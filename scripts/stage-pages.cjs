@@ -5,9 +5,11 @@ const { parseArgs } = require("node:util");
 const projectRoot = resolve(__dirname, "..");
 const publicFiles = [
   "index.html", "styles.css", "app.js", "config.js", "cookbookConnection.js", "cookbookSettings.js",
+  "manifest.webmanifest", "appInstall.js",
   "cookMode.js", "devRefresh.js", "driveOAuthCache.js", "emojiPicker.js", "forms.js", "inventory.js",
   "recipeImport.js", "recipePhotos.js", "recipeService.js", "recipeUnits.js", "shoppingList.js", "version.js", "versionBadge.js",
   "assets/recipes-title.png", "assets/settings.png", "assets/shopping-list.png",
+  "assets/app-icon-192.png", "assets/app-icon-512.png", "assets/app-icon-maskable-512.png", "assets/apple-touch-icon.png",
   "backgrounds/christmas.png", "backgrounds/default.png", "backgrounds/easter.png",
   "vendor/README.md", "vendor/emoji-picker-element-1.30.0/LICENSE", "vendor/emoji-picker-element-1.30.0/database.js",
   "vendor/emoji-picker-element-1.30.0/picker.js", "vendor/emoji-picker-element-data-1.9.0/LICENSE",

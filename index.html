@@ -5,15 +5,42 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#FAFAF9">
   <title>Le CoookBoook</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" type="image/png" sizes="192x192" href="assets/app-icon-192.png">
+  <link rel="apple-touch-icon" sizes="180x180" href="assets/apple-touch-icon.png">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="styles.css?v=20261210-step-ingredients">
+  <link rel="stylesheet" href="styles.css?v=20261221-home-screen">
 </head>
 <body>
   <div id="app"></div>
   <div id="toast-region" class="toast-region" role="status" aria-live="polite"></div>
   <div id="modal-root"></div>
+  <dialog id="install-dialog" class="install-dialog" aria-labelledby="install-title" aria-describedby="install-description">
+    <div class="install-heading">
+      <img src="assets/apple-touch-icon.png" width="56" height="56" alt="">
+      <div>
+        <h2 id="install-title">Add to Home Screen</h2>
+        <p>Le CoookBoook</p>
+      </div>
+    </div>
+    <p id="install-description">Open your recipes and shopping list in one tap.</p>
+    <ol id="install-apple" class="install-steps" hidden>
+      <li>Open this cookbook in <strong>Safari</strong>.</li>
+      <li>Tap <strong>Share</strong>. If you don’t see it, look in the Page Menu.</li>
+      <li>Choose <strong>Add to Home Screen</strong>. Leave <strong>Open as Web App</strong> on if shown, then tap <strong>Add</strong>.</li>
+    </ol>
+    <ol id="install-android" class="install-steps" hidden>
+      <li>Open this cookbook in <strong>Chrome</strong>.</li>
+      <li>Tap the three-dot menu and choose <strong>Install and create shortcut</strong> or <strong>Add to Home screen</strong>.</li>
+      <li>Choose <strong>Install</strong> if offered and follow the prompts.</li>
+    </ol>
+    <div class="install-actions">
+      <form method="dialog"><button class="button button-ghost" autofocus>Close</button></form>
+      <button id="install-native" class="button button-primary" type="button" hidden>Install app</button>
+    </div>
+  </dialog>
   <span id="app-version" class="app-version" title="Local development build">v0.1.0-dev</span>
 
   <script src="version.js?v=20261207-version"></script>
@@ -33,6 +60,7 @@
   <script src="shoppingList.js?v=20261207-cookbook-usability"></script>
   <script src="cookMode.js?v=20261210-step-ingredients"></script>
   <script src="devRefresh.js?v=20261207-final-todos"></script>
-  <script src="app.js?v=20261219-managed-drive"></script>
+  <script src="appInstall.js?v=20261221-home-screen"></script>
+  <script src="app.js?v=20261221-home-screen"></script>
 </body>
 </html>
