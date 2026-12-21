@@ -218,9 +218,22 @@ textarea { min-height:96px; padding:12px; resize:vertical; }
 .recipe-step-duration { display:inline-block; margin-inline-start:8px; padding:1px 6px; border:1px solid var(--border); border-radius:999px; background:var(--surface); color:var(--time-color); font-size:12px; font-weight:600; line-height:1.4; white-space:nowrap; vertical-align:.1em; }
 .recipe-editor-page { max-width:784px; padding-top:24px; }
 .recipe-editor-header { display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px 16px; min-height:44px; margin-bottom:16px; }
+/* Leave room for the navbar and a two-row editor header when scrolling to form fields. */
+:root:has(.recipe-editor-header > .editor-actions:not([hidden])) {
+  scroll-padding-top:calc(64px + 2 * var(--button-size) + 32px);
+}
+.recipe-editor-header:has(> .editor-actions:not([hidden])) {
+  position:sticky;
+  top:64px;
+  z-index:20;
+  padding:8px 12px;
+  border-radius:var(--radius-md);
+  background:var(--surface);
+  box-shadow:var(--shadow-sm);
+}
 .recipe-editor-header h1 { margin:0; }
 .recipe-editor-heading { display:flex; align-items:center; gap:12px; }
-.editor-actions { display:flex; align-items:center; gap:8px; --primary-foreground:#1C1917; }
+.editor-actions { display:flex; align-items:center; gap:8px; margin-inline-start:auto; --primary-foreground:#1C1917; }
 .editor-actions .button { padding-inline:16px; }
 .editor-actions .button-primary { color:var(--primary-foreground); }
 .button[aria-busy="true"] { cursor:progress; }
