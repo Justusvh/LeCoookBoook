@@ -97,6 +97,7 @@ test("recipe creation shortcuts follow the signed-in contributor's access",()=>{
   const help=page.help();
   assert.match(help,/Import a recipe with AI/);
   assert.match(help,/Add a recipe manually/);
+  assert.match(help,/<h2>Coooking mode<\/h2>/);
   assert.match(help,/href="#\/add"/);
   assert.match(help,/href="#\/add\/manual"/);
 
@@ -112,6 +113,7 @@ test("Help opens over the rendered recipe with recipe-specific guidance",()=>{
   const help=page.openHelp();
   assert.equal(page.element("help-dialog").open,true);
   assert.equal(page.element("app").innerHTML,detail);
+  assert.match(detail,/>Start coooking<\/button>/);
   assert.match(help,/Reading a recipe/);
   assert.match(help,/Start coooking/);
   assert.doesNotMatch(help,/Finding recipes|Using the shopping list|Import a recipe/);
@@ -472,9 +474,9 @@ test("pot filters use recorded counts and skip unknown values",() => {
 });
 
 test("recipe search finds titles using their saved or displayed spelling",()=>{
-  const page=dashboard([recipe("cook-book",{title:"Cook's Book"}),recipe("cookbook",{title:"Cookbook"})]);
-  assert.match(page.render(),/<h3>Coook&#039;s Boook<\/h3>/);
-  for(const query of ["Cook's Book","Coook's Boook"]) {
+  const page=dashboard([recipe("cook-book",{title:"Cook's Cooking Book"}),recipe("cookbook",{title:"Cookbook"})]);
+  assert.match(page.render(),/<h3>Coook&#039;s Coooking Boook<\/h3>/);
+  for(const query of ["Cook's Cooking Book","Coook's Coooking Boook"]) {
     page.api.getFilter().search=query;
     assert.deepEqual(page.ids(),["cook-book"]);
   }

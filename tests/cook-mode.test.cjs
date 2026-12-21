@@ -124,7 +124,7 @@ test("prep includes only nonempty prep notes and keeps original ingredient indic
 
 test("recipes without prep notes have a clear empty state and still reach cooking steps",()=>{
   const session=cooking([0],{recipe:{ingredients:[{name:"Rice",quantity:"100 g"}]}});
-  assert.match(session.html,/No ingredients need prep\. Continue to the cooking steps\./);
+  assert.match(session.html,/No ingredients need prep\. Continue to the coooking steps\./);
   assert.doesNotMatch(session.html,/class="prep-checklist"/);
   session.click("cook-next");
   assert.match(session.html,/Coook the pasta/);
@@ -140,7 +140,7 @@ test("cooking prep retains section order and source indices while omitting group
     {name:"Garlic",quantity:"2 cloves",prep:"Mince",section:"Sauce"}
   ],steps:[
     {section:"Day <before>",stage:"prep",action:"Marinate",ingredient_ids:[],heat:"none",duration:0},
-    {section:"Cook today",stage:"cook",action:"COOK for 5 minutes, then see the <book> or cookbook.",ingredient_ids:[],heat:"high",duration:5}
+    {section:"Cooking today",stage:"cook",action:"COOK for 5 minutes, then stop COOKING. See the <book> or cookbook for precooking tips.",ingredient_ids:[],heat:"high",duration:5}
   ]};
   const before=JSON.stringify(recipe);
   const session=cooking([],{recipe});
@@ -155,9 +155,9 @@ test("cooking prep retains section order and source indices while omitting group
   assert.match(session.html,/<p class="eyebrow">Prep<\/p>/);
   assert.doesNotMatch(session.html,/No heat/);
   session.click("cook-next");
-  assert.match(session.html,/class="cook-section-title">Coook today/);
+  assert.match(session.html,/class="cook-section-title">Coooking today/);
   assert.match(session.html,/<p class="eyebrow">Coook<\/p>/);
-  assert.match(session.html,/COOOK for <span class="time-mention">5 minutes<\/span>, then see the &lt;boook&gt; or cookbook\./);
+  assert.match(session.html,/COOOK for <span class="time-mention">5 minutes<\/span>, then stop COOOKING\. See the &lt;boook&gt; or cookbook for precooking tips\./);
   assert.doesNotMatch(session.html,/high heat/);
   session.click("cook-back");
   session.click("cook-back");

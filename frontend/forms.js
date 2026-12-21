@@ -40,7 +40,7 @@ function recipeId(value="") {
   }
   function escapeHtml(value="") { return String(value).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#039;"}[c])); }
   function displayText(value="") {
-    return String(value).replace(/(?<![\p{L}\p{M}\p{N}_])(?:cook|book)(?![\p{L}\p{M}\p{N}_])/giu,
+    return String(value).replace(/(?<![\p{L}\p{M}\p{N}_])(?:cook(?:ing)?|book)(?![\p{L}\p{M}\p{N}_])/giu,
       word=>word.replace(/o/i,letter=>letter.repeat(2)));
   }
   function escapeDisplayText(value) { return escapeHtml(displayText(value)); }
@@ -385,7 +385,7 @@ function recipeId(value="") {
     };
   }
   function renderEditor(recipe=null, originNames=[]) {
-    const r=recipe||{title:"",origin:"",cook_time:30,rating:3,meat_type:"Vegetarian",pot_count:1,ingredients:[{name:"",quantity:""}],steps:[defaultStep],image_paths:[],imageEmoji:""};
+    const r=recipe||{title:"",origin:"",cook_time:30,meat_type:"Vegetarian",pot_count:1,ingredients:[{name:"",quantity:""}],steps:[defaultStep],image_paths:[],imageEmoji:""};
     const origin=Inventory.originName(r.origin,originNames);
     const category=CookbookSettings.categoryName(r.category);
     const prepared=preparedComponents(r.steps);
@@ -406,7 +406,7 @@ function recipeId(value="") {
         </div>
         <div class="advance-prep-settings">
           <label class="advance-prep-toggle" for="advance-prep"><input id="advance-prep" type="checkbox" ${r.advance_prep===true?"checked":""}><span>Requires advance prep</span></label>
-          <p class="section-help" id="advance-prep-help">Turn this on when a step needs to happen several hours or a day before cooking.</p>
+          <p class="section-help" id="advance-prep-help">Turn this on when a step needs to happen several hours or a day before coooking.</p>
           <div class="field advance-prep-note-field"><label for="advance-prep-note">Advance prep timing (optional)</label><input id="advance-prep-note" class="input" value="${escapeHtml(typeof r.advance_prep_note==="string"?normalizeTemperatures(r.advance_prep_note):"")}" placeholder="e.g. Marinate overnight" aria-describedby="advance-prep-help" ${r.advance_prep===true?"":"disabled"}></div>
         </div>
         <datalist id="recipe-section-titles">${sectionOptions([...r.ingredients,...r.steps])}</datalist>
@@ -418,8 +418,8 @@ function recipeId(value="") {
           <button type="button" class="button button-ghost" data-add-ingredient>＋ Add ingredient</button>
         </details>
         <details class="section-builder step-builder" id="steps-editor" open>
-          <summary class="step-builder-summary"><h2>Cooking steps</h2></summary>
-          <p class="section-help">Give adjacent steps the same section title, such as Day before or Cooking. Steps stay in the order shown.</p>
+          <summary class="step-builder-summary"><h2>Coooking steps</h2></summary>
+          <p class="section-help">Give adjacent steps the same section title, such as Day before or Coooking. Steps stay in the order shown.</p>
           <div id="step-builder">${r.steps.map((step,index)=>stepRow(step,r.ingredients,!recipe,stepPreparedInputs(step,prepared,index))).join("")}</div>
           <button type="button" class="button button-ghost" data-add-step>＋ Add step</button>
         </details>
@@ -752,7 +752,6 @@ function recipeId(value="") {
         origin:field("origin").trim(),
         cook_time:Number(field("cook-time")),
         ...(field("servings") ? {servings:Number(field("servings"))} : {}),
-        rating:recipe&&Object.hasOwn(recipe,"rating")?recipe.rating:3,
         meat_type:field("meat-type"),
         pot_count:field("pot-count")===""?null:Number(field("pot-count")),
         imageEmoji:field("emoji").trim(),

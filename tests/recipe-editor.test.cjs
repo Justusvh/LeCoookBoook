@@ -749,11 +749,14 @@ test("ingredient-name ING continues to open the catalogue selector",async()=>{
 });
 
 test("step instructions render in a multiline field and save their line breaks",async()=>{
-  const original=recipe({steps:[{action:"Heat the pan.\nKeep it below <200°C>.",ingredient_ids:[],heat:"low",duration:4,section:"Cooking"}]});
+  const original=recipe({steps:[{action:"Heat the pan.\nKeep it below <200°C> while cooking.",ingredient_ids:[],heat:"low",duration:4,section:"Cooking"}]});
   const {api,steps,form,saved}=editor(original);
   const html=api.renderEditor(original);
   assert.doesNotMatch(html,/Type or ING|Action \(ING for ingredients\)/);
-  assert.match(html,/<textarea class="step-action" rows="5" required>Heat the pan\.\nKeep it below &lt;200°C&gt;\.<\/textarea>/);
+  assert.match(html,/<h2>Coooking steps<\/h2>/);
+  assert.match(html,/while coooking\.<\/span><\/summary>/);
+  assert.match(html,/<textarea class="step-action" rows="5" required>Heat the pan\.\nKeep it below &lt;200°C&gt; while cooking\.<\/textarea>/);
+  assert.match(html,/class="input step-section" value="Cooking"/);
   assert.match(html,/<\/textarea>[\s\S]*class="button button-ghost step-ingredients"[^>]*>Choose ingredients<\/button>[\s\S]*class="input step-duration-minutes"[\s\S]*class="input step-duration-seconds"/);
   assert.doesNotMatch(html,/<span>Heat<\/span>|step-heat/);
   steps[0].fields[".step-action"].value="Heat the pan.\n\nStir for 4 minutes.";
@@ -883,8 +886,8 @@ test("a new recipe defaults to one pot even if cookbook settings used to define 
   assert.doesNotMatch(input,/\bmax=/);
 });
 
-test("recipe editors omit rating controls while ordinary edits preserve the existing rating",async()=>{
-  const original=recipe({rating:5,imageEmoji:"👩🏽‍🍳"});
+test("recipe editors omit rating controls while ordinary edits preserve the rating and count",async()=>{
+  const original=recipe({rating:4.5,ratingCount:2,imageEmoji:"👩🏽‍🍳"});
   const {api,fields,form,saved}=editor(original);
   for(const html of [api.renderEditor(),api.renderEditor(original)]) {
     assert.doesNotMatch(html,/<(?:select|input)\b[^>]*\bid="rating"/);
@@ -895,7 +898,8 @@ test("recipe editors omit rating controls while ordinary edits preserve the exis
   }
   fields.title.value="Updated curry";
   await form.fire("submit");
-  assert.equal(saved[0].rating,5);
+  assert.equal(saved[0].rating,4.5);
+  assert.equal(saved[0].ratingCount,2);
   assert.equal(saved[0].imageEmoji,"👩🏽‍🍳");
 });
 
@@ -919,10 +923,14 @@ test("the emoji picker saves complete Unicode sequences and announces draft chan
   }
 });
 
-test("new recipes retain the default rating without an editor rating field",async()=>{
-  const {form,saved}=editor(recipe({rating:5}),{},{creating:true});
-  await form.fire("submit");
-  assert.equal(saved[0].rating,3);
+test("creating or editing an unrated recipe leaves it unrated",async()=>{
+  for(const creating of [true,false]) {
+    const unrated=recipe();
+    delete unrated.rating;
+    const {form,saved}=editor(unrated,{},{creating});
+    await form.fire("submit");
+    assert.equal(Object.hasOwn(saved[0],"rating"),false);
+  }
 });
 
 test("recipe authors can clear Spicy and the editor omits the retired Human marker",async()=>{

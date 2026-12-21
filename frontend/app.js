@@ -1214,9 +1214,9 @@ const App = (() => {
         return helpCard("Using the shopping list",`<p>Search for recipes to add and adjust their servings. The list combines compatible ingredient amounts and saves in this browser.</p>
           <p>Check off items as you shop. Use <strong>Show relevant recipe</strong> to see which recipes use each ingredient. Choose <strong>Copy list</strong> for unchecked items or <strong>Print</strong> for a paper list.</p>`);
       case "cooking":
-        return helpCard("Cooking mode",`<p>Check off prep tasks, then choose <strong>Next</strong> to begin cooking. Each step shows its ingredients when they’re linked to the instructions.</p>
+        return helpCard("Coooking mode",`<p>Check off prep tasks, then choose <strong>Next</strong> to begin coooking. Each step shows its ingredients when they’re linked to the instructions.</p>
           <p>On a timed step, tap the timer to start or pause it. Adjust the countdown with the minute and second buttons. Use <strong>Screen awake</strong> to keep the screen on when supported.</p>
-          <p>Choose <strong>Finish</strong> at the end to record the recipe in cooking history on this device.</p>`);
+          <p>Choose <strong>Finish</strong> at the end to record the recipe in coooking history on this device.</p>`);
       case "settings": {
         const preferenceScope=!managedDrive()?"Your preferences are saved in this browser."
           :managedAuthorization&&!driveSessionExpired()?"Changes sync to your Google account."
@@ -1236,8 +1236,8 @@ const App = (() => {
       case "manual":
       case "editor":
         return helpCard(topic==="manual"?"Add a recipe manually":"Editing a recipe",`<ul>
-          <li>Set the original servings so quantities can scale. Use <strong>Requires advance prep</strong> for work that needs to happen hours or days before cooking.</li>
-          <li>Give ingredients a quantity and unit, such as <em>200 g</em>. Add prep notes for the cooking checklist and use section names to group ingredients.</li>
+          <li>Set the original servings so quantities can scale. Use <strong>Requires advance prep</strong> for work that needs to happen hours or days before coooking.</li>
+          <li>Give ingredients a quantity and unit, such as <em>200 g</em>. Add prep notes for the coooking checklist and use section names to group ingredients.</li>
           <li>Write steps in order, set timers where useful, and use <strong>Choose ingredients</strong> to link ingredients. If a step makes a component you’ll use later, name it in <strong>Prepares (optional)</strong> and link it from the later step.</li>
           <li>Upload, paste, or link a photo under <strong>Photos</strong>, then choose <strong>Save Recipe</strong>.</li>
         </ul>${shortcuts?'<a class="button button-ghost" href="#/add/manual">Enter a recipe manually</a>':""}`);
@@ -1394,7 +1394,7 @@ const App = (() => {
     const catalogue=Inventory.ingredients.map(({name})=>name).sort((a,b)=>a.localeCompare(b));
     return `<section class="permanent-ingredients-field" aria-labelledby="permanent-ingredients-heading">
       <h4 id="permanent-ingredients-heading">Permanent ingredients</h4>
-      <p class="small" id="permanent-ingredients-help">Highlight these words wherever they appear in recipe instructions and Cooking mode.</p>
+      <p class="small" id="permanent-ingredients-help">Highlight these words wherever they appear in recipe instructions and Coooking mode.</p>
       <ul class="permanent-ingredient-list" id="permanent-ingredients" role="list">${permanentIngredientRows(ingredients)}</ul>
       <p class="small" id="permanent-ingredients-empty"${ingredients.length?" hidden":""}>No permanent ingredients.</p>
       <form class="permanent-ingredient-add" id="permanent-ingredient-form">
@@ -1775,7 +1775,7 @@ const App = (() => {
             </div>
             <div>
               <section class="cooking-text-settings" aria-labelledby="cooking-text-settings-heading">
-                <div class="settings-section-heading"><h3 id="cooking-text-settings-heading">Cooking text</h3><button type="button" class="button button-ghost" id="reset-cooking-text" aria-label="Reset cooking text colors">Reset</button></div>
+                <div class="settings-section-heading"><h3 id="cooking-text-settings-heading">Coooking text</h3><button type="button" class="button button-ghost" id="reset-cooking-text" aria-label="Reset coooking text colors">Reset</button></div>
                 <div class="cooking-color-fields">
                   <label class="cook-step-instruction">Instructions<input type="color" id="cook-color-instructions"></label>
                   <label class="cook-ingredient-mention">Ingredients<input type="color" id="cook-color-ingredients"></label>

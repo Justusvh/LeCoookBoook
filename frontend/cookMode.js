@@ -27,11 +27,11 @@ const CookMode = (() => {
     const status=session.wakeStatus;
     const label={on:"On",off:"Off",pending:"Starting…",stopping:"Stopping…",unavailable:"Unavailable",error:"Off"}[status];
     const help={
-      on:"Screen awake is on. Keep the screen from locking while cooking. Click to turn off.",
-      off:"Screen awake is off. Your screen may lock. Click to keep it awake while cooking.",
+      on:"Screen awake is on. Keep the screen from locking while coooking. Click to turn off.",
+      off:"Screen awake is off. Your screen may lock. Click to keep it awake while coooking.",
       pending:"Requesting screen awake. Click to cancel.",
       stopping:"Turning screen awake off.",
-      unavailable:"This browser cannot keep the screen awake. Your screen may lock while cooking.",
+      unavailable:"This browser cannot keep the screen awake. Your screen may lock while coooking.",
       error:"Could not keep the screen awake. Your screen may lock. Click to try again."
     }[status];
     const description=session.wakeReleaseError&&status==="on"?"Could not turn screen awake off. It is still on. Click to try again.":help;
@@ -134,7 +134,7 @@ const CookMode = (() => {
     const advance=state.recipe.advance_prep===true?`<div class="advance-prep-notice" role="note"><strong><span aria-hidden="true">◷</span> Advance prep required</strong><p>${Forms.highlightRecipeText(note||"Some steps need to be done hours or a day before cooking. Check the step sections before starting.",system)}</p></div>`:"";
     return `<section class="step-card"><p class="eyebrow">Prep</p><h2 id="cook-step-heading" tabindex="-1">Prepare ingredients</h2>
       ${advance}
-      ${rows?`<ul class="prep-checklist" id="prep-checklist" role="list">${rows}</ul>`:`<p>${state.steps.length?"No ingredients need prep. Continue to the cooking steps.":"No ingredient prep notes."}</p>`}
+      ${rows?`<ul class="prep-checklist" id="prep-checklist" role="list">${rows}</ul>`:`<p>${state.steps.length?"No ingredients need prep. Continue to the coooking steps.":"No ingredient prep notes."}</p>`}
     </section>`;
   }
   function ingredientPanel(ingredients) {
@@ -170,8 +170,8 @@ const CookMode = (() => {
     const output=prep?undefined:Forms.stepOutput(step,state.components,state.index-1);
     const count=state.steps.length+1;
     document.getElementById("app").insertAdjacentHTML("beforeend",`
-      <div class="cooking-overlay" id="cooking-overlay" role="dialog" aria-modal="true" aria-label="Cooking mode">
-        <header class="cooking-header"><button class="icon-button" id="cook-close" aria-label="Exit cooking mode">←</button>
+      <div class="cooking-overlay" id="cooking-overlay" role="dialog" aria-modal="true" aria-label="Coooking mode">
+        <header class="cooking-header"><button class="icon-button" id="cook-close" aria-label="Exit coooking mode">←</button>
           <div class="progress-wrap"><div class="progress-text">Step ${state.index+1} of ${count}</div><div class="progress-track"><div class="progress-bar" style="width:${((state.index+1)/count)*100}%"></div></div></div>
           <div class="cooking-header-actions">
             <button type="button" class="screen-awake-toggle" id="screen-toggle" aria-pressed="false"><span aria-hidden="true">☀</span><span id="screen-status" aria-live="polite">Screen awake: Off</span></button>
@@ -180,7 +180,7 @@ const CookMode = (() => {
         </header>
         <div class="cooking-body${prep?" prep-step":""}">
           ${prep?prepChecklist():instruction(step,ingredients,output)}
-          ${timed?`<section class="timer-zone" aria-label="Cooking timer">
+          ${timed?`<section class="timer-zone" aria-label="Coooking timer">
             <button type="button" class="timer-circle" id="timer-toggle" aria-label="Start timer" aria-describedby="timer-text" aria-pressed="false"><span id="timer-text">${format(remaining)}</span><span class="timer-action" id="timer-action">Start</span></button>
             <div class="timer-controls">
               <button type="button" id="timer-minus" aria-label="Subtract one minute">−1 min</button>
