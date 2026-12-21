@@ -1,5 +1,6 @@
 const App = (() => {
   const app=document.getElementById("app");
+  const appInstall=typeof AppInstall==="undefined"?null:AppInstall;
   let recipes=[], layout="grid", driveConnected=false, connectingDrive=false, filter={search:"",category:[],time:[],rating:[],cuisine:[],meat:[],pots:[]};
   let draftCheck=null, renderedHash=null, routeIndex=0, cookActionObserver=null;
   const pendingRatings=new Set();
@@ -225,19 +226,32 @@ const App = (() => {
         privacy=`<footer class="privacy-footer small"><a href="${Forms.escapeHtml(url.href)}">Privacy policy</a></footer>`;
       }
     } catch { /* The deployment may have no public privacy policy URL configured yet. */ }
-    return `<div class="app-shell"><header class="navbar"><div class="nav-inner"><button class="brand" data-nav="#/"><span class="brand-mark">🍲</span><span class="brand-name">Le CoookBoook</span></button>
-      <button class="hamburger" id="menu-toggle" aria-label="Open navigation">☰</button>
+    return `<div class="app-shell"><header class="navbar"><div class="nav-inner"><button class="brand" data-nav="#/" aria-label="Le CoookBoook home"><img class="brand-mark" src="assets/app-icon-192.png" width="38" height="38" alt=""><span class="brand-name">Le CoookBoook</span></button>
+      <button class="hamburger" id="menu-toggle" aria-label="Navigation" aria-controls="nav-links" aria-expanded="false">☰</button>
       <nav class="nav-links" id="nav-links">
         <button class="nav-link ${isActive("/")?"active":""}" data-nav="#/">Home</button>
         <button class="nav-link ${isActive("/shopping-list")?"active":""}" data-nav="#/shopping-list">Shopping list</button>
         <button class="nav-link ${isActive("/settings")?"active":""}" data-nav="#/settings">Settings</button>
         <button class="nav-link ${helpActive?"active":""}" data-nav="#/help"${helpActive?' aria-current="page"':""}>Help</button>
+        ${appInstall?.available()?'<button class="nav-link nav-install" type="button" data-install-entry aria-haspopup="dialog">Install app</button>':""}
         ${readOnlyCatalog()?"":`<button class="button button-ghost auth-button" id="drive-auth" ${signInBusy()?"disabled":""}>${driveButtonLabel()}</button>`}
       </nav></div></header>${content}${privacy}</div>`;
   }
   function bindShell() {
     document.querySelectorAll("[data-nav]").forEach(b=>b.addEventListener("click",()=>navigate(b.dataset.nav)));
-    document.getElementById("menu-toggle")?.addEventListener("click",()=>document.getElementById("nav-links").classList.toggle("open"));
+    const menuToggle=document.getElementById("menu-toggle");
+    const nav=document.getElementById("nav-links");
+    menuToggle?.addEventListener("click",()=>{
+      menuToggle.setAttribute("aria-expanded",String(nav.classList.toggle("open")));
+    });
+    document.querySelectorAll("[data-install-entry]").forEach(button=>button.addEventListener("click",()=>{
+      if(nav.contains(button)) {
+        nav.classList.remove("open");
+        menuToggle.setAttribute("aria-expanded","false");
+        menuToggle.focus();
+      }
+      appInstall.open();
+    }));
     document.getElementById("drive-auth")?.addEventListener("click",connectDrive);
     document.getElementById("retry-catalog")?.addEventListener("click",()=>{
       if(!signInBusy()&&managedCatalogStatus==="error") void connectManagedOnLoad(null);
@@ -1121,6 +1135,7 @@ const App = (() => {
         <h2 id="help-overview">Using the cookbook</h2>
         <p>Find a recipe on Home and open it to adjust servings, start cooking, or add its ingredients to your shopping list. Change your preferred units or default servings in Settings.</p>
         ${readOnlyCatalog()?"<p>Recipes are open to everyone. Recipe contributions are currently unavailable.</p>":appsScriptDrive()?"<p>Open an invitation from a cookbook contributor and sign in with Google to join. A cookbook administrator reviews submissions before visitors can see them.</p>":managedDrive()?"<p>Choose <strong>Add Recipe</strong> and sign in with Google to contribute. Approved contributors can add recipes and edit their own.</p>":"<p>Choose <strong>Connect Drive</strong> before saving a recipe to share it with your cookbook. Recipes saved while disconnected stay in this browser.</p>"}
+        ${appInstall?.available()?'<button class="button button-ghost" type="button" data-install-entry aria-haspopup="dialog">Add to Home Screen</button>':""}
       </section>
       ${readOnlyCatalog()?"":`<section class="card help-card" aria-labelledby="help-manual">
         <h2 id="help-manual">Add a recipe manually</h2>
