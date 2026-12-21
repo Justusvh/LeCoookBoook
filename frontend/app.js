@@ -506,20 +506,20 @@ const App = (() => {
     return `<span class="${fallbackClass}"${deferred}>${Forms.escapeHtml(recipe.imageEmoji||"🍽️")}</span>`;
   }
   function dietaryLabels(meatType) { return meatType==="Vegan"?["Vegan","Vegetarian"]:[meatType]; }
-  function advancePrepNotice(recipe) {
-    if(recipe.advance_prep!==true) return "";
+  function advancePrepText(recipe,system) {
     const note=typeof recipe.advance_prep_note==="string"?recipe.advance_prep_note.trim():"";
-    return `<div class="advance-prep-notice" role="note"><strong><span aria-hidden="true">◷</span> Advance prep required</strong><p>${Forms.highlightRecipeText(note||"Some steps need to be done hours or a day before cooking. Check the step sections before starting.")}</p></div>`;
+    return Forms.highlightRecipeText(note||"Some steps need to be done hours or a day before cooking. Check the step sections before starting.",system);
+  }
+  function advancePrepNotice(recipe,system) {
+    if(recipe.advance_prep!==true) return "";
+    return `<div class="advance-prep-notice" role="note"><strong><span aria-hidden="true">◷</span> Advance prep required</strong><p id="recipe-advance-prep-note">${advancePrepText(recipe,system)}</p></div>`;
   }
   function card(r, cuisine, cuisineColors) {
     const length=formatRecipeLength(r.cook_time);
     const note=typeof r.advance_prep_note==="string"?r.advance_prep_note.trim():"";
     const badge=r.advance_prep===true?`<span class="advance-prep-badge" title="${Forms.escapeHtml(note||"Prepare some steps hours or a day before cooking.")}"><span aria-hidden="true">◷</span> Advance prep</span>`:"";
-    const markers=[
-      r.spicy===true?`<span role="img" aria-label="Spicy" title="Spicy">🌶️</span>`:"",
-      r.human===true?`<span role="img" aria-label="Human-written or tested" title="Human-written or tested">👤</span>`:""
-    ].join("");
-    return `<article class="card recipe-card" data-id="${Forms.escapeHtml(r.id)}"><div class="cuisine-strip" style="background:${Forms.escapeHtml(cuisineColors[cuisine]||"#F59E0B")}"></div><div class="card-image">${recipeArtwork(r,"card-placeholder",{lazy:true})}${badge}</div><div class="card-body"><div class="card-title-row"><h3>${Forms.escapeHtml(r.title)}</h3><span class="rating">★ ${Forms.escapeHtml(r.rating)}</span></div><p class="recipe-category-label">${Forms.escapeHtml(CookbookSettings.categoryName(r.category))}</p><div class="card-meta">${length?`<span class="time-mention">${length}</span>`:""}<span class="card-diets">${Forms.escapeHtml(r.meat_type)}</span>${markers?`<span class="recipe-card-markers">${markers}</span>`:""}</div></div></article>`;
+    const spicy=r.spicy===true?`<span class="recipe-card-markers" role="img" aria-label="Spicy" title="Spicy">🌶️</span>`:"";
+    return `<article class="card recipe-card" data-id="${Forms.escapeHtml(r.id)}"><div class="cuisine-strip" style="background:${Forms.escapeHtml(cuisineColors[cuisine]||"#F59E0B")}"></div><div class="card-image">${recipeArtwork(r,"card-placeholder",{lazy:true})}${badge}</div><div class="card-body"><div class="card-title-row"><h3>${Forms.escapeHtml(r.title)}</h3><span class="rating">★ ${Forms.escapeHtml(r.rating)}</span></div><p class="recipe-category-label">${Forms.escapeHtml(CookbookSettings.categoryName(r.category))}</p><div class="card-meta">${length?`<span class="time-mention">${length}</span>`:""}<span class="card-diets">${Forms.escapeHtml(r.meat_type)}</span>${spicy}</div></div></article>`;
   }
   function detailStep(step,index,instruction,componentNotes) {
     const number=index+1;
@@ -538,7 +538,7 @@ const App = (() => {
       ? ` type="button" aria-pressed="false" aria-controls="${steps.map(number=>`recipe-step-${number}`).join(" ")}"`
       : "";
     const stepLabel=linked ? `<span class="sr-only">, ${steps.length===1?"step":"steps"} ${steps.join(", ")}</span>` : "";
-    const prep=ingredient.prep ? `<small class="ingredient-prep">${Forms.highlightRecipeText(ingredient.prep)}</small>` : "";
+    const prep=ingredient.prep ? `<small class="ingredient-prep" data-prep-index="${index}">${Forms.highlightRecipeText(ingredient.prep,system)}</small>` : "";
     return `<${tag} class="ingredient-row${linked?" ingredient-step-toggle":""}"${toggle}>
       <span>${name}${prep}</span>
       <strong class="ingredient-amount" data-ingredient-index="${index}">${Forms.escapeHtml(RecipeUnits.formatRecipeQuantity(ingredient.quantity,system,scale,ingredient))}</strong>${stepLabel}
@@ -557,10 +557,11 @@ const App = (() => {
       return hasSections?`<section class="recipe-ingredient-section"><h3>${Forms.escapeHtml(title||"Other ingredients")}</h3>${rows}</section>`:rows;
     }).join("");
   }
-  function detailSteps(recipe) {
+  function detailSteps(recipe,system) {
     const ingredients=Array.isArray(recipe.ingredients)?recipe.ingredients:[];
     const permanent=Forms.permanentIngredients();
     const ingredientSteps=new Map();
+    const instructions=[];
     const groups=Forms.sectionGroups(recipe.steps);
     const components=Forms.preparedComponents(recipe.steps);
     const hasSections=groups.some(group=>group.title);
@@ -582,11 +583,13 @@ const App = (() => {
           ...prepared.map(({name,stepNumber})=>`Uses <strong>${Forms.escapeHtml(name)}</strong> from step ${stepNumber}`),
           ...(output?[`Makes <strong>${Forms.escapeHtml(output.name)}</strong>`]:[])
         ].map(note=>`<p class="step-component-note">${note}</p>`).join("");
-        return detailStep(item,index,Forms.highlightIngredients(action,mentions,permanent),componentNotes);
+        const instruction=units=>Forms.highlightIngredients(action,mentions,permanent,units);
+        instructions.push(instruction);
+        return detailStep(item,index,instruction(system),componentNotes);
       }).join("");
       return hasSections?`<section class="recipe-step-section"><h3>${Forms.escapeHtml(group.title||"Other steps")}</h3>${rows}</section>`:rows;
     }).join("");
-    return {html,ingredientSteps};
+    return {html,ingredientSteps,instructions};
   }
   function unitSwapLabel(recipe) {
     const target=RecipeUnits.recipeSwapTarget(recipe);
@@ -621,11 +624,11 @@ const App = (() => {
   function recipeQuantityNote(servings,scale,system) {
     const notes=[];
     if(!servings) notes.push("Set the recipe’s serving count in Edit to scale quantities.");
-    if(scale!==1) notes.push("Recognized amounts are scaled. Other amounts and directions stay as written.");
-    if(system!=="original") notes.push("Converted amounts are approximate.");
+    if(scale!==1) notes.push("Recognized amounts are scaled for the selected servings.");
+    if(system!=="original") notes.push("Converted measurements are approximate.");
     return notes.join(" ");
   }
-  function bindRecipeUnits(recipe) {
+  function bindRecipeUnits(recipe,instructions) {
     const swap=document.getElementById("recipe-unit-swap");
     const servingInput=document.getElementById("recipe-target-servings");
     const resetServings=document.getElementById("reset-recipe-servings");
@@ -653,7 +656,17 @@ const App = (() => {
     }
     swap?.addEventListener("click",()=>{
       RecipeUnits.swapSystem(recipe);
+      const system=RecipeUnits.recipeSystem(recipe);
       updateAmounts();
+      const advancePrep=document.getElementById("recipe-advance-prep-note");
+      if(advancePrep) advancePrep.innerHTML=advancePrepText(recipe,system);
+      ingredientList.querySelectorAll("[data-prep-index]").forEach(note=>{
+        const ingredient=recipe.ingredients[Number(note.dataset.prepIndex)];
+        note.innerHTML=Forms.highlightRecipeText(ingredient.prep,system);
+      });
+      document.querySelectorAll(".recipe-step-instruction").forEach((step,index)=>{
+        step.innerHTML=instructions[index](system);
+      });
     });
     function saveServings(value) {
       try { RecipeUnits.saveServingOverride(recipe.id,value); }
@@ -849,7 +862,8 @@ const App = (() => {
     const potCount=recipePotCount(r);
     const length=formatRecipeLength(r.cook_time);
     const photo=RecipePhotos.cover(r)||(appsScriptDrive()&&RecipePhotos.deferredCover(r));
-    const steps=detailSteps(r);
+    const system=RecipeUnits.recipeSystem(r);
+    const steps=detailSteps(r,system);
     app.innerHTML=shell(`<main class="main recipe-detail-page">
       <div class="detail-header">
         <button class="button button-ghost recipe-back" id="back-detail" aria-label="Back to recipes">
@@ -879,7 +893,7 @@ const App = (() => {
               ${potCount===null?"":`<span class="tag">${potCount} ${potCount===1?"pot":"pots"}</span>`}
               ${renderRecipeRating(r,locked||!canRateRecipe(r))}
             </div>
-            ${advancePrepNotice(r)}
+            ${advancePrepNotice(r,system)}
           </div>
         </div>
         <div class="recipe-cook-action">
@@ -898,7 +912,7 @@ const App = (() => {
     bindShell();
     bindRecipeRating(id);
     document.getElementById("publish-recipe")?.addEventListener("click",event=>void publishReviewedRecipe(saved,event.currentTarget));
-    bindRecipeUnits(r);
+    bindRecipeUnits(r,steps.instructions);
     bindIngredientSteps();
     document.getElementById("add-shopping-list").addEventListener("click",event=>{
       if(locked) return;
@@ -957,9 +971,8 @@ const App = (() => {
   }
   function renderEditor(recipe,draft) {
     const cuisineNames=cuisineOptions(Inventory.originColors(recipes));
-    const canMarkHuman=RecipeService.canManageCookbook()||(appsScriptDrive()&&canAddRecipe());
     const savedRecipe=recipes.find(item=>item.id===recipe.id)??null;
-    if(draft) recipe={...recipe,spicy:recipe.spicy??savedRecipe?.spicy,human:recipe.human??savedRecipe?.human};
+    if(draft) recipe={...recipe,spicy:recipe.spicy??savedRecipe?.spicy};
     app.innerHTML=shell(`<main class="main recipe-editor-page">
       <header class="recipe-editor-header">
         <div class="recipe-editor-heading">
@@ -973,12 +986,11 @@ const App = (() => {
         ${Forms.renderEditorActions()}
       </header>
       ${draft?.error?`<p class="recipe-save-status" data-state="error">${Forms.escapeHtml(draft.error)}</p>`:""}
-      ${Forms.renderEditor(recipe,cuisineNames,{canMarkHuman})}
+      ${Forms.renderEditor(recipe,cuisineNames)}
     </main>`);
     bindShell();
     const form=document.getElementById("recipe-form");
     const isDirty=Forms.bindEditor(recipe,{
-      canMarkHuman,
       ...(draft?{savedRecipe}:{}),
       onCancel:()=>navigate(`#/recipe/${encodeURIComponent(recipe.id)}`),
       onSave:(out,isCurrent,editingId)=>saveManualRecipe(out,form,{
@@ -1112,12 +1124,11 @@ const App = (() => {
   }
   function renderAddRecipe(startManual) {
     const cuisineNames=cuisineOptions(Inventory.originColors(recipes));
-    const canMarkHuman=RecipeService.canManageCookbook()||(appsScriptDrive()&&canAddRecipe());
     app.innerHTML=shell(`<main class="main recipe-editor-page add-recipe-page">
       <header class="recipe-editor-header"><h1 id="add-recipe-heading" tabindex="-1">Add Recipe</h1>${Forms.renderEditorActions()}</header>
       <div id="recipe-import-panel">${RecipeImport.render(recipes)}</div>
       <button type="button" class="button add-recipe-alternative" id="recipe-entry-method" aria-controls="recipe-import-panel recipe-manual-panel">Enter manually</button>
-      <div id="recipe-manual-panel" hidden>${Forms.renderEditor(null,cuisineNames,{canMarkHuman})}</div>
+      <div id="recipe-manual-panel" hidden>${Forms.renderEditor(null,cuisineNames)}</div>
     </main>`);
     bindShell();
     const heading=document.getElementById("add-recipe-heading");
@@ -1145,7 +1156,6 @@ const App = (() => {
     });
 
     const manualDirty=Forms.bindEditor(null,{
-      canMarkHuman,
       onCancel:()=>navigate("#/"),
       onSave:(recipe,isCurrent,editingId)=>saveManualRecipe(recipe,manualForm,{
         isCurrent:()=>isCurrent()&&!manualPanel.hidden&&!importDirty(),editingId

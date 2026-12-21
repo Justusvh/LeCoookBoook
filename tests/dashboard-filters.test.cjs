@@ -25,6 +25,7 @@ function samples() {
 }
 function dashboard(recipes = samples(), config) {
   const nodes = new Map(),storage = new Map();
+  const instructions=[];
   let session=null;
   const node = () => {
     const listeners = new Map();
@@ -37,7 +38,8 @@ function dashboard(recipes = samples(), config) {
   };
   const document = {
     getElementById(id) { if(!nodes.has(id)) nodes.set(id,node()); return nodes.get(id); },
-    querySelectorAll:() => [],querySelector:selector => [".navbar",".detail-header"].includes(selector)?{offsetHeight:64}:null,activeElement:null
+    querySelectorAll:selector=>selector===".recipe-step-instruction"?instructions:[],
+    querySelector:selector => [".navbar",".detail-header"].includes(selector)?{offsetHeight:64}:null,activeElement:null
   };
   const api = runInNewContext(`${dependencies}\n${instrumented}\nApp;`,{
     document,window:{LECOOOKBOOOK_CONFIG:config,addEventListener(){}},location:{hash:"#/"},Intl,
@@ -48,7 +50,7 @@ function dashboard(recipes = samples(), config) {
   });
   api.setRecipes(recipes);
   return {
-    api,recipes,
+    api,recipes,instructions,element:id=>document.getElementById(id),
     signIn(role,expiresAt=Date.now()+60000) {
       session={actor:{role},expiresAt};
       api.setSession(session);
@@ -120,11 +122,11 @@ test("recipe cards and details show total time as hours and minutes",()=>{
   assert.deepEqual(recipes,before);
 });
 
-test("recipe cards display accessible emojis for explicitly marked recipes",()=>{
+test("recipe cards show the Spicy icon and omit the retired Human icon",()=>{
   const {api}=dashboard();
   const marked=api.card(recipe("marked",{spicy:true,human:true}),"Italy",{});
   assert.match(marked,/aria-label="Spicy"[^>]*>🌶️/);
-  assert.match(marked,/aria-label="Human-written or tested"[^>]*>👤/);
+  assert.doesNotMatch(marked,/Human-written or tested|👤/);
   const older=api.card(recipe("older",{spicy:"true",human:false}),"Italy",{});
   assert.doesNotMatch(older,/recipe-card-markers|aria-label="(?:Spicy|Human-written or tested)"/);
 });
@@ -290,6 +292,34 @@ test("recipe details highlight Celsius temperatures and times throughout instruc
   const notice=api.advancePrepNotice(original);
   assert.match(notice,/class="time-mention">2 hours<\/span>/);
   assert.match(notice,/class="temperature-mention">4°C<\/span>/);
+});
+
+test("the detail unit switch converts temperatures in place and back without editing the recipe",()=>{
+  const original=recipe("oven",{advance_prep:true,advance_prep_note:"Chill to 4°C overnight.",
+    ingredients:[{name:"Butter",quantity:"100 g",prep:"Soften at 20°C."}],
+    steps:[{action:"Bake the butter pastry at 180°C (350°F) for 30 minutes."}]
+  });
+  const before=plain(original);
+  const page=dashboard([original]);
+  const html=page.detail(original.id);
+  assert.match(html,/id="recipe-unit-swap"[^>]*>Show imperial units/);
+  assert.match(html,/class="temperature-mention">180°C<\/span>/);
+
+  const instruction={};
+  const prep={dataset:{prepIndex:"0"}};
+  const advance=page.element("recipe-advance-prep-note");
+  page.instructions.push(instruction);
+  page.element("recipe-ingredient-list").querySelectorAll=selector=>selector==="[data-prep-index]"?[prep]:[];
+  page.click("recipe-unit-swap");
+  assert.match(instruction.innerHTML,/<span class="temperature-mention">350°F<\/span> for <span class="time-mention">30 minutes<\/span>/);
+  assert.match(prep.innerHTML,/class="temperature-mention">68°F<\/span>/);
+  assert.match(advance.innerHTML,/class="temperature-mention">39°F<\/span>/);
+
+  page.click("recipe-unit-swap");
+  assert.match(instruction.innerHTML,/class="temperature-mention">180°C<\/span>/);
+  assert.match(prep.innerHTML,/class="temperature-mention">20°C<\/span>/);
+  assert.match(advance.innerHTML,/class="temperature-mention">4°C<\/span>/);
+  assert.deepEqual(original,before);
 });
 
 test("multiple categories form a union and dietary selections intersect that union",() => {

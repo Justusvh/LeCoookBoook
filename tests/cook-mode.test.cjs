@@ -320,6 +320,22 @@ test("cooking instructions highlight temperatures and times alongside ingredient
   assert.match(session.html,/Cook the <span class="cook-ingredient-mention">steak<\/span> at <span class="temperature-mention">177°C<\/span> for <span class="time-mention">30 seconds<\/span>\.<\/h2>/);
 });
 
+test("cooking prep and instructions use the current Imperial setting for temperatures",()=>{
+  const recipe={
+    advance_prep:true,advance_prep_note:"Chill below 4°C overnight.",
+    ingredients:[{id:"butter",name:"Butter",prep:"Soften at 20–22°C for 5 minutes."}],
+    steps:[{action:"Add the butter and bake at 200°C conventional or 180°C fan. Rotate the tray 90°.",ingredient_ids:["butter"]}]
+  };
+  const session=cooking([],{recipe,settings:{defaultUnitSystem:"imperial"}});
+  assert.match(session.html,/<span class="temperature-mention">39°F<\/span> <span class="time-mention">overnight<\/span>/);
+  assert.match(session.html,/<span class="temperature-mention">68–72°F<\/span> for <span class="time-mention">5 minutes<\/span>/);
+  session.click("cook-next");
+  assert.match(session.html,/<span class="temperature-mention">392°F<\/span> conventional or <span class="temperature-mention">356°F<\/span> fan\. Rotate the tray 90°\./);
+  assert.match(session.html,/<span class="cook-ingredient-mention">butter<\/span>/);
+  assert.match(session.html,/class="step-ingredient-prep">Soften at <span class="temperature-mention">68–72°F<\/span>/);
+  assert.match(session.recipe.steps[0].action,/200°C conventional or 180°C fan/);
+});
+
 test("steps without links use recipe ingredients and legacy actions still include linked names",()=>{
   const ingredients=[{id:"flour",name:"Plain flour"},{id:"onion",name:"Onion"}];
   const steps=[

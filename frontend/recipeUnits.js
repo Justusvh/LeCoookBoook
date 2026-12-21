@@ -65,6 +65,14 @@ const RecipeUnits = (() => {
         if(!first) first="us";
       }
     }
+    if(!first) {
+      const notes=[
+        ...(recipe.ingredients||[]).map(ingredient=>ingredient.prep),
+        ...(recipe.steps||[]).map(step=>step.action),
+        recipe.advance_prep===true?recipe.advance_prep_note:""
+      ];
+      return notes.some(Forms.hasTemperatures)?"us":"";
+    }
     return metric===us ? first : metric>us ? "metric" : "us";
   }
   function defaultSystem(settings=Inventory.getSettings()) {

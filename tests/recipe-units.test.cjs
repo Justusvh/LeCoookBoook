@@ -6,13 +6,14 @@ const {runInNewContext} = require("node:vm");
 
 const source=readFileSync(join(__dirname,"..","frontend","recipeUnits.js"),"utf8");
 const inventorySource=readFileSync(join(__dirname,"..","frontend","inventory.js"),"utf8");
+const formsSource=readFileSync(join(__dirname,"..","frontend","forms.js"),"utf8");
 
 function unitsWithSettings(initial={}) {
   let settings=initial;
   const Inventory=runInNewContext(inventorySource+"\nInventory;",{localStorage:{getItem:()=>null}});
   Inventory.getSettings=()=>settings;
   Inventory.saveSettings=value=>{ settings=value; };
-  return runInNewContext(source+"\nRecipeUnits;",{Inventory});
+  return runInNewContext(formsSource+"\n"+source+"\nRecipeUnits;",{Inventory});
 }
 
 test("amount parsing normalizes compatible measures and leaves unsupported quantities unknown",()=>{
@@ -224,6 +225,24 @@ test("recipe-default swaps expose metric or imperial targets while counts need n
   units.swapSystem(customary);
   assert.equal(units.recipeSystem(customary),"metric");
   assert.equal(units.recipeSwapTarget(customary),"original");
+});
+
+test("recipes with temperatures and no convertible quantities can swap to Imperial",()=>{
+  const units=unitsWithSettings();
+  const count={quantity:"1"};
+  const recipes=[
+    {id:"step",ingredients:[count],steps:[{action:"Bake at 180°C."}]},
+    {id:"prep",ingredients:[{...count,prep:"Chill to 4°C."}]},
+    {id:"advance",ingredients:[count],advance_prep:true,advance_prep_note:"Rest below 40°F overnight."}
+  ];
+  for(const recipe of recipes) {
+    assert.equal(units.recipeSwapTarget(recipe),"imperial");
+    units.swapSystem(recipe);
+    assert.equal(units.recipeSystem(recipe),"imperial");
+    units.swapSystem(recipe);
+    assert.equal(units.recipeSystem(recipe),"original");
+  }
+  assert.equal(units.recipeSwapTarget({id:"turn",steps:[{action:"Rotate the pan 90°."}]}),"");
 });
 
 test("changing the default invalidates temporary swaps for the current recipe and other recipes",()=>{

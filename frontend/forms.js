@@ -164,7 +164,16 @@ function recipeId(value="") {
     return end;
   }
   function normalizeTemperatures(text) {
+    return formatTemperatures(text,"metric");
+  }
+  function hasTemperatures(text) {
+    return [...String(text??"").matchAll(temperaturePattern)].some(match=>
+      readTemperature(match[0],match.index)?.values.every(Number.isFinite)
+    );
+  }
+  function formatTemperatures(text,system) {
     const source=String(text??"");
+    const fahrenheit=system==="imperial";
     const temperatures=[];
     for(const match of source.matchAll(temperaturePattern)) {
       const previous=temperatures.at(-1);
@@ -181,19 +190,20 @@ function recipeId(value="") {
       result+=source.slice(position,temperature.start);
       const pairedEnd=pairedTemperatureEnd(source,temperature,next);
       if(pairedEnd!==null) {
-        result+=(temperature.fahrenheit?next:temperature).text;
+        result+=(temperature.fahrenheit===fahrenheit?temperature:next).text;
         position=pairedEnd;
         index++;
       } else {
-        result+=temperature.fahrenheit&&temperature.values.every(Number.isFinite)
-          ? `${temperature.values.map(Math.round).join(temperature.separator)}°C` : temperature.text;
+        const values=fahrenheit?temperature.values.map(value=>value*9/5+32):temperature.values;
+        result+=temperature.fahrenheit!==fahrenheit&&values.every(Number.isFinite)
+          ? `${values.map(Math.round).join(temperature.separator)}°${fahrenheit?"F":"C"}` : temperature.text;
         position=temperature.end;
       }
     }
     return result+source.slice(position);
   }
-  function renderRecipeText(text,renderPlain) {
-    const source=normalizeTemperatures(text);
+  function renderRecipeText(text,renderPlain,system) {
+    const source=formatTemperatures(text,system);
     let result="",position=0;
     for(const match of source.matchAll(recipeTextPattern)) {
       const [phrase,temperature]=match;
@@ -205,17 +215,17 @@ function recipeId(value="") {
     }
     return result+renderPlain(source.slice(position));
   }
-  function highlightRecipeText(text) {
-    return renderRecipeText(text,escapeHtml);
+  function highlightRecipeText(text,system) {
+    return renderRecipeText(text,escapeHtml,system);
   }
-  function highlightIngredients(instruction,ingredients,permanent=permanentIngredients()) {
+  function highlightIngredients(instruction,ingredients,permanent=permanentIngredients(),system) {
     const permanentMentions=ingredientTerms(permanent).map(name=>({name}));
     const pattern=ingredientMentionPattern([...ingredients,...permanentMentions]);
-    if(!pattern) return highlightRecipeText(instruction);
+    if(!pattern) return highlightRecipeText(instruction,system);
     return renderRecipeText(instruction,plain=>plain.split(pattern).map((text,index)=>{
       const escaped=escapeHtml(text);
       return index%2?`<span class="cook-ingredient-mention">${escaped}</span>`:escaped;
-    }).join(""));
+    }).join(""),system);
   }
   function mentionedIngredients(instruction,ingredients,linked,prepared=[]) {
     const pattern=ingredientMentionPattern([...ingredients,...prepared]);
@@ -369,7 +379,7 @@ function recipeId(value="") {
       }
     };
   }
-  function renderEditor(recipe=null, originNames=[], {canMarkHuman=false} = {}) {
+  function renderEditor(recipe=null, originNames=[]) {
     const r=recipe||{title:"",origin:"",cook_time:30,rating:3,meat_type:"Vegetarian",pot_count:1,ingredients:[{name:"",quantity:""}],steps:[defaultStep],image_paths:[],imageEmoji:""};
     const origin=Inventory.originName(r.origin,originNames);
     const category=CookbookSettings.categoryName(r.category);
@@ -388,7 +398,6 @@ function recipeId(value="") {
         </div>
         <div class="recipe-marker-controls">
           <label class="recipe-marker-toggle"><input id="spicy" type="checkbox" ${r.spicy===true?"checked":""}><span>Spicy</span></label>
-          ${canMarkHuman?`<label class="recipe-marker-toggle"><input id="human" type="checkbox" ${r.human===true?"checked":""}><span>Written or tested by a human</span></label>`:""}
         </div>
         <div class="advance-prep-settings">
           <label class="advance-prep-toggle" for="advance-prep"><input id="advance-prep" type="checkbox" ${r.advance_prep===true?"checked":""}><span>Requires advance prep</span></label>
@@ -565,7 +574,7 @@ function recipeId(value="") {
     secondsInput.setCustomValidity(duration>Number.MAX_SAFE_INTEGER?"Enter a shorter timer.":"");
     return duration;
   }
-  function bindEditor(recipe, {canMarkHuman=false, savedRecipe=recipe, onCancel, onSave, onDraftStateChange} = {}) {
+  function bindEditor(recipe, {savedRecipe=recipe, onCancel, onSave, onDraftStateChange} = {}) {
     const form=document.getElementById("recipe-form");
     const editor=form.closest(".recipe-editor-page");
     const saveButton=editor.querySelector("[data-save-recipe]");
@@ -621,9 +630,7 @@ function recipeId(value="") {
     const advancePrep=form.querySelector("#advance-prep");
     const advancePrepNote=form.querySelector("#advance-prep-note");
     const spicy=form.querySelector("#spicy");
-    const human=canMarkHuman?form.querySelector("#human"):null;
     let savedSpicy=savedRecipe?.spicy===true;
-    let savedHuman=savedRecipe?.human===true;
     function updateSectionTitles() {
       const items=[
         ...[...ingredientManager.querySelectorAll(".ingredient-manager")].map(row=>({section:row.querySelector(".ingredient-section").value})),
@@ -753,8 +760,7 @@ function recipeId(value="") {
       if(!field("servings")) delete draft.servings;
       if(advancePrep.checked&&advancePrepNote.value.trim()) draft.advance_prep_note=normalizeTemperatures(advancePrepNote.value.trim());
       else delete draft.advance_prep_note;
-      if(human) draft.human=human.checked;
-      else delete draft.human;
+      delete draft.human;
       return draft;
     }
 
@@ -895,14 +901,12 @@ function recipeId(value="") {
           image_paths:photoPaths
         };
         if(!out.spicy&&!savedSpicy) delete out.spicy;
-        if(!human||out.human===savedHuman) delete out.human;
         const isCurrent=()=>form.isConnected&&matchesDraft(draftKey,photoPaths);
         const saved=await onSave(out,isCurrent,editingId);
         if(saved===true||saved?.id) {
           id=saved.id||id;
           editingId=id;
           savedSpicy=draft.spicy;
-          savedHuman=draft.human===true;
           savedSeconds=draft.schema_version===4||out.steps.some(hasExactStepDuration);
           savedDraft=draftKey;
           savedPhotos=photoPaths;
@@ -918,5 +922,5 @@ function recipeId(value="") {
     });
     return hasUnsavedChanges;
   }
-  return {renderEditor,renderEditorActions,bindEditor,bindSaveFeedback,bindRowReordering,openSelector,escapeHtml,recipeId,ingredientId,ingredientName,ingredientTerms,permanentIngredients,stepIngredients,preparedComponents,stepPreparedInputs,stepOutput,stepStageLabel,stepDurationSeconds,stepInstruction,normalizeTemperatures,highlightRecipeText,highlightIngredients,mentionedIngredients,sectionName,sectionGroups,meatTypes};
+  return {renderEditor,renderEditorActions,bindEditor,bindSaveFeedback,bindRowReordering,openSelector,escapeHtml,recipeId,ingredientId,ingredientName,ingredientTerms,permanentIngredients,stepIngredients,preparedComponents,stepPreparedInputs,stepOutput,stepStageLabel,stepDurationSeconds,stepInstruction,normalizeTemperatures,hasTemperatures,highlightRecipeText,highlightIngredients,mentionedIngredients,sectionName,sectionGroups,meatTypes};
 })();

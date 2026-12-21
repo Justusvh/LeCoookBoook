@@ -117,7 +117,7 @@ test("legacy imports gain schema version 3 and a category without trusting suppl
   assert.equal(result.steps[0].stage,"cook");
 });
 
-test("import accepts explicit Spicy booleans and leaves Human marks to the owner",()=>{
+test("import accepts explicit Spicy booleans and ignores Human flags",()=>{
   const {api,parse}=importer();
   for(const spicy of [true,false,undefined]) {
     const result=parse(recipe({spicy,human:true}));
@@ -465,8 +465,9 @@ test("the schema 4 prompt describes sections, ingredient tags, Celsius and natur
   assert.match(prompt,/- advance_prep_note: optional string/);
   assert.match(prompt,/A section title alone does not imply advance prep/);
   assert.match(prompt,/separate amounts in different sections, retain those rows with unique explicit IDs/);
-  assert.match(prompt,/optional tags as an array of alternate names/);
-  assert.match(prompt,/wording from the source or a common alias.*\["steak", "beef"\].*"Sirloin steak"/);
+  assert.match(prompt,/Automatically add a tags array of useful alternate names for each ingredient/);
+  assert.match(prompt,/\["chicken"\] for "Chicken thighs" or \["sugar", "superfine sugar"\] for "Caster sugar"/);
+  assert.match(prompt,/Each tag refers to the existing ingredient\. Preserve the full ingredient name and use its ID in ingredient_ids/);
   assert.match(prompt,/stages may restart when the section changes/i);
   assert.match(prompt,/checklist of only ingredients with nonblank prep notes/);
   assert.match(prompt,/Do not invent a waiting time/);
@@ -474,7 +475,11 @@ test("the schema 4 prompt describes sections, ingredient tags, Celsius and natur
   assert.match(prompt,/Include any heat level, oven temperature, or appliance power from the recipe in action/);
   assert.match(prompt,/total elapsed minutes as a positive integer.*Use 90 for 1 hour 30 minutes/);
   assert.match(prompt,/Write all temperatures in °C in step instructions, ingredient prep and advance prep notes/);
-  assert.match(prompt,/Use source Celsius values when supplied.*200°C conventional or 180°C fan.*350°F becomes 177°C/);
+  assert.match(prompt,/Convert Fahrenheit using \(°F − 32\) × 5 ÷ 9/);
+  assert.match(prompt,/with fan always 20°C below conventional/);
+  assert.match(prompt,/Convert to Celsius first, round the conventional setting to the nearest 10°C, and subtract 20°C for fan/);
+  assert.match(prompt,/If the source gives only a fan setting, convert it to Celsius, round it to the nearest 10°C, and add 20°C for conventional/);
+  assert.match(prompt,/350°F conventional becomes "180°C conventional or 160°C fan"/);
   assert.match(prompt,/Keep concrete times and ranges in natural text even when the step has a timer/);
   const sample=JSON.parse(/Example:\s*\n\x60{3}json\n([\s\S]*?)\n\x60{3}/.exec(prompt)[1]);
   assert.equal(sample.schema_version,4);
