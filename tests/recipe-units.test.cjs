@@ -16,46 +16,33 @@ function unitsWithSettings(initial={}) {
   return runInNewContext(formsSource+"\n"+source+"\nRecipeUnits;",{Inventory});
 }
 
-test("amount parsing normalizes compatible measures and leaves unsupported quantities unknown",()=>{
-  const units=unitsWithSettings();
-  assert.equal(units.convertibleAmount(0.4,"kg").amount,400);
-  assert.equal(units.parseAmount("2–3 onions"),null);
-  assert.equal(units.parseAmount("2–3","each").amount,2);
-  assert.equal(units.parseAmount("2","clove").dimension,"count:clove");
-  assert.equal(units.parseAmount("2","g").dimension,"count:piece");
-  assert.equal(units.parseAmount("1 can (400 g)").dimension,"count:can");
-  assert.equal(units.parseAmount("to taste"),null);
-});
-
 test("converts customary and metric quantities within their dimensions",()=>{
   const units=unitsWithSettings();
-  assert.equal(units.formatQuantity("1 cup","metric"),"237 mL");
-  assert.equal(units.formatQuantity("1 fl oz","metric"),"29.6 mL");
-  assert.equal(units.formatQuantity("1 oz","metric"),"28.3 g");
-  assert.equal(units.formatQuantity("500g","us"),"1.1 lb");
-  assert.equal(units.formatQuantity("5 mL","us"),"1.01 tsp");
-  assert.equal(units.formatQuantity("15 ml","us"),"1.01 tbsp");
+  assert.equal(units.formatRecipeQuantity("1 cup","metric"),"237 mL");
+  assert.equal(units.formatRecipeQuantity("1 fl oz","metric"),"29.6 mL");
+  assert.equal(units.formatRecipeQuantity("1 oz","metric"),"28.3 g");
+  assert.equal(units.formatRecipeQuantity("500g","imperial"),"1.1 lb");
 });
 
 test("understands fractions, decimal commas and same-unit ranges",()=>{
   const units=unitsWithSettings();
-  assert.equal(units.formatQuantity("1 ½ cups","metric"),"355 mL");
-  assert.equal(units.formatQuantity("1 1/2 cups","metric"),"355 mL");
-  assert.equal(units.formatQuantity("½ cup","metric"),"118 mL");
-  assert.equal(units.formatQuantity("1⁄2 cup","metric"),"118 mL");
-  assert.equal(units.formatQuantity("1–2 tbsp","metric"),"14.8–29.6 mL");
-  assert.equal(units.formatQuantity("1 to 2 tbsp","metric"),"14.8–29.6 mL");
-  assert.equal(units.formatQuantity("1,5 L","us"),"6.34 cups");
+  assert.equal(units.formatRecipeQuantity("1 ½ cups","metric"),"355 mL");
+  assert.equal(units.formatRecipeQuantity("1 1/2 cups","metric"),"355 mL");
+  assert.equal(units.formatRecipeQuantity("½ cup","metric"),"118 mL");
+  assert.equal(units.formatRecipeQuantity("1⁄2 cup","metric"),"118 mL");
+  assert.equal(units.formatShoppingQuantity("1–2 tbsp","metric"),"14.8–29.6 mL");
+  assert.equal(units.formatShoppingQuantity("1 to 2 tbsp","metric"),"14.8–29.6 mL");
+  assert.equal(units.formatRecipeQuantity("1,5 L","imperial"),"2.64 pt");
 });
 
 test("leaves ambiguous and already-matching quantities untouched",()=>{
   const units=unitsWithSettings();
   for(const quantity of ["to taste","3 cloves","1 spoon","1 packed cup","1 cup chopped","1,000 ml","1/0 cup"]) {
-    assert.equal(units.formatQuantity(quantity,"metric"),quantity);
+    assert.equal(units.formatRecipeQuantity(quantity,"metric"),quantity);
   }
-  assert.equal(units.formatQuantity("1,000 ml","us"),"1,000 ml");
-  assert.equal(units.formatQuantity("250 g","metric"),"250 g");
-  assert.equal(units.formatQuantity("1 cup","original"),"1 cup");
+  assert.equal(units.formatRecipeQuantity("1,000 ml","imperial"),"1,000 ml");
+  assert.equal(units.formatRecipeQuantity("250 g","metric"),"250 g");
+  assert.equal(units.formatRecipeQuantity("1 cup","original"),"1 cup");
 });
 
 test("original measurements are the starting view and swapping applies only to that recipe",()=>{
@@ -75,26 +62,24 @@ test("original measurements are the starting view and swapping applies only to t
 test("the alternate system converts the most amounts, with the first convertible amount breaking ties",()=>{
   const units=unitsWithSettings();
   const recipe=quantities=>({id:"soup",ingredients:quantities.map(quantity=>({quantity}))});
-  assert.equal(units.alternateSystem(recipe(["100 mL","2 cups","1 tbsp"])),"metric");
-  assert.equal(units.alternateSystem(recipe(["100 mL","2 cups"])),"us");
-  assert.equal(units.alternateSystem(recipe(["2 cups","100 mL"])),"metric");
-  assert.equal(units.alternateSystem(recipe(["2 cloves","to taste","1,000 mL","1 can (400 g)"])),"");
+  assert.equal(units.recipeSwapTarget(recipe(["100 mL","2 cups","1 tbsp"])),"metric");
+  assert.equal(units.recipeSwapTarget(recipe(["100 mL","2 cups"])),"imperial");
+  assert.equal(units.recipeSwapTarget(recipe(["2 cups","100 mL"])),"metric");
+  assert.equal(units.recipeSwapTarget(recipe(["2 cloves","to taste","1,000 mL","1 can (400 g)"])),"");
 });
 
 test("scales quantities before converting familiar measures",()=>{
   const units=unitsWithSettings();
-  assert.equal(units.formatQuantity("2 tbsp","metric",0.5),"14.8 mL");
-  assert.equal(units.formatQuantity("1–2 tbsp","metric",2),"29.6–59.1 mL");
-  assert.equal(units.formatQuantity("2","original",0.5),"1");
-  assert.equal(units.formatQuantity(2,"original",0.5),"1");
-  assert.equal(units.formatQuantity("2 cloves","original",0.5),"1 clove");
-  assert.equal(units.formatQuantity("2 cloves","metric",2),"4 cloves");
-  assert.equal(units.formatQuantity("1 can (400 g)","metric",2),"2 cans (400 g each)");
-  assert.equal(units.formatQuantity("2 cans (400 g each)","us",0.5),"1 can (400 g)");
-  assert.equal(units.formatQuantity("1 can (400 g)","us"),"1 can (400 g)");
-  assert.equal(units.formatQuantity("2 handfuls, chopped","metric",2),"4 handfuls, chopped");
-  assert.equal(units.formatQuantity("to taste","metric",2),"to taste");
-  assert.equal(units.formatQuantity("250 g","metric",2),"500 g");
+  assert.equal(units.formatShoppingQuantity("2 tbsp","metric",0.5),"14.8 mL");
+  assert.equal(units.formatRecipeQuantity("2","original",0.5),"1");
+  assert.equal(units.formatRecipeQuantity(2,"original",0.5),"1");
+  assert.equal(units.formatRecipeQuantity("2 cloves","original",0.5),"1 clove");
+  assert.equal(units.formatRecipeQuantity("2 cloves","metric",2),"4 cloves");
+  assert.equal(units.formatRecipeQuantity("1 can (400 g)","metric",2),"2 cans (400 g each)");
+  assert.equal(units.formatRecipeQuantity("2 cans (400 g each)","original",0.5),"1 can (400 g)");
+  assert.equal(units.formatRecipeQuantity("2 handfuls, chopped","metric",2),"4 handfuls, chopped");
+  assert.equal(units.formatRecipeQuantity("to taste","metric",2),"to taste");
+  assert.equal(units.formatRecipeQuantity("250 g","metric",2),"500 g");
 });
 
 test("custom units scale in every recipe and shopping display",()=>{
@@ -105,7 +90,7 @@ test("custom units scale in every recipe and shopping display",()=>{
     assert.equal(units.formatRecipeQuantity("½–1 Esslöffel",system,2),"1–2 Esslöffel");
     assert.equal(units.formatShoppingQuantity("1⁄2 heaped scoop",system,2),"1 heaped scoop");
   }
-  assert.equal(units.alternateSystem({ingredients:[{quantity:"2 schmeckles"}]}),"");
+  assert.equal(units.recipeSwapTarget({id:"custom",ingredients:[{quantity:"2 schmeckles"}]}),"");
   assert.equal(units.ingredientAmount("2 schmeckles","Salt"),null);
   assert.equal(units.canScaleQuantity("2 schmeckles",2),true);
   for(const quantity of ["to taste","1,000 ml","1/0 cup","3–2 tbsp","1 cup plus 2 tbsp","2 cups or ½ L","2 tbsp (30 mL)"]) {
@@ -151,7 +136,6 @@ test("shopping imperial mode uses actual UK imperial volume measures",()=>{
   assert.equal(units.formatShoppingAmount(28.349523125,"mass","imperial"),"1 oz");
   // Source recipe fluid ounces retain their established US convention.
   assert.equal(units.formatShoppingQuantity("1 fl oz","imperial"),"1.04 fl oz");
-  assert.equal(units.formatQuantity("1 L","us"),"4.23 cups");
 });
 
 test("shopping quantity ranges and fractions scale before their final conversion",()=>{
@@ -189,7 +173,7 @@ test("shopping helpers retain counts and descriptive quantities without inferrin
 test("shopping conversions remain stable when toggled repeatedly from raw quantities",()=>{
   const units=unitsWithSettings();
   const quantity="1/3 cup";
-  const original=units.parseAmount(quantity).amount;
+  const original=units.ingredientAmount(quantity).amount;
   const expectedMetric=units.formatShoppingQuantity(quantity,"metric",7);
   const expectedImperial=units.formatShoppingQuantity(quantity,"imperial",7);
   assert.equal(expectedMetric,"552 mL");
@@ -282,15 +266,12 @@ test("changing the default invalidates temporary swaps for the current recipe an
   assert.equal(units.recipeSystem(soup),"imperial");
 });
 
-test("recipe display uses forced systems for package contents without changing original or legacy US formatting",()=>{
+test("recipe display converts package contents in Metric and Imperial",()=>{
   const units=unitsWithSettings();
   assert.equal(units.formatRecipeQuantity("1 can (14 oz)","metric",2),"2 cans (397 g each)");
   assert.equal(units.formatRecipeQuantity("1 bottle (1 L)","imperial",2),"2 bottles (1.76 pt each)");
   assert.equal(units.formatRecipeQuantity("1 can (400 g)","original",2),"2 cans (400 g each)");
   assert.equal(units.formatRecipeQuantity("1 can (400 g)","original"),"1 can (400 g)");
-  assert.equal(units.formatRecipeQuantity("1 L","us"),"4.23 cups");
-  assert.equal(units.formatQuantity("1 L","imperial"),"1.76 pt");
-  assert.equal(units.formatQuantity("1 L","us"),"4.23 cups");
 });
 
 test("settings reads invalidate swaps even when the preference changes twice before revisiting a recipe",()=>{
@@ -369,20 +350,20 @@ test("package sizes use ingredient density only for explicit original volume con
   assert.equal(units.formatRecipeQuantity("1 bag (2 cups)","original",2,"Flour"),"2 bags (2 cups each)");
 });
 
-test("ingredientAmount combines exact ingredient-aware measures without changing generic parsing",()=>{
+test("ingredientAmount normalizes exact ingredient-aware measures for shopping totals",()=>{
   const units=unitsWithSettings();
   const flour=units.ingredientAmount("1/3 cup",{name:"Flour"});
   assert.equal(flour.amount,40);
   assert.equal(flour.dimension,"mass");
   assert.equal(units.ingredientAmount("1 cup","Chicken stock").dimension,"volume");
+  assert.equal(units.ingredientAmount("1 cup").amount,236.5882365);
+  assert.equal(units.ingredientAmount("0.4 kg").amount,400);
   assert.equal(units.ingredientAmount("100 g","Flour").amount,100);
   assert.equal(units.ingredientAmount("2","Garlic","clove").dimension,"count:clove");
   assert.equal(units.ingredientAmount("2","Flour","g").dimension,"count:piece");
   for(const quantity of ["1–2 cups","1 bag (2 cups)","to taste","1 packed cup","1/0 cup","1,000 ml"]) {
     assert.equal(units.ingredientAmount(quantity,"Flour"),null);
   }
-  assert.equal(units.parseAmount("1 cup").dimension,"volume");
-  assert.equal(units.parseAmount("1 cup").amount,236.5882365);
   for(let index=0;index<10;index++) {
     assert.equal(units.formatShoppingQuantity("1/3 cup","metric",7,"Flour"),"280 g");
     assert.equal(units.formatShoppingQuantity("1/3 cup","imperial",7,"Flour"),"9.88 oz");
@@ -465,7 +446,7 @@ test("liquid cups and butter from the catalogue convert to metric measures",()=>
 
 test("preserved cup labels use displayed totals despite floating point accumulation",()=>{
   const units=unitsWithSettings();
-  let total=units.parseAmount("½ cup").amount;
-  for(let index=0;index<24;index++) total+=units.parseAmount("1 tsp").amount;
+  let total=units.ingredientAmount("½ cup").amount;
+  for(let index=0;index<24;index++) total+=units.ingredientAmount("1 tsp").amount;
   assert.equal(units.formatShoppingAmount(total,"volume","metric",{ingredient:"Black pepper",sourceUnits:["cup","tsp"]}),"1 cup");
 });

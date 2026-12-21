@@ -59,15 +59,15 @@ const RecipeUnits = (() => {
     return overrides&&Object.hasOwn(overrides,id)?overrides[id]:null;
   }
   function alternateSystem(recipe) {
-    let metric=0, us=0, first="";
+    let metric=0, imperial=0, first="";
     for (const {quantity} of recipe.ingredients||[]) {
-      if (formatQuantity(quantity,"metric")!==quantity) {
-        metric++;
-        if(!first) first="metric";
-      } else if (formatQuantity(quantity,"us")!==quantity) {
-        us++;
-        if(!first) first="us";
-      }
+      const parsed=parseQuantity(quantity);
+      const definition=units.get(aliases.get(unitName(parsed?.unitText)));
+      if(!definition) continue;
+      const target=definition.system==="us"?"metric":"imperial";
+      if(!first) first=target;
+      if(target==="metric") metric++;
+      else imperial++;
     }
     if(!first) {
       const notes=[
@@ -75,9 +75,9 @@ const RecipeUnits = (() => {
         ...(recipe.steps||[]).map(step=>step.action),
         recipe.advance_prep===true?recipe.advance_prep_note:""
       ];
-      return notes.some(Forms.hasTemperatures)?"us":"";
+      return notes.some(Forms.hasTemperatures)?"imperial":"";
     }
-    return metric===us ? first : metric>us ? "metric" : "us";
+    return metric===imperial ? first : metric>imperial ? "metric" : "imperial";
   }
   function defaultSystem(settings=Inventory.getSettings()) {
     const preference=settings?.defaultUnitSystem;
@@ -98,8 +98,7 @@ const RecipeUnits = (() => {
     const preference=defaultSystem();
     if(system!==preference) return preference;
     if(preference!=="original") return "original";
-    const alternate=alternateSystem(recipe);
-    return alternate==="us"?"imperial":alternate;
+    return alternateSystem(recipe);
   }
   function saveValue(id,key,value) {
     const settings=Inventory.getSettings();
@@ -172,15 +171,6 @@ const RecipeUnits = (() => {
   function isSingularAmount(value) {
     return value==="1"||Object.hasOwn(fractions,value);
   }
-  function displayUnit(kind,system,value) {
-    if(system==="metric") {
-      if(kind==="mass") return value>=1000?"kg":"g";
-      return value>=1000?"l":"ml";
-    }
-    if(kind==="mass") return value>=units.get("lb").factor?"lb":"oz";
-    if(value>=units.get("cup").factor/4) return "cup";
-    return value>=units.get("tbsp").factor?"tbsp":"tsp";
-  }
   function unitName(value="") {
     return value.toLowerCase().replaceAll(".","").replace(/\s+/g," ").trim();
   }
@@ -204,11 +194,6 @@ const RecipeUnits = (() => {
     const preferred=convertibleAmount(1,defaultUnit);
     return convertibleAmount(amount,preferred?.dimension.startsWith("count:")?defaultUnit:"each");
   }
-  function parseAmount(quantity,defaultUnit="each") {
-    const parsed=parseQuantity(quantity);
-    if(!parsed||(parsed.note!==undefined&&!packageNames.has(unitName(parsed.unitText)))) return null;
-    return normalizedAmount(parsed,defaultUnit);
-  }
   function ingredientAmount(quantity,ingredient,defaultUnit="each") {
     const parsed=parseQuantity(quantity);
     // Ranges and package descriptions have no single exact amount to combine.
@@ -230,34 +215,8 @@ const RecipeUnits = (() => {
     const size=formatSize(note.trim().replace(/\s+each$/i,""));
     return ` (${size}${plural?" each":""})`;
   }
-  function formatQuantity(quantity,system,scale=1) {
-    if(system==="imperial") return formatShoppingQuantity(quantity,system,scale);
-    const scaled=Number.isFinite(scale)&&scale>0&&scale!==1;
-    const conversion=system==="metric"||system==="us";
-    if(!scaled&&(!conversion||typeof quantity==="number")) return quantity;
-    const parsed=parseQuantity(quantity,scaled?scale:1);
-    if(!parsed) return quantity;
-    const {amounts,unitText,note}=parsed;
-    const name=unitName(unitText);
-    const unit=aliases.get(name);
-    const count=counts.get(name);
-    const definition=units.get(unit);
-    const convert=conversion&&definition&&definition.system!==system;
-    if(!scaled&&!convert) return quantity;
-    const target=convert?displayUnit(definition.kind,system,amounts.at(-1)*definition.factor):unit;
-    const ratio=convert?definition.factor/units.get(target).factor:1;
-    const showFraction=!convert&&(!definition||fractionalUnits.has(target));
-    const displayed=amounts.map(value=>showFraction?formatKitchenAmount(value):numbers.format(value*ratio));
-    const plural=!isSingularAmount(displayed.at(-1));
-    const labels={cup:plural?"cups":"cup",ml:"mL",l:"L"};
-    const label=count?.[Number(plural)]||labels[target]||target||unitText;
-    const sizeNote=quantityNote(note,name,plural);
-    return `${displayed.join("–")}${label?` ${label}`:""}${sizeNote}`;
-  }
-
   function formatRecipeQuantity(quantity,system,scale=1,ingredient) {
-    return system==="metric"||system==="imperial"
-      ? formatIngredientQuantity(quantity,system,scale,ingredient,true) : formatQuantity(quantity,system,scale);
+    return formatIngredientQuantity(quantity,system,scale,ingredient,true);
   }
 
   function shoppingDisplayUnit(dimension,system,value) {
@@ -327,35 +286,42 @@ const RecipeUnits = (() => {
     return formatIngredientQuantity(quantity,system,scale,ingredient);
   }
   function formatIngredientQuantity(quantity,system,scale,ingredient,preserveSpoons=false) {
-    if(system==="original") return formatQuantity(quantity,"original",scale);
     const ratio=Number.isFinite(scale)&&scale>0?scale:1;
+    const convert=system==="metric"||system==="imperial";
+    if(!convert&&ratio===1) return quantity;
     const parsed=parseQuantity(quantity,ratio);
     if(!parsed) return quantity;
     const {amounts,unitText,note}=parsed;
     const name=unitName(unitText);
-    const definition=units.get(aliases.get(name));
+    const unit=aliases.get(name);
+    const definition=units.get(unit);
     const count=counts.get(name);
     const genericCount=["each","count","pc","pcs"].includes(name);
-    if(ratio===1&&name&&!definition&&!count&&!genericCount) return quantity;
-    if(definition) {
-      // Cooking amounts keep their original spoons even when a scaled shopping
-      // total would use weight. Package contents follow the same recipe rule.
-      if(preserveSpoons&&spoonUnits.has(aliases.get(name))) return formatQuantity(quantity,"original",ratio);
+    // Cooking amounts keep their original spoons even when a scaled shopping
+    // total would use weight. Package contents follow the same recipe rule.
+    const original=!convert||(preserveSpoons&&spoonUnits.has(unit));
+    if(ratio===1&&(original||(name&&!definition&&!count&&!genericCount))) return quantity;
+    if(definition&&!original) {
       const measures=amounts.map(value=>ingredientMeasure(value*definition.factor,definition.kind,ingredient));
       if(measures.some(value=>!value||!Number.isFinite(value.amount))) return quantity;
-      const measured=shoppingMeasuredLabel(measures.map(value=>value.amount),measures[0].dimension,system,{ingredient,sourceUnits:[aliases.get(name)]});
+      const measured=shoppingMeasuredLabel(measures.map(value=>value.amount),measures[0].dimension,system,{ingredient,sourceUnits:[unit]});
       return measured+quantityNote(note,name,false);
     }
-    const displayed=amounts.map(formatKitchenAmount);
+    const formatter=definition&&!fractionalUnits.has(unit)?numbers.format:formatKitchenAmount;
+    const displayed=amounts.map(formatter);
     const plural=!isSingularAmount(displayed.at(-1));
-    const label=count?.[Number(plural)]||(genericCount&&name!=="each"?(plural?"pieces":"piece"):unitText);
-    const sizeNote=quantityNote(note,name,plural,size=>formatIngredientQuantity(size,system,1,ingredient,preserveSpoons));
+    const labels={cup:plural?"cups":"cup",ml:"mL",l:"L"};
+    const label=count?.[Number(plural)]||labels[unit]||unit||
+      (!original&&genericCount&&name!=="each"?(plural?"pieces":"piece"):unitText);
+    const sizeNote=quantityNote(note,name,plural,
+      original?undefined:size=>formatIngredientQuantity(size,system,1,ingredient,preserveSpoons)
+    );
     return `${displayed.join("–")}${label?` ${label}`:""}${sizeNote}`;
   }
 
   return {
-    alternateSystem,defaultSystem,recipeSystem,recipeSwapTarget,swapSystem,
-    servingCount,servingOverride,recipeServings,servingScale,saveServingOverride,formatQuantity,formatRecipeQuantity,
-    canScaleQuantity,convertibleAmount,parseAmount,ingredientAmount,quantityLabel,formatShoppingQuantity,formatShoppingAmount
+    defaultSystem,recipeSystem,recipeSwapTarget,swapSystem,
+    servingCount,servingOverride,recipeServings,servingScale,saveServingOverride,
+    canScaleQuantity,ingredientAmount,formatRecipeQuantity,formatShoppingQuantity,formatShoppingAmount
   };
 })();

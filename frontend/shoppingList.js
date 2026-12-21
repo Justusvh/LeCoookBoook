@@ -63,7 +63,7 @@ const ShoppingList = (() => {
         if(plainWaterId.test(info.id)) continue;
         const parsed = measure(ingredient.quantity,ingredient.name);
         const quantity = String(RecipeUnits.formatShoppingQuantity(ingredient.quantity,unitSystem,scale,ingredient) ?? "").trim();
-        const originalQuantity = String(RecipeUnits.formatQuantity(ingredient.quantity,"original",scale) ?? "").trim();
+        const originalQuantity = String(RecipeUnits.formatShoppingQuantity(ingredient.quantity,"original",scale) ?? "").trim();
         const safe = parsed && Number.isFinite(parsed.amount * scale);
         const dimension = parsed?.dimension === "count:tin" ? "count:can" : parsed?.dimension;
         const id = JSON.stringify([info.id || ingredient.name.toLowerCase(),safe ? dimension : "text",safe ? "" : [recipe.id,ingredientIndex,originalQuantity]]);
