@@ -126,7 +126,8 @@ const CookbookConnection = (() => {
 
   function validatePublicCatalog({recipes,settings,assets} = {}) {
     if (!Array.isArray(recipes) || !settings || !Array.isArray(assets) ||
-        recipes.some(recipe => typeof recipe?.id !== "string" || recipe.pending || recipe.canModify !== false || Object.hasOwn(recipe,"author"))) {
+        recipes.some(recipe => typeof recipe?.id !== "string" || recipe.pending || recipe.canModify !== false ||
+          Object.hasOwn(recipe,"author") || Object.hasOwn(recipe,"creatorSub"))) {
       throw new Error("The public cookbook has an invalid format.");
     }
     return {recipes,settings,assets};

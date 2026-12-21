@@ -8,7 +8,7 @@ const vm = require("node:vm");
 const script = readFileSync(path.join(__dirname, "../apps-script/Drive.gs"), "utf8");
 const config = {driveFolderId:"cookbook", draftsFolderId:"drafts"};
 const admin = {role:"admin", sub:"admin-id", email:"admin@example.test"};
-const writer = {role:"writer", sub:"writer-id", email:"writer@example.test"};
+const writer = {role:"writer", sub:"writer-id", email:"writer@example.test", authoritative:true};
 const other = {role:"writer", sub:"other-id", email:"other@example.test"};
 const reader = {role:"reader", sub:"reader-id", email:"reader@example.test"};
 const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR4nGNgAAAAAgABSK+kcQAAAABJRU5ErkJggg==", "base64");
@@ -191,7 +191,7 @@ test("exports the existing flat and nested cookbook with only linked photos and 
   denied(() => f.storage.exportPhoto(config, recipeId, name, refreshed.key), 409, "photoChanged");
 });
 
-test("contributors add and edit public recipes immediately, including another contributor's recipes", () => {
+test("contributors add public recipes and can change only recipes they created", () => {
   const f = fixture();
   const input = {
     id:"salad", title:"Chopped salad", category:"Starter", image_paths:[dataPhoto],
@@ -213,25 +213,47 @@ test("contributors add and edit public recipes immediately, including another co
   const catalog = f.storage.exportCatalog(config);
   assert.equal(catalog.recipes[0].title, input.title);
   assert.equal(catalog.assets[0].name, name);
+  assert.equal(Object.hasOwn(catalog.recipes[0], "author"), false);
+  assert.equal(Object.hasOwn(catalog.recipes[0], "creatorSub"), false);
   assert.equal(f.storage.list(reader, config).recipes[0].canModify, false);
-  assert.equal(f.storage.list(other, config).recipes[0].canModify, true);
+  assert.equal(f.storage.list(other, config).recipes[0].canModify, false);
+  assert.equal(Object.hasOwn(f.storage.list(other, config).recipes[0], "author"), false);
+  assert.equal(f.storage.list(admin, config).recipes[0].author, writer.email);
+  assert.equal(Object.hasOwn(f.storage.list(admin, config).recipes[0], "creatorSub"), false);
   assert.equal(f.storage.image(other, input.id, name, config).base64, png.toString("base64"));
   assert.equal(f.storage.image(writer, input.id, name, config).base64, png.toString("base64"));
   denied(() => f.storage.create(other, input, config), 409, "recipeAlreadyExists");
   denied(() => f.storage.update(reader, input.id, first, config), 403, "readerOnly");
+  denied(() => f.storage.update(other, input.id, {...first, creatorSub:other.sub}, config), 403, "recipeOwnedByAnotherAuthor");
+  denied(() => f.storage.update({...other, email:writer.email}, input.id, first, config), 403, "recipeOwnedByAnotherAuthor");
   const original = [...f.items.values()].find(item => item.name === "chopped-salad.json");
-  assert.equal(JSON.parse(original.getBlob().getDataAsString()).author, writer.email);
-  const update = f.storage.update(other, input.id, {...first, title:"Tomato salad", human:true, author:other.email}, config);
+  const stored = () => JSON.parse(original.getBlob().getDataAsString());
+  assert.equal(stored().author, writer.email);
+  assert.equal(stored().creatorSub, writer.sub);
+  const renamedWriter = {...writer, email:"changed@example.test", authoritative:false};
+  const updatedByCreator = f.storage.update(renamedWriter, input.id, {...first, title:"Garden salad"}, config);
+  assert.equal(updatedByCreator.canModify, true);
+  assert.equal(Object.hasOwn(updatedByCreator, "author"), false);
+  const update = f.storage.update(admin, input.id, {...first, title:"Tomato salad", human:true,
+    author:other.email, creatorSub:other.sub}, config);
   assert.equal(update.pending, undefined);
   assert.equal(update.human, true);
+  assert.equal(update.author, writer.email);
   assert.equal(f.storage.list(writer, config).recipes[0].title, "Tomato salad");
   assert.equal(f.storage.exportCatalog(config).recipes[0].title, "Tomato salad");
-  assert.equal(JSON.parse(original.getBlob().getDataAsString()).title, "Tomato salad");
-  assert.equal(JSON.parse(original.getBlob().getDataAsString()).author, writer.email);
-  assert.equal(f.storage.rate(other, input.id, 4, config).rating, 4);
+  assert.equal(stored().title, "Tomato salad");
+  assert.equal(stored().author, writer.email);
+  assert.equal(stored().creatorSub, writer.sub);
+  const beforeRating = stored();
+  const rated = f.storage.rate(other, input.id, 4, config);
+  assert.equal(rated.rating, 4);
+  assert.equal(rated.canModify, false);
+  assert.equal(Object.hasOwn(rated, "author"), false);
+  assert.deepEqual(stored(), {...beforeRating, rating:4});
   assert.equal(f.storage.exportCatalog(config).recipes[0].rating, 4);
   denied(() => f.storage.remove(reader, input.id, config), 403, "readerOnly");
-  assert.deepEqual(plain(f.storage.remove(other, input.id, config)), {publishedChanged:true, recipe:null});
+  denied(() => f.storage.remove(other, input.id, config), 403, "recipeOwnedByAnotherAuthor");
+  assert.deepEqual(plain(f.storage.remove(renamedWriter, input.id, config)), {publishedChanged:true, recipe:null});
   assert.equal(f.storage.exportCatalog(config).recipes.length, 0);
 });
 
@@ -242,9 +264,11 @@ test("legacy drafts stay private and still require an explicit admin approval", 
   f.put("draft-photo", folder.id, "salad.png", png, "image/png");
   const first = f.storage.list(writer, config).recipes[0];
   assert.equal(first.pending, true);
+  assert.equal(Object.hasOwn(first, "author"), false);
   assert.equal(f.storage.exportCatalog(config).recipes.length, 0);
   assert.equal(f.storage.list(other, config).recipes.length, 0);
   assert.equal(f.storage.list(admin, config).recipes[0].pendingRevision, first.pendingRevision);
+  assert.equal(f.storage.list(admin, config).recipes[0].author, writer.email);
   denied(() => f.storage.image(other, input.id, "salad.png", config), 404, "assetNotFound");
   assert.equal(f.storage.image(writer, input.id, "salad.png", config).base64, png.toString("base64"));
   denied(() => f.storage.update(other, input.id, input, config), 404, "recipeNotFound");
@@ -254,6 +278,11 @@ test("legacy drafts stay private and still require an explicit admin approval", 
   assert.equal(f.storage.exportCatalog(config).recipes.length, 0);
   const published = f.storage.publish(admin, input.id, config, revised.pendingRevision);
   assert.equal(published.pending, undefined);
+  assert.equal(published.author, writer.email);
+  const linkedWriter = {...writer, authoritative:false};
+  assert.equal(f.storage.list(linkedWriter, config).recipes[0].canModify, true);
+  const duplicateEmail = {...other, email:writer.email, authoritative:true};
+  assert.equal(f.storage.list(duplicateEmail, config).recipes[0].canModify, false);
   assert.equal(f.storage.exportCatalog(config).recipes[0].title, "Chopped garden salad");
   assert.equal(f.storage.exportCatalog(config).assets[0].name, "salad.png");
 });
@@ -303,25 +332,38 @@ test("rejects malformed, duplicate and forward prepared component links", () => 
   }
 });
 
-test("editing a published recipe leaves private drafts, original authorship, and legacy metadata intact", () => {
+test("legacy published recipes require a verified creator or an admin and preserve their metadata", () => {
   const f = fixture();
   f.folder("legacy", "cookbook");
   const legacy = f.put("legacy-file", "legacy", "recipe.json", {
     id:"legacy", title:"Legacy soup", author:writer.email, externalMetadata:{origin:"paper"}
   });
-  f.storage.update(other, "legacy", {id:"legacy", title:"Better soup", author:other.email}, config);
+  const unverifiedEmail = {...writer, authoritative:false};
+  assert.equal(f.storage.list(unverifiedEmail, config).recipes[0].canModify, false);
+  denied(() => f.storage.update(unverifiedEmail, "legacy", {id:"legacy", title:"Changed soup"}, config), 403, "recipeOwnedByAnotherAuthor");
+  denied(() => f.storage.update(other, "legacy", {id:"legacy", title:"Changed soup"}, config), 403, "recipeOwnedByAnotherAuthor");
+  f.storage.update(writer, "legacy", {id:"legacy", title:"Better soup", author:other.email}, config);
   assert.deepEqual(JSON.parse(legacy.getBlob().getDataAsString()).externalMetadata, {origin:"paper"});
   assert.equal(JSON.parse(legacy.getBlob().getDataAsString()).author, writer.email);
   legacyDraft(f, {id:"legacy", title:"Private draft"}, legacy);
   const revised = f.storage.list(writer, config).recipes[0];
-  f.storage.update(other, "legacy", {id:"legacy", title:"Changed public recipe"}, config);
+  legacy.setContent(JSON.stringify({...JSON.parse(legacy.getBlob().getDataAsString()), title:"Changed public recipe"}));
   assert.equal(f.storage.exportCatalog(config).recipes[0].title, "Changed public recipe");
   assert.equal(f.storage.list(writer, config).recipes[0].title, "Private draft");
   denied(() => f.storage.publish(admin, "legacy", config, revised.pendingRevision), 409, "recipeConflict");
   const withdrawn = f.storage.remove(writer, "legacy", config);
   assert.equal(withdrawn.publishedChanged, false);
   assert.equal(withdrawn.recipe.title, "Changed public recipe");
+  assert.equal(withdrawn.recipe.canModify, true);
   assert.equal(f.storage.list(writer, config).recipes[0].title, "Changed public recipe");
+
+  f.put("authorless", "cookbook", "imported.json", {id:"imported", title:"Imported recipe"});
+  assert.equal(f.storage.list(writer, config).recipes.find(recipe => recipe.id === "imported").canModify, false);
+  denied(() => f.storage.remove(writer, "imported", config), 403, "recipeOwnedByAnotherAuthor");
+  const imported = f.storage.update(admin, "imported", {id:"imported", title:"Updated imported recipe", author:admin.email}, config);
+  assert.equal(imported.canModify, true);
+  assert.equal(Object.hasOwn(imported, "author"), false);
+  assert.deepEqual(plain(f.storage.remove(admin, "imported", config)), {publishedChanged:true, recipe:null});
 });
 
 test("retries an approval after a metadata write failure without adding a duplicate", () => {

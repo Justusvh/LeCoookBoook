@@ -432,6 +432,7 @@ test("the public catalog cache rejects private data and a different Apps Script 
   const privateData=[
     {...soup,pending:true},
     {...soup,author:"author@example.test"},
+    {...soup,creatorSub:"private-account-id"},
     {...soup,canModify:true}
   ];
   let catalog=publicCatalog();
@@ -615,6 +616,26 @@ test("Apps Script contributors request public photos without credentials and leg
     {action:"image",token,id:"draft",name}
   ]);
   recipes.disconnectDrive();
+});
+
+test("Apps Script contributors can rate a shared recipe they cannot edit or remove",async()=>{
+  const actions=[];
+  const {recipes}=page({appsScriptUrl,fetchImpl:async(_url,options)=>{
+    const request=JSON.parse(options.body);
+    if(request.action==="publicCatalog") return ok(publicCatalog());
+    if(request.action==="list") return ok({recipes:[soup],settings:{}});
+    actions.push(request);
+    return ok({...soup,rating:request.rating});
+  }});
+  const [shared]=await recipes.initManaged({token,actor:{role:"writer"}});
+  assert.equal(recipes.canModifyRecipe(shared),false);
+  assert.equal(recipes.canRateRecipe(shared),true);
+  await assert.rejects(recipes.save({...shared,canModify:true,title:"Changed"}),{status:403});
+  await assert.rejects(recipes.remove(shared.id),{status:403});
+  const rated=await recipes.rate(shared.id,5);
+  assert.equal(rated.rating,5);
+  assert.equal(recipes.canModifyRecipe(rated),false);
+  assert.deepEqual(actions,[{action:"rate",token,id:shared.id,rating:5}]);
 });
 
 test("redirect-only sign-in returns to recipe import with browser cookies disabled",async()=>{

@@ -47,7 +47,7 @@ function dashboard(recipes = samples(), config) {
     document,window:{LECOOOKBOOOK_CONFIG:config,addEventListener(){}},location:{hash:"#/"},Intl,
     localStorage:{getItem:key=>storage.get(key)??null,setItem:(key,value)=>storage.set(key,value)},
     RecipePhotos:{cover:()=>"",deferredCover:()=>"",bindArtwork(){}},
-    RecipeService:{canModifyRecipe:()=>!config?.appsScriptUrl||canCreateRecipe(),canRateRecipe:canCreateRecipe,canCreateRecipe,canManageCookbook:()=>session?.actor.role==="admin"},
+    RecipeService:{canModifyRecipe:recipe=>!config?.appsScriptUrl||(canCreateRecipe()&&recipe.canModify===true),canRateRecipe:canCreateRecipe,canCreateRecipe,canManageCookbook:()=>session?.actor.role==="admin"},
     ShoppingList:{hasRecipe:()=>false}
   });
   api.setRecipes(recipes);
@@ -115,6 +115,33 @@ test("Help opens over the rendered recipe with recipe-specific guidance",()=>{
   assert.match(help,/Reading a recipe/);
   assert.match(help,/Start cooking/);
   assert.doesNotMatch(help,/Finding recipes|Using the shopping list|Import a recipe/);
+});
+
+test("recipe details show the creator only to admins and follow the recipe's edit permission",()=>{
+  const author="cook&co@example.test";
+  const own=recipe("own",{canModify:true});
+  const other=recipe("other",{author,canModify:false});
+  const page=dashboard([own,other],{appsScriptUrl:"https://script.example.com/exec"});
+  const editHidden=/id="edit-detail"[^>]*\bhidden\b/;
+
+  assert.doesNotMatch(page.detail(other.id),/Created by|cook&amp;co/);
+  assert.match(page.detail(own.id),editHidden);
+  page.signIn("writer");
+  assert.doesNotMatch(page.detail(own.id),editHidden);
+  const otherDetail=page.detail(other.id);
+  assert.match(otherDetail,editHidden);
+  assert.doesNotMatch(otherDetail,/Created by|cook&amp;co/);
+  assert.doesNotMatch(otherDetail,/class="recipe-rating-star"[^>]*\bdisabled\b/);
+
+  page.signIn("admin");
+  page.api.setRecipes([own,{...other,canModify:true}]);
+  assert.match(page.detail(other.id),/Created by cook&amp;co@example\.test/);
+  assert.doesNotMatch(page.detail(other.id),editHidden);
+  assert.doesNotMatch(page.detail(own.id),/Created by/);
+
+  page.signIn("admin",Date.now()-1);
+  assert.doesNotMatch(page.detail(other.id),/Created by|cook&amp;co/);
+  assert.match(page.detail(other.id),editHidden);
 });
 
 test("recipe cards show one vegan label without rewriting their classification",() => {

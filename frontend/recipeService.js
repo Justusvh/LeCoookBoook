@@ -648,7 +648,9 @@ const RecipeService = (() => {
     return ownsCookbook;
   }
   function recipePermissionError(action) {
-    const error=new Error(`Only the recipe author or cookbook owner can ${action} this recipe.`);
+    const error=new Error(managedMode()
+      ?`Only the recipe creator or a cookbook admin can ${action} this recipe.`
+      :`Only the recipe author or cookbook owner can ${action} this recipe.`);
     error.status=403;
     error.reason="recipeOwnedByAnotherAuthor";
     return error;
@@ -679,7 +681,10 @@ const RecipeService = (() => {
   function canCreateRecipe() {
     return !managedMode()||["writer","admin"].includes(managedSession?.actor.role);
   }
-  function canRateRecipe(recipe) { return !managedMode()||canModifyRecipe(recipe); }
+  function canRateRecipe(recipe) {
+    if(appsScriptMode()&&managedRecipes.some(item=>item.id===recipe?.id)) return canCreateRecipe();
+    return !managedMode()||canModifyRecipe(recipe);
+  }
   async function withRecipeAuthor(recipe,existing,verifiedOwner) {
     const author=existing?.author;
     const needsOwner=existing&&(!isRecipeAuthor(existing)||(recipe.author&&recipe.author!==currentAuthor&&recipe.author!==author));

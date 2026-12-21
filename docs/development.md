@@ -36,11 +36,11 @@ For changes that also affect the active storage connection, follow its rollout g
 
 ### Public cookbook with Apps Script
 
-The public site reads recipes and photos from a private Drive folder through Apps Script. Anyone can browse, shop, and cook. Invited contributors sign in with Google to add, edit, rate, and remove shared recipes. Successful saves appear for visitors on their next refresh. Administrators manage shared categories and cuisine colors and remove contributors. See the [Apps Script setup and rollout guide](apps-script.md).
+The public site reads recipes and photos from a private Drive folder through Apps Script. Anyone can browse, shop, and cook. Contributors sign in with Google to add recipes, edit or remove their own recipes, and rate any shared recipe. Successful saves appear for visitors on their next refresh. Administrators can edit all recipes and see their recorded creators. They also manage contributor access, shared categories, and cuisine colors. See the [Apps Script setup and rollout guide](apps-script.md).
 
 ### Server-managed Google sign-in and Drive
 
-With `PUBLIC_COOKBOOK=true`, the managed Node backend serves recipes and photos to signed-out visitors while the source Drive folder stays private. Approved writers and admins can sign in and use **Add Recipe** to save to the shared cookbook.
+With `PUBLIC_COOKBOOK=true`, the managed Node backend serves recipes and photos to signed-out visitors while the source Drive folder stays private. Approved writers and admins can sign in and use **Add Recipe** to save to the shared cookbook. Writers can edit their own recipes. Admins can edit all recipes and see the recorded creator’s email on each recipe page.
 
 Configure separate visitor and storage Google projects, deploy and test the backend in staging, then set `googleAuthBackendUrl` in [frontend/config.js](../frontend/config.js) for cutover. The rollout covers the isolated preview build, Linux service configuration, HTTPS checks, and iPad Safari acceptance. [Google sign-in and Drive setup](google-auth-drive.md) · [Staging and production rollout](google-auth-drive.md#staging-and-production-rollout)
 

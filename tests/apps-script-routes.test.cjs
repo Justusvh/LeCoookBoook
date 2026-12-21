@@ -9,6 +9,7 @@ const {gzipSync, gunzipSync} = require("node:zlib");
 const source = ["Code.gs","Members.gs"].map(file=>readFileSync(join(__dirname,"../apps-script",file),"utf8")).join("\n");
 const frontend = "https://justusvh.github.io/LeCoookBoook/";
 const state = "s".repeat(43), token = "t".repeat(43), revision = "r".repeat(43);
+const invitation = "i".repeat(43);
 
 function routes(t, role = "writer") {
   const user = {sub:"verified-subject",email:"cook@gmail.com",role};
@@ -52,7 +53,8 @@ function routes(t, role = "writer") {
     PropertiesService:{getScriptProperties:()=>({
       getProperty:name=>properties[name] ?? null,
       getProperties:()=>({...properties}),
-      setProperty:(name,value)=>properties[name]=value
+      setProperty:(name,value)=>properties[name]=value,
+      deleteProperty:name=>delete properties[name]
     })},
     CacheService:{getScriptCache:()=>cache},
     LockService:{getScriptLock:()=>({tryLock:()=>true,releaseLock(){}})},
@@ -67,6 +69,9 @@ function routes(t, role = "writer") {
     ContentService:{MimeType:{JSON:"json"},createTextOutput(text){ return {text,setMimeType(){return this;}}; }},
     HtmlService:{createHtmlOutput(html){ return {html,setTitle(){return this;},addMetaTag(){return this;}}; }},
     cookbookAuthOpaqueValue:/^[A-Za-z0-9_-]{43}$/,
+    cookbookSessionPrefix:"cookbook-session:v1:",
+    cookbookAuthSecret_:()=>invitation,
+    cookbookAuthChallenge_:()=>revision,
     cookbookAuthError_:(status, reason, message)=>Object.assign(new Error(message), {status,reason}),
     cookbookAuthEqual_:(first, second)=>first === second,
     cookbookAuthStart_:t.mock.fn((challenge,config) => {
@@ -94,7 +99,7 @@ function routes(t, role = "writer") {
       return user;
     }),
     cookbookAuthWithLock_:operation=>operation(),
-    cookbookIsAdmin_:()=>role === "admin",
+    cookbookIsAdmin_:value=>role === "admin" && value.sub === identity.sub,
     cookbookAuthLogout_:t.mock.fn(),
     AppsScriptDrive:drive
   };
@@ -139,10 +144,14 @@ test("contributor routes authenticate before Drive, ignore supplied identity and
   assert.equal(drive.create.mock.calls[0].arguments[0],user);
   assert.equal(post({action:"publish",token,id:"recipe",revision,role:"admin"}).status,403);
   assert.equal(drive.publish.mock.callCount(),0);
-  assert.deepEqual(post({action:"list",token}),{ok:true,data:{recipes:[]}});
-  assert.equal(Object.hasOwn(post({action:"contributors",token,role:"admin"}).data,"signedInReaders"),false);
-  assert.equal(post({action:"addContributor",id:revision}).status,401);
-  assert.equal(post({action:"addContributor",token,id:revision,role:"admin"}).reason,"cookbookAdminRequired");
+  assert.deepEqual(post({action:"list",token,authoritative:false}),{ok:true,data:{recipes:[]}});
+  assert.deepEqual({...drive.list.mock.calls[0].arguments[0]},{...user,authoritative:true});
+  for (const action of ["contributors","inviteContributor","addContributor","removeContributor"]) {
+    const request = {action,id:revision,email:"friend@gmail.com",role:"admin",sub:"forged"};
+    assert.equal(post(request).status,401,action);
+    const reason = action === "contributors" ? "contributorRosterAdminRequired" : "cookbookAdminRequired";
+    assert.equal(post({...request,token}).reason,reason,action);
+  }
   assert.deepEqual(post({action:"logout",token}),{ok:true});
   assert.equal(fake.cookbookAuthLogout_.mock.calls[0].arguments[0],token);
 });
@@ -179,16 +188,32 @@ test("a signed-in reader can check their role but cannot access private Drive or
   assert.equal(post({action:"session"}).status,401);
   assert.deepEqual(post({action:"session",token}).data,{actor:user});
   assert.equal(fake.cookbookRestoreSession_.mock.calls[1].arguments[0],token);
-  for (const action of ["list","create","update","rate","remove","image","background","getSettings","settings","publish","contributors"]) {
+  for (const action of ["list","create","update","rate","remove","image","background","getSettings","settings","publish"]) {
     const result = post({action,token,role:"admin",sub:"forged"});
     assert.equal(result.reason,"contributorRequired",action);
   }
-  assert.equal(post({action:"inviteContributor",token,email:"friend@gmail.com",role:"admin"}).reason,"contributorRequired");
-  assert.equal(post({action:"addContributor",token,id:revision,role:"admin"}).reason,"cookbookAdminRequired");
-  assert.equal(post({action:"removeContributor",token,id:revision}).reason,"cookbookAdminRequired");
+  for (const action of ["contributors","inviteContributor","addContributor","removeContributor"]) {
+    const reason = action === "contributors" ? "contributorRosterAdminRequired" : "cookbookAdminRequired";
+    assert.equal(post({action,token,role:"admin",sub:"forged"}).reason,reason,action);
+  }
   assert.equal(post({action:"acceptInvite",invitation:revision}).status,401);
   assert.equal(post({action:"acceptInvite",token,invitation:"missing"}).reason,"inviteUnavailable");
   assert.ok(Object.values(drive).every(method=>method.mock.callCount()===0));
+});
+
+test("an admin can invite people and see full email addresses in Settings", t => {
+  const {post,user} = routes(t,"admin");
+  const email = "friend@gmail.com";
+  const created = post({action:"inviteContributor",token,email});
+  assert.equal(created.ok,true);
+  const {id,expiresAt} = created.data;
+  assert.deepEqual(post({action:"contributors",token}),{ok:true,data:{
+    contributors:[{email:user.email,role:"admin"}],
+    invitations:[{id,email,expiresAt}],
+    signedInReaders:[]
+  }});
+  assert.deepEqual(post({action:"removeContributor",token,id}),{ok:true,data:{removed:true}});
+  assert.deepEqual(post({action:"contributors",token}).data.invitations,[]);
 });
 
 test("preference routes use the signed-in reader's identity and preserve the warm public catalog", t => {
@@ -238,7 +263,7 @@ test("public catalog reads see each successful public write without rescanning a
   post({action:"update",token,id:"recipe",recipe:{id:"recipe",pending:true}});
   post({action:"remove",token,id:"draft"});
   assert.deepEqual(refresh().data.recipes,[{...approved,canModify:false}]);
-  const recipe = {id:"published",title:"Latest recipe",image_paths:[],author:"private@example.test"};
+  const recipe = {id:"published",title:"Latest recipe",image_paths:[],author:"private@example.test",creatorSub:"private-subject"};
   assert.deepEqual(post({action:"create",token,recipe}),{ok:true,data:recipe});
   const visible = {id:recipe.id,title:recipe.title,image_paths:[],canModify:false};
   assert.deepEqual(refresh().data.recipes.at(-1),visible);

@@ -58,8 +58,12 @@ function requireOwned(actor, matches) {
 }
 
 function responseRecipe(location, actor, matches = [location]) {
-  const {recipe} = location;
-  return {ingredients:[], steps:[], ...recipe, canModify:mayModify(actor, matches)};
+  const {author, creatorSub, creator, owner, ...recipe} = location.recipe;
+  return {
+    ingredients:[], steps:[], ...recipe,
+    ...(actor.role === 'admin' && text(author) && {author}),
+    canModify:mayModify(actor, matches)
+  };
 }
 
 function displayFields(value, strings, numbers = [], flags = []) {
@@ -147,9 +151,11 @@ function recipeDraft(input, id, actor, existing, settings) {
   recipe.steps ??= [];
   // The account identity comes exclusively from authentication and private Drive metadata.
   delete recipe.canModify;
-  delete recipe.creatorSub;
   delete recipe.creator;
   delete recipe.owner;
+  // Keep Apps Script's stored creator subject when updating a recipe shared with that service.
+  if (Object.hasOwn(existing ?? {}, 'creatorSub')) recipe.creatorSub = existing.creatorSub;
+  else delete recipe.creatorSub;
   if (existing) {
     if (typeof existing.author === 'string') recipe.author = existing.author;
     else delete recipe.author;
@@ -384,9 +390,8 @@ export function createCatalog(store, {publicCookbook = false} = {}) {
       if (Object.keys(next.originColors).length !== Object.keys(settings.originColors).length) {
         await jsonFile(store, root, settingsName, next, {file:settingsFile});
       }
-      const file = await jsonFile(store, folder.id, `${name}.json`, recipe, {
-        file:existing?.file, appProperties:{[creatorKey]:actor.sub}
-      });
+      const fileOptions = existing ? {file:existing.file} : {appProperties:{[creatorKey]:actor.sub}};
+      const file = await jsonFile(store, folder.id, `${name}.json`, recipe, fileOptions);
       let location = {file, folder, recipe};
       if (category && existing && (category.id !== folder.parents[0] || name !== folder.name)) {
         try { location = {...location, folder:await store.moveFolder(folder, category.id, name)}; }

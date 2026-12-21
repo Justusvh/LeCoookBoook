@@ -102,7 +102,7 @@ function cookbookPublicCatalogChanged_(config, applyChange, savedRecipe) {
 }
 
 function cookbookWithPublicRecipe_(catalog, recipe) {
-  const {author, pending, pendingRevision, ...visible} = recipe;
+  const {author, creatorSub, pending, pendingRevision, ...visible} = recipe;
   const photos = new Set(catalog.assets.filter(asset => asset.recipeId === recipe.id).map(asset => asset.name));
   if (visible.image_paths.some(name => !/^https?:\/\//i.test(name) && !photos.has(name))) return null;
   const image_paths = visible.image_paths.filter(name => /^https:\/\//i.test(name) || photos.has(name));
@@ -185,20 +185,21 @@ function cookbookAction_(request, config) {
   switch (action) {
     case "getPreferences": return AppsScriptDrive.getPreferences(actor, config);
     case "savePreferences": return AppsScriptDrive.savePreferences(actor, request.preferences, request.initialPreferences, config);
-    case "contributors": return cookbookContributors_(actor, config);
+    case "contributors": return cookbookContributors_(identity, config);
     case "inviteContributor": return cookbookInviteContributor_(identity, request.email, config);
     case "acceptInvite": return cookbookAcceptInvite_(identity, request.invitation, config);
     case "addContributor": return cookbookAddContributor_(identity, id, config);
     case "removeContributor": return cookbookRemoveContributor_(identity, id, config);
   }
   cookbookRequireContributor_(actor);
+  const recipeActor = {...actor, authoritative:identity.authoritative};
   switch (action) {
-    case "list": return AppsScriptDrive.list(actor, config);
+    case "list": return AppsScriptDrive.list(recipeActor, config);
     case "create": return cookbookAfterRecipeSave_(config, AppsScriptDrive.create(actor, recipe, config));
-    case "update": return cookbookAfterRecipeSave_(config, AppsScriptDrive.update(actor, id, recipe, config));
-    case "rate": return cookbookAfterRecipeSave_(config, AppsScriptDrive.rate(actor, id, request.rating, config));
+    case "update": return cookbookAfterRecipeSave_(config, AppsScriptDrive.update(recipeActor, id, recipe, config));
+    case "rate": return cookbookAfterRecipeSave_(config, AppsScriptDrive.rate(recipeActor, id, request.rating, config));
     case "remove": {
-      const result = AppsScriptDrive.remove(actor, id, config);
+      const result = AppsScriptDrive.remove(recipeActor, id, config);
       if (result?.publishedChanged) cookbookPublicCatalogChanged_(config, catalog => ({
         ...catalog,
         recipes:catalog.recipes.filter(recipe => recipe.id !== id),

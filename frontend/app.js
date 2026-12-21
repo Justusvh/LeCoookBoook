@@ -35,12 +35,13 @@ const App = (() => {
   function managedDrive() { return appsScriptDrive()||Boolean(window.LECOOOKBOOOK_CONFIG?.googleAuthBackendUrl); }
   function appsScriptReader() { return appsScriptDrive()&&managedAuthorization?.actor.role==="reader"; }
   function canAddRecipe() { return !managedDrive()||(driveConnected&&!driveSessionExpired()&&RecipeService.canCreateRecipe()); }
-  function canInviteContributors() { return appsScriptDrive()&&canAddRecipe(); }
   function canRateRecipe(recipe) { return !managedDrive()||RecipeService.canRateRecipe(recipe); }
   function sessionExpiredMessage() { return managedDrive()?"Your cookbook session expired. Sign in again and retry.":driveExpiredMessage; }
   function editPermissionMessage() {
-    if(appsScriptDrive()) return "Contributor access is required to change this recipe.";
-    return managedDrive()?"Only the verified recipe creator or a cookbook admin can change this recipe.":"Only the recipe author or cookbook owner can change this recipe.";
+    if(managedDrive()) {
+      return canAddRecipe()?"Only the recipe creator or a cookbook admin can change this recipe.":"Sign in with contributor access to change this recipe.";
+    }
+    return "Only the recipe author or cookbook owner can change this recipe.";
   }
 
   function cuisineOptions(colors) {
@@ -185,6 +186,7 @@ const App = (() => {
     return driveAuthorization!==null&&!DriveOAuthCache.usable(driveAuthorization);
   }
   function canManageCookbook() { return driveConnected&&!driveSessionExpired()&&RecipeService.canManageCookbook(); }
+  function canManageContributors() { return appsScriptDrive()&&managedAuthorization?.actor.role==="admin"&&canManageCookbook(); }
   function driveButtonLabel() {
     if(managedDrive()) {
       if(connectingDrive) return "Connecting…";
@@ -198,11 +200,11 @@ const App = (() => {
   }
   function driveStatusText() {
     if(managedDrive()) {
-      if(appsScriptReader()) return `Signed in as ${managedAuthorization.actor.email}. You need an invitation to contribute.`;
+      if(appsScriptReader()) return `Signed in as ${managedAuthorization.actor.email}. Ask a cookbook admin for contributor access.`;
       if(driveConnected) return `Signed in as ${managedAuthorization.actor.email} (${managedAuthorization.actor.role}).`;
       if(managedWriteUnavailable) return "The public cookbook is available. Editing is temporarily unavailable.";
       if(managedAuthorization&&!connectingDrive) return "Google sign-in succeeded. The shared cookbook could not be loaded.";
-      return managedCatalogNotice()||(appsScriptDrive()?"Anyone can browse recipes. Contributors can sign in to add and edit recipes.":"Anyone can browse recipes. Approved contributors can sign in to add recipes.");
+      return managedCatalogNotice()||(appsScriptDrive()?"Anyone can browse recipes. Contributors can sign in to add recipes and edit their own.":"Anyone can browse recipes. Approved contributors can sign in to add recipes.");
     }
     if(!window.LECOOOKBOOOK_CONFIG?.googleOAuthClientId) return "OAuth Web Client ID is not configured in frontend/config.js.";
     if(driveSessionExpired()) return "Reconnect Drive to resume saving to the shared folder.";
@@ -279,7 +281,7 @@ const App = (() => {
   }
   function isActive(path) { const hash=location.hash||"#/"; const current=hash.slice(1).split("/")[1]||""; return path==="/"?current==="":path===`/${current}`; }
   function canModifyRecipe(recipe) {
-    return Boolean(recipe && RecipeService.canModifyRecipe(recipe));
+    return Boolean(recipe&&(!managedDrive()||!driveSessionExpired())&&RecipeService.canModifyRecipe(recipe));
   }
   function recipeNameKey(name) {
     return String(name||"").trim().toLowerCase();
@@ -861,6 +863,7 @@ const App = (() => {
     if(!r){renderMissingRecipe();return;}
     const canModify=saved?canModifyRecipe(saved):Boolean(draft&&canAddRecipe());
     const locked=Boolean(draft);
+    const author=managedAuthorization?.actor.role==="admin"&&canManageCookbook()&&typeof saved?.author==="string"?saved.author.trim():"";
     const pendingReview=appsScriptDrive()&&saved?.pending===true;
     const canPublish=pendingReview&&!locked&&RecipeService.canManageCookbook()&&typeof saved.pendingRevision==="string";
     const cuisineColors=Inventory.originColors(recipes);
@@ -899,6 +902,7 @@ const App = (() => {
               ${potCount===null?"":`<span class="tag">${potCount} ${potCount===1?"pot":"pots"}</span>`}
               ${renderRecipeRating(r,locked||!canRateRecipe(r))}
             </div>
+            ${author?`<p class="recipe-author">Created by ${Forms.escapeHtml(author)}</p>`:""}
             ${advancePrepNotice(r,system)}
           </div>
         </div>
@@ -1071,7 +1075,7 @@ const App = (() => {
     app.innerHTML=shell(`<main class="main recipe-editor-page add-recipe-page">
       <header class="recipe-editor-header"><h1>Add Recipe</h1></header>
       <section class="card recipe-save-status">
-        <p>${appsScriptDrive()?(reader?"Ask a cookbook admin to add you as a contributor, or ask a contributor for an invitation.":"Sign in with Google, then ask a cookbook admin for contributor access. If you have an invitation, use the invited account."):(reader?"Your account has read-only access. Ask a cookbook admin for contributor access.":"Sign in with an approved Google account to add a recipe.")}</p>
+        <p>${appsScriptDrive()?(reader?"Ask a cookbook admin to add you as a contributor or send you an invitation.":"Sign in with Google, then ask a cookbook admin for contributor access. If you have an invitation, use the invited account."):(reader?"Your account has read-only access. Ask a cookbook admin for contributor access.":"Sign in with an approved Google account to add a recipe.")}</p>
         ${reader?"":`<button type="button" class="button button-primary" id="add-google-auth" ${signInBusy()?"disabled":""}>${addGoogleButtonLabel()}</button>`}
         <a class="button button-ghost" href="#/">Back to recipes</a>
       </section>
@@ -1085,7 +1089,7 @@ const App = (() => {
     const authorization=managedAuthorization;
     let instructions;
     if(!valid) {
-      instructions=`<p>${available?"This invitation link is incomplete. Ask the contributor to share the full link again.":"Recipe contributions are currently unavailable."}</p>`;
+      instructions=`<p>${available?"This invitation link is incomplete. Ask a cookbook admin to share the full link.":"Recipe contributions are currently unavailable."}</p>`;
     } else if(!authorization) {
       instructions=`<p>Sign in with the Google account that matches the email address on the invitation.</p>
         <button type="button" class="button button-primary" id="invite-sign-in" ${signInBusy()?"disabled":""}>Continue with Google</button>`;
@@ -1207,14 +1211,13 @@ const App = (() => {
           <p>On a timed step, tap the timer to start or pause it. Adjust the countdown with the minute and second buttons. Use <strong>Screen awake</strong> to keep the screen on when supported.</p>
           <p>Choose <strong>Finish</strong> at the end to record the recipe in cooking history on this device.</p>`);
       case "settings": {
-        const canInvite=canInviteContributors();
         const preferenceScope=!managedDrive()?"Your preferences are saved in this browser."
           :managedAuthorization&&!driveSessionExpired()?"Changes sync to your Google account."
           :"Sign in with Google to sync your preferences across devices.";
         return helpCard("Your preferences",`<p>Set your default units and servings, change the background, or customize how ingredients, times, and temperatures are highlighted.</p>
           <p>${preferenceScope}</p>`)
-          +(canInvite?helpCard("Contributors",`<p>Under <strong>Invite a contributor</strong>, enter their Google account email and choose <strong>Create invitation</strong>. Share the link privately if they use an address outside Gmail or Google Workspace.</p>
-            ${canManageCookbook()?"<p>Find the person under <strong>Signed-in readers</strong> and choose <strong>Add as contributor</strong>. Ask them to reload the cookbook. You can also remove contributors or cancel pending invitations.</p>":""}`):"")
+          +(canManageContributors()?helpCard("Contributors",`<p>Under <strong>Invite a contributor</strong>, enter their Google account email and choose <strong>Create invitation</strong>. Share the link privately if they use an address outside Gmail or Google Workspace.</p>
+            <p>Find the person under <strong>Signed-in readers</strong> and choose <strong>Add as contributor</strong>. Ask them to reload the cookbook. You can also remove contributors or cancel pending invitations.</p>`):"")
           +(canManageCookbook()?helpCard("Shared cookbook settings",`<p>Use <strong>Cookbook</strong> to manage categories and cuisine colors. Drag category handles or use the arrow keys to reorder them on Home.</p>`):"");
       }
       case "import":
@@ -1233,7 +1236,7 @@ const App = (() => {
         </ul>${shortcuts?'<a class="button button-ghost" href="#/add/manual">Enter a recipe manually</a>':""}`);
       case "invitation":
         return helpCard("Joining the cookbook",`<p>Use the Google account that matches the invitation. If you’re signed in with a different account, sign out and choose the invited account.</p>
-          <p>If the invitation has expired or the link is incomplete, ask the contributor to send a new one.</p>`);
+          <p>If the invitation has expired or the link is incomplete, ask a cookbook admin for a new one.</p>`);
       case "access":
         return helpCard("Recipe access",appsScriptDrive()?`<p>Sign in with Google and ask a cookbook admin for contributor access. If you have an invitation, sign in with the exact invited Gmail or Google Workspace address, or open the private invitation link if you use another email address.</p>`:`<p>To change the shared cookbook, sign in with an account that has permission to edit it.</p>`);
     }
@@ -1578,26 +1581,14 @@ const App = (() => {
     Inventory.setAccountPreferences(preferences,authorization);
     accountPreferencesStored=preferences!==null;
   }
-  function legacyContributorEmailHint(email) {
-    // Older Apps Script deployments return the address instead of the hint.
-    const address=typeof email==="string"&&email.trim().toLowerCase().match(/^([^@\s]+)@([^@\s]+)$/);
-    if(!address) return "Email hidden";
-    const local=Array.from(address[1]);
-    const domain=address[2];
-    const dot=domain.lastIndexOf(".");
-    const domainName=Array.from(dot>0?domain.slice(0,dot):domain);
-    const suffix=dot>0?domain.slice(dot):"";
-    const localHint=local.length>=5?`${local.slice(0,2).join("")}•••${local.at(-1)}`:local.length>1?`${local[0]}•••`:"•••";
-    return `${localHint}@${domainName.length>1?domainName[0]:""}•••${suffix}`;
-  }
   function renderContributorSettings() {
-    if(!canInviteContributors()) return "";
+    if(!canManageContributors()) return "";
     return `<section class="card settings-card contributor-settings" id="contributor-settings" aria-labelledby="contributor-settings-heading">
       <h2 id="contributor-settings-heading">Contributors</h2>
       <div class="contributors-layout">
         <div>
           <div id="contributor-list"></div>
-          <section class="contributor-readers" id="contributor-readers" aria-labelledby="signed-in-readers-heading" hidden>
+          <section class="contributor-readers" aria-labelledby="signed-in-readers-heading">
             <div class="settings-section-heading">
               <h3 id="signed-in-readers-heading">Signed-in readers</h3>
               <button type="button" class="button button-ghost" id="refresh-contributors" aria-label="Refresh signed-in readers">Refresh</button>
@@ -1623,10 +1614,10 @@ const App = (() => {
   }
   function bindContributorSettings() {
     const panel=document.getElementById("contributor-settings");
-    if(!panel) return;
+    if(!panel||!canManageContributors()) return;
     const authorization=managedAuthorization;
+    const isCurrent=()=>panel.isConnected&&managedAuthorization?.token===authorization.token&&canManageContributors();
     const list=document.getElementById("contributor-list");
-    const readers=document.getElementById("contributor-readers");
     const readerList=document.getElementById("signed-in-reader-list");
     const refreshButton=document.getElementById("refresh-contributors");
     const status=document.getElementById("contributor-status");
@@ -1640,45 +1631,41 @@ const App = (() => {
       result.hidden=true;
       createdInviteId=undefined;
     }
-    function draw({contributors,invitations,canRemove,signedInReaders}) {
+    function draw({contributors,invitations,signedInReaders}) {
       const roster=(entries,pending)=>`<ul class="contributor-roster" role="list">${entries.map(entry=>{
-        const hint=Forms.escapeHtml(entry.emailHint||legacyContributorEmailHint(entry.email));
+        const address=Forms.escapeHtml(entry.email);
         const meta=pending
           ? Number.isFinite(entry.expiresAt)?`Expires ${Forms.escapeHtml(new Date(entry.expiresAt).toLocaleDateString())}`:""
           : entry.role==="admin"?"Administrator":"Contributor";
         const action=pending?"Cancel invitation":"Remove";
-        const actionLabel=pending?`Cancel invitation for ${hint}`:`Remove contributor ${hint}`;
+        const actionLabel=pending?`Cancel invitation for ${address}`:`Remove contributor ${address}`;
         return `<li class="contributor-entry">
-          <div><span class="contributor-email">${hint}</span>${meta?`<small class="contributor-meta">${meta}</small>`:""}</div>
-          ${canRemove&&(pending||entry.role!=="admin")?`<button type="button" class="button button-ghost" aria-label="${actionLabel}" data-remove-contributor="${Forms.escapeHtml(entry.id)}" data-pending="${pending}">${action}</button>`:""}
+          <div><span class="contributor-email">${address}</span>${meta?`<small class="contributor-meta">${meta}</small>`:""}</div>
+          ${pending||entry.role!=="admin"?`<button type="button" class="button button-ghost" aria-label="${actionLabel}" data-remove-contributor="${Forms.escapeHtml(entry.id)}" data-pending="${pending}">${action}</button>`:""}
         </li>`;
       }).join("")}</ul>`;
       list.innerHTML=`${contributors.length?roster(contributors,false):'<p class="small">No contributors to show.</p>'}
         ${invitations.length?`<h3>Pending invitations</h3>${roster(invitations,true)}`:""}`;
       if(createdInviteId&&!invitations.some(entry=>entry.id===createdInviteId)) clearInviteLink();
 
-      readers.hidden=!canRemove||!Array.isArray(signedInReaders);
-      if(readers.hidden) {
-        readerList.replaceChildren();
-        return;
-      }
       readerList.innerHTML=signedInReaders.length?`<ul class="contributor-roster" role="list">${signedInReaders.map(entry=>{
-        const hint=Forms.escapeHtml(entry.emailHint);
+        const address=Forms.escapeHtml(entry.email);
         const signedInAt=Forms.escapeHtml(new Date(entry.signedInAt).toLocaleString(undefined,{dateStyle:"medium",timeStyle:"short"}));
         return `<li class="contributor-entry">
-          <div><span class="contributor-email">${hint}</span>
+          <div><span class="contributor-email">${address}</span>
             <small class="contributor-meta">Signed in ${signedInAt}${entry.hasPendingInvitation?" · Pending invitation":""}</small>
           </div>
-          <button type="button" class="button button-ghost" aria-label="Add as contributor (${hint})" data-add-contributor="${Forms.escapeHtml(entry.id)}">Add as contributor</button>
+          <button type="button" class="button button-ghost" aria-label="Add as contributor (${address})" data-add-contributor="${Forms.escapeHtml(entry.id)}">Add as contributor</button>
         </li>`;
       }).join("")}</ul>`:'<p class="small">No readers are signed in. Ask them to sign in, then refresh this list.</p>';
     }
     async function refresh() {
+      if(!isCurrent()) return;
       const entries=await CookbookConnection.contributorRequest("contributors",authorization);
-      if(panel.isConnected) draw(entries);
+      if(isCurrent()) draw(entries);
     }
     async function run(message,action) {
-      if(busy||managedAuthorization?.token!==authorization?.token) return;
+      if(busy||!isCurrent()) return;
       busy=true;
       panel.setAttribute("aria-busy","true");
       form.querySelector("button").disabled=true;
@@ -1686,7 +1673,7 @@ const App = (() => {
       status.textContent=message;
       try { await action(); }
       catch(error) {
-        if(panel.isConnected) status.textContent=error.message;
+        if(isCurrent()) status.textContent=error.message;
         await reconcileContributorError(error,authorization);
       } finally {
         busy=false;
@@ -1704,8 +1691,9 @@ const App = (() => {
       if(!button||busy) return;
       void run("Adding contributor…",async()=>{
         await CookbookConnection.contributorRequest("addContributor",authorization,{id:button.dataset.addContributor});
+        if(!isCurrent()) return;
         button.disabled=true;
-        const message="Contributor added. Ask them to reload the cookbook to add or edit recipes.";
+        const message="Contributor added. Ask them to reload the cookbook to add recipes and edit their own.";
         status.textContent=message;
         try { await refresh(); }
         catch(error) {
@@ -1719,8 +1707,8 @@ const App = (() => {
       const address=email.value.trim();
       void run("Creating invitation…",async()=>{
         const {id,invitation}=await CookbookConnection.contributorRequest("inviteContributor",authorization,{email:address});
+        if(!isCurrent()) return;
         if(!inviteSecret.test(invitation)) throw new Error("Could not read the invitation link.");
-        if(!panel.isConnected) return;
         const url=new URL(location.href);
         url.search="";
         url.hash=`/invite/${invitation}`;
@@ -1733,12 +1721,13 @@ const App = (() => {
       });
     });
     document.getElementById("copy-invite-link").addEventListener("click",async()=>{
+      if(!isCurrent()) return;
       try { await navigator.clipboard.writeText(link.value); status.textContent="Invitation link copied."; }
       catch { link.focus(); link.select(); status.textContent="Copy the selected invitation link."; }
     });
     list.addEventListener("click",event=>{
       const button=event.target.closest("[data-remove-contributor]");
-      if(!button||busy) return;
+      if(!button||busy||!isCurrent()) return;
       const pending=button.dataset.pending==="true";
       const name=button.closest(".contributor-entry").querySelector(".contributor-email").textContent;
       if(!confirm(pending?`Cancel the invitation for ${name}?`:`Remove contributor access for ${name}?`)) return;
@@ -2180,8 +2169,7 @@ const App = (() => {
     void flushCookbookSave();
     const cookbookPanel=document.getElementById("cookbook-settings");
     if(cookbookPanel) cookbookPanel.hidden=!canManageCookbook();
-    const contributorPanel=document.getElementById("contributor-settings");
-    if(contributorPanel) contributorPanel.hidden=!canInviteContributors();
+    if(!canManageContributors()) document.getElementById("contributor-settings")?.remove();
     const settingsEdited=document.getElementById("settings-fields")?.dataset?.edited==="true";
     if(location.hash===renderedHash&&(settingsEdited||draftCheck?.())) {
       document.querySelector("#help-dialog[open]")?.close();
@@ -2334,7 +2322,8 @@ const App = (() => {
   async function reconcileContributorError(error,authorization=managedAuthorization) {
     if(!appsScriptDrive()||!authorization||managedAuthorization?.token!==authorization.token) return;
     if(driveErrorStatus(error)===401) await expireManagedConnection(authorization.token);
-    else if(driveErrorStatus(error)===403&&["contributorRequired","cookbookAdminRequired"].includes(error.reason)) {
+    else if(driveErrorStatus(error)===403&&["contributorRequired","cookbookAdminRequired","contributorRosterAdminRequired"].includes(error.reason)) {
+      document.getElementById("contributor-settings")?.remove();
       await connectManagedOnLoad(null);
     }
   }

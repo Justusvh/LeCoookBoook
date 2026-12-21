@@ -181,16 +181,16 @@ test("invites require a matching verified email and bind membership to the Googl
   const wrong = signIn({sub:"another-account",email:"other@gmail.com"});
   const adminIdentity = api.identity(admin.token,config);
   const inviteeIdentity = api.identity(invitee.token,config);
-  assert.throws(()=>api.invite(inviteeIdentity,"friend@gmail.com",config),{reason:"contributorRequired"});
-  assert.throws(()=>api.contributors(invitee.actor,config),{reason:"contributorRequired"});
+  assert.throws(()=>api.invite(inviteeIdentity,"friend@gmail.com",config),{reason:"cookbookAdminRequired"});
+  assert.throws(()=>api.contributors(inviteeIdentity,config),{reason:"contributorRosterAdminRequired"});
 
   const invite = api.invite(adminIdentity,"  PERSON@OTHER.EXAMPLE ",config);
   assert.equal(Object.hasOwn(invite,"email"),false);
   assert.match(invite.invitation,/^[\w-]{43}$/);
   assert.equal(properties.has(invite.invitation),false);
   assert.equal([...properties.values()].some(value=>value.includes(invite.invitation)),false);
-  assert.deepEqual(copy(api.contributors(admin.actor,config).invitations),[
-    {id:invite.id,emailHint:"pe•••n@o•••.example",expiresAt:invite.expiresAt}
+  assert.deepEqual(copy(api.contributors(adminIdentity,config).invitations),[
+    {id:invite.id,email:"person@other.example",expiresAt:invite.expiresAt}
   ]);
   assert.throws(()=>api.accept(api.identity(wrong.token,config),invite.invitation,config),{reason:"inviteEmailMismatch"});
   assert.equal(api.accept(inviteeIdentity,invite.invitation,config).actor.role,"writer");
@@ -200,9 +200,8 @@ test("invites require a matching verified email and bind membership to the Googl
   assert.equal(boot().authenticate(invitee.token,config).role,"writer");
   assert.equal(signIn({sub:"invited-account",email:"updated@gmail.com"}).actor.role,"writer");
   assert.equal(signIn({sub:"unapproved-subject",email:invitee.actor.email}).actor.role,"reader");
-  const list = copy(api.contributors(api.authenticate(invitee.token,config),config));
-  assert.equal(list.contributors.find(member=>member.emailHint==="pe•••n@o•••.example").role,"writer");
-  assert.equal(list.canRemove,false);
+  const list = copy(api.contributors(adminIdentity,config));
+  assert.equal(list.contributors.find(member=>member.email==="person@other.example").role,"writer");
   assert.deepEqual(list.invitations,[]);
 });
 
@@ -219,23 +218,24 @@ test("Google-hosted invitations become contributor access on ordinary sign-in",(
   assert.throws(()=>api.exchange(unverified.state,"google-code",unverified.verifier,config),{reason:"unverified_identity"});
   assert.equal(signIn({sub:"other",email:"cook+other@gmail.com"}).actor.role,"reader");
   assert.equal(signIn({sub:"external",email:"cook@external.example"}).actor.role,"reader");
-  assert.deepEqual(copy(api.contributors(admin.actor,config).invitations.map(invite=>invite.id)),[gmail.id,workspace.id,external.id]);
+  assert.deepEqual(copy(api.contributors(sponsor,config).invitations.map(invite=>invite.id)),[gmail.id,workspace.id,external.id]);
 
   const cook = signIn({sub:"cook",email:"cook@gmail.com"});
   assert.equal(cook.actor.role,"writer");
   assert.equal(api.authenticate(cook.token,config).role,"writer");
   assert.equal(signIn({sub:"workspace",email:"cook@family.example",hd:"family.example"}).actor.role,"writer");
   assert.equal(signIn({sub:"another-subject",email:"cook@gmail.com"}).actor.role,"reader");
-  assert.deepEqual(copy(api.contributors(admin.actor,config).invitations.map(invite=>invite.id)),[external.id]);
+  assert.deepEqual(copy(api.contributors(sponsor,config).invitations.map(invite=>invite.id)),[external.id]);
 });
 
 test("an existing reader session can use an invite issued before its sign-in",()=>{
   const {api,signIn,properties,advance,boot}=fixture();
   const admin = signIn({sub:"bootstrap",email:"admin@gmail.com"});
+  const adminIdentity = api.identity(admin.token,config);
   const claims = {sub:"reader",email:"reader@gmail.com"};
   const older = signIn(claims);
   advance(1000);
-  const invite = api.invite(api.identity(admin.token,config),claims.email,config);
+  const invite = api.invite(adminIdentity,claims.email,config);
   assert.equal(api.restore(older.token,config).actor.role,"reader");
 
   // Simulate a reader who signed in before automatic acceptance was available.
@@ -250,38 +250,31 @@ test("an existing reader session can use an invite issued before its sign-in",()
   const updatedScript = boot();
   assert.equal(updatedScript.restore(reader.token,config).actor.role,"writer");
   assert.equal(updatedScript.restore(older.token,config).actor.role,"writer");
-  assert.deepEqual(copy(updatedScript.contributors(admin.actor,config).invitations),[]);
+  assert.deepEqual(copy(updatedScript.contributors(adminIdentity,config).invitations),[]);
 });
 
-test("contributor rosters only include masked addresses for members and visible invitations",()=>{
+test("only admins can invite contributors and see full addresses for members and pending invitations",()=>{
   const {api,signIn}=fixture();
   const admin = signIn({sub:"bootstrap",email:"admin@gmail.com"});
   const person = signIn({sub:"approved",email:"amber@family.example"});
   const adminIdentity = api.identity(admin.token,config);
-  const sponsor = api.identity(person.token,config);
+  const writerIdentity = api.identity(person.token,config);
   const membership = api.invite(adminIdentity,person.actor.email,config);
-  const {actor:contributor} = api.accept(sponsor,membership.invitation,config);
-  const shortInvite = api.invite(sponsor,"a@q.example",config);
+  assert.equal(api.accept(writerIdentity,membership.invitation,config).actor.role,"writer");
+  assert.throws(()=>api.invite(writerIdentity,"writer-invite@example.com",config),{reason:"cookbookAdminRequired"});
+  assert.throws(()=>api.contributors(writerIdentity,config),{reason:"contributorRosterAdminRequired"});
+  const shortInvite = api.invite(adminIdentity,"a@q.example",config);
   const adminInvite = api.invite(adminIdentity,"xy@family.example",config);
-  const adminRoster = copy(api.contributors(admin.actor,config));
-  const writerRoster = copy(api.contributors(contributor,config));
+  const adminRoster = copy(api.contributors(adminIdentity,config));
 
-  assert.deepEqual(writerRoster.contributors,adminRoster.contributors);
-  assert.deepEqual(adminRoster.contributors.find(entry=>entry.emailHint==="ad•••n@g•••.com"),{
-    emailHint:"ad•••n@g•••.com",role:"admin"
+  assert.deepEqual(adminRoster.contributors.find(entry=>entry.email===admin.actor.email),{
+    email:admin.actor.email,role:"admin"
   });
-  assert.ok(adminRoster.contributors.some(entry=>entry.emailHint==="am•••r@f•••.example" && entry.role==="writer"));
-  const expectedShortInvite = {id:shortInvite.id,emailHint:"•••@•••.example",expiresAt:shortInvite.expiresAt};
-  assert.deepEqual(writerRoster.invitations,[expectedShortInvite]);
+  assert.ok(adminRoster.contributors.some(entry=>entry.email===person.actor.email && entry.role==="writer"));
   assert.deepEqual(adminRoster.invitations,[
-    expectedShortInvite,{id:adminInvite.id,emailHint:"x•••@f•••.example",expiresAt:adminInvite.expiresAt}
+    {id:shortInvite.id,email:"a@q.example",expiresAt:shortInvite.expiresAt},
+    {id:adminInvite.id,email:"xy@family.example",expiresAt:adminInvite.expiresAt}
   ]);
-  for (const roster of [adminRoster,writerRoster]) {
-    assert.ok([...roster.contributors,...roster.invitations].every(entry=>!Object.hasOwn(entry,"email")));
-    for (const email of [...config.adminEmails,person.actor.email,"a@q.example","xy@family.example"]) {
-      assert.equal(JSON.stringify(roster).includes(email),false);
-    }
-  }
 });
 
 test("only admins see active signed-in readers and can grant access to the selected Google account",()=>{
@@ -298,17 +291,17 @@ test("only admins see active signed-in readers and can grant access to the selec
   const unrelated = api.invite(adminIdentity,"reader@gmail.com",config);
   assert.equal(api.restore(reader.token,config).actor.role,"reader");
 
-  const roster = copy(api.contributors(admin.actor,config));
+  const roster = copy(api.contributors(adminIdentity,config));
   assert.equal(roster.signedInReaders.length,1);
   const [{id}] = roster.signedInReaders;
   assert.match(id,/^[\w-]{43}$/);
   assert.deepEqual(roster.signedInReaders,[{
-    id,emailHint:"re•••r@e•••.example",signedInAt:1780000001000,hasPendingInvitation:true
+    id,email:reader.actor.email,signedInAt:1780000001000,hasPendingInvitation:true
   }]);
-  assert.equal(JSON.stringify(roster).includes(reader.actor.email),false);
-  assert.equal(Object.hasOwn(api.contributors(writer.actor,config),"signedInReaders"),false);
   for (const account of [reader,writer]) {
-    assert.throws(()=>api.add(api.identity(account.token,config),id,config),{reason:"cookbookAdminRequired"});
+    const identity = api.identity(account.token,config);
+    assert.throws(()=>api.contributors(identity,config),{reason:"contributorRosterAdminRequired"});
+    assert.throws(()=>api.add(identity,id,config),{reason:"cookbookAdminRequired"});
   }
 
   api.add(adminIdentity,id,config);
@@ -317,12 +310,12 @@ test("only admins see active signed-in readers and can grant access to the selec
   assert.equal(updatedScript.restore(reader.token,config).actor.role,"writer");
   assert.equal(updatedScript.restore(older.token,config).actor.role,"writer");
   assert.throws(()=>api.accept(api.identity(reader.token,config),pending.invitation,config),{reason:"inviteUnavailable"});
-  const updated = copy(updatedScript.contributors(admin.actor,config));
+  const updated = copy(updatedScript.contributors(adminIdentity,config));
   assert.equal(updated.contributors.filter(entry=>entry.id===id).length,1);
   assert.deepEqual(updated.invitations.map(entry=>entry.id),[unrelated.id]);
   assert.deepEqual(updated.signedInReaders,[]);
   const otherAccount = signIn({sub:"another-subject",email:reader.actor.email});
-  const [otherReader] = api.contributors(admin.actor,config).signedInReaders;
+  const [otherReader] = api.contributors(adminIdentity,config).signedInReaders;
   assert.notEqual(otherReader.id,id);
   assert.throws(()=>api.add(adminIdentity,otherReader.id,config),{reason:"contributorExists"});
   assert.equal(api.restore(otherAccount.token,config).actor.role,"reader");
@@ -335,17 +328,42 @@ test("an admin grant rechecks session expiry and logout after the reader list lo
   const admin = signIn({sub:"bootstrap",email:"admin@gmail.com"});
   const loggedOut = signIn({sub:"leaving",email:"leaver@example.org"});
   const adminIdentity = api.identity(admin.token,config);
-  const {signedInReaders} = api.contributors(admin.actor,config);
+  const {signedInReaders} = api.contributors(adminIdentity,config);
   assert.equal(signedInReaders.length,2);
 
   api.logout(loggedOut.token,config);
   advance(7 * 24 * 60 * 60000 - 1000);
-  assert.equal(api.contributors(admin.actor,config).signedInReaders.length,0);
+  assert.equal(api.contributors(adminIdentity,config).signedInReaders.length,0);
   for (const {id} of signedInReaders) assert.throws(()=>api.add(adminIdentity,id,config),{status:404});
-  assert.equal(api.contributors(admin.actor,config).contributors.some(entry=>entry.role==="writer"),false);
+  assert.equal(api.contributors(adminIdentity,config).contributors.some(entry=>entry.role==="writer"),false);
 });
 
-test("approved contributors can sponsor an invite, and revocation immediately ends writer rights and outstanding invites",()=>{
+test("pending invitations from non-admin sponsors cannot grant access and admins can reissue them",()=>{
+  const {api,signIn,properties}=fixture();
+  const admin = signIn({sub:"bootstrap",email:"admin@gmail.com"});
+  const adminIdentity = api.identity(admin.token,config);
+  const writerClaims = {sub:"writer",email:"writer@gmail.com"};
+  api.invite(adminIdentity,writerClaims.email,config);
+  const writer = signIn(writerClaims);
+  const sponsor = api.identity(writer.token,config);
+  const invitee = {sub:"third-person",email:"third@gmail.com"};
+  // Create the same stored invitation a writer could issue before the restriction.
+  const original = api.invite(sponsor,invitee.email,{...config,adminSubjects:[sponsor.sub]});
+  const reader = signIn(invitee);
+  assert.equal(reader.actor.role,"reader");
+  assert.equal(api.restore(reader.token,config).actor.role,"reader");
+  assert.equal(api.restore(writer.token,config).actor.role,"writer");
+  assert.throws(()=>api.accept(api.identity(reader.token,config),original.invitation,config),{reason:"inviteUnavailable"});
+  assert.deepEqual(copy(api.contributors(adminIdentity,config).invitations),[]);
+
+  const reissued = api.invite(adminIdentity,invitee.email,config);
+  assert.deepEqual(copy(api.contributors(adminIdentity,config).invitations.map(entry=>entry.id)),[reissued.id]);
+  assert.ok(properties.has(`cookbook-invite:v1:${original.id}`));
+  assert.throws(()=>api.accept(api.identity(reader.token,config),original.invitation,config),{reason:"inviteUnavailable"});
+  assert.equal(api.accept(api.identity(reader.token,config),reissued.invitation,config).actor.role,"writer");
+});
+
+test("an admin can revoke writer access and pending invitations",()=>{
   const {api,signIn}=fixture();
   const admin = signIn({sub:"bootstrap",email:"admin@gmail.com"});
   const person = signIn({sub:"approved",email:"approved@gmail.com"});
@@ -354,14 +372,11 @@ test("approved contributors can sponsor an invite, and revocation immediately en
   const sponsor = api.identity(person.token,config);
   const invite = api.invite(adminIdentity,person.actor.email,config);
   api.accept(sponsor,invite.invitation,config);
-  const pending = api.invite(sponsor,third.actor.email,config);
-  const member = api.contributors(admin.actor,config).contributors.find(entry=>entry.role==="writer");
+  const member = api.contributors(adminIdentity,config).contributors.find(entry=>entry.role==="writer");
   assert.throws(()=>api.remove(sponsor,member.id,config),{reason:"cookbookAdminRequired"});
   assert.deepEqual(copy(api.remove(adminIdentity,member.id,config)),{removed:true});
   assert.equal(api.authenticate(person.token,config).role,"reader");
-  assert.throws(()=>api.accept(api.identity(third.token,config),pending.invitation,config),{reason:"inviteUnavailable"});
-  assert.equal(signIn({sub:third.actor.sub,email:third.actor.email}).actor.role,"reader");
-  assert.throws(()=>api.invite(sponsor,"no-longer-allowed@gmail.com",config),{reason:"contributorRequired"});
+  assert.throws(()=>api.invite(sponsor,"no-longer-allowed@gmail.com",config),{reason:"cookbookAdminRequired"});
 
   const revocable = api.invite(adminIdentity,third.actor.email,config);
   api.remove(adminIdentity,revocable.id,config);
@@ -392,13 +407,14 @@ test("the total invitation limit still permits existing invitees to join",()=>{
   const admin = signIn({sub:"bootstrap",email:"admin@gmail.com"});
   const recipient = signIn({sub:"recipient",email:"invited@gmail.com"});
   const adminIdentity = api.identity(admin.token,config);
-  const invite = api.invite(adminIdentity,recipient.actor.email,config);
-  for (let index=0; index<47; index++) {
+  const settings = {...config,adminSubjects:Array.from({length:47},(_, index)=>`other-sponsor-${index}`)};
+  const invite = api.invite(adminIdentity,recipient.actor.email,settings);
+  for (const [index, sub] of settings.adminSubjects.entries()) {
     properties.set(`cookbook-invite:v1:existing-${index}`,JSON.stringify({
-      email:`other-${index}@gmail.com`, expiresAt:invite.expiresAt, sponsor:{sub:`other-sponsor-${index}`}
+      email:`other-${index}@gmail.com`, expiresAt:invite.expiresAt, sponsor:{sub}
     }));
   }
-  assert.throws(()=>api.invite(adminIdentity,"too-many@gmail.com",config),{reason:"inviteCapacity"});
-  assert.equal(api.accept(api.identity(recipient.token,config),invite.invitation,config).actor.role,"writer");
-  assert.match(api.invite(adminIdentity,"room-now@gmail.com",config).invitation,/^[\w-]{43}$/);
+  assert.throws(()=>api.invite(adminIdentity,"too-many@gmail.com",settings),{reason:"inviteCapacity"});
+  assert.equal(api.accept(api.identity(recipient.token,config),invite.invitation,settings).actor.role,"writer");
+  assert.match(api.invite(adminIdentity,"room-now@gmail.com",settings).invitation,/^[\w-]{43}$/);
 });

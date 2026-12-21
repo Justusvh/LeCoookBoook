@@ -99,6 +99,7 @@ test('ordinary readers can list nested and legacy recipes and load associated im
   f.add('background-image', 'backgrounds', 'image/png', 'default.png', png);
   const {recipes, settings} = await f.catalog.list(reader);
   assert.deepEqual(recipes.map(result => [result.id,result.canModify]), [['old',false],['soup',false]]);
+  assert.equal(Object.hasOwn(recipes.find(recipe => recipe.id === 'old'), 'author'), false);
   assert.ok(settings.categories.includes('Dinner'));
   assert.deepEqual(await f.catalog.recipeImage(reader, 'soup', 'soup.png'), {mimeType:'image/png', bytes:png});
   assert.deepEqual(await f.catalog.background(reader, 'default.png'), {mimeType:'image/png', bytes:png});
@@ -153,7 +154,9 @@ test('guests see existing recipes from legacy and categorized folders without pr
   assert.deepEqual(await f.catalog.list(reader), view);
   const {recipes:contributorRecipes} = await f.catalog.list(writer);
   assert.deepEqual(view.recipes.map(recipe => recipe.id), contributorRecipes.map(recipe => recipe.id));
-  assert.equal(contributorRecipes.find(recipe => recipe.id === 'soup').author, writer.email);
+  assert.ok(contributorRecipes.every(recipe => !Object.hasOwn(recipe, 'author') && !Object.hasOwn(recipe, 'creatorSub')));
+  const {recipes:adminRecipes} = await f.catalog.list(admin);
+  assert.equal(adminRecipes.find(recipe => recipe.id === 'soup').author, writer.email);
   assert.deepEqual(await f.catalog.recipeImage(null, 'soup', 'soup.png'), {mimeType:'image/png', bytes:png});
   await rejects(f.catalog.recipeImage(null, 'soup', 'private.png'), 404, 'assetNotFound');
   await rejects(f.catalog.create(null, {id:'pie', title:'Pie'}), 401, 'sessionRequired');
@@ -163,14 +166,17 @@ test('guests see existing recipes from legacy and categorized folders without pr
 
 test('only the verified creator and admins can change a recipe regardless of author or creator claims', async () => {
   const f = fixture();
-  f.recipe('legacy-data', 'cookbook-root', {id:'old', title:'Old', author:writer.email, creatorSub:writer.sub});
+  const legacy = f.recipe('legacy-data', 'cookbook-root', {id:'old', title:'Old', author:writer.email, creatorSub:writer.sub});
   const draft = {id:'pie', title:'Pie', origin:'Germany', author:other.email, creatorSub:other.sub};
   await rejects(f.catalog.create(reader, draft), 403, 'readerOnly');
   await rejects(f.catalog.update(writer, 'old', {id:'old', title:'Claimed'}), 403, 'recipeOwnedByAnotherAuthor');
   const created = await f.catalog.create(writer, draft);
-  assert.equal(created.author, writer.email);
+  assert.equal(Object.hasOwn(created, 'author'), false);
   assert.equal(created.canModify, true);
   assert.equal(created.creatorSub, undefined);
+  const createdJson = [...f.files.values()].find(file => file.name === 'pie.json');
+  assert.equal(Object.hasOwn(JSON.parse(createdJson.bytes), 'creatorSub'), false);
+  assert.equal((await f.catalog.list(admin)).recipes.find(recipe => recipe.id === 'pie').author, writer.email);
   assert.equal((await f.catalog.list(other)).recipes.find(recipe => recipe.id === 'pie').canModify, false);
   await rejects(f.catalog.create(other, {...draft, author:writer.email}), 409, 'recipeAlreadyExists');
   await rejects(f.catalog.update(other, 'pie', {...draft, author:writer.email, creatorSub:writer.sub}), 403, 'recipeOwnedByAnotherAuthor');
@@ -178,12 +184,21 @@ test('only the verified creator and admins can change a recipe regardless of aut
   await rejects(f.catalog.rate(reader, 'pie', 5), 403, 'readerOnly');
   await rejects(f.catalog.rate(other, 'pie', 5), 403, 'recipeOwnedByAnotherAuthor');
   await rejects(f.catalog.rate(writer, 'pie', 6), 400, 'invalidRecipe');
-  assert.equal((await f.catalog.rate(writer, 'pie', 5)).rating, 5);
+  const rated = await f.catalog.rate(writer, 'pie', 5);
+  assert.equal(rated.rating, 5);
+  assert.equal(Object.hasOwn(rated, 'author'), false);
   assert.equal((await f.catalog.update(admin, 'pie', {...draft, human:true})).author, writer.email);
+  assert.equal((await f.catalog.list(writer)).recipes.find(recipe => recipe.id === 'pie').canModify, true);
   await rejects(f.catalog.update(writer, 'pie', {...draft, human:false}), 403, 'humanMarkerOwnerRequired');
   const renamedWriter = {...writer, email:'newaddress@gmail.com'};
-  assert.equal((await f.catalog.update(renamedWriter, 'pie', {...draft, title:'Updated'})).human, true);
-  assert.equal((await f.catalog.update(admin, 'old', {id:'old', title:'Edited by admin'})).author, writer.email);
+  const updated = await f.catalog.update(renamedWriter, 'pie', {...draft, title:'Updated'});
+  assert.equal(updated.human, true);
+  assert.equal(Object.hasOwn(updated, 'author'), false);
+  const editedLegacy = await f.catalog.update(admin, 'old', {id:'old', title:'Edited by admin', creatorSub:other.sub});
+  assert.equal(editedLegacy.author, writer.email);
+  assert.equal(Object.hasOwn(editedLegacy, 'creatorSub'), false);
+  assert.equal(JSON.parse(legacy.bytes).creatorSub, writer.sub);
+  await rejects(f.catalog.update(writer, 'old', {id:'old', title:'Still unverified'}), 403, 'recipeOwnedByAnotherAuthor');
   await f.catalog.remove(admin, 'old');
   await f.catalog.remove(writer, 'pie');
   assert.deepEqual((await f.catalog.list(reader)).recipes, []);

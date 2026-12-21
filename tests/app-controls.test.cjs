@@ -8,11 +8,14 @@ const source=readFileSync(join(__dirname,"..","frontend","app.js"),"utf8");
 const formsSource=readFileSync(join(__dirname,"..","frontend","forms.js"),"utf8");
 const exposed=source.replace("return {init,toast};",`return {
   renderRecipeRating,bindRecipeRating,setRatingControls,bindDevRefresh,applyCookingTextColors,bindPermanentIngredients,bindGlobal,updateDriveButton,queueCookbookSave,
+  renderContributorSettings,bindContributorSettings,helpTopicContent,refreshViewAfterDriveConnection,
   applyBackgroundImage,
   configure(options) {
     if(Object.hasOwn(options,"recipes")) recipes=options.recipes;
     if(Object.hasOwn(options,"connected")) driveConnected=options.connected;
     if(Object.hasOwn(options,"authorization")) driveAuthorization=options.authorization;
+    if(Object.hasOwn(options,"managedAuthorization")) managedAuthorization=options.managedAuthorization;
+    if(Object.hasOwn(options,"renderedHash")) renderedHash=options.renderedHash;
     if(Object.hasOwn(options,"connecting")) connectingDrive=options.connecting;
     if(Object.hasOwn(options,"leavingForGoogle")) leavingForGoogle=options.leavingForGoogle;
     if(Object.hasOwn(options,"saving")) savingSettings=options.saving;
@@ -39,6 +42,7 @@ function controls(options={}) {
   const styles=new Map();
   const document={
     getElementById:id=>elements.get(id)??null,activeElement:null,
+    querySelector:()=>null,
     baseURI:"https://cook.example/LeCoookBoook/",
     addEventListener(){},
     documentElement:{style:{setProperty:(name,value)=>styles.set(name,value),removeProperty:name=>styles.delete(name)}}
@@ -80,12 +84,16 @@ function controls(options={}) {
   const browserEvents=new Map();
   const api=runInNewContext(formsSource+"\n"+exposed+"\nApp;",{
     document,location,URL,Error,setTimeout:()=>0,window:{
+      LECOOOKBOOOK_CONFIG:options.appsScript?{appsScriptUrl:"https://script.example/exec"}:{},
       addEventListener(name,listener){browserEvents.set(name,listener);},
       removeEventListener(name){browserEvents.delete(name);}
     },
     DriveOAuthCache:{usable:authorization=>authorization.expires_at>Date.now()},
+    CookbookConnection:{contributorRequest:options.contributorRequest},
     RecipeService:{
       canManageCookbook:()=>options.admin??false,
+      canCreateRecipe:()=>options.connected??false,
+      canRateRecipe:()=>options.connected??false,
       canModifyRecipe:()=>false,
       getCookbookSettings:()=>plain(cookbookSettings),
       async saveCookbookSettings(draft) {
@@ -506,4 +514,59 @@ test("Developer settings and refresh require an active cookbook administrator",a
     await ui.devButton.fire("click");
     assert.deepEqual(ui.refreshes,[]);
   }
+});
+
+test("the Contributors section and its help require an active Apps Script administrator",()=>{
+  const activeUntil=Date.now()+60_000;
+  for(const [role,expiresAt,appsScript,connected,visible] of [
+    [undefined,activeUntil,true,false,false],
+    ["reader",activeUntil,true,true,false],
+    ["writer",activeUntil,true,true,false],
+    ["admin",0,true,true,false],
+    ["admin",activeUntil,false,true,false],
+    ["admin",activeUntil,true,true,true]
+  ]) {
+    const {api}=controls({appsScript,connected,admin:role==="admin"});
+    api.configure({managedAuthorization:role?{actor:{role},expiresAt}:null});
+    assert.equal(api.renderContributorSettings().includes('id="contributor-settings"'),visible);
+    assert.equal(api.helpTopicContent("settings").includes("<h2>Contributors</h2>"),visible);
+  }
+});
+
+test("the administrator roster shows full email addresses and is removed when access changes",async()=>{
+  const reload=deferred(), requests=[];
+  const roster={
+    contributors:[{id:"member",email:"member@example.org",role:"writer"}],
+    invitations:[{id:"invitation",email:"invite&family@example.org",expiresAt:Date.now()+86_400_000}],
+    signedInReaders:[{id:"reader",email:"reader@example.org",signedInAt:Date.now()}]
+  };
+  const {api,node}=controls({appsScript:true,connected:true,admin:true,hash:"#/settings",contributorRequest:async action=>{
+    requests.push(action);
+    return requests.length===1?roster:reload.promise;
+  }});
+  const authorization={actor:{role:"admin"},token:"session",expiresAt:Date.now()+60_000};
+  api.configure({managedAuthorization:authorization,renderedHash:"#/settings"});
+  const panel=node("contributor-settings"),list=node("contributor-list"),readerList=node("signed-in-reader-list");
+  const form=node("invite-contributor-form"),submit=node(),refresh=node("refresh-contributors");
+  form.querySelector=()=>submit;
+  for(const id of ["contributor-status","invite-result","invite-link","copy-invite-link"]) node(id);
+  node("invite-email").value="reader@example.org";
+  node("settings-fields").dataset.edited="true";
+  api.bindContributorSettings();
+  await settle();
+  assert.ok(list.innerHTML.includes('aria-label="Remove contributor member@example.org"'));
+  assert.ok(list.innerHTML.includes('<span class="contributor-email">member@example.org</span>'));
+  assert.ok(list.innerHTML.includes('<span class="contributor-email">invite&amp;family@example.org</span>'));
+  assert.ok(readerList.innerHTML.includes('<span class="contributor-email">reader@example.org</span>'));
+  assert.ok(readerList.innerHTML.includes('aria-label="Add as contributor (reader@example.org)"'));
+
+  await refresh.fire("click");
+  api.configure({managedAuthorization:{...authorization,actor:{role:"writer"}}});
+  api.refreshViewAfterDriveConnection();
+  assert.equal(panel.isConnected,false);
+  reload.resolve({...roster,contributors:[{id:"new",email:"new@example.org",role:"writer"}]});
+  await settle();
+  assert.equal(list.innerHTML.includes("new@example.org"),false);
+  await form.fire("submit");
+  assert.deepEqual(requests,["contributors","contributors"]);
 });

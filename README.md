@@ -16,7 +16,9 @@ In **Settings → Your preferences**, choose your default servings, units, and a
 
 ## Share a recipe
 
-Ask a cookbook contributor for an invitation, or sign in with Google and ask an admin to add you under **Settings → Contributors**. With an invitation, sign in with the exact invited Gmail or Google Workspace address to join automatically. For other addresses, open the private invitation link and sign in with the invited Google account. Once you have access, choose **Add Recipe** on **Home** to enter a recipe by hand or import one. [Step-by-step guides in Help](https://justusvh.github.io/LeCoookBoook/#/help)
+Ask a cookbook admin for an invitation, or sign in with Google and ask an admin to add you under **Settings → Contributors**. With an invitation, sign in with the exact invited Gmail or Google Workspace address to join automatically. For other addresses, open the private invitation link and sign in with the invited Google account. Once you have access, choose **Add Recipe** on **Home** to enter a recipe by hand or import one. [Step-by-step guides in Help](https://justusvh.github.io/LeCoookBoook/#/help)
+
+Contributors can edit their own recipes. Cookbook admins can edit any recipe and see the creator’s account on the recipe page when it was recorded.
 
 ## Working on the project
 
