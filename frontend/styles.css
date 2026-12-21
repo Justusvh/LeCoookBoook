@@ -124,9 +124,9 @@ textarea { min-height:96px; padding:12px; resize:vertical; }
 .layout-toggle button.active { background:var(--surface-raised); }
 .recipe-grid { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:24px; }
 .recipe-grid.list { grid-template-columns:1fr; }
-.recipe-card { min-height:300px; position:relative; cursor:pointer; transition:transform var(--transition),box-shadow var(--transition); }
+.recipe-card { min-height:300px; padding-bottom:7px; position:relative; cursor:pointer; transition:transform var(--transition),box-shadow var(--transition); }
 .recipe-card:hover { transform:translateY(-3px); box-shadow:var(--shadow-lg); }
-.cuisine-strip { height:7px; width:100%; }
+.cuisine-strip { position:absolute; inset:auto 0 0; height:7px; }
 .card-image { position:relative; height:190px; background:linear-gradient(135deg,#FED7AA,#FDE68A); display:grid; grid-template:minmax(0,1fr) / minmax(0,1fr); place-items:center; overflow:hidden; }
 .advance-prep-badge { position:absolute; top:10px; right:10px; display:inline-flex; align-items:center; gap:6px; max-width:calc(100% - 20px); padding:4px 9px; border:1px solid var(--primary); border-radius:999px; background:var(--surface); color:var(--text-primary); font-size:12px; font-weight:700; line-height:1.5; }
 .advance-prep-badge > span { font-size:18px; line-height:1; }
@@ -145,7 +145,6 @@ textarea { min-height:96px; padding:12px; resize:vertical; }
 .recipe-card-markers { display:inline-flex; gap:6px; margin-inline-start:auto; font-size:16px; }
 .recipe-grid.list .recipe-card { min-height:150px; display:grid; grid-template-columns:220px 1fr; }
 .recipe-grid.list .card-image { height:150px; }
-.recipe-grid.list .cuisine-strip { position:absolute; height:100%; width:7px; left:0; }
 .empty-state { text-align:center; padding:64px 24px; border:1px dashed var(--border); border-radius:16px; background:var(--surface-raised); }
 .empty-icon { font-size:48px; }
 .recipe-detail-page { padding-top:12px; }
