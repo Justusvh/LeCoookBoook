@@ -8,8 +8,7 @@ const {gzipSync, gunzipSync} = require("node:zlib");
 
 const source = ["Code.gs","Members.gs"].map(file=>readFileSync(join(__dirname,"../apps-script",file),"utf8")).join("\n");
 const frontend = "https://justusvh.github.io/LeCoookBoook/";
-const scriptURL = "https://script.google.com/macros/s/mock_id/exec";
-const code = "c".repeat(43), token = "t".repeat(43), revision = "r".repeat(43);
+const state = "s".repeat(43), token = "t".repeat(43), revision = "r".repeat(43);
 
 function routes(t, role = "writer") {
   const user = {sub:"verified-subject",email:"cook@gmail.com",role};
@@ -45,7 +44,7 @@ function routes(t, role = "writer") {
   let now = Date.now();
   const properties = {
     COOKBOOK_DRIVE_FOLDER_ID:"public-folder",
-    COOKBOOK_FRONTEND_URL:frontend, COOKBOOK_SCRIPT_URL:scriptURL,
+    COOKBOOK_FRONTEND_URL:frontend,
     COOKBOOK_GOOGLE_CLIENT_ID:"cookbook.apps.googleusercontent.com", COOKBOOK_GOOGLE_CLIENT_SECRET:"fake-secret-for-test",
     COOKBOOK_AUTH_KEY:"s".repeat(43), COOKBOOK_DRAFTS_FOLDER_ID:"private-drafts"
   };
@@ -70,10 +69,14 @@ function routes(t, role = "writer") {
     cookbookAuthOpaqueValue:/^[A-Za-z0-9_-]{43}$/,
     cookbookAuthError_:(status, reason, message)=>Object.assign(new Error(message), {status,reason}),
     cookbookAuthEqual_:(first, second)=>first === second,
-    cookbookAuthStart_:t.mock.fn((challenge,config) => { assert.equal(config.redirectUri,scriptURL); return `https://accounts.google.com/test?challenge=${challenge}`; }),
-    cookbookAuthCallback_:t.mock.fn(params => params.error ? {error:"denied"} : {code}),
-    cookbookAuthExchange_:t.mock.fn((handoff,verifier,config) => {
-      assert.equal(handoff,code);
+    cookbookAuthStart_:t.mock.fn((challenge,config) => {
+      assert.equal(config.frontendURL,frontend);
+      return `https://accounts.google.com/test?challenge=${challenge}`;
+    }),
+    cookbookAuthExchange_:t.mock.fn((attempt,code,verifier,config) => {
+      assert.equal(config.frontendURL,frontend);
+      if (attempt !== state) throw Object.assign(new Error("Start sign-in again from the cookbook."),{status:400,reason:"invalidSignIn"});
+      assert.equal(code,"google-code");
       assert.equal(verifier,"verifier");
       assert.ok(config.authKey);
       return {actor:user,token,expiresAt:Date.now()+1000};
@@ -96,23 +99,33 @@ function routes(t, role = "writer") {
     AppsScriptDrive:drive
   };
   const {doGet,doPost} = runInNewContext(`${source}\n({doGet,doPost})`, fake);
-  return {fake,user,drive,cached,tick:milliseconds=>{now+=milliseconds;},get:(parameter,parameters)=>doGet({parameter,parameters}).html,
+  return {fake,user,drive,cached,properties,tick:milliseconds=>{now+=milliseconds;},get:parameter=>doGet({parameter}).html,
     post:(request,type="text/plain;charset=UTF-8")=>JSON.parse(doPost({postData:{type,contents:JSON.stringify(request)}}).text),
     raw:(postData, parameter)=>JSON.parse(doPost({postData,parameter}).text)};
 }
 
-test("Apps Script uses the configured top-level return for Google callback", t => {
+test("Apps Script processes Google sign-in through POST and serves a cookbook link for GET", t => {
   const {get,post,fake} = routes(t);
   assert.deepEqual(post({action:"probe"}),{ok:true,data:{ready:true}});
   assert.deepEqual(post({action:"start",challenge:"browser"}),{ok:true,data:{url:"https://accounts.google.com/test?challenge=browser"}});
-  const result = get({state:"google-state",code:"google-code",returnTo:"https://foreign.example"});
-  assert.match(result,/target="_top"/);
-  assert.ok(result.includes(`${frontend}#auth=${code}`));
-  assert.doesNotMatch(result,/foreign\.example/);
-  assert.ok(get({state:"s",error:"access_denied"}).includes(`${frontend}#auth_error=denied`));
-  assert.ok(get({state:"s",code:"google-code"},{state:["one","two"]}).includes(`${frontend}#auth_error=invalid_state`));
-  assert.equal(fake.cookbookAuthCallback_.mock.callCount(),2);
-  assert.equal(post({action:"exchange",code,verifier:"verifier"}).data.token,token);
+  const result = get();
+  assert.ok(result.includes(`href="${frontend}"`));
+  assert.equal(get({state,code:"google-code"}),result);
+  assert.equal(fake.cookbookAuthExchange_.mock.callCount(),0);
+  assert.deepEqual(post({action:"exchange"}),{
+    ok:false,status:400,reason:"invalidSignIn",message:"Start sign-in again from the cookbook."
+  });
+  assert.equal(post({action:"exchange",state,code:"google-code",verifier:"verifier"}).data.token,token);
+});
+
+test("Apps Script requires the exact HTTPS cookbook directory URL", t => {
+  const {post,properties} = routes(t);
+  for (const invalid of [frontend.slice(0,-1), `${frontend}?query=1`, `${frontend}#/`, `${frontend}../`, frontend.replace("https:","http:")]) {
+    properties.COOKBOOK_FRONTEND_URL = invalid;
+    assert.equal(post({action:"probe"}).reason,"setupRequired");
+  }
+  properties.COOKBOOK_FRONTEND_URL = "https://cookbook.example.org/";
+  assert.deepEqual(post({action:"probe"}),{ok:true,data:{ready:true}});
 });
 
 test("contributor routes authenticate before Drive, ignore supplied identity and require admins to publish legacy drafts", t => {

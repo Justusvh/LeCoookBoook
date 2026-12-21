@@ -18,9 +18,9 @@ function storage() {
   return {getItem:key=>entries.get(key)??null,setItem:(key,value)=>entries.set(key,String(value)),removeItem:key=>entries.delete(key)};
 }
 
-function page({hash="#/recipe/a%20b", appsScriptUrl="", sessionStorage=storage(), localStorage=storage(), caches, render, fetchImpl=async()=>{throw new Error("Unexpected request");}}={}) {
+function page({search="", hash="#/recipe/a%20b", appsScriptUrl="", sessionStorage=storage(), localStorage=storage(), caches, render, fetchImpl=async()=>{throw new Error("Unexpected request");}}={}) {
   const navigations = [];
-  const location = new URL(frontend+hash);
+  const location = new URL(frontend+search+hash);
   location.assign = url => navigations.push(url);
   const window = {LECOOOKBOOOK_CONFIG:{googleAuthBackendUrl:backend,appsScriptUrl},caches,isSecureContext:true,addEventListener(){},removeEventListener(){}};
   const scripts = ["inventory.js","cookbookSettings.js","cookbookConnection.js","recipeService.js"].map(source);
@@ -41,7 +41,7 @@ function page({hash="#/recipe/a%20b", appsScriptUrl="", sessionStorage=storage()
     };
   }
   const context = runInNewContext(`${scripts.join("\n")}\n({connection:CookbookConnection,recipes:RecipeService,inventory:Inventory,app:typeof App==="undefined"?null:App})`,{
-    window,location,history:{state:{},replaceState(_state,_title,fragment){ location.hash=fragment; }},
+    window,location,history:{state:{},replaceState(_state,_title,url){ location.href=new URL(url,location).href; }},
     crypto:webcrypto,btoa,atob,Blob,Response,TextEncoder,URL,URLSearchParams,AbortController,AbortSignal,setTimeout,clearTimeout,sessionStorage,localStorage,fetch:fetchImpl,
     ...browser
   });
@@ -49,6 +49,10 @@ function page({hash="#/recipe/a%20b", appsScriptUrl="", sessionStorage=storage()
 }
 
 const appsScriptUrl = "https://script.google.com/macros/s/fixture-deployment/exec";
+const googleState = "s".repeat(43), googleCode = "4/fixture-google-code";
+const scriptLoginURL = redirect_uri => `https://accounts.google.com/o/oauth2/v2/auth?${new URLSearchParams({
+  redirect_uri,scope:"openid email profile",response_type:"code",state:googleState
+})}`;
 const soup = {id:"soup",title:"Public soup",canModify:false,image_paths:["soup.png"]};
 const soupPhoto = {recipeId:"soup",name:"soup.png",key:"p".repeat(43),mimeType:"image/png"};
 const photoBytes = {mimeType:"image/png",base64:"AQID"};
@@ -349,7 +353,7 @@ test("an invitation returns from Google to the original link and is accepted onl
     const data=JSON.parse(settings.body);
     calls.push(data);
     let responseData;
-    if(data.action==="start") responseData={url:`https://accounts.google.com/o/oauth2/v2/auth?${new URLSearchParams({redirect_uri:appsScriptUrl,scope:"openid email profile",response_type:"code"})}`};
+    if(data.action==="start") responseData={url:scriptLoginURL(frontend)};
     if(data.action==="exchange") responseData={token,expiresAt,actor:reader};
     if(data.action==="acceptInvite") responseData={actor:{...reader,role:"writer"}};
     return response({ok:true,data:responseData});
@@ -357,7 +361,8 @@ test("an invitation returns from Google to the original link and is accepted onl
   const initial=page({...setup,hash});
   await initial.connection.start();
   assert.equal(new URL(initial.navigations[0]).href.includes(secret),false);
-  const returned=page({...setup,hash:`#auth=${code}`,sessionStorage:initial.sessionStorage,localStorage:initial.localStorage});
+  const search=`?${new URLSearchParams({code:googleCode,state:googleState})}`;
+  const returned=page({...setup,search,hash:"",sessionStorage:initial.sessionStorage,localStorage:initial.localStorage});
   const session=await returned.connection.exchange(returned.connection.takeHandoff());
   assert.equal(returned.location.hash,hash);
   assert.equal(session.actor.role,"reader");
@@ -480,7 +485,7 @@ test("guest photos are lazy, deduplicated and reused after a refresh, and only c
   refreshed.recipes.disconnectDrive();
 });
 
-test("Apps Script sign-in returns to the contributor route and remembers an expiring session across tabs",async()=>{
+test("the Google redirect signs in on the original cookbook route and saves the session across tabs",async()=>{
   const calls=[];
   const expiresAt=Date.now()+60000;
   const setup={appsScriptUrl,fetchImpl:async(url,options)=>{
@@ -491,25 +496,67 @@ test("Apps Script sign-in returns to the contributor route and remembers an expi
     assert.equal(options.credentials,"omit");
     const data=JSON.parse(options.body);
     calls.push(data);
-    if(data.action==="start") return response({ok:true,data:{url:`https://accounts.google.com/o/oauth2/v2/auth?${new URLSearchParams({redirect_uri:appsScriptUrl,scope:"openid email profile",response_type:"code"})}`}});
-    if(data.action==="exchange") return response({ok:true,data:{token,expiresAt,actor:{email:"contributor@example.com",role:"writer"}}});
+    if(data.action==="start") return ok({url:scriptLoginURL(frontend)});
+    if(data.action==="exchange") return ok({token,expiresAt,actor:{sub:"contributor-account",email:"contributor@example.com",role:"writer"}});
+    if(data.action==="publicCatalog") return ok(publicCatalog());
+    if(data.action==="getPreferences") return ok({preferences:null});
+    if(data.action==="list") return ok({recipes:[{...soup,canModify:true}],settings:{}});
+    if(data.action==="background") return response({ok:false,status:404});
+    assert.equal(data.action,"logout");
     return response({ok:true});
   }};
   const initial=page({...setup,hash:"#/add/import"});
   await initial.connection.start();
-  assert.equal(new URL(initial.navigations[0]).origin,"https://accounts.google.com");
-  const callback=page({...setup,hash:`#auth=${code}`,sessionStorage:initial.sessionStorage,localStorage:initial.localStorage});
-  const handoff=callback.connection.takeHandoff();
-  assert.equal(callback.location.hash,"#/add/import");
-  assert.equal(calls[0].challenge,createHash("sha256").update(handoff.verifier).digest("base64url"));
-  await callback.connection.exchange(handoff);
+  const authorization=new URL(initial.navigations[0]);
+  assert.equal(authorization.origin,"https://accounts.google.com");
+  assert.equal(authorization.searchParams.get("redirect_uri"),frontend);
+  const search=`?${new URLSearchParams({code:googleCode,state:googleState,scope:"openid email profile"})}`;
+  const views=[];
+  const callback=page({...setup,search,hash:"",sessionStorage:initial.sessionStorage,localStorage:initial.localStorage,
+    render:view=>views.push(view)});
+  await callback.app.init();
+  assert.equal(callback.location.href,`${frontend}#/add/import`);
+  assert.equal(views.at(-1).canAdd,true);
+  const exchange=calls.find(call=>call.action==="exchange");
+  assert.deepEqual(exchange,{action:"exchange",state:googleState,code:googleCode,verifier:exchange.verifier});
+  assert.equal(calls[0].challenge,createHash("sha256").update(exchange.verifier).digest("base64url"));
+  assert.equal(callback.connection.takeHandoff(),null);
   const newTab=page({...setup,localStorage:initial.localStorage});
   assert.equal(newTab.connection.load().token,token);
   assert.equal(newTab.connection.load().expiresAt,expiresAt);
   assert.equal(page({sessionStorage:initial.sessionStorage,localStorage:initial.localStorage}).connection.load(),null);
   await newTab.connection.logout(token);
   assert.equal(callback.connection.load(),null);
-  assert.deepEqual(calls.map(call=>call.action),["start","exchange","logout"]);
+  assert.deepEqual(calls.map(call=>call.action).sort(),["background","exchange","getPreferences","list","logout","publicCatalog","start"]);
+});
+
+test("Apps Script sign-in requires Google to return to the cookbook homepage",async()=>{
+  const {connection,navigations}=page({appsScriptUrl,fetchImpl:async()=>ok({url:scriptLoginURL(appsScriptUrl)})});
+  await assert.rejects(connection.start(),/open the hosted cookbook/i);
+  assert.deepEqual(navigations,[]);
+});
+
+test("the Apps Script callback clears the query on cancelled or invalid sign-in",async()=>{
+  const setup={appsScriptUrl,fetchImpl:async(_url,options)=>{
+    assert.equal(JSON.parse(options.body).action,"start");
+    return ok({url:scriptLoginURL(frontend)});
+  }};
+  const cases=[
+    {query:{state:googleState,error:"access_denied"},message:/declined|cancelled/i},
+    {query:{state:"w".repeat(43),code:googleCode},message:/expired/i},
+    {query:[["state",googleState],["code",googleCode],["code",googleCode]],message:/expired/i},
+    {query:{state:googleState,code:googleCode},message:/expired/i,newTab:true}
+  ];
+  for(const {query,message,newTab} of cases) {
+    const initial=page({...setup,hash:"#/settings"});
+    await initial.connection.start();
+    const callback=page({...setup,search:`?${new URLSearchParams(query)}`,hash:"",
+      sessionStorage:newTab?storage():initial.sessionStorage});
+    assert.match(callback.connection.takeHandoff().error,message);
+    assert.equal(callback.location.href,`${frontend}${newTab?"#/":"#/settings"}`);
+    assert.equal(callback.connection.takeHandoff(),null);
+    assert.equal(callback.connection.load(),null);
+  }
 });
 
 test("Apps Script writers publish new recipes directly and admins send the reviewed revision for legacy drafts",async()=>{

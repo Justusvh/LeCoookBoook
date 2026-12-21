@@ -2,8 +2,8 @@ const cookbookAuthAuthorizationURL = "https://accounts.google.com/o/oauth2/v2/au
 const cookbookAuthTokenURL = "https://oauth2.googleapis.com/token";
 const cookbookAuthOpaqueValue = /^[A-Za-z0-9_-]{43}$/;
 const cookbookAuthVerifier = /^[A-Za-z0-9._~-]{43,128}$/;
+const cookbookAuthStatePrefix = "cookbook-auth:v1:state:";
 const cookbookAuthStateSeconds = 15 * 60;
-const cookbookAuthHandoffSeconds = 2 * 60;
 const cookbookAuthSessionMilliseconds = 7 * 24 * 60 * 60 * 1000;
 const cookbookSessionPrefix = "cookbook-session:v1:";
 const cookbookSessionCapacity = 256;
@@ -32,21 +32,6 @@ function cookbookAuthSecret_(purpose, key) {
   return cookbookAuthBase64_(Utilities.computeHmacSha256Signature(input, key, Utilities.Charset.UTF_8));
 }
 
-function cookbookAuthStore_(type, value, record, seconds) {
-  CacheService.getScriptCache().put(`cookbook-auth:v1:${type}:${value}`, JSON.stringify(record), seconds);
-}
-
-function cookbookAuthGet_(type, value) {
-  const entry = CacheService.getScriptCache().get(`cookbook-auth:v1:${type}:${value}`);
-  if (!entry) return null;
-  const record = JSON.parse(entry);
-  return record.expiresAt > Date.now() ? record : null;
-}
-
-function cookbookAuthDelete_(type, value) {
-  CacheService.getScriptCache().remove(`cookbook-auth:v1:${type}:${value}`);
-}
-
 function cookbookAuthWithLock_(action) {
   const lock = LockService.getScriptLock();
   if (!lock.tryLock(5000)) throw cookbookAuthError_(503, "signInBusy", "Sign-in is busy. Wait a moment and try again.");
@@ -62,9 +47,10 @@ function cookbookAuthStart_(challenge, config) {
   const nonce = cookbookAuthSecret_("nonce", config.authKey);
   const pkceVerifier = cookbookAuthSecret_("pkce", config.authKey);
   const startedAt = Date.now();
-  cookbookAuthStore_("state", state, {challenge, nonce, pkceVerifier, startedAt, expiresAt:startedAt + cookbookAuthStateSeconds * 1000}, cookbookAuthStateSeconds);
+  const attempt = {challenge, nonce, pkceVerifier, startedAt, expiresAt:startedAt + cookbookAuthStateSeconds * 1000};
+  CacheService.getScriptCache().put(cookbookAuthStatePrefix + state, JSON.stringify(attempt), cookbookAuthStateSeconds);
   return `${cookbookAuthAuthorizationURL}?${cookbookAuthEncode_({
-    client_id:config.googleClientId, redirect_uri:config.redirectUri, response_type:"code",
+    client_id:config.googleClientId, redirect_uri:config.frontendURL, response_type:"code",
     scope:"openid email profile", access_type:"online", include_granted_scopes:"false", prompt:"select_account",
     state, nonce, code_challenge_method:"S256", code_challenge:cookbookAuthChallenge_(pkceVerifier)
   })}`;
@@ -102,37 +88,6 @@ function cookbookAuthActor_(identity, config) {
   const {sub, email} = identity;
   const role = cookbookIsAdmin_(identity, config) ? "admin" : cookbookMembershipForSubject_(sub) ? "writer" : "reader";
   return {sub, email, role};
-}
-
-function cookbookAuthCallback_(params, config) {
-  const {state, code, error} = params || {};
-  if (typeof state !== "string" || !cookbookAuthOpaqueValue.test(state)) return {error:"invalid_state"};
-  let attempt;
-  try {
-    attempt = cookbookAuthWithLock_(() => {
-      const current = cookbookAuthGet_("state", state);
-      if (current) cookbookAuthDelete_("state", state);
-      return current;
-    });
-  } catch { return {error:"google_unavailable"}; }
-  if (!attempt) return {error:"invalid_state"};
-  if (error === "access_denied") return {error:"denied"};
-  if (error || typeof code !== "string" || !code || code.length > 2048) return {error:"google_error"};
-
-  try {
-    const response = UrlFetchApp.fetch(cookbookAuthTokenURL, {
-      method:"post", contentType:"application/x-www-form-urlencoded", followRedirects:false,
-      validateHttpsCertificates:true, muteHttpExceptions:true,
-      payload:cookbookAuthEncode_({grant_type:"authorization_code", client_id:config.googleClientId,
-        client_secret:config.googleClientSecret, redirect_uri:config.redirectUri, code, code_verifier:attempt.pkceVerifier})
-    });
-    if (response.getResponseCode() !== 200) return {error:"google_error"};
-    const identity = cookbookAuthIdentity_(JSON.parse(response.getContentText()).id_token, config, attempt);
-    if (!identity) return {error:"unverified_identity"};
-    const handoff = cookbookAuthSecret_("handoff", config.authKey);
-    cookbookAuthStore_("handoff", handoff, {identity, challenge:attempt.challenge, expiresAt:Date.now() + cookbookAuthHandoffSeconds * 1000}, cookbookAuthHandoffSeconds);
-    return {code:handoff};
-  } catch { return {error:"google_unavailable"}; }
 }
 
 function cookbookAuthEqual_(first, second) {
@@ -180,18 +135,40 @@ function cookbookCreateSession_(identity, config) {
   return {token, expiresAt, actor:cookbookAcceptMatchingInvite_(identity, config, signedInAt)};
 }
 
-function cookbookAuthExchange_(code, verifier, config) {
+function cookbookAuthExchange_(state, code, verifier, config) {
   function invalid() {
     return cookbookAuthError_(400, "invalidSignIn", "Google sign-in expired or could not be verified. Start sign-in again from the cookbook.");
   }
-  if (typeof code !== "string" || !cookbookAuthOpaqueValue.test(code) || typeof verifier !== "string" || !cookbookAuthVerifier.test(verifier)) throw invalid();
-  return cookbookAuthWithLock_(() => {
-    const handoff = cookbookAuthGet_("handoff", code);
-    if (!handoff || !cookbookAuthEqual_(handoff.challenge, cookbookAuthChallenge_(verifier))) throw invalid();
-    const session = cookbookCreateSession_(handoff.identity, config);
-    cookbookAuthDelete_("handoff", code);
-    return session;
+  if (typeof state !== "string" || !cookbookAuthOpaqueValue.test(state) ||
+      typeof code !== "string" || !code || code.length > 2048 ||
+      typeof verifier !== "string" || !cookbookAuthVerifier.test(verifier)) throw invalid();
+
+  const challenge = cookbookAuthChallenge_(verifier);
+  const attempt = cookbookAuthWithLock_(() => {
+    const cache = CacheService.getScriptCache();
+    const key = cookbookAuthStatePrefix + state;
+    const record = JSON.parse(cache.get(key) || "null");
+    if (!record || record.expiresAt <= Date.now() || !cookbookAuthEqual_(record.challenge, challenge)) throw invalid();
+    cache.remove(key);
+    return record;
   });
+
+  let status, identity;
+  try {
+    const response = UrlFetchApp.fetch(cookbookAuthTokenURL, {
+      method:"post", contentType:"application/x-www-form-urlencoded", followRedirects:false,
+      validateHttpsCertificates:true, muteHttpExceptions:true,
+      payload:cookbookAuthEncode_({grant_type:"authorization_code", client_id:config.googleClientId,
+        client_secret:config.googleClientSecret, redirect_uri:config.frontendURL, code, code_verifier:attempt.pkceVerifier})
+    });
+    status = response.getResponseCode();
+    if (status === 200) identity = cookbookAuthIdentity_(JSON.parse(response.getContentText())?.id_token, config, attempt);
+  } catch {
+    throw cookbookAuthError_(503, "google_unavailable", "The cookbook could not reach Google to finish sign-in. Try again in a moment.");
+  }
+  if (status !== 200) throw cookbookAuthError_(502, "google_error", "Google did not complete sign-in. Try again or contact the cookbook administrator if this continues.");
+  if (!identity) throw cookbookAuthError_(403, "unverified_identity", "Google could not verify this account for the cookbook. Try another Google account.");
+  return cookbookAuthWithLock_(() => cookbookCreateSession_(identity, config));
 }
 
 function cookbookAuthSession_(token, config) {

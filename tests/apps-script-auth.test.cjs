@@ -6,7 +6,7 @@ const {test} = require("node:test");
 const {runInNewContext} = require("node:vm");
 
 const source = ["Auth.gs","Members.gs"].map(file=>readFileSync(join(__dirname,"..","apps-script",file),"utf8")).join("\n");
-const config = {googleClientId:"cookbook-client",googleClientSecret:"mock-secret",redirectUri:"https://script.google.com/macros/s/abc/exec",
+const config = {googleClientId:"cookbook-client",googleClientSecret:"mock-secret",frontendURL:"https://justusvh.github.io/LeCoookBoook/",
   authKey:randomBytes(32).toString("base64url"), adminEmails:["admin@gmail.com","person@external.example"],adminSubjects:[]};
 const challengeFor = verifier => createHash("sha256").update(verifier).digest("base64url");
 const copy = value => JSON.parse(JSON.stringify(value));
@@ -18,7 +18,7 @@ function fixture() {
   const scriptCache = {get:key=>cache.get(key)??null,put:(key,value)=>cache.set(key,value),remove:key=>cache.delete(key)};
   const boot = () => runInNewContext(`${source}
     ({
-      start:cookbookAuthStart_, callback:cookbookAuthCallback_, exchange:cookbookAuthExchange_,
+      start:cookbookAuthStart_, exchange:cookbookAuthExchange_,
       authenticate:(token, config)=>cookbookAuthActor_(cookbookAuthSession_(token, config).identity, config),
       identity:(token, config)=>cookbookAuthSession_(token, config).identity,
       restore:cookbookRestoreSession_, logout:cookbookAuthLogout_,
@@ -61,68 +61,63 @@ function fixture() {
   function signIn(overrides={},settings=config) {
     const attempt=start(settings);
     selectProvider(attempt,overrides);
-    const {code}=api.callback({state:attempt.state,code:"google-code"},settings);
-    return api.exchange(code,attempt.verifier,settings);
+    return api.exchange(attempt.state,"google-code",attempt.verifier,settings);
   }
   return {api,start,selectProvider,signIn,calls,properties,boot,resetCache:()=>cache.clear(),advance:ms=>{timestamp+=ms;}};
 }
 
-test("redirect-only sign-in requests identity scopes, exchanges at Google's TLS endpoint and gives unlisted Google accounts reader access",()=>{
+test("Google returns directly to the cookbook and verified unlisted accounts get reader access",()=>{
   const {api,start,selectProvider,calls}=fixture();
   const attempt=start();
   assert.equal(attempt.url.origin,"https://accounts.google.com");
-  assert.equal(attempt.url.searchParams.get("redirect_uri"),config.redirectUri);
+  assert.equal(attempt.url.searchParams.get("redirect_uri"),config.frontendURL);
   assert.equal(attempt.url.searchParams.get("response_type"),"code");
   assert.equal(attempt.url.searchParams.get("scope"),"openid email profile");
   assert.equal(attempt.url.searchParams.get("include_granted_scopes"),"false");
   assert.equal(attempt.url.searchParams.get("access_type"),"online");
   assert.equal(attempt.url.searchParams.get("code_challenge_method"),"S256");
   selectProvider(attempt);
-  const {code}=api.callback({state:attempt.state,code:"google-code"},config);
-  const session=api.exchange(code,attempt.verifier,config);
+  const session=api.exchange(attempt.state,"google-code",attempt.verifier,config);
   assert.deepEqual(copy(session.actor),{sub:"google-subject",email:"ordinary@gmail.com",role:"reader"});
   assert.deepEqual(copy(api.authenticate(session.token,config)),copy(session.actor));
   assert.deepEqual(Object.keys(session).sort(),["actor","expiresAt","token"]);
   assert.equal(calls[0].url,"https://oauth2.googleapis.com/token");
   assert.equal(calls[0].options.followRedirects,false);
   assert.equal(calls[0].options.validateHttpsCertificates,true);
-  assert.equal(calls[0].body.get("redirect_uri"),config.redirectUri);
+  assert.equal(calls[0].body.get("redirect_uri"),config.frontendURL);
+  assert.equal(calls[0].body.get("code"),"google-code");
   assert.equal(calls[0].body.get("grant_type"),"authorization_code");
   assert.equal(challengeFor(calls[0].body.get("code_verifier")),attempt.url.searchParams.get("code_challenge"));
 });
 
-test("state and tab handoff are single-use, and a wrong verifier cannot consume the valid handoff",()=>{
+test("the browser verifier is checked before a pending OAuth attempt is consumed",()=>{
   const {api,start,selectProvider,calls}=fixture();
   const attempt=start();
   selectProvider(attempt);
-  assert.equal(api.callback({state:"w".repeat(43),code:"google-code"},config).error,"invalid_state");
+  assert.throws(()=>api.exchange("w".repeat(43),"google-code",attempt.verifier,config),{reason:"invalidSignIn"});
+  assert.throws(()=>api.exchange(attempt.state,"google-code","c".repeat(43),config),{reason:"invalidSignIn"});
+  assert.throws(()=>api.exchange(attempt.state,"",attempt.verifier,config),{reason:"invalidSignIn"});
   assert.equal(calls.length,0);
-  const {code}=api.callback({state:attempt.state,code:"google-code"},config);
-  assert.equal(api.callback({state:attempt.state,code:"google-code"},config).error,"invalid_state");
-  assert.throws(()=>api.exchange(code,"c".repeat(43),config),{reason:"invalidSignIn"});
-  const {token}=api.exchange(code,attempt.verifier,config);
-  assert.throws(()=>api.exchange(code,attempt.verifier,config),{reason:"invalidSignIn"});
+  const {token}=api.exchange(attempt.state,"google-code",attempt.verifier,config);
+  assert.throws(()=>api.exchange(attempt.state,"google-code",attempt.verifier,config),{reason:"invalidSignIn"});
+  assert.equal(calls.length,1);
   api.logout(token,config);
   assert.throws(()=>api.authenticate(token,config),{reason:"sessionExpired"});
 });
 
-test("consent denial, provider failure, and expiring records leave no assumed sign-in",()=>{
-  const {api,start,selectProvider,signIn,calls,advance}=fixture();
-  const cancelled=start();
-  assert.equal(api.callback({state:cancelled.state,error:"access_denied"},config).error,"denied");
-  assert.equal(calls.length,0);
+test("expired attempts and rejected exchanges cannot establish a session",()=>{
+  const {api,start,selectProvider,signIn,calls,properties,advance}=fixture();
   const expired=start();
   advance(15*60000);
-  assert.equal(api.callback({state:expired.state,code:"google-code"},config).error,"invalid_state");
+  assert.throws(()=>api.exchange(expired.state,"google-code",expired.verifier,config),{reason:"invalidSignIn"});
   assert.equal(calls.length,0);
+  const unavailable=start();
+  assert.throws(()=>api.exchange(unavailable.state,"google-code",unavailable.verifier,config),{reason:"google_unavailable"});
   const failed=start();
   selectProvider(failed,{},400);
-  assert.equal(api.callback({state:failed.state,code:"google-code"},config).error,"google_error");
-  const handoff=start();
-  selectProvider(handoff);
-  const {code}=api.callback({state:handoff.state,code:"google-code"},config);
-  advance(2*60000);
-  assert.throws(()=>api.exchange(code,handoff.verifier,config),{reason:"invalidSignIn"});
+  assert.throws(()=>api.exchange(failed.state,"google-code",failed.verifier,config),{reason:"google_error"});
+  assert.throws(()=>api.exchange(failed.state,"google-code",failed.verifier,config),{reason:"invalidSignIn"});
+  assert.equal(properties.size,0);
   const {token}=signIn();
   advance(7 * 24 * 60 * 60000);
   assert.throws(()=>api.authenticate(token,config),{reason:"sessionExpired"});
@@ -146,7 +141,7 @@ test("sign-in refuses incorrect issuer, audience, nonce, expiry or unverified em
   ]) {
     const attempt=start();
     selectProvider(attempt,overrides);
-    assert.equal(api.callback({state:attempt.state,code:"google-code"},config).error,"unverified_identity",JSON.stringify(overrides));
+    assert.throws(()=>api.exchange(attempt.state,"google-code",attempt.verifier,config),{reason:"unverified_identity"},JSON.stringify(overrides));
   }
 });
 
@@ -221,7 +216,7 @@ test("Google-hosted invitations become contributor access on ordinary sign-in",(
 
   const unverified = start();
   selectProvider(unverified,{email:"cook@gmail.com",email_verified:false});
-  assert.equal(api.callback({state:unverified.state,code:"google-code"},config).error,"unverified_identity");
+  assert.throws(()=>api.exchange(unverified.state,"google-code",unverified.verifier,config),{reason:"unverified_identity"});
   assert.equal(signIn({sub:"other",email:"cook+other@gmail.com"}).actor.role,"reader");
   assert.equal(signIn({sub:"external",email:"cook@external.example"}).actor.role,"reader");
   assert.deepEqual(copy(api.contributors(admin.actor,config).invitations.map(invite=>invite.id)),[gmail.id,workspace.id,external.id]);

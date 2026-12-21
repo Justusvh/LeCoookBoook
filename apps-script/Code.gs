@@ -1,7 +1,5 @@
-const cookbookScriptURLPattern = /^https:\/\/script\.google\.com\/macros\/s\/[A-Za-z0-9_-]+\/exec$/;
-const cookbookFrontendURLPattern = /^https:\/\/[a-z\d][a-z\d.-]*\.[a-z]{2,}(?:\/[A-Za-z0-9._~-]+)*\/?$/;
+const cookbookFrontendURLPattern = /^https:\/\/[a-z\d][a-z\d.-]*\.[a-z]{2,}\/(?:(?!\.{1,2}\/)[A-Za-z0-9._~-]+\/)*$/;
 const cookbookDriveIdPattern = /^[A-Za-z0-9_-]+$/;
-const cookbookHandoffErrors = new Set(["invalid_state", "denied", "google_error", "google_unavailable", "unverified_identity"]);
 const cookbookMaxRequestBytes = 24 * 1024 * 1024;
 const cookbookPublicRevisionProperty = "COOKBOOK_PUBLIC_REVISION";
 const cookbookCatalogCacheSeconds = 15 * 60;
@@ -14,7 +12,6 @@ function cookbookConfig_() {
   const list = name => get(name).split(",").map(value => value.trim()).filter(Boolean);
   const config = {
     frontendURL:get("FRONTEND_URL"),
-    redirectUri:get("SCRIPT_URL"),
     googleClientId:get("GOOGLE_CLIENT_ID"),
     googleClientSecret:get("GOOGLE_CLIENT_SECRET"),
     authKey:get("AUTH_KEY"),
@@ -24,7 +21,7 @@ function cookbookConfig_() {
     adminEmails:list("ADMIN_EMAILS"),
     adminSubjects:list("ADMIN_SUBJECTS")
   };
-  if (!cookbookFrontendURLPattern.test(config.frontendURL) || !cookbookScriptURLPattern.test(config.redirectUri) ||
+  if (!cookbookFrontendURLPattern.test(config.frontendURL) ||
       !/^[A-Za-z0-9_-]+\.apps\.googleusercontent\.com$/.test(config.googleClientId) || !config.googleClientSecret ||
       !cookbookAuthOpaqueValue.test(config.authKey) || !cookbookDriveIdPattern.test(config.driveFolderId) ||
       !cookbookDriveIdPattern.test(config.draftsFolderId) ||
@@ -39,29 +36,15 @@ function cookbookJson_(data) {
 }
 
 function cookbookPage_(message, url) {
-  // The text is fixed and the link is a validated HTTPS URL with a restricted fragment.
+  // The text is fixed and the link is the validated cookbook URL.
   const link = url ? `<p><a target="_top" referrerpolicy="no-referrer" href="${url}">Return to the cookbook</a></p>` : "";
   return HtmlService.createHtmlOutput(`<main><h1>Le CoookBoook</h1><p>${message}</p>${link}</main>`)
     .setTitle("Le CoookBoook").addMetaTag("viewport", "width=device-width, initial-scale=1");
 }
 
-function doGet(event) {
-  let config;
-  try { config = cookbookConfig_(); }
+function doGet() {
+  try { return cookbookPage_("Open the cookbook to browse recipes or sign in.", cookbookConfig_().frontendURL); }
   catch { return cookbookPage_("The cookbook is waiting for its Google sign-in settings."); }
-  const parameters = event?.parameter || {};
-  if (!parameters.state && !parameters.code && !parameters.error) {
-    return cookbookPage_("Open the cookbook to browse recipes or sign in.", config.frontendURL);
-  }
-  const repeated = ["state", "code", "error"].some(key => (event?.parameters?.[key]?.length || 0) > 1);
-  let result;
-  try { result = repeated ? {error:"invalid_state"} : cookbookAuthCallback_(parameters, config); }
-  catch { result = {error:"google_unavailable"}; }
-  if (cookbookAuthOpaqueValue.test(result?.code || "")) {
-    return cookbookPage_("Google sign-in finished.", `${config.frontendURL}#auth=${result.code}`);
-  }
-  const error = cookbookHandoffErrors.has(result?.error) ? result.error : "google_unavailable";
-  return cookbookPage_("Google sign-in needs attention. Return to the cookbook for details.", `${config.frontendURL}#auth_error=${error}`);
 }
 
 function cookbookRequest_(event) {
@@ -192,7 +175,7 @@ function cookbookAction_(request, config) {
     case "publicCatalog": return cookbookPublicCatalog_(config);
     case "publicImage": return AppsScriptDrive.exportPhoto(config, request.recipeId, name, request.key);
     case "start": return {url:cookbookAuthStart_(request.challenge, config)};
-    case "exchange": return cookbookAuthExchange_(request.code, request.verifier, config);
+    case "exchange": return cookbookAuthExchange_(request.state, request.code, request.verifier, config);
     case "session": return cookbookRestoreSession_(token, config);
     case "logout": return cookbookAuthLogout_(token, config);
   }

@@ -41,41 +41,61 @@ const CookbookConnection = (() => {
   }
 
   async function start() {
-    const target = appsScriptMode() ? scriptURL() : backend();
+    const script = appsScriptMode();
+    const target = script ? scriptURL() : backend();
     if (!window.isSecureContext || !crypto.subtle) throw new Error("Open the hosted HTTPS cookbook to sign in with Google.");
     const verifier = base64url(crypto.getRandomValues(new Uint8Array(32)));
     const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier));
-    try { sessionStorage.setItem(HANDOFF_KEY, JSON.stringify({verifier, route:route(location.hash), target})); }
-    catch { throw new Error("Safari could not keep this sign-in attempt. Allow site storage and try again in this tab."); }
     const challenge = base64url(new Uint8Array(digest));
-    if (!appsScriptMode()) {
-      location.assign(`${target}/auth/start?${new URLSearchParams({challenge})}`);
-      return;
+    const pending = {verifier, route:route(location.hash), target};
+    let authorizationURL;
+    if (script) {
+      const {url} = await scriptRequest("start", {challenge});
+      const google = new URL(url);
+      const params = google.searchParams;
+      const state = params.get("state");
+      if (google.origin !== "https://accounts.google.com" || google.pathname !== "/o/oauth2/v2/auth" ||
+          google.username || google.password || !TOKEN.test(state || "") ||
+          params.get("response_type") !== "code" || params.get("scope")?.split(/\s+/).sort().join(" ") !== "email openid profile") {
+        throw new Error("The cookbook returned an invalid Google sign-in link.");
+      }
+      if (params.get("redirect_uri") !== new URL("./", location.href).href) {
+        throw new Error("Open the hosted cookbook to sign in with Google.");
+      }
+      pending.state = state;
+      authorizationURL = google.href;
+    } else {
+      authorizationURL = `${target}/auth/start?${new URLSearchParams({challenge})}`;
     }
-    const {url} = await scriptRequest("start", {challenge});
-    const google = new URL(url);
-    const params = google.searchParams;
-    if (google.origin !== "https://accounts.google.com" || google.pathname !== "/o/oauth2/v2/auth" ||
-        google.username || google.password || params.get("redirect_uri") !== target ||
-        params.get("response_type") !== "code" || params.get("scope")?.split(/\s+/).sort().join(" ") !== "email openid profile") {
-      throw new Error("The cookbook returned an invalid Google sign-in link.");
-    }
-    location.assign(google.href);
+    try { sessionStorage.setItem(HANDOFF_KEY, JSON.stringify(pending)); }
+    catch { throw new Error("Safari could not keep this sign-in attempt. Allow site storage and try again in this tab."); }
+    location.assign(authorizationURL);
   }
 
   function takeHandoff() {
-    const fragment = new URLSearchParams(location.hash.slice(1));
-    if (!fragment.has("auth") && !fragment.has("auth_error")) return null;
+    const script = appsScriptMode();
+    const response = new URLSearchParams(script ? location.search : location.hash.slice(1));
+    const keys = script ? ["state", "code", "error"] : ["auth", "auth_error"];
+    if (!keys.some(key => response.has(key))) return null;
     let pending;
     try {
       pending = JSON.parse(sessionStorage.getItem(HANDOFF_KEY));
       sessionStorage.removeItem(HANDOFF_KEY);
     } catch { /* Remove the one-time callback from the address bar even without storage. */ }
-    history.replaceState(history.state, "", route(pending?.route));
-    if (fragment.has("auth_error")) return {error:errors[fragment.get("auth_error")] || errors.unavailable};
-    const code = fragment.get("auth");
-    if (!TOKEN.test(pending?.verifier || "") || !TOKEN.test(code || "") ||
-        (appsScriptMode() && pending.target !== scriptURL())) return {error:errors.invalid_state};
+    history.replaceState(history.state, "", (script ? location.pathname : "") + route(pending?.route));
+    if (script) {
+      const state = response.get("state");
+      const code = response.get("code");
+      if (!TOKEN.test(pending?.verifier || "") || pending.target !== scriptURL() || !TOKEN.test(state || "") ||
+          state !== pending.state || keys.some(key => response.getAll(key).length > 1) ||
+          (response.has("error") && response.has("code"))) return {error:errors.invalid_state};
+      if (response.has("error")) return {error:response.get("error") === "access_denied" ? errors.denied : errors.google_error};
+      if (!code || code.length > 2048) return {error:errors.invalid_state};
+      return {code, state, verifier:pending.verifier};
+    }
+    if (response.has("auth_error")) return {error:errors[response.get("auth_error")] || errors.unavailable};
+    const code = response.get("auth");
+    if (!TOKEN.test(pending?.verifier || "") || !TOKEN.test(code || "")) return {error:errors.invalid_state};
     return {code, verifier:pending.verifier};
   }
 
