@@ -67,15 +67,31 @@ function importer(options={}) {
   const api=runInNewContext(source+"\nRecipeImport;",{
     localStorage:{getItem:key=>storage.get(key)??null,setItem:(key,value)=>storage.set(key,value)},
     document:{getElementById:id=>nodes[id],querySelectorAll:()=>[node(),node()]},
-    navigator:{clipboard:{readText:async()=>JSON.stringify(recipe())}},
+    navigator:{clipboard:{readText:async()=>JSON.stringify(recipe()),writeText:options.writeText}},
     RecipePhotos:{render:()=>"",bind:()=>photos}
   });
   const isDirty=api.bind(async (result,isCurrent,editingId)=>{
     saves.push(JSON.parse(JSON.stringify(result)));
     return options.save ? options.save(result,isCurrent,editingId) : true;
-  },message=>toasts.push(message),()=>{});
+  },message=>toasts.push(message),()=>{},options.getRecipes);
   return {api,nodes,submit,status,form,json,photoPicker,saves,toasts,isDirty};
 }
+
+test("copying the prompt refreshes its preview and clipboard text with current cookbook cuisines",async()=>{
+  let recipes=[{origin:"Peru"}],copied="";
+  const {api,nodes}=importer({
+    getRecipes:()=>recipes,
+    writeText:async text=>{copied=text;}
+  });
+  const preview=api.render(recipes);
+  assert.match(preview,/Existing cookbook cuisines are [^\n]*&quot;Peru&quot;/);
+  assert.doesNotMatch(preview,/&quot;Lebanon&quot;/);
+
+  recipes=[...recipes,{origin:"Lebanon"}];
+  await nodes["copy-recipe-prompt"].fire("click");
+  assert.match(copied,/Existing cookbook cuisines are [^\n]*"Lebanon"[^\n]*"Peru"/);
+  assert.equal(copied,nodes["recipe-prompt"].textContent);
+});
 
 test("import submits second-resolution step timers from schema version 4",async()=>{
   const {form,json,saves}=importer();

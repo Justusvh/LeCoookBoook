@@ -145,6 +145,15 @@ test("the prompt uses cuisine and imports accept both cuisine and the legacy ori
   }
 });
 
+test("the prompt recommends existing cookbook cuisines and allows a new cuisine",()=>{
+  const {api,parse}=importer({originColors:{Spain:"#123456",USA:"#654321",Unspecified:"#111111"}});
+  const prompt=api.getPrompt([{origin:"West African"},{origin:"US"},{origin:"Unspecified"}]);
+  assert.match(prompt,/Existing cookbook cuisines are "Spain", "United States", "West African"\./);
+  assert.match(prompt,/Reuse an existing name exactly when it fits\. If none fits, use a new cuisine name/);
+  assert.match(prompt,/Use "Unspecified" if the cuisine is unknown\./);
+  assert.equal(parse(recipe({cuisine:"Ethiopian"})).origin,"Ethiopian");
+});
+
 test("legacy imports retain minute timers and heat with their canonical category labels",()=>{
   const {parse}=importer({categories:["Dinner","Picnic"]});
   for(const schema_version of [undefined,1,2,3]) {
