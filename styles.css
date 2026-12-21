@@ -191,34 +191,22 @@ textarea { min-height:96px; padding:12px; resize:vertical; }
 .recipe-units-control .recipe-servings-input { width:5.5ch; min-width:56px; padding:0 6px; }
 .recipe-servings-reset,.recipe-unit-swap { min-height:44px; padding:0 10px; font-size:13px; }
 .recipe-units-note { margin:0 0 8px; color:var(--text-secondary); font-size:13px; }
-.ingredient-row { display:grid; grid-template-columns:minmax(0,1fr) fit-content(48%); align-items:start; gap:8px 12px; padding:8px 0; border-bottom:1px solid var(--border); }
-.ingredient-row:last-child { border:0; }
-.ingredient-description,.ingredient-quantities { min-width:0; padding-block-start:9px; overflow-wrap:anywhere; }
-.ingredient-description:has(.ingredient-step-toggle) { padding-block-start:0; }
+.ingredient-row { display:grid; grid-template-columns:minmax(0,1fr) fit-content(48%); align-items:baseline; gap:8px 12px; padding:12px 8px; border-bottom:1px solid var(--border); overflow-wrap:anywhere; }
+.ingredient-row:last-child { border-bottom:0; }
 .ingredient-step-toggle {
-  display:block;
-  min-width:44px;
-  max-width:calc(100% + 6px);
-  min-height:44px;
-  margin-inline-start:-6px;
-  padding:0 6px;
-  border:0;
-  border-radius:6px;
+  width:100%;
+  border-block-start:0;
+  border-inline:0;
   background:transparent;
   color:inherit;
   text-align:start;
-  text-decoration:underline;
-  text-underline-offset:.18em;
-  text-decoration-color:var(--text-secondary);
-  overflow-wrap:anywhere;
 }
-.ingredient-step-toggle:focus-visible { text-decoration-thickness:2px; }
+.ingredient-step-toggle:focus-visible { background:color-mix(in srgb,var(--primary) 8%,var(--surface)); }
 @media(hover:hover) {
-  .ingredient-step-toggle:hover { background:var(--surface-raised); text-decoration-thickness:2px; }
+  .ingredient-step-toggle:hover { background:color-mix(in srgb,var(--primary) 8%,var(--surface)); }
 }
-.ingredient-step-toggle[aria-pressed="true"] { background:color-mix(in srgb,var(--primary) 18%,var(--surface)); text-decoration-thickness:2px; }
-.ingredient-details { display:block; min-width:0; }
-.ingredient-quantities { text-align:end; }
+.ingredient-step-toggle[aria-pressed="true"] { background:color-mix(in srgb,var(--primary) 18%,var(--surface)); }
+.ingredient-amount { text-align:end; }
 .ingredient-row .ingredient-prep { display:block; margin-top:4px; color:var(--text-secondary); font-weight:400; overflow-wrap:anywhere; }
 .steps-card > h2 { margin-bottom:8px; }
 .step-item { display:grid; grid-template-columns:32px minmax(0,1fr); gap:12px; padding:12px 8px 12px 5px; border-bottom:1px solid var(--border); border-inline-start:3px solid transparent; overflow-wrap:anywhere; }

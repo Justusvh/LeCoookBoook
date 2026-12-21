@@ -515,18 +515,17 @@ const App = (() => {
   }
   function detailIngredient(ingredient,index,system,scale,steps) {
     const name=Forms.escapeHtml(ingredient.name);
-    const label=steps?.length
-      ? `<button type="button" class="ingredient-step-toggle" aria-pressed="false" aria-controls="${steps.map(number=>`recipe-step-${number}`).join(" ")}" aria-label="${name}, ${steps.length===1?"step":"steps"} ${steps.join(", ")}">${name}</button>`
-      : `<span>${name}</span>`;
+    const linked=steps?.length>0;
+    const tag=linked?"button":"div";
+    const toggle=linked
+      ? ` type="button" aria-pressed="false" aria-controls="${steps.map(number=>`recipe-step-${number}`).join(" ")}"`
+      : "";
+    const stepLabel=linked ? `<span class="sr-only">, ${steps.length===1?"step":"steps"} ${steps.join(", ")}</span>` : "";
     const prep=ingredient.prep ? `<small class="ingredient-prep">${Forms.highlightRecipeText(ingredient.prep)}</small>` : "";
-    return `<div class="ingredient-row">
-      <div class="ingredient-description">${label}${prep}</div>
-      <div class="ingredient-details">
-        <div class="ingredient-quantities">
-          <strong class="ingredient-amount" data-ingredient-index="${index}">${Forms.escapeHtml(RecipeUnits.formatRecipeQuantity(ingredient.quantity,system,scale,ingredient))}</strong>
-        </div>
-      </div>
-    </div>`;
+    return `<${tag} class="ingredient-row${linked?" ingredient-step-toggle":""}"${toggle}>
+      <span>${name}${prep}</span>
+      <strong class="ingredient-amount" data-ingredient-index="${index}">${Forms.escapeHtml(RecipeUnits.formatRecipeQuantity(ingredient.quantity,system,scale,ingredient))}</strong>${stepLabel}
+    </${tag}>`;
   }
   function ingredientRows(recipe,system,scale,ingredientSteps=new Map()) {
     const groups=new Map();
