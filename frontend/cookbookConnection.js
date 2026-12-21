@@ -149,7 +149,7 @@ const CookbookConnection = (() => {
 
   async function loadPublicPhoto({recipeId,name,key}) {
     const address = new URL(location.pathname, location.origin);
-    address.searchParams.set("public-recipe-photo", key);
+    address.searchParams.set("public-recipe-photo-v2", key);
     let cache;
     try {
       cache = await window.caches?.open("lecoookboook.public-recipe-photos.v1");

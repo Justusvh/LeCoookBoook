@@ -1,4 +1,8 @@
 const RecipePhotos = (() => {
+  const maxPhotoEdge = 768;
+  const minPhotoEdge = 256;
+  const maxPhotoBytes = 128 * 1024;
+
   function imageURL(value) {
     try {
       const url = new URL(value);
@@ -106,16 +110,46 @@ const RecipePhotos = (() => {
     });
   }
 
+  function encode(canvas, type, quality) {
+    return new Promise(resolve => canvas.toBlob(resolve, type, quality));
+  }
+
+  function photoDataURL(blob) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result);
+      reader.onerror = () => reject(reader.error);
+      reader.readAsDataURL(blob);
+    });
+  }
+
   async function convertFile(file) {
     const objectURL = URL.createObjectURL(file);
     try {
       const image = await loadImage(objectURL);
-      const scale = Math.min(1, 1200 / Math.max(image.naturalWidth, image.naturalHeight));
       const canvas = document.createElement("canvas");
-      canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
-      canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
-      canvas.getContext("2d").drawImage(image, 0, 0, canvas.width, canvas.height);
-      return canvas.toDataURL("image/webp", .82);
+      const context = canvas.getContext("2d");
+      const originalEdge = Math.max(image.naturalWidth, image.naturalHeight);
+      let edge = Math.min(originalEdge, maxPhotoEdge);
+      let type = "image/webp";
+      while (true) {
+        const scale = edge / originalEdge;
+        canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
+        canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
+        context.drawImage(image, 0, 0, canvas.width, canvas.height);
+        for (const quality of [.8, .65, .5]) {
+          let photo = await encode(canvas, type, quality);
+          if (type === "image/webp" && photo?.type === "image/png") {
+            if (photo.size > 0 && photo.size <= maxPhotoBytes) return await photoDataURL(photo);
+            type = "image/jpeg";
+            photo = await encode(canvas, type, quality);
+          }
+          if (photo?.type !== type || !photo.size) throw new Error("Could not prepare that photo.");
+          if (photo.size <= maxPhotoBytes) return await photoDataURL(photo);
+        }
+        if (edge <= minPhotoEdge) throw new Error("Could not make that photo small enough.");
+        edge = Math.max(minPhotoEdge, Math.floor(edge * .75));
+      }
     } finally { URL.revokeObjectURL(objectURL); }
   }
 
@@ -204,7 +238,7 @@ const RecipePhotos = (() => {
           if (!images.includes(image)) images.push(image);
         } catch { failed = true; }
       }
-      if (failed) throw new Error("Some images could not be opened. Try a PNG, JPEG, or WebP file.");
+      if (failed) throw new Error("Some photos could not be prepared. Try a smaller PNG, JPEG, or WebP file.");
     }
 
     function addPendingURL() {

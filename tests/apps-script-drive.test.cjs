@@ -33,7 +33,7 @@ function fixture() {
 
   function blob(contents, type = "application/octet-stream", name = "") {
     const bytes = typeof contents === "string" ? Buffer.from(contents, "utf8") : Buffer.from(contents);
-    return {bytes, type, name, getBytes:() => [...bytes], getDataAsString:() => bytes.toString("utf8")};
+    return {bytes, type, name, getBytes:() => [...bytes], getContentType:() => type, getDataAsString:() => bytes.toString("utf8")};
   }
 
   function add(id, name, parent, data) {
@@ -52,6 +52,7 @@ function fixture() {
       getMimeType() { return this.data?.type || "application/vnd.google-apps.folder"; },
       getSize() { return this.data?.bytes.length || 0; },
       getBlob() { return this.data; },
+      getThumbnail() { return null; },
       setContent(content) {
         if (failWrite(this, content)) throw new Error("Unsuccessful Drive write");
         this.data = blob(content, this.data.type, this.name);
@@ -109,7 +110,7 @@ function fixture() {
   add("drafts", "Private contributions", "root");
   add("outside", "Unrelated Drive folder", "root");
   return {
-    items, storage:context.storage, folder:(id, parent, name = id) => add(id, name, parent),
+    items, blob, storage:context.storage, folder:(id, parent, name = id) => add(id, name, parent),
     put:(id, parent, name, contents, type = "application/json") => add(id, name, parent,
       blob(type === "application/json" ? JSON.stringify(contents) : contents, type, name)),
     fail:predicate => { failWrite = predicate; },
@@ -189,6 +190,46 @@ test("exports the existing flat and nested cookbook with only linked photos and 
   assert.notEqual(refreshed.key, key);
   image.parent = "outside";
   denied(() => f.storage.exportPhoto(config, recipeId, name, refreshed.key), 409, "photoChanged");
+});
+
+test("recipe photo reads use a smaller Drive thumbnail with its own MIME type", () => {
+  const f = fixture();
+  f.folder("soup-folder", "cookbook");
+  f.put("recipe", "soup-folder", "recipe.json", {id:"soup", title:"Soup", image_paths:["soup.jpg"]});
+  const photo = f.put("photo", "soup-folder", "soup.jpg", Buffer.alloc(512 * 1024), "image/jpeg");
+  photo.getThumbnail = () => f.blob(png, "image/png");
+  photo.getBlob = () => assert.fail("Should not load the full recipe photo");
+  const [{recipeId, name, key}] = f.storage.exportCatalog(config).assets;
+  const expected = {mimeType:"image/png", base64:png.toString("base64")};
+  assert.deepEqual(plain(f.storage.exportPhoto(config, recipeId, name, key)), expected);
+  assert.deepEqual(plain(f.storage.image(writer, recipeId, name, config)), expected);
+
+  const preview = Buffer.alloc(192 * 1024);
+  photo.getThumbnail = () => f.blob(preview, "image/png");
+  assert.deepEqual(plain(f.storage.exportPhoto(config, recipeId, name, key)), {
+    mimeType:"image/png", base64:preview.toString("base64")
+  });
+});
+
+test("recipe photos fall back to the original when Drive has no usable smaller thumbnail", () => {
+  const f = fixture();
+  f.folder("soup-folder", "cookbook");
+  f.put("recipe", "soup-folder", "recipe.json", {id:"soup", title:"Soup", image_paths:["soup.jpg"]});
+  const original = Buffer.alloc(192 * 1024);
+  const photo = f.put("photo", "soup-folder", "soup.jpg", original, "image/jpeg");
+  const [{recipeId, name, key}] = f.storage.exportCatalog(config).assets;
+  const expected = {mimeType:"image/jpeg", base64:original.toString("base64")};
+  for (const thumbnail of [null, f.blob(png, "text/plain"), f.blob([], "image/png"), f.blob(original, "image/png")]) {
+    photo.getThumbnail = () => thumbnail;
+    assert.deepEqual(plain(f.storage.exportPhoto(config, recipeId, name, key)), expected);
+  }
+  photo.getThumbnail = () => { throw new Error("Drive thumbnail unavailable"); };
+  assert.deepEqual(plain(f.storage.exportPhoto(config, recipeId, name, key)), expected);
+
+  f.folder("backgrounds", "cookbook");
+  const background = f.put("background", "backgrounds", "large.jpg", original, "image/jpeg");
+  background.getThumbnail = () => f.blob(png, "image/png");
+  assert.deepEqual(plain(f.storage.background(writer, "large.jpg", config)), expected);
 });
 
 test("contributors add public recipes and can change only recipes they created", () => {

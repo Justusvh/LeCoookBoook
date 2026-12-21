@@ -1,6 +1,7 @@
 const AppsScriptDrive = (() => {
   const maxDocument = 2 * 1024 * 1024;
   const maxPhoto = 8 * 1024 * 1024;
+  const compactRecipePhotoBytes = 128 * 1024; // Matches the upload budget in frontend/recipePhotos.js.
   const settingsName = "cookbook-settings.json";
   const recordName = "contribution.json";
   const folderId = /^[a-zA-Z0-9_-]+$/;
@@ -554,6 +555,25 @@ const AppsScriptDrive = (() => {
     return {mimeType:file.getMimeType(), base64:Utilities.base64Encode(bytes)};
   }
 
+  function readRecipePhoto(file) {
+    if (!file) throw missingPhoto();
+    const size = file.getSize();
+    if (size > compactRecipePhotoBytes) {
+      try {
+        const thumbnail = file.getThumbnail();
+        const mimeType = thumbnail?.getContentType();
+        if (has(formats, mimeType)) {
+          const bytes = thumbnail.getBytes();
+          if (bytes.length && bytes.length < size && bytes.length <= maxPhoto) {
+            return {mimeType, base64:Utilities.base64Encode(bytes)};
+          }
+        }
+      } catch { /* Drive can serve the original if its thumbnail is unavailable. */ }
+    }
+    if (size > maxPhoto) throw missingPhoto();
+    return readPhoto(file);
+  }
+
   function image(actor, id, name, config) {
     requireActor(actor);
     if (!validId(id) || !text(name) || !assetName.test(name)) throw missingPhoto();
@@ -563,7 +583,7 @@ const AppsScriptDrive = (() => {
     const pending = seesPending(actor, entry);
     const recipe = pending ? entry.record.pending.recipe : current?.recipe;
     if (!Array.isArray(recipe?.image_paths) || !recipe.image_paths.includes(name)) throw missingPhoto();
-    return readPhoto((pending ? namedImage(entry.folder, name) : null) || namedImage(current?.folder, name));
+    return readRecipePhoto((pending ? namedImage(entry.folder, name) : null) || namedImage(current?.folder, name));
   }
 
   function background(actor, name, config) {
@@ -708,7 +728,7 @@ const AppsScriptDrive = (() => {
     }
     const changed = () => failure(409, "photoChanged", "A recipe photo changed during export. Start the export again.");
     if (!photo || assetKey(photo) !== key) throw changed();
-    const result = readPhoto(photo);
+    const result = readRecipePhoto(photo);
     const latest = DriveApp.getFileById(photo.getId());
     if (latest.isTrashed() || assetKey(latest) !== key || !under(latest, root.getId()) ||
         (privateFolderId && under(latest, privateFolderId))) throw changed();

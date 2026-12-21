@@ -448,7 +448,9 @@ test("the public catalog cache rejects private data and a different Apps Script 
 });
 
 test("guest photos are lazy, deduplicated and reused after a refresh, and only cataloged assets are requested",async()=>{
-  const requests=[], stored=new Map();
+  const requests=[], stored=new Map([
+    [`${frontend}?public-recipe-photo=${soupPhoto.key}`, new Response(new Blob(["old original"]))]
+  ]);
   const caches={open:async()=>({
     match:async key=>stored.get(key)?.clone(),
     put:async (key,photo)=>{stored.set(key,photo);},
