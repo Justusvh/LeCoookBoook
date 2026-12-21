@@ -10,7 +10,6 @@ const RecipeImport = (() => {
     cuisine: "Mediterranean",
     cook_time: 30,
     servings: 2,
-    rating: 4,
     meat_type: "Vegan",
     pot_count: 2,
     spicy: false,
@@ -50,6 +49,7 @@ Source fidelity
 - Include every ingredient explicitly named in the recipe's ingredient list or method, subject to my explicit changes. Never add, infer, substitute, or replace ingredients on your own. This applies to every field, including prep notes and step instructions. Salt, pepper, oil, water, garnishes, and sides are included only when the recipe explicitly calls for them as ingredients. Keep water used only for rinsing or similar prep in the relevant instruction.
 - Preserve the ingredient's exact identity, including significant qualifiers like "unsalted" or "self-rising". Preserve source amounts, optional ingredients, and explicit either/or choices in the recipe itself. For an explicitly unmeasured ingredient, keep the source's wording, such as "to taste" or "as needed", or use an empty quantity string if the recipe supplies no amount for it. Never guess a quantity. Keep the recipe's ingredients and instructions in their source order. The examples below show the format only. Never copy example ingredients, amounts, or instructions into the imported recipe.
 - For a website link, use the specific recipe card's ingredient list, quantities, servings, and method. Use recipe notes only to clarify directions already present in the recipe. Ignore suggested substitutions, variations, serving suggestions, ads, comments, and other recipes unless I explicitly ask to use them. If you cannot open the link or the full card is missing, ask me to paste the ingredient list and method or attach screenshots. Do not invent missing details from the URL or page title.
+- Leave out recipe ratings and review counts.
 
 Fields
 - schema_version: ${schemaVersion}.
@@ -58,7 +58,6 @@ Fields
 - cuisine: the full English name of the country or region whose cuisine the recipe represents, such as "United States", "South Korea", or "Mediterranean". Use standard capitalization and country names, including "United States" for USA, US, and United States of America.${cuisineContext} Use "Unspecified" if the cuisine is unknown.
 - cook_time: total elapsed minutes as a positive integer, including prep and resting. Account for work done in parallel. Use 90 for 1 hour 30 minutes.
 - servings: optional positive whole number. Use the number of people the amounts in the source recipe serve. Omit it if the source doesn't say how many people it serves.
-- rating: integer from 1 to 5. Use 3 if no rating is supplied.
 - meat_type: one of ${Forms.meatTypes.join(", ")}.
 - spicy: optional boolean. Set true if the source describes the dish as spicy. Set false if the source describes the flavor as mild. Omit the field when the spice level is unclear.
 - pot_count: a nonnegative whole number. Count the pots and pans needed for the source method. Use 0 if no pots or pans are needed.
@@ -205,7 +204,6 @@ Recipe to convert:
     if (!origin) throw new Error("cuisine must name a country or region, or be Unspecified.");
     const cook_time = integer(data.cook_time, "cook_time", 1);
     const servings = data.servings === undefined ? undefined : integer(data.servings, "servings", 1);
-    const rating = integer(data.rating, "rating", 1, 5);
     const pot_count = integer(data.pot_count, "pot_count", 0);
     if(data.spicy!==undefined && typeof data.spicy!=="boolean") {
       throw new Error("spicy must be a boolean when provided.");
@@ -295,7 +293,7 @@ Recipe to convert:
       throw new Error("imageEmoji must be a string.");
     }
     return {
-      schema_version: usesSeconds ? schemaVersion : 3, id: Forms.recipeId(title), title, category, origin, cook_time, rating, meat_type: data.meat_type, pot_count,
+      schema_version: usesSeconds ? schemaVersion : 3, id: Forms.recipeId(title), title, category, origin, cook_time, meat_type: data.meat_type, pot_count,
       ...(servings !== undefined ? {servings} : {}),
       ...(data.spicy !== undefined ? {spicy:data.spicy} : {}),
       advance_prep, ...(advance_prep_note ? {advance_prep_note} : {}),

@@ -204,6 +204,15 @@ test("new drafts with a generated ID require overwrite approval and known edits 
   assert.equal(writes[0].rating,5);
 });
 
+test("an import overwrite keeps the target recipe's rating summary",async()=>{
+  const current={...draft,rating:3.5,ratingCount:2,myRating:3};
+  const {api,form,writes}=saveWorkflow({records:[current]});
+  await api.saveAndOpen(draft,"Recipe imported",form,{editingId:draft.id});
+  assert.equal(writes[0].rating,3.5);
+  assert.equal(writes[0].ratingCount,2);
+  assert.equal(writes[0].myRating,3);
+});
+
 test("a recovered overwrite keeps its original edit identity, approval and photos",async()=>{
   const original={...draft,id:"previous",title:"Original"};
   const target={...draft,id:"target",rating:4};

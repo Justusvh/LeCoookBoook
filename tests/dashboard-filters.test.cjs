@@ -127,13 +127,14 @@ test("recipe details show the creator only to admins and follow the recipe's edi
   const editHidden=/id="edit-detail"[^>]*\bhidden\b/;
 
   assert.doesNotMatch(page.detail(other.id),/Created by|cook&amp;co/);
+  assert.doesNotMatch(page.detail(other.id),/class="recipe-rating-star"/);
   assert.match(page.detail(own.id),editHidden);
   page.signIn("writer");
   assert.doesNotMatch(page.detail(own.id),editHidden);
   const otherDetail=page.detail(other.id);
   assert.match(otherDetail,editHidden);
   assert.doesNotMatch(otherDetail,/Created by|cook&amp;co/);
-  assert.doesNotMatch(otherDetail,/class="recipe-rating-star"[^>]*\bdisabled\b/);
+  assert.match(otherDetail,/class="recipe-rating-star"/);
 
   page.signIn("admin");
   page.api.setRecipes([own,{...other,canModify:true}]);
@@ -156,6 +157,18 @@ test("recipe cards show one vegan label without rewriting their classification",
   assert.doesNotMatch(metadata,/Vegetarian/);
   assert.deepEqual(original,before);
   assert.deepEqual(plain(api.dietaryLabels("Vegan")),["Vegan","Vegetarian"]);
+});
+
+test("cards display the rounded score and review count and rating filters exclude unrated recipes",()=>{
+  const rated=recipe("rated",{rating:4.5,ratingCount:2});
+  const unrated=recipe("unrated");
+  delete unrated.rating;
+  const page=dashboard([rated,unrated]);
+  assert.match(page.api.card(rated,"Italy",{}),/<span class="rating">★ 4\.5 \(2\)<\/span>/);
+  assert.doesNotMatch(page.api.card(unrated,"Italy",{}),/class="rating"|★/);
+  assert.deepEqual(page.ids(),["rated","unrated"]);
+  page.select("rating",4);
+  assert.deepEqual(page.ids(),["rated"]);
 });
 
 test("recipe cards and details show total time as hours and minutes",()=>{

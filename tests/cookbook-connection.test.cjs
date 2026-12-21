@@ -627,7 +627,7 @@ test("Apps Script contributors can rate a shared recipe they cannot edit or remo
     if(request.action==="publicCatalog") return ok(publicCatalog());
     if(request.action==="list") return ok({recipes:[soup],settings:{}});
     actions.push(request);
-    return ok({...soup,rating:request.rating});
+    return ok({...soup,rating:4.5,ratingCount:2,myRating:request.rating});
   }});
   const [shared]=await recipes.initManaged({token,actor:{role:"writer"}});
   assert.equal(recipes.canModifyRecipe(shared),false);
@@ -635,7 +635,10 @@ test("Apps Script contributors can rate a shared recipe they cannot edit or remo
   await assert.rejects(recipes.save({...shared,canModify:true,title:"Changed"}),{status:403});
   await assert.rejects(recipes.remove(shared.id),{status:403});
   const rated=await recipes.rate(shared.id,5);
-  assert.equal(rated.rating,5);
+  assert.equal(rated.rating,4.5);
+  assert.equal(rated.ratingCount,2);
+  assert.equal(rated.myRating,5);
+  assert.equal(recipes.getCache().find(recipe=>recipe.id===shared.id).myRating,5);
   assert.equal(recipes.canModifyRecipe(rated),false);
   assert.deepEqual(actions,[{action:"rate",token,id:shared.id,rating:5}]);
 });

@@ -3,6 +3,7 @@ const RecipeService = (() => {
   const LOCAL_RECIPES_KEY = "lecoookboook.local-recipes.v1";
   const MANAGED_LOCAL_KEY = "lecoookboook.managed-local-recipes.v1";
   const SETTINGS_FILE = "cookbook-settings.json";
+  const VOTE_FILE = "Cookbook vote";
   const FOLDER_TYPE = "application/vnd.google-apps.folder";
   const DRIVE_REQUEST_TIMEOUT = 60000;
   const photoExtensions = {
@@ -11,9 +12,11 @@ const RecipeService = (() => {
   let token = null;
   let rootFolderId = null;
   let currentAuthor = null;
+  let currentVoter = null;
   let ownsCookbook = false;
   let settingsFileId = null, settingsBaseline = null;
   const imageURLs = new Map();
+  const viewerVotes = new Map();
   const backgroundImageURLs = new Map(), backgroundLoads = new Map();
   let driveSession = 0;
   let managedSession = null;
@@ -25,7 +28,7 @@ const RecipeService = (() => {
   function managedMode() { return appsScriptMode()||Boolean(window.LECOOOKBOOOK_CONFIG?.googleAuthBackendUrl); }
 
   const seed = [
-    {id:"seed-chicken-curry",title:"Chicken Curry",origin:"India",cook_time:45,servings:4,rating:5,meat_type:"Poultry",pot_count:1,
+    {id:"seed-chicken-curry",title:"Chicken Curry",origin:"India",cook_time:45,servings:4,meat_type:"Poultry",pot_count:1,
       ingredients:[
         {name:"Chicken",quantity:"500 g",prep:"Cut into bite-sized pieces."},
         {name:"Onion",quantity:"1",prep:"Finely chop."},
@@ -37,7 +40,7 @@ const RecipeService = (() => {
         {action:"Simmer",ingredient_ids:["tomato"],heat:"medium",duration:25}
       ],
       image_paths:[""],imageEmoji:"🍛"},
-    {id:"seed-pasta",title:"Creamy Tomato Pasta",origin:"Italy",cook_time:30,servings:4,rating:4,meat_type:"Vegetarian",pot_count:2,
+    {id:"seed-pasta",title:"Creamy Tomato Pasta",origin:"Italy",cook_time:30,servings:4,meat_type:"Vegetarian",pot_count:2,
       ingredients:[
         {name:"Pasta",quantity:"400 g"},
         {name:"Tomato",quantity:"4",prep:"Dice."},
@@ -50,7 +53,7 @@ const RecipeService = (() => {
         {action:"Add",ingredient_ids:["cream","parmesan"],heat:"low",duration:5}
       ],
       image_paths:[""],imageEmoji:"🍝"},
-    {id:"seed-ratatouille",title:"Garden Ratatouille",origin:"France",cook_time:50,servings:4,rating:5,meat_type:"Vegan",pot_count:2,
+    {id:"seed-ratatouille",title:"Garden Ratatouille",origin:"France",cook_time:50,servings:4,meat_type:"Vegan",pot_count:2,
       ingredients:[
         {name:"Bell Pepper",quantity:"2",prep:"Remove the seeds and dice."},
         {name:"Tomato",quantity:"5",prep:"Dice."},
@@ -76,16 +79,45 @@ const RecipeService = (() => {
     const local=localRecipeState();
     return (readCache()||[]).filter(recipe=>local.ids.has(recipe.id));
   }
+  function isVote(rating) { return Number.isInteger(rating)&&rating>=1&&rating<=5; }
+  function legacyRating(recipe) {
+    const raw=recipe?.rating;
+    const rating=typeof raw==="string"?Number(raw):raw;
+    return isVote(rating)?rating:undefined;
+  }
+  function recipeContent(recipe) {
+    const {rating,ratingCount,myRating,ratings,...content}=recipe;
+    return content;
+  }
+  function publicRecipe({ratings,...recipe}) { return recipe; }
+  function withDeviceRating(recipe,existing,vote=existing?.myRating) {
+    const content=recipeContent(recipe);
+    if(isVote(vote)) return {...content,rating:vote,ratingCount:1,myRating:vote};
+    const previous=legacyRating(existing);
+    if(previous!==undefined&&!existing.ratingCount) content.rating=previous;
+    return content;
+  }
   function getCache() {
     if(managedMode()) {
       const local=managedLocalRecipes();
       const sharedIds=new Set(managedRecipes.map(recipe=>recipe.id));
       const recipes=[...local.filter(recipe=>!sharedIds.has(recipe.id)),...managedRecipes];
-      return recipes.map(recipe=>CookbookSettings.normalizeRecipe(recipe));
+      return recipes.map(recipe=>CookbookSettings.normalizeRecipe(publicRecipe(recipe)));
     }
-    return (readCache()||seed).map(recipe=>CookbookSettings.normalizeRecipe(recipe));
+    const {ids}=localRecipeState();
+    return (readCache()||seed).map(recipe=>{
+      const {myRating,...visible}=publicRecipe(recipe);
+      const vote=ids.has(recipe.id)?myRating:viewerVotes.get(recipe.id);
+      return CookbookSettings.normalizeRecipe(isVote(vote)?{...visible,myRating:vote}:visible);
+    });
   }
-  function setCache(recipes) { localStorage.setItem(CACHE_KEY,JSON.stringify(recipes)); }
+  function setCache(recipes,state=localRecipeState()) {
+    const cache=recipes.map(recipe=>{
+      const {myRating,...visible}=publicRecipe(recipe);
+      return state.ids.has(recipe.id)&&isVote(myRating)?{...visible,myRating}:visible;
+    });
+    localStorage.setItem(CACHE_KEY,JSON.stringify(cache));
+  }
   function localRecipeState() {
     try {
       const state=JSON.parse(localStorage.getItem(LOCAL_RECIPES_KEY));
@@ -98,19 +130,23 @@ const RecipeService = (() => {
   async function list() {
     if(managedMode()) return listManaged();
     if(!token) return getCache();
+    const session=driveSession;
     const shared=await listFromDrive();
+    assertDriveSession(session);
     const state=localRecipeState();
     if(!state.reconciled) {
       const sharedIds=new Set(shared.map(recipe=>recipe.id));
       const defaultSeeds=new Set(seed.map(recipe=>JSON.stringify(CookbookSettings.normalizeRecipe(recipe))));
       for(const recipe of readCache()||[]) {
-        if(!sharedIds.has(recipe.id)&&!defaultSeeds.has(JSON.stringify(CookbookSettings.normalizeRecipe(recipe)))) state.ids.add(recipe.id);
+        if(!sharedIds.has(recipe.id)&&!defaultSeeds.has(JSON.stringify(CookbookSettings.normalizeRecipe(recipeContent(recipe))))) state.ids.add(recipe.id);
       }
       state.reconciled=true;
     }
-    const local=(readCache()||[]).filter(recipe=>state.ids.has(recipe.id)).map(recipe=>CookbookSettings.normalizeRecipe(recipe));
+    const local=(readCache()||[]).filter(recipe=>state.ids.has(recipe.id)).map(recipe=>CookbookSettings.normalizeRecipe(publicRecipe(recipe)));
     const recipes=[...local,...shared.filter(recipe=>!state.ids.has(recipe.id))];
-    setCache(recipes);
+    viewerVotes.clear();
+    for(const recipe of shared) if(isVote(recipe.myRating)) viewerVotes.set(recipe.id,recipe.myRating);
+    setCache(recipes,state);
     saveLocalRecipeState(state);
     return recipes;
   }
@@ -140,15 +176,19 @@ const RecipeService = (() => {
     if(!shared&&changesHumanMarker(requestedHuman,existing)) throw humanMarkerPermissionError();
     const merged=mergeRecipe(existing,recipe);
     if(!shared) preserveHumanMarker(merged,existing);
-    const normalized=CookbookSettings.normalizeRecipe(merged);
+    const normalized=CookbookSettings.normalizeRecipe(shared?recipeContent(merged):withDeviceRating(merged,existing));
     const saved=shared ? await saveToDrive(normalized,recipe,requestedHuman) : normalized;
     const recipes=getCache();
     const index=recipes.findIndex(r=>r.id===saved.id);
     if(index>=0) recipes[index]=saved; else recipes.unshift(saved);
     try {
-      setCache(recipes);
       const state=localRecipeState();
-      if(shared) state.ids.delete(saved.id); else state.ids.add(saved.id);
+      if(shared) {
+        state.ids.delete(saved.id);
+        if(isVote(saved.myRating)) viewerVotes.set(saved.id,saved.myRating);
+        else viewerVotes.delete(saved.id);
+      } else state.ids.add(saved.id);
+      setCache(recipes,state);
       saveLocalRecipeState(state);
     } catch(cause) {
       if(!shared) throw cause;
@@ -172,7 +212,7 @@ const RecipeService = (() => {
   }
   async function rate(id,rating) {
     if(typeof id!=="string"||!id.trim()) throw new TypeError("Choose a recipe to rate.");
-    if(!Number.isInteger(rating)||rating<1||rating>5) throw new RangeError("Choose a whole number from 1 to 5 stars.");
+    if(!isVote(rating)) throw new RangeError("Choose a whole number from 1 to 5 stars.");
     if(managedMode()) {
       const existing=getCache().find(recipe=>recipe.id===id);
       if(!existing) throw recipeNotFoundError();
@@ -180,7 +220,7 @@ const RecipeService = (() => {
       if(managedRecipes.some(recipe=>recipe.id===id)) {
         return updateManagedRecipe(await managedRequest(`${managedRecipePath(id)}/rating`,{method:"PATCH",body:{rating}}));
       }
-      return saveManaged({...existing,rating},{local:true});
+      return saveManaged(existing,{deviceVote:rating});
     }
     const session=driveSession,sessionToken=token,sessionRoot=rootFolderId;
     const shared=Boolean(sessionToken)&&!localRecipeState().ids.has(id);
@@ -193,31 +233,45 @@ const RecipeService = (() => {
     };
     let updated;
     if(shared) {
+      const voter=currentVoter;
+      if(!voter) throw driveVoterError();
       const location=(await recipeLocations()).find(location=>location.file.recipe.id===id);
       assertSession();
       if(!location) throw recipeNotFoundError();
-      // Re-read the selected file after locating it; a cached recipe may be stale.
-      const latest=await readDriveRecipe(location.file.id);
+      const {file,folder,votes}=location;
+      const latest=await readDriveRecipe(file.id);
       assertSession();
       if(latest?.id!==id||typeof latest.title!=="string") throw recipeNotFoundError();
-      updated={...latest,rating};
-      if(latest.rating!==rating) {
-        const blob=new Blob([JSON.stringify(updated,null,2)],{type:"application/json"});
-        await uploadDriveFile({name:location.file.name,mimeType:"application/json"},blob,location.file.id);
+      const prior=votes.get(voter);
+      const nextVotes=new Map(votes).set(voter,{rating});
+      updated=driveRecipeView(latest,nextVotes);
+      if(prior?.rating!==rating) {
+        const mimeType="application/octet-stream";
+        const properties={cookbookVoteFor:file.id,cookbookVoter:voter,cookbookVote:String(rating)};
+        await uploadDriveFile({name:VOTE_FILE,mimeType,properties,parents:prior?undefined:[folder.id]},new Blob([],{type:mimeType}),prior?.file.id);
         assertSession(updated);
+        const files=await recipeFolderFiles(folder.id).catch(()=>null);
+        assertSession(updated);
+        if(files) {
+          const savedVotes=recipeVotes(file.id,files);
+          if(!savedVotes.has(voter)) savedVotes.set(voter,{rating});
+          updated=driveRecipeView(latest,savedVotes);
+        }
       }
+      viewerVotes.set(id,updated.myRating);
     } else {
       const existing=getCache().find(recipe=>recipe.id===id);
       if(!existing) throw recipeNotFoundError();
-      updated={...existing,rating};
+      if(!canRateRecipe(existing)) throw driveVoterError();
+      updated=withDeviceRating(existing,existing,rating);
     }
     const recipes=[...getCache()];
     const index=recipes.findIndex(recipe=>recipe.id===id);
     if(index>=0) recipes[index]=updated; else recipes.unshift(updated);
     try {
-      setCache(recipes);
       const state=localRecipeState();
       if(shared) state.ids.delete(id); else state.ids.add(id);
+      setCache(recipes,state);
       saveLocalRecipeState(state);
     } catch(cause) {
       if(!shared) throw cause;
@@ -249,6 +303,7 @@ const RecipeService = (() => {
       return restored;
     }
     if(token) await deleteFromDrive(id);
+    viewerVotes.delete(id);
     releaseRecipeImages(id);
     setCache(getCache().filter(r=>r.id!==id));
     const state=localRecipeState();
@@ -285,6 +340,8 @@ const RecipeService = (() => {
     token=null;
     rootFolderId=null;
     currentAuthor=null;
+    currentVoter=null;
+    viewerVotes.clear();
     ownsCookbook=false;
     settingsFileId=null;
     settingsBaseline=null;
@@ -455,7 +512,7 @@ const RecipeService = (() => {
   function recipeStorageFileName(recipe={}) {
     return `${recipeStorageName(recipe)}.json`;
   }
-  async function listFiles(q,fields) {
+  async function listFiles(q,fields,{cache}={}) {
     const files=[];
     let pageToken;
     do {
@@ -463,7 +520,7 @@ const RecipeService = (() => {
         q,fields:`nextPageToken,files(${fields})`,supportsAllDrives:"true",includeItemsFromAllDrives:"true"
       });
       if(pageToken) params.set("pageToken",pageToken);
-      const response=await driveJson(`files?${params}`);
+      const response=await driveJson(`files?${params}`,{cache});
       files.push(...(response.files||[]));
       pageToken=response.nextPageToken;
     } while(pageToken);
@@ -534,14 +591,52 @@ const RecipeService = (() => {
     }
     return recipes;
   }
+  function recipeVotes(fileId,files) {
+    const votes=new Map();
+    for(const file of files) {
+      const {cookbookVoteFor,cookbookVoter,cookbookVote}=file.properties||{};
+      const rating=Number(cookbookVote);
+      if(cookbookVoteFor!==fileId||!cookbookVoter||!isVote(rating)) continue;
+      const prior=votes.get(cookbookVoter)?.file;
+      const time=Date.parse(file.modifiedTime)||0;
+      const previousTime=Date.parse(prior?.modifiedTime)||0;
+      if(!prior||time>previousTime||time===previousTime&&file.id>prior.id) {
+        votes.set(cookbookVoter,{file,rating});
+      }
+    }
+    return votes;
+  }
+  function driveRecipeView(recipe,votes) {
+    const content=recipeContent(recipe);
+    const stored=recipe.ratings;
+    const ratings=stored&&typeof stored==="object"&&!Array.isArray(stored)?stored:{};
+    const scores=new Map(Object.entries(ratings).filter(([,vote])=>isVote(vote)));
+    for(const [voter,{rating}] of votes) scores.set(voter,rating);
+    if(scores.size) {
+      let total=0;
+      for(const vote of scores.values()) total+=vote;
+      content.rating=Math.round(total/scores.size*2)/2;
+      content.ratingCount=scores.size;
+      if(scores.has(currentVoter)) content.myRating=scores.get(currentVoter);
+    } else {
+      const previous=legacyRating(recipe);
+      if(previous!==undefined) content.rating=previous;
+    }
+    return content;
+  }
+  function recipeFolderFiles(folderId) {
+    return listFiles(`'${queryValue(folderId)}' in parents and trashed=false`,"id,name,mimeType,properties,modifiedTime",{cache:"no-store"});
+  }
   async function recipeLocations() {
     const locations=[],visited=new Set();
     async function visit(folder,parentId,ancestors=[]) {
       if(visited.has(folder.id)) return;
       visited.add(folder.id);
-      const files=await listFiles(`'${queryValue(folder.id)}' in parents and trashed=false`,"id,name,mimeType");
+      const files=await recipeFolderFiles(folder.id);
       const ancestorIds=[...ancestors,folder.id];
-      for(const file of await recipeFilesInFolder(folder.id,files)) locations.push({folder,parentId,file,ancestorIds});
+      for(const file of await recipeFilesInFolder(folder.id,files)) {
+        locations.push({folder,parentId,file,ancestorIds,votes:recipeVotes(file.id,files)});
+      }
       for(const child of files.filter(file=>file.mimeType===FOLDER_TYPE)) await visit(child,folder.id,ancestorIds);
     }
     for(const folder of await listFolders(rootFolderId)) {
@@ -628,6 +723,7 @@ const RecipeService = (() => {
     try { identity=await response.json(); } catch { return; }
     assertDriveSession(session);
     currentAuthor=identity.email||identity.id||identity.name||null;
+    currentVoter=typeof identity.sub==="string"&&identity.sub ? identity.sub : null;
   }
   function assertDriveSession(session) {
     if(session===driveSession) return;
@@ -683,7 +779,15 @@ const RecipeService = (() => {
   }
   function canRateRecipe(recipe) {
     if(appsScriptMode()&&managedRecipes.some(item=>item.id===recipe?.id)) return canCreateRecipe();
-    return !managedMode()||canModifyRecipe(recipe);
+    if(managedMode()) return canModifyRecipe(recipe);
+    const local=localRecipeState();
+    return local.ids.has(recipe?.id)||Boolean(token?currentVoter:!local.reconciled);
+  }
+  function driveVoterError() {
+    const error=new Error("Connect with a Google account to rate this shared recipe.");
+    error.status=403;
+    error.reason="driveVoterRequired";
+    return error;
   }
   async function withRecipeAuthor(recipe,existing,verifiedOwner) {
     const author=existing?.author;
@@ -729,7 +833,7 @@ const RecipeService = (() => {
       assertDriveSession(session);
       folderId=folderId||await createFolder(name,categoryFolderId);
     }
-    const driveRecipe={...recipe,image_paths:[...(recipe.image_paths||[])]};
+    const driveRecipe={...recipeContent(recipe),image_paths:[...(recipe.image_paths||[])]};
     for(let i=0;i<(recipe.image_paths||[]).length;i++){
       const image=recipe.image_paths[i];
       if(!image?.startsWith("data:image/")) continue;
@@ -745,16 +849,20 @@ const RecipeService = (() => {
     assertDriveSession(session);
     if(changeHuman) {
       if(!await verifyCookbookOwnership()) throw humanMarkerPermissionError();
-    } else if(fileId) {
-      // The Human marker may change while this save prepares folders and photos.
+    }
+    if(fileId) {
+      // Ratings and the Human marker can change while this save prepares photos.
       const latest=await readSelectedDriveRecipe(fileId,recipe.id,session);
-      preserveHumanMarker(driveRecipe,latest);
+      if(!changeHuman) preserveHumanMarker(driveRecipe,latest);
+      if(Object.hasOwn(latest,"rating")) driveRecipe.rating=latest.rating;
+      if(Object.hasOwn(latest,"ratings")) driveRecipe.ratings=latest.ratings;
     }
     const filename=recipeStorageFileName(recipe);
     const blob=new Blob([JSON.stringify(driveRecipe,null,2)],{type:"application/json"});
     assertDriveSession(session);
     await uploadDriveFile({name:filename,mimeType:"application/json",parents:fileId?undefined:[folderId]},blob,fileId);
     assertDriveSession(session);
+    const saved=driveRecipeView(driveRecipe,existing?.votes||new Map());
     // The recipe and its photographs remain reachable at their old location
     // until the new JSON has been safely uploaded. Move the same folder last.
     const sharedLegacyFolder=existing&&locations.some(location=>location.file.recipe.id!==recipe.id&&location.ancestorIds.includes(existing.folder.id));
@@ -768,13 +876,13 @@ const RecipeService = (() => {
         await driveJson(`files/${encodeURIComponent(folderId)}?${params}`,{method:"PATCH",body:{name:recipeStorageName(recipe)}});
       } catch(error) {
         error.recipeSaved=true;
-        error.savedRecipe=driveRecipe;
+        error.savedRecipe=saved;
         error.message=`The recipe JSON was saved, but its folder could not be moved or renamed. It is still available at its previous location. Save again to finish organizing it. ${error.message}`;
         throw error;
       }
     }
     assertDriveSession(session);
-    return driveRecipe;
+    return saved;
   }
   async function loadRecipeImages(recipe, folderId) {
     const names=(recipe.image_paths||[]).filter(path=>
@@ -833,8 +941,8 @@ const RecipeService = (() => {
     const recipes=[];
     const photos=[];
     const seen=new Set();
-    for(const {folder,file} of await recipeLocations()) {
-      const recipe=CookbookSettings.normalizeRecipe(file.recipe);
+    for(const {folder,file,votes} of await recipeLocations()) {
+      const recipe=CookbookSettings.normalizeRecipe(driveRecipeView(file.recipe,votes));
       if(seen.has(recipe.id)) continue;
       seen.add(recipe.id);
       recipes.push(recipe);
@@ -853,15 +961,19 @@ const RecipeService = (() => {
     }
     for(const {folder,file:recipeFile} of locations) {
       const otherRecipes=(await recipeFilesInFolder(folder.id)).filter(file=>file.id!==recipeFile.id&&file.recipe.id!==id);
-      const folderFiles=await listFiles(`'${queryValue(folder.id)}' in parents and trashed=false`,"id,mimeType");
+      const folderFiles=await recipeFolderFiles(folder.id);
+      const votes=folderFiles.filter(file=>file.properties?.cookbookVoteFor===recipeFile.id);
       if(otherRecipes.length||folderFiles.some(file=>file.mimeType===FOLDER_TYPE)) {
         await trashDriveFile(recipeFile.id,session);
-        continue;
+      } else {
+        for(const file of folderFiles) {
+          if(!file.properties?.cookbookVoteFor) await trashDriveFile(file.id,session);
+        }
+        await trashDriveFile(folder.id,session);
       }
-      for(const file of folderFiles) {
-        await trashDriveFile(file.id,session);
-      }
-      await trashDriveFile(folder.id,session);
+      // A voter may own their vote file. If it cannot be trashed, it remains
+      // linked to the removed file ID and cannot count toward a recreated recipe.
+      await Promise.allSettled(votes.map(file=>trashDriveFile(file.id,session)));
     }
     assertDriveSession(session);
   }
@@ -894,7 +1006,7 @@ const RecipeService = (() => {
       if(cached) {
         try {
           const settings=CookbookSettings.normalize(cached.settings);
-          const recipes=cached.recipes.map(recipe=>CookbookSettings.normalizeRecipe(recipe,settings));
+          const recipes=cached.recipes.map(recipe=>CookbookSettings.normalizeRecipe(publicRecipe(recipe),settings));
           applyManagedSettings(settings,null);
           setPublicPhotoAssets(cached.assets);
           managedRecipes=recipes;
@@ -911,7 +1023,7 @@ const RecipeService = (() => {
     const [result,snapshot]=await Promise.all([catalog,photoCatalog]);
     assertDriveSession(session);
     const checked=CookbookSettings.normalize(result.settings,{strict:true});
-    const loaded=result.recipes.map(recipe=>CookbookSettings.normalizeRecipe(recipe,checked));
+    const loaded=result.recipes.map(recipe=>CookbookSettings.normalizeRecipe(publicRecipe(recipe),checked));
     const albums=authorization&&!appsScriptMode()?await fetchManagedRecipeImages(loaded,authorization):[];
     try {
       assertDriveSession(session);
@@ -929,7 +1041,7 @@ const RecipeService = (() => {
     return getCache();
   }
   function updateManagedRecipe(recipe,{photosChanged=false}={}) {
-    const updated=CookbookSettings.normalizeRecipe(recipe);
+    const updated=CookbookSettings.normalizeRecipe(publicRecipe(recipe));
     if(photosChanged) {
       for(const path of updated.image_paths||[]) publicPhotoAssets.delete(JSON.stringify([updated.id,path]));
     }
@@ -944,14 +1056,14 @@ const RecipeService = (() => {
     const result=await managedRequest(`${managedRecipePath(recipe.id)}/publish`,{method:"POST",body:{revision:recipe.pendingRevision}});
     return updateManagedRecipe(result,{photosChanged:true});
   }
-  async function saveManaged(recipe,{local=false}={}) {
+  async function saveManaged(recipe,{deviceVote}={}) {
     const existing=getCache().find(item=>item.id===recipe.id);
     if(existing?!canModifyRecipe(existing):!canCreateRecipe()) throw recipePermissionError("save");
     const merged=mergeRecipe(existing,recipe);
-    if(!managedSession||local) {
+    if(!managedSession||deviceVote!==undefined) {
       if(changesHumanMarker(recipe.human,existing)) throw humanMarkerPermissionError();
       preserveHumanMarker(merged,existing);
-      const updated=CookbookSettings.normalizeRecipe(merged);
+      const updated=CookbookSettings.normalizeRecipe(withDeviceRating(merged,existing,deviceVote));
       localStorage.setItem(MANAGED_LOCAL_KEY,JSON.stringify([updated,...managedLocalRecipes().filter(item=>item.id!==updated.id)]));
       return updated;
     }
@@ -959,7 +1071,7 @@ const RecipeService = (() => {
     const path=creating?"/api/recipes":managedRecipePath(recipe.id);
     const session=driveSession;
     let updated;
-    try { updated=updateManagedRecipe(await managedRequest(path,{method:creating?"POST":"PUT",body:CookbookSettings.normalizeRecipe(merged)}),{photosChanged:true}); }
+    try { updated=updateManagedRecipe(await managedRequest(path,{method:creating?"POST":"PUT",body:CookbookSettings.normalizeRecipe(recipeContent(merged))}),{photosChanged:true}); }
     catch(error) {
       if(session===driveSession&&error.savedRecipe) error.savedRecipe=updateManagedRecipe(error.savedRecipe,{photosChanged:true});
       throw error;

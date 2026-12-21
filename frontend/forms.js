@@ -385,7 +385,7 @@ function recipeId(value="") {
     };
   }
   function renderEditor(recipe=null, originNames=[]) {
-    const r=recipe||{title:"",origin:"",cook_time:30,rating:3,meat_type:"Vegetarian",pot_count:1,ingredients:[{name:"",quantity:""}],steps:[defaultStep],image_paths:[],imageEmoji:""};
+    const r=recipe||{title:"",origin:"",cook_time:30,meat_type:"Vegetarian",pot_count:1,ingredients:[{name:"",quantity:""}],steps:[defaultStep],image_paths:[],imageEmoji:""};
     const origin=Inventory.originName(r.origin,originNames);
     const category=CookbookSettings.categoryName(r.category);
     const prepared=preparedComponents(r.steps);
@@ -752,7 +752,6 @@ function recipeId(value="") {
         origin:field("origin").trim(),
         cook_time:Number(field("cook-time")),
         ...(field("servings") ? {servings:Number(field("servings"))} : {}),
-        rating:recipe&&Object.hasOwn(recipe,"rating")?recipe.rating:3,
         meat_type:field("meat-type"),
         pot_count:field("pot-count")===""?null:Number(field("pot-count")),
         imageEmoji:field("emoji").trim(),

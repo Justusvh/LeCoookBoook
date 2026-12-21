@@ -49,10 +49,11 @@ function unpackUpload(headers, body) {
 }
 
 function fakeDrive(timers={setTimeout,clearTimeout}) {
-  const storage = new Map();
   const entries = new Map([[rootId, {id:rootId, name:"Family", mimeType:folderType, capabilities:{canAddChildren:true}}]]);
   const uploads = [];
   const requests = [], objectURLs = {created:[],revoked:[]};
+  const identity={sub:"fixture-user",email:"fixture@example.com",name:"Fixture User"};
+  const identities=new Map([["fixture-token",identity]]);
   let nextId = 0;
   const faults = {root: null, list: null, upload: null, move:null,beforeRequest:null};
   class FixtureURL extends URL {
@@ -70,12 +71,13 @@ function fakeDrive(timers={setTimeout,clearTimeout}) {
       return new Response(Buffer.from(data, "base64"), {headers:{"Content-Type":"image/webp"}});
     }
     if (url === "https://www.googleapis.com/oauth2/v3/userinfo") {
-      assert.equal(options.headers.Authorization, "Bearer fixture-token");
-      return new Response(JSON.stringify({id:"fixture-user",email:"fixture@example.com",name:"Fixture User"}));
+      const signedIn=identities.get(options.headers.Authorization?.slice(7));
+      assert.ok(signedIn,"Drive account must be signed in");
+      return new Response(JSON.stringify(signedIn));
     }
     const endpoint = new URL(url);
     assert.equal(endpoint.hostname, "www.googleapis.com");
-    assert.equal(options.headers.Authorization, "Bearer fixture-token");
+    assert.ok(identities.has(options.headers.Authorization?.slice(7)),"Drive account must be signed in");
     assert.equal(endpoint.searchParams.get("supportsAllDrives"), "true");
     requests.push(url);
     if(faults.beforeRequest) await faults.beforeRequest(endpoint,options);
@@ -144,17 +146,22 @@ function fakeDrive(timers={setTimeout,clearTimeout}) {
     Object.assign(entries.get(id),metadata,{bytes});
     return new Response(JSON.stringify({id}));
   }
-  const context = vm.createContext({
-    window:{LECOOOKBOOOK_CONFIG:{googleDriveFolderId:rootId}},
-    localStorage:{getItem:key=>storage.get(key)??null,setItem:(key,value)=>storage.set(key,value)},
-    fetch,Blob,URL:FixtureURL,URLSearchParams,crypto:webcrypto,console,Intl,AbortController,
-    setTimeout:timers.setTimeout,clearTimeout:timers.clearTimeout
-  });
-  vm.runInContext(`${inventorySource}\n${cookbookSettingsSource}\n${source}\nglobalThis.testService = RecipeService;`,context,{filename:"recipeService.js"});
+  function openClient(token="fixture-token",actor=identity) {
+    identities.set(token,actor);
+    const storage = new Map();
+    const context = vm.createContext({
+      window:{LECOOOKBOOOK_CONFIG:{googleDriveFolderId:rootId}},
+      localStorage:{getItem:key=>storage.get(key)??null,setItem:(key,value)=>storage.set(key,value)},
+      fetch,Blob,URL:FixtureURL,URLSearchParams,crypto:webcrypto,console,Intl,AbortController,
+      setTimeout:timers.setTimeout,clearTimeout:timers.clearTimeout
+    });
+    vm.runInContext(`${inventorySource}\n${cookbookSettingsSource}\n${source}\nglobalThis.testService = RecipeService;`,context,{filename:"recipeService.js"});
+    return {service:context.testService,context,storage};
+  }
   const recordedRecipes = () => [...entries.values()].filter(file=>
     file.mimeType==="application/json" && String(file.name||"").endsWith(".json") && file.name!=="cookbook-settings.json" && !file.trashed
   );
-  return {service:context.testService, entries, uploads, storage, faults, recordedRecipes,context,requests,objectURLs};
+  return {...openClient(),entries,uploads,faults,recordedRecipes,requests,objectURLs,openClient};
 }
 
 function requestTimers() {
@@ -437,9 +444,9 @@ test("connected saves send valid Drive multipart data and reload from the recipe
   assert.match(preview,/^blob:/);
   assert.ok(Buffer.from(await (await fetch(preview)).arrayBuffer()).equals(image));
   assert.ok(!storage.get(cacheKey).includes("blob:"),"Drive preview URLs must stay out of storage");
-  await service.save({...refreshed.find(item=>item.id==="recipe-one"),rating:5});
+  await service.save({...refreshed.find(item=>item.id==="recipe-one"),cook_time:25});
   assert.equal(uploads.at(-1).method,"PATCH");
-  assert.equal(JSON.parse(file.bytes).rating,5);
+  assert.equal(JSON.parse(file.bytes).cook_time,25);
   assert.equal(recordedRecipes().length,2);
   service.disconnectDrive();
 });
@@ -487,7 +494,7 @@ test("advance-prep timing notes clear on complete saves while partial legacy sav
       delete cached.find(item=>item.id===original.id).advance_prep_note;
       storage.set(cacheKey,JSON.stringify(cached));
     }
-    const partial=await service.save({id:original.id,rating:5});
+    const partial=await service.save({id:original.id,cook_time:25});
     assert.equal(partial.advance_prep_note,"Rest overnight.");
     assert.equal(partial.advance_prep,true);
     assert.equal(partial.extension.source,"family");
@@ -525,13 +532,13 @@ test("a failed Drive upload leaves the saved copy intact and a retry updates the
   await service.save(original);
   const id = recordedRecipes()[0].id;
   faults.upload = recipeFileName(original);
-  await assert.rejects(service.save({...original,rating:5}),error=>
+  await assert.rejects(service.save({...original,cook_time:25}),error=>
     error.status === 403 && error.reason === "insufficientFilePermissions"
   );
-  assert.equal(service.getCache()[0].rating,3);
-  assert.equal(JSON.parse(recordedRecipes()[0].bytes).rating,3);
+  assert.equal(service.getCache()[0].cook_time,10);
+  assert.equal(JSON.parse(recordedRecipes()[0].bytes).cook_time,10);
   faults.upload = null;
-  await service.save({...original,rating:5});
+  await service.save({...original,cook_time:25});
   assert.equal(uploads.at(-1).method,"PATCH");
   assert.equal(recordedRecipes()[0].id,id);
   assert.equal(recordedRecipes().length,1);
@@ -816,6 +823,8 @@ test("local ratings preserve the recipe and author, persist, and track the devic
   storage.set(cacheKey,JSON.stringify([original]));
   const updated=await service.rate(original.id,5);
   assert.equal(updated.rating,5);
+  assert.equal(updated.ratingCount,1);
+  assert.equal(updated.myRating,5);
   assert.equal(updated.author,original.author);
   assert.equal(updated.advance_prep_note,original.advance_prep_note);
   assert.deepEqual(JSON.parse(JSON.stringify(updated.extension)),original.extension);
@@ -840,9 +849,9 @@ test("ratings reject invalid scores and absent recipe IDs without creating recip
   assert.deepEqual(uploads,[]);
 });
 
-test("connected device-only ratings stay local until the recipe is explicitly shared",async()=>{
+test("sharing a device-only recipe starts its shared rating without a vote",async()=>{
   const {service,storage,uploads,recordedRecipes}=fakeDrive();
-  const original=await service.save(recipe("device-only",{author:"another@example.com"}));
+  const original=await service.save(recipe("device-only"));
   await service.initDrive("fixture-token");
   const count=uploads.length;
   const updated=await service.rate(original.id,4);
@@ -852,6 +861,11 @@ test("connected device-only ratings stay local until the recipe is explicitly sh
   assert.equal(recordedRecipes().length,0);
   assert.deepEqual(JSON.parse(storage.get("lecoookboook.local-recipes.v1")).ids,[original.id]);
   assert.equal((await service.list()).find(recipe=>recipe.id===original.id).rating,4);
+  const shared=await service.save(updated);
+  assert.equal(Object.hasOwn(shared,"rating"),false);
+  assert.equal(Object.hasOwn(shared,"ratingCount"),false);
+  assert.equal(Object.hasOwn(shared,"myRating"),false);
+  assert.equal(Object.hasOwn(JSON.parse(recordedRecipes()[0].bytes),"rating"),false);
 });
 
 test("a viewer can rate another author's latest shared recipe without moving files or changing any other fields",async()=>{
@@ -870,21 +884,93 @@ test("a viewer can rate another author's latest shared recipe without moving fil
   const foldersBefore=JSON.stringify([...entries.values()].filter(entry=>entry.mimeType===folderType));
   const uploadCount=uploads.length,requestCount=requests.length;
   const updated=await service.rate(original.id,5);
-  assert.deepEqual(JSON.parse(file.bytes),{...latest,rating:5});
-  assert.deepEqual(JSON.parse(JSON.stringify(updated)),{...latest,rating:5});
+  assert.deepEqual(JSON.parse(file.bytes),latest);
+  assert.deepEqual(JSON.parse(JSON.stringify(updated)),{...latest,rating:5,ratingCount:1,myRating:5});
   assert.equal(updated.author,"another@example.com");
   assert.equal(file.name,"legacy-name.json");
   assert.deepEqual(file.parents,["legacy-rated"]);
   assert.equal(JSON.stringify([...entries.values()].filter(entry=>entry.mimeType===folderType)),foldersBefore);
   assert.equal(uploads.length,uploadCount+1);
-  assert.equal(uploads.at(-1).method,"PATCH");
-  assert.equal(uploads.at(-1).name,"legacy-name.json");
+  assert.equal(uploads.at(-1).method,"POST");
+  assert.equal(uploads.at(-1).name,"Cookbook vote");
   assert.equal(requests.slice(requestCount).filter(url=>url.includes("/upload/")).length,1);
   assert.equal(service.getCache().find(recipe=>recipe.id===original.id).title,latest.title);
+  assert.equal(service.getCache().find(recipe=>recipe.id===original.id).myRating,5);
+  assert.equal(JSON.parse(storage.get(cacheKey)).find(recipe=>recipe.id===original.id).myRating,undefined);
   assert.equal(JSON.parse(storage.get("lecoookboook.local-recipes.v1")).ids.includes(original.id),false);
   assert.equal((await service.list()).find(recipe=>recipe.id===original.id).rating,5);
   await assert.rejects(service.save({...updated,title:"Not allowed"}),error=>error.reason==="recipeOwnedByAnotherAuthor");
   await assert.rejects(service.remove(original.id),error=>error.reason==="recipeOwnedByAnotherAuthor");
+});
+
+test("concurrent Drive voters keep both votes and only see their own selections",async()=>{
+  const {service,entries,faults,openClient,storage}=fakeDrive();
+  const second=openClient("second-token",{sub:"second-user",email:"second@example.com"});
+  addFolder(entries,"rated-folder","rated");
+  addRecipe(entries,"rated-json","rated-folder",recipe("rated"));
+  const [firstCatalog]=await Promise.all([service.initDrive("fixture-token"),second.service.initDrive("second-token")]);
+  assert.equal(firstCatalog[0].rating,3);
+  assert.equal(firstCatalog[0].ratingCount,undefined);
+  const firstStarted=deferred(),secondStarted=deferred(),releaseFirst=deferred(),releaseSecond=deferred();
+  faults.beforeRequest=async(endpoint,options)=>{
+    if(endpoint.pathname!=="/upload/drive/v3/files") return;
+    if(options.headers.Authorization==="Bearer fixture-token") {
+      firstStarted.resolve();
+      await releaseFirst.promise;
+    } else {
+      secondStarted.resolve();
+      await releaseSecond.promise;
+    }
+  };
+  const first=service.rate("rated",5),other=second.service.rate("rated",4);
+  await Promise.all([firstStarted.promise,secondStarted.promise]);
+  releaseFirst.resolve();
+  try { assert.equal((await first).ratingCount,1); }
+  finally { releaseSecond.resolve(); }
+  const averaged=await other;
+  faults.beforeRequest=null;
+  assert.equal(averaged.rating,4.5);
+  assert.equal(averaged.ratingCount,2);
+  assert.equal(averaged.myRating,4);
+  assert.equal((await service.list())[0].myRating,5);
+  assert.equal((await service.list())[0].rating,4.5);
+  assert.equal(storage.get(cacheKey).includes("fixture-user"),false);
+  assert.equal(storage.get(cacheKey).includes("second-user"),false);
+
+  const replacement=await second.service.rate("rated",2);
+  assert.equal(replacement.ratingCount,2);
+  assert.equal(replacement.rating,3.5);
+  assert.equal([...entries.values()].filter(file=>file.properties?.cookbookVoteFor==="rated-json").length,2);
+  service.disconnectDrive();
+  const cached=service.getCache()[0];
+  assert.equal(cached.myRating,undefined);
+  assert.equal(service.canRateRecipe(cached),false);
+  await assert.rejects(service.rate("rated",1),error=>error.reason==="driveVoterRequired");
+  const switched=(await service.initDrive("second-token"))[0];
+  assert.equal(switched.myRating,2);
+  assert.equal(switched.rating,3.5);
+});
+
+test("Drive chooses the latest vote sidecar per account and preserves stored ratings on recipe edits",async()=>{
+  const {service,entries}=fakeDrive();
+  addFolder(entries,"rated-folder","rated");
+  addRecipe(entries,"rated-json","rated-folder",recipe("rated",{ratings:{"fixture-user":3,"managed-user":5}}));
+  for(const [id,value,modifiedTime] of [["a",4,"2026-01-02T00:00:00Z"],["z",1,"2026-01-01T00:00:00Z"]]) {
+    entries.set(id,{id,name:"Cookbook vote",mimeType:"application/octet-stream",parents:["rated-folder"],modifiedTime,
+      properties:{cookbookVoteFor:"rated-json",cookbookVoter:"fixture-user",cookbookVote:String(value)}});
+  }
+  const [rated]=await service.initDrive("fixture-token");
+  assert.equal(rated.rating,4.5);
+  assert.equal(rated.ratingCount,2);
+  assert.equal(rated.myRating,4);
+  assert.equal(rated.ratings,undefined);
+  const saved=await service.save({...rated,title:"Renamed",rating:1,ratingCount:99,myRating:1,ratings:{forged:1}});
+  assert.equal(saved.rating,4.5);
+  assert.equal(saved.ratingCount,2);
+  assert.equal(saved.myRating,4);
+  assert.equal(saved.ratings,undefined);
+  assert.deepEqual(JSON.parse(entries.get("rated-json").bytes).ratings,{"fixture-user":3,"managed-user":5});
+  assert.equal(JSON.parse(entries.get("rated-json").bytes).myRating,undefined);
 });
 
 test("shared rating errors leave remote and cached copies intact, and missing remote IDs never create files",async()=>{
@@ -896,7 +982,7 @@ test("shared rating errors leave remote and cached copies intact, and missing re
   const count=uploads.length;
   await assert.rejects(service.rate("missing",4),error=>error.reason==="recipeNotFound");
   assert.equal(uploads.length,count);
-  faults.upload="recipe.json";
+  faults.upload="Cookbook vote";
   await assert.rejects(service.rate("rated",4),error=>error.status===403&&error.reason==="insufficientFilePermissions");
   assert.equal(entries.get("rated-json").bytes,remote);
   assert.equal(storage.get(cacheKey),cached);
@@ -915,7 +1001,8 @@ test("shared rating cache failures report the completed remote write with the sa
     context.localStorage.setItem=(target,value)=>{if(target===key) throw cause;write(target,value);};
     await assert.rejects(service.rate("rated",5),error=>error.recipeSaved===true&&error.reason==="recipeCacheWriteFailed"&&
       error.cause===cause&&error.savedRecipe.rating===5&&error.savedRecipe.author==="another@example.com");
-    assert.equal(JSON.parse(entries.get("rated-json").bytes).rating,5);
+    assert.equal(JSON.parse(entries.get("rated-json").bytes).rating,3);
+    assert.equal([...entries.values()].find(file=>file.properties?.cookbookVoteFor==="rated-json").properties.cookbookVote,"5");
   }
 });
 
@@ -931,7 +1018,7 @@ test("pending ratings cannot replace a reconnected session's cache before or aft
     faults.beforeRequest=async endpoint=>{
       const selected=endpoint.pathname.endsWith("/rated-json");
       const atRead=selected&&endpoint.searchParams.get("alt")==="media"&&++mediaReads===2;
-      const atUpload=selected&&endpoint.pathname.includes("/upload/");
+      const atUpload=endpoint.pathname==="/upload/drive/v3/files";
       if(phase==="read"?atRead:atUpload) { reached();await gate; }
     };
     const pending=service.rate("rated",5);
@@ -942,7 +1029,8 @@ test("pending ratings cannot replace a reconnected session's cache before or aft
     unblock();
     await assert.rejects(pending,error=>error.reason==="driveSessionChanged"&&Boolean(error.recipeSaved)===(phase==="upload"));
     assert.equal(storage.get(cacheKey),freshCache);
-    assert.equal(JSON.parse(entries.get("rated-json").bytes).rating,phase==="upload"?5:3);
+    assert.equal(JSON.parse(entries.get("rated-json").bytes).rating,3);
+    assert.equal([...entries.values()].some(file=>file.properties?.cookbookVoteFor==="rated-json"),phase==="upload");
   }
 });
 
@@ -983,7 +1071,7 @@ test("Drive folder name uses recipe title slug and migrates legacy id folders", 
   assert.equal(record.name,"creamy-tomato-pasta.json");
   assert.equal(saved.id,"f47ac10b-58cc-4372-a567-0e02b2c3d479");
 
-  await service.save({...saved,rating:5});
+  await service.save({...saved,cook_time:25});
   assert.equal(recordedRecipes().length,1);
   assert.equal(uploads.at(-1).method,"PATCH");
 
@@ -1242,13 +1330,13 @@ test("a failed folder move still leaves the newly saved recipe reachable at its 
   addRecipe(entries,"old-json","old-folder",recipe("old",{author:"fixture@example.com"}));
   await service.initDrive("fixture-token");
   faults.move=true;
-  await assert.rejects(service.save(recipe("old",{category:"Dinner",rating:5})),error=>
+  await assert.rejects(service.save(recipe("old",{category:"Dinner",cook_time:25})),error=>
     error.status===403&&error.recipeSaved===true&&error.savedRecipe.id==="old"&&
-    error.savedRecipe.rating===5&&/JSON was saved/.test(error.message)
+    error.savedRecipe.cook_time===25&&/JSON was saved/.test(error.message)
   );
   assert.deepEqual(entries.get("old-folder").parents,[rootId]);
   const reloaded=(await service.list()).find(item=>item.id==="old");
-  assert.equal(reloaded.rating,5);
+  assert.equal(reloaded.cook_time,25);
   assert.equal(reloaded.category,"Dinner");
   faults.move=null;
   await service.save(reloaded);
@@ -1310,6 +1398,9 @@ test("saving or deleting a mixed legacy folder never moves or hides another reci
   addFolder(entries,"nested-legacy","child","mixed-folder");
   const child=addRecipe(entries,"child-json","nested-legacy",recipe("child",{author:"another@example.com"}));
   await service.initDrive("fixture-token");
+  await service.rate("mixed",5);
+  await service.rate("child",4);
+  const votes=[...entries.values()].filter(file=>file.properties?.cookbookVoteFor);
   await service.save(recipe("mixed",{category:"Dinner"}));
   assert.deepEqual(entries.get("mixed-folder").parents,[rootId]);
   assert.equal(entries.get("mixed-folder").name,"old-mixed");
@@ -1317,7 +1408,11 @@ test("saving or deleting a mixed legacy folder never moves or hides another reci
   assert.equal(old.trashed,true);
   assert.ok(!entries.get("mixed-folder").trashed);
   assert.ok(!child.trashed);
-  assert.deepEqual(Array.from(await service.list(),item=>item.id),["child"]);
+  assert.equal(votes.find(file=>file.properties.cookbookVoteFor===old.id).trashed,true);
+  assert.ok(!votes.find(file=>file.properties.cookbookVoteFor===child.id).trashed);
+  const recipes=await service.list();
+  assert.deepEqual(Array.from(recipes,item=>item.id),["child"]);
+  assert.equal(recipes[0].rating,4);
 });
 
 function deferred() {

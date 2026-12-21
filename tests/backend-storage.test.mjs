@@ -204,6 +204,48 @@ test('only the verified creator and admins can change a recipe regardless of aut
   assert.deepEqual((await f.catalog.list(reader)).recipes, []);
 });
 
+test('one vote per Google subject produces a private-safe half-star average and count', async () => {
+  const f = fixture(undefined, {publicCookbook:true});
+  const anotherAdmin = {...admin, sub:'another-admin', email:'another@gmail.com'};
+  const draft = {id:'pie', title:'Pie', rating:5, ratings:{[other.sub]:5}, ratingCount:1, myRating:5};
+  const created = await f.catalog.create(writer, draft);
+  for (const key of ['rating', 'ratings', 'ratingCount', 'myRating']) assert.equal(Object.hasOwn(created, key), false);
+
+  const first = await f.catalog.rate(writer, 'pie', 3);
+  assert.deepEqual([first.rating, first.ratingCount, first.myRating], [3, 1, 3]);
+  await Promise.all([f.catalog.rate(admin, 'pie', 4), f.catalog.rate(anotherAdmin, 'pie', 4)]);
+  const [guest] = (await f.catalog.list(null)).recipes;
+  assert.deepEqual([guest.rating, guest.ratingCount], [3.5, 3]);
+  assert.equal(Object.hasOwn(guest, 'ratings'), false);
+  assert.equal(Object.hasOwn(guest, 'myRating'), false);
+  assert.deepEqual((await f.catalog.list(reader)).recipes, [guest]);
+
+  const renamedWriter = {...writer, email:'newaddress@gmail.com'};
+  const updatedVote = await f.catalog.rate(renamedWriter, 'pie', 5);
+  assert.deepEqual([updatedVote.rating, updatedVote.ratingCount, updatedVote.myRating], [4.5, 3, 5]);
+  const updatedRecipe = await f.catalog.update(writer, 'pie', {...draft, title:'Updated pie', rating:2, myRating:2});
+  assert.deepEqual([updatedRecipe.rating, updatedRecipe.ratingCount, updatedRecipe.myRating], [4.5, 3, 5]);
+  assert.equal(Object.hasOwn(updatedRecipe, 'ratings'), false);
+  const [adminView] = (await f.catalog.list(admin)).recipes;
+  assert.equal(adminView.myRating, 4);
+  assert.equal(Object.hasOwn(adminView, 'ratings'), false);
+
+  const saved = JSON.parse([...f.files.values()].find(file => file.name === 'updated-pie.json').bytes);
+  assert.deepEqual(saved.ratings, {[writer.sub]:5, [admin.sub]:4, [anotherAdmin.sub]:4});
+  assert.equal(Object.hasOwn(saved, 'myRating'), false);
+});
+
+test('an anonymous legacy score is retained through edits and replaced by the first account vote', async () => {
+  const f = fixture(undefined, {publicCookbook:true});
+  f.recipe('legacy-data', 'cookbook-root', {id:'old', title:'Old', rating:3});
+  const before = await f.catalog.update(admin, 'old', {id:'old', title:'Updated', rating:5});
+  assert.equal(before.rating, 3);
+  assert.equal(Object.hasOwn(before, 'ratingCount'), false);
+  assert.equal(Object.hasOwn(before, 'myRating'), false);
+  const rated = await f.catalog.rate(admin, 'old', 4);
+  assert.deepEqual([rated.rating, rated.ratingCount, rated.myRating], [4, 1, 4]);
+});
+
 test('nested photo upload and move remain recoverable after a failed Drive folder move', async () => {
   const f = fixture();
   const draft = {id:'soup', title:'Soup', category:'Dinner', origin:'Japan', image_paths:[`data:image/png;base64,${png.toString('base64')}`]};
@@ -243,9 +285,8 @@ test('an ID collision through concurrent creates leaves a single authorized reci
 
 test('malformed renderable fields never get saved by a writer or an admin', async () => {
   const f = fixture();
-  const valid = {id:'soup', title:'Soup', rating:'3', cook_time:20, ingredients:[{name:'Tomato', quantity:2}],
+  const valid = {id:'soup', title:'Soup', cook_time:20, ingredients:[{name:'Tomato', quantity:2}],
     steps:[{action:'Chop', ingredient_ids:['tomato'], duration_seconds:10}]};
-  await rejects(f.catalog.create(writer, {...valid, rating:'Choose a rating'}), 400, 'invalidRecipe');
   await rejects(f.catalog.create(admin, {...valid, cook_time:{minutes:20}}), 400, 'invalidRecipe');
   await rejects(f.catalog.create(writer, {...valid, ingredients:[{name:['Tomato']}]}), 400, 'invalidRecipe');
   await rejects(f.catalog.create(writer, {...valid, steps:[{action:'Chop', ingredient_ids:'tomato'}]}), 400, 'invalidRecipe');

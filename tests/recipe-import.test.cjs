@@ -17,7 +17,7 @@ function importer(settings={}) {
 }
 function recipe(fields={}) {
   return {
-    title:"Garlic mushrooms",origin:"France",cook_time:15,servings:2,rating:4,
+    title:"Garlic mushrooms",origin:"France",cook_time:15,servings:2,
     meat_type:"Vegan",pot_count:1,
     ingredients:[{id:"mushrooms",name:"Mushrooms",quantity:"200 g",prep:"Slice"}],
     steps:[{stage:"cook",action:"Fry the mushrooms",ingredient_ids:["mushrooms"],heat:"medium",duration:5}],
@@ -115,6 +115,20 @@ test("legacy imports gain schema version 3 and a category without trusting suppl
   assert.deepEqual(Array.from(result.image_paths),[]);
   assert.equal(result.ingredients[0].prep,"Slice");
   assert.equal(result.steps[0].stage,"cook");
+});
+
+test("imports start unrated even when the JSON supplies a rating",()=>{
+  const {api,parse}=importer();
+  const result=parse(recipe({rating:3,ratingCount:2,myRating:4,ratings:{"cook@example.com":4}}));
+  for(const data of [result,parse(recipe()),parse(recipe({rating:"five stars"}))]) {
+    for(const field of ["rating","ratingCount","myRating","ratings"]) {
+      assert.equal(Object.hasOwn(data,field),false);
+    }
+  }
+  const prompt=api.getPrompt();
+  assert.match(prompt,/Leave out recipe ratings and review counts/);
+  const example=/Example:\s*\n(\x60{3}json\n[\s\S]*?\n\x60{3})/.exec(prompt)[1];
+  assert.equal(Object.hasOwn(api.parse(example),"rating"),false);
 });
 
 test("import accepts explicit Spicy booleans and ignores Human flags",()=>{

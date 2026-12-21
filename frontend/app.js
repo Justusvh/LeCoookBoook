@@ -35,7 +35,6 @@ const App = (() => {
   function managedDrive() { return appsScriptDrive()||Boolean(window.LECOOOKBOOOK_CONFIG?.googleAuthBackendUrl); }
   function appsScriptReader() { return appsScriptDrive()&&managedAuthorization?.actor.role==="reader"; }
   function canAddRecipe() { return !managedDrive()||(driveConnected&&!driveSessionExpired()&&RecipeService.canCreateRecipe()); }
-  function canRateRecipe(recipe) { return !managedDrive()||RecipeService.canRateRecipe(recipe); }
   function sessionExpiredMessage() { return managedDrive()?"Your cookbook session expired. Sign in again and retry.":driveExpiredMessage; }
   function editPermissionMessage() {
     if(managedDrive()) {
@@ -376,7 +375,7 @@ const App = (() => {
     const filterGroups={
       category:{label:"Category",options:categories,matches:(item,value)=>item.category===value},
       time:{label:"Time",options:timeOptions,matches:({recipe},value)=>recipe.cook_time<=Number(value)},
-      rating:{label:"Rating",options:["3","4","5"],matches:({recipe},value)=>recipe.rating>=Number(value)},
+      rating:{label:"Rating",options:["3","4","5"],matches:({recipe},value)=>recipeRating(recipe)>=Number(value)},
       cuisine:{label:"Cuisine",options:cuisineNames,matches:(item,value)=>item.cuisineKey===Inventory.originKey(value)},
       meat:{label:"Meat",options:Forms.meatTypes,matches:({recipe},value)=>recipe.meat_type===value},
       pots:{label:"Pot count",options:potCounts.map(String),matches:({potCount},value)=>potCount!==null&&potCount<=Number(value)}
@@ -531,10 +530,11 @@ const App = (() => {
   }
   function card(r, cuisine, cuisineColors) {
     const length=formatRecipeLength(r.cook_time);
+    const rating=recipeRatingLabel(r);
     const note=typeof r.advance_prep_note==="string"?r.advance_prep_note.trim():"";
     const badge=r.advance_prep===true?`<span class="advance-prep-badge" title="${Forms.escapeDisplayText(note||"Prepare some steps hours or a day before cooking.")}"><span aria-hidden="true">◷</span> Advance prep</span>`:"";
     const spicy=r.spicy===true?`<span class="recipe-card-markers" role="img" aria-label="Spicy" title="Spicy">🌶️</span>`:"";
-    return `<article class="card recipe-card" data-id="${Forms.escapeHtml(r.id)}"><div class="cuisine-strip" style="background:${Forms.escapeHtml(cuisineColors[cuisine]||"#F59E0B")}"></div><div class="card-image">${recipeArtwork(r,"card-placeholder",{lazy:true})}${badge}</div><div class="card-body"><div class="card-title-row"><h3>${Forms.escapeDisplayText(r.title)}</h3><span class="rating">★ ${Forms.escapeHtml(r.rating)}</span></div><p class="recipe-category-label">${Forms.escapeDisplayText(CookbookSettings.categoryName(r.category))}</p><div class="card-meta">${length?`<span class="time-mention">${length}</span>`:""}<span class="card-diets">${Forms.escapeHtml(r.meat_type)}</span>${spicy}</div></div></article>`;
+    return `<article class="card recipe-card" data-id="${Forms.escapeHtml(r.id)}"><div class="cuisine-strip" style="background:${Forms.escapeHtml(cuisineColors[cuisine]||"#F59E0B")}"></div><div class="card-image">${recipeArtwork(r,"card-placeholder",{lazy:true})}${badge}</div><div class="card-body"><div class="card-title-row"><h3>${Forms.escapeDisplayText(r.title)}</h3>${rating?`<span class="rating">${rating}</span>`:""}</div><p class="recipe-category-label">${Forms.escapeDisplayText(CookbookSettings.categoryName(r.category))}</p><div class="card-meta">${length?`<span class="time-mention">${length}</span>`:""}<span class="card-diets">${Forms.escapeHtml(r.meat_type)}</span>${spicy}</div></div></article>`;
   }
   function detailStep(step,index,instruction,componentNotes) {
     const number=index+1;
@@ -749,24 +749,33 @@ const App = (() => {
     button.title=added?"Open shopping list":"Add to shopping list";
     button.setAttribute("aria-label",added?"Added to shopping list. Open shopping list":"Add to shopping list");
   }
-  function displayedRecipeRating(recipe) {
-    const rating=Number(pendingRatings.get(recipe.id)??recipe.rating);
-    return Number.isInteger(rating)&&rating>=1&&rating<=5 ? rating : 0;
+  function recipeRating(recipe) {
+    const rating=Number(recipe.rating);
+    return Number.isInteger(rating*2)&&rating>=1&&rating<=5 ? rating : 0;
+  }
+  function recipeRatingLabel(recipe) {
+    const rating=recipeRating(recipe);
+    const count=recipe.ratingCount;
+    return rating ? `★ ${rating}${Number.isSafeInteger(count)&&count>0?` (${count})`:""}` : "";
+  }
+  function personalRecipeRating(recipe) {
+    return pendingRatings.get(recipe.id)??recipe.myRating??0;
   }
   function renderRecipeRating(recipe,locked=false) {
-    const current=displayedRecipeRating(recipe);
+    const current=personalRecipeRating(recipe);
     const busy=pendingRatings.has(recipe.id);
-    return `<div class="recipe-rating-control" id="recipe-rating" role="radiogroup" aria-label="Recipe rating" data-recipe-id="${Forms.escapeHtml(recipe.id)}">
-      ${[1,2,3,4,5].map(rating=>`<button type="button" class="recipe-rating-star" role="radio" data-rating="${rating}" data-filled="${rating<=current}" aria-checked="${rating===current}" aria-label="Rate ${rating} out of 5 stars" title="Rate ${rating} out of 5 stars" tabindex="${rating===(current||1)?0:-1}" ${locked?"disabled":""}>${rating<=current?"★":"☆"}</button>`).join("")}
-      <span class="sr-only" id="recipe-rating-status" aria-live="polite">${busy?"Saving rating…":current?`${current} out of 5 stars`:"Not rated"}</span>
-    </div>`;
+    return `<span class="tag" id="recipe-rating-summary">${recipeRatingLabel(recipe)||"Not rated"}</span>
+    ${locked?"":`<div class="recipe-rating-control" id="recipe-rating" role="radiogroup" aria-label="Your rating" data-recipe-id="${Forms.escapeHtml(recipe.id)}">
+      ${[1,2,3,4,5].map(rating=>`<button type="button" class="recipe-rating-star" role="radio" data-rating="${rating}" data-filled="${rating<=current}" aria-checked="${rating===current}" aria-label="Rate ${rating} out of 5 stars" title="Rate ${rating} out of 5 stars" tabindex="${rating===(current||1)?0:-1}">${rating<=current?"★":"☆"}</button>`).join("")}
+      <span class="sr-only" id="recipe-rating-status" aria-live="polite">${busy?"Saving rating…":current?`${current} out of 5 stars`:"You haven’t rated this recipe"}</span>
+    </div>`}`;
   }
   function setRatingControls(recipe) {
     const group=document.getElementById("recipe-rating");
     if(group?.dataset.recipeId!==recipe.id) return;
-    const current=displayedRecipeRating(recipe);
+    const current=personalRecipeRating(recipe);
     const busy=pendingRatings.has(recipe.id);
-    const locked=manualRecipeDrafts.has(recipe.id)||!canRateRecipe(recipe);
+    const locked=manualRecipeDrafts.has(recipe.id)||!RecipeService.canRateRecipe(recipe);
     group.querySelectorAll("[data-rating]").forEach(button=>{
       const rating=Number(button.dataset.rating);
       button.dataset.filled=String(rating<=current);
@@ -775,18 +784,20 @@ const App = (() => {
       button.tabIndex=rating===(current||1)?0:-1;
       button.disabled=locked;
     });
-    document.getElementById("recipe-rating-status").textContent=busy?"Saving rating…":current?`${current} out of 5 stars`:"Not rated";
+    document.getElementById("recipe-rating-summary").textContent=recipeRatingLabel(recipe)||"Not rated";
+    document.getElementById("recipe-rating-status").textContent=busy?"Saving rating…":current?`${current} out of 5 stars`:"You haven’t rated this recipe";
     const edit=document.getElementById("edit-detail");
     if(edit) edit.disabled=busy;
   }
   function bindRecipeRating(id) {
     const group=document.getElementById("recipe-rating");
+    if(!group) return;
     const buttons=[...group.querySelectorAll("[data-rating]")];
     async function rate(rating) {
       const recipe=recipes.find(item=>item.id===id);
-      if(!recipe||!canRateRecipe(recipe)) return;
+      if(!recipe||!RecipeService.canRateRecipe(recipe)) return;
       if(managedDrive()&&driveSessionExpired()) { toast(sessionExpiredMessage()); return; }
-      if(rating<1||rating>5||!Number.isInteger(rating)||rating===displayedRecipeRating(recipe)) return;
+      if(rating<1||rating>5||!Number.isInteger(rating)||rating===personalRecipeRating(recipe)) return;
       if(pendingRecipeChange===id||manualRecipeDrafts.has(id)) { toast("Finish saving the recipe before rating it."); return; }
       if(connectingDrive) { toast("Wait for Google Drive to finish connecting, then try again."); return; }
       if(refreshingApp) return;
@@ -907,7 +918,7 @@ const App = (() => {
               <span class="tag" style="border-left:4px solid ${Forms.escapeHtml(cuisineColors[cuisine]||"#F59E0B")}">${Forms.escapeDisplayText(cuisine)}</span>
               <span class="tag">${Forms.escapeHtml(r.meat_type)}</span>
               ${potCount===null?"":`<span class="tag">${potCount} ${potCount===1?"pot":"pots"}</span>`}
-              ${renderRecipeRating(r,locked||!canRateRecipe(r))}
+              ${renderRecipeRating(r,locked||!RecipeService.canRateRecipe(r))}
             </div>
             ${author?`<p class="recipe-author">Created by ${Forms.escapeHtml(author)}</p>`:""}
             ${advancePrepNotice(r,system)}
@@ -2046,7 +2057,10 @@ const App = (() => {
     const submitted={...recipe,id:saveId};
     const current=recipes.find(item=>item.id===saveId);
     if(current&&!canModifyRecipe(current)) throw new Error(editPermissionMessage());
-    if(manual&&current) submitted.rating=current.rating;
+    for(const field of ["rating","ratingCount","myRating"]) {
+      if(current&&Object.hasOwn(current,field)) submitted[field]=current[field];
+      else delete submitted[field];
+    }
     const showPreview=manual&&onStartingPage()&&isCurrent();
     const detailHash=`#/recipe/${encodeURIComponent(saveId)}`;
     const draft=manual?{recipe:submitted,editingId,error:""}:null;

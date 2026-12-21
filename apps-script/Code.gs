@@ -69,7 +69,7 @@ function cookbookRequest_(event) {
 }
 
 function cookbookCatalogKey_(config, revision = config.publicRevision) {
-  return `cookbook-public:v2:${config.driveFolderId}:${config.draftsFolderId}:${revision}`;
+  return `cookbook-public:v3:${config.driveFolderId}:${config.draftsFolderId}:${revision}`;
 }
 
 function cookbookPublicCatalogChanged_(config, applyChange, savedRecipe) {
@@ -102,7 +102,7 @@ function cookbookPublicCatalogChanged_(config, applyChange, savedRecipe) {
 }
 
 function cookbookWithPublicRecipe_(catalog, recipe) {
-  const {author, creatorSub, pending, pendingRevision, ...visible} = recipe;
+  const {author, creatorSub, pending, pendingRevision, ratings, myRating, ...visible} = recipe;
   const photos = new Set(catalog.assets.filter(asset => asset.recipeId === recipe.id).map(asset => asset.name));
   if (visible.image_paths.some(name => !/^https?:\/\//i.test(name) && !photos.has(name))) return null;
   const image_paths = visible.image_paths.filter(name => /^https:\/\//i.test(name) || photos.has(name));

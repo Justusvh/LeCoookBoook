@@ -18,7 +18,7 @@ function routes(t, role = "writer") {
     list:t.mock.fn(()=>({recipes:[]})),
     create:t.mock.fn((_actor, recipe)=>recipe),
     update:t.mock.fn((_actor, _id, recipe)=>recipe),
-    rate:t.mock.fn((_actor, id, rating)=>({id,title:"Latest recipe",rating,image_paths:[]})),
+    rate:t.mock.fn((_actor, id, rating)=>({id,title:"Latest recipe",rating,ratingCount:1,myRating:rating,image_paths:[]})),
     remove:t.mock.fn((_actor, id)=>({publishedChanged:id === "published"})),
     getSettings:t.mock.fn(()=>({categories:["Soup"]})),
     settings:t.mock.fn((_actor, draft)=>draft),
@@ -249,7 +249,7 @@ test("a larger public catalog can be read from multiple cache entries", t => {
 });
 
 test("public catalog reads see each successful public write without rescanning a warm catalog", t => {
-  const {post,drive} = routes(t,"admin");
+  const {post,drive,user} = routes(t,"admin");
   const refresh = () => post({action:"publicCatalog"});
   refresh();
   assert.equal(post({action:"publish",token,id:"recipe"}).status,409);
@@ -269,8 +269,10 @@ test("public catalog reads see each successful public write without rescanning a
   assert.deepEqual(refresh().data.recipes.at(-1),visible);
   assert.ok(post({action:"update",token,id:recipe.id,recipe:{...recipe,title:"Updated recipe"}}).ok);
   assert.equal(refresh().data.recipes.at(-1).title,"Updated recipe");
-  assert.ok(post({action:"rate",token,id:recipe.id,rating:5}).ok);
-  assert.equal(refresh().data.recipes.at(-1).rating,5);
+  const vote = post({action:"rate",token,id:recipe.id,rating:5,sub:"forged"});
+  assert.equal(vote.data.myRating,5);
+  assert.equal(drive.rate.mock.calls[0].arguments[0].sub,user.sub);
+  assert.deepEqual(refresh().data.recipes.at(-1),{...visible,rating:5,ratingCount:1});
   assert.ok(post({action:"settings",token,draft:{categories:["Dinner"]}}).ok);
   assert.deepEqual(refresh().data.settings,{categories:["Dinner"]});
   assert.ok(post({action:"remove",token,id:recipe.id}).ok);

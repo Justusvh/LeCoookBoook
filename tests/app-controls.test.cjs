@@ -28,7 +28,7 @@ const exposed=source.replace("return {init,toast};",`return {
 };`);
 assert.notEqual(exposed,source);
 const plain=value=>JSON.parse(JSON.stringify(value));
-const recipe=(id="soup",rating=3)=>({id,rating,title:"Soup",author:"another-cook@example.com",ingredients:[],steps:[]});
+const recipe=(id="soup",rating=3)=>({id,rating,ratingCount:1,myRating:rating,title:"Soup",author:"another-cook@example.com",ingredients:[],steps:[]});
 
 function deferred() {
   let resolve,reject;
@@ -93,7 +93,7 @@ function controls(options={}) {
     RecipeService:{
       canManageCookbook:()=>options.admin??false,
       canCreateRecipe:()=>options.connected??false,
-      canRateRecipe:()=>options.connected??false,
+      canRateRecipe:()=>!options.appsScript||options.connected===true,
       canModifyRecipe:()=>false,
       getCookbookSettings:()=>plain(cookbookSettings),
       async saveCookbookSettings(draft) {
@@ -101,7 +101,7 @@ function controls(options={}) {
         await options.saveCookbookSettings?.(draft);
         cookbookSettings=plain(draft);
       },
-      async rate(id,rating) {writes.push({id,rating});return options.rate?await options.rate(id,rating):{...initial.find(item=>item.id===id),rating};}
+      async rate(id,rating) {writes.push({id,rating});return options.rate?await options.rate(id,rating):{...initial.find(item=>item.id===id),rating,ratingCount:1,myRating:rating};}
     },
     DevRefresh:{async refresh(settings){refreshes.push(settings);return options.refresh?await options.refresh(settings):"https://cook.example/?_dev_reload=new#/settings";}}
   });
@@ -114,6 +114,7 @@ function controls(options={}) {
     group.dataset.recipeId=record.id;
     buttons=[1,2,3,4,5].map(rating=>{const button=node();button.dataset.rating=String(rating);return button;});
     group.querySelectorAll=()=>buttons;
+    node("recipe-rating-summary");
     node("recipe-rating-status");
     node("edit-detail");
     api.setRatingControls(record);
@@ -223,23 +224,36 @@ test("shared settings autosave serializes category reorders and preserves unrela
   assert.equal(ui.browserEvents.has("beforeunload"),false);
 });
 
-test("recipe rating renders five accessible stars filled from the left and permits a viewer's rating",async()=>{
+test("recipe rating displays the aggregate and selects the viewer's own vote",async()=>{
   const ui=controls();
-  const html=ui.api.renderRecipeRating(recipe("soup",4));
-  assert.match(html,/role="radiogroup" aria-label="Recipe rating"/);
+  const html=ui.api.renderRecipeRating({...recipe("soup",4),rating:4.5,ratingCount:3});
+  assert.match(html,/role="radiogroup" aria-label="Your rating"/);
+  assert.match(html,/id="recipe-rating-summary">★ 4\.5 \(3\)/);
   assert.equal((html.match(/role="radio"/g)||[]).length,5);
   assert.equal((html.match(/data-filled="true"/g)||[]).length,4);
   assert.equal((html.match(/aria-checked="true"/g)||[]).length,1);
   assert.match(html,/data-rating="4"[^>]*aria-checked="true"[^>]*tabindex="0"/);
   assert.doesNotMatch(html,/disabled|<select/);
-  const unrated=ui.api.renderRecipeRating(recipe("unrated",0));
+  const unrated=ui.api.renderRecipeRating({id:"unrated"});
   assert.match(unrated,/Not rated/);
+  assert.doesNotMatch(unrated,/data-filled="true"|aria-checked="true"/);
   assert.match(unrated,/data-rating="1"[^>]*tabindex="0"/);
   await ui.buttons[4].fire("click");
   assert.deepEqual(ui.writes,[{id:"soup",rating:5}]);
   assert.equal(ui.filled(),5);
   assert.deepEqual(ui.checked(),[5]);
   assert.equal(ui.api.records()[0].author,"another-cook@example.com");
+});
+
+test("the first vote can equal the displayed average and updates the review count",async()=>{
+  const {myRating,...otherVotes}={...recipe(),ratingCount:2};
+  const ui=controls({recipes:[otherVotes],rate:()=>({...otherVotes,ratingCount:3,myRating:3})});
+  assert.deepEqual(ui.checked(),[]);
+  assert.equal(ui.element("recipe-rating-summary").textContent,"★ 3 (2)");
+  await ui.buttons[2].fire("click");
+  assert.deepEqual(ui.writes,[{id:"soup",rating:3}]);
+  assert.deepEqual(ui.checked(),[3]);
+  assert.equal(ui.element("recipe-rating-summary").textContent,"★ 3 (3)");
 });
 
 test("stars remain interactive while rating saves and only the latest queued choice is written",async()=>{
@@ -276,7 +290,7 @@ test("stars remain interactive while rating saves and only the latest queued cho
   assert.deepEqual(ui.checked(),[2]);
   assert.equal(ui.element("edit-detail").disabled,true);
 
-  const savedFirst={...original,rating:5,title:"Latest shared title"};
+  const savedFirst={...original,rating:5,myRating:5,title:"Latest shared title"};
   first.resolve(savedFirst);
   await settle();
   assert.deepEqual(ui.writes,[{id:"soup",rating:5},{id:"soup",rating:2}]);
@@ -285,7 +299,7 @@ test("stars remain interactive while rating saves and only the latest queued cho
   assert.equal(ui.element("recipe-rating-status").textContent,"Saving rating…");
   assert.deepEqual(ui.messages,[]);
 
-  const savedLatest={...savedFirst,rating:2};
+  const savedLatest={...savedFirst,rating:2,myRating:2};
   latest.resolve(savedLatest);
   await saving;
   assert.deepEqual(ui.api.records()[0],savedLatest);
@@ -344,13 +358,13 @@ test("a rating write does not block or overwrite a different recipe's rating",as
   ui.mountRating(other);
   const savingOther=ui.buttons[3].fire("click");
   assert.deepEqual(ui.writes,[{id:"soup",rating:5},{id:"salad",rating:4}]);
-  soupWrite.resolve({...first,rating:5});
+  soupWrite.resolve({...first,rating:5,myRating:5});
   await saving;
   assert.equal(ui.api.records()[0].rating,5);
   assert.deepEqual(ui.checked(),[4]);
   assert.equal(ui.group.dataset.recipeId,"salad");
   assert.equal(ui.element("recipe-rating-status").textContent,"Saving rating…");
-  saladWrite.resolve({...other,rating:4});
+  saladWrite.resolve({...other,rating:4,myRating:4});
   await savingOther;
   assert.equal(ui.api.records()[1].rating,4);
 });

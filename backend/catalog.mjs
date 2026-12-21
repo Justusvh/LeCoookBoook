@@ -16,6 +16,7 @@ const object = value => Boolean(value && typeof value === 'object' && !Array.isA
 const text = value => typeof value === 'string';
 const textList = value => Array.isArray(value) && value.every(text);
 const number = value => Number.isFinite(value) || (text(value) && value.trim() !== '' && Number.isFinite(Number(value)));
+const validRating = value => Number.isInteger(value) && value >= 1 && value <= 5;
 const nameOrder = (a,b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id);
 const slug = value => value.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0,100) || 'recipe';
 
@@ -57,10 +58,20 @@ function requireOwned(actor, matches) {
   }
 }
 
+function ratingSummary(recipe, actor) {
+  const ratings = object(recipe.ratings) ? recipe.ratings : {};
+  const scores = Object.values(ratings).filter(validRating);
+  if (!scores.length) return number(recipe.rating) ? {rating:recipe.rating} : {};
+  const average = scores.reduce((total, score) => total + score, 0) / scores.length;
+  const myRating = actor && Object.hasOwn(ratings, actor.sub) ? ratings[actor.sub] : undefined;
+  return {rating:Math.round(average * 2) / 2, ratingCount:scores.length, ...(validRating(myRating) && {myRating})};
+}
+
 function responseRecipe(location, actor, matches = [location]) {
-  const {author, creatorSub, creator, owner, ...recipe} = location.recipe;
+  const {author, creatorSub, creator, owner, rating, ratings, ratingCount, myRating, ...recipe} = location.recipe;
   return {
     ingredients:[], steps:[], ...recipe,
+    ...ratingSummary(location.recipe, actor),
     ...(actor.role === 'admin' && text(author) && {author}),
     canModify:mayModify(actor, matches)
   };
@@ -78,9 +89,9 @@ function listEntries(value) {
   return Array.isArray(value) ? value.filter(object) : [];
 }
 
-function publicRecipe(recipe) {
+function publicRecipe(recipe, actor) {
   const display = displayFields(recipe, ['id', 'title', 'category', 'cuisine', ...textFields],
-    ['schema_version', 'rating', 'cook_time', 'servings', 'pot_count'], ['advance_prep', 'spicy', 'human']);
+    ['schema_version', 'cook_time', 'servings', 'pot_count'], ['advance_prep', 'spicy', 'human']);
   const ingredients = listEntries(recipe.ingredients).map(ingredient => {
     const row = displayFields(ingredient, ['id', 'name', 'prep', 'section']);
     const tags = ingredient.tags ?? ingredient.ingredient?.tags;
@@ -97,7 +108,7 @@ function publicRecipe(recipe) {
   });
   const image_paths = Array.isArray(recipe.image_paths)
     ? recipe.image_paths.filter(path => text(path) && (assetPattern.test(path) || externalPhotoURL(path))) : [];
-  return {...display, ingredients, steps, image_paths, canModify:false};
+  return {...display, ...ratingSummary(recipe, actor), ingredients, steps, image_paths, canModify:false};
 }
 
 function publicSettings({schema_version, categories, originColors}) {
@@ -111,7 +122,7 @@ function safeRecipeFields(input) {
     }
   }
   check(input, textFields, text, 'text');
-  check(input, ['rating', 'cook_time', 'servings', 'pot_count'], number, 'a number');
+  check(input, ['cook_time', 'servings', 'pot_count'], number, 'a number');
   check(input, ['ingredients', 'steps'], value => Array.isArray(value) && value.every(object), 'a list of entries');
   for (const ingredient of input.ingredients ?? []) {
     if (!text(ingredient.name)) throw badRecipe('An ingredient name must be text.');
@@ -153,6 +164,13 @@ function recipeDraft(input, id, actor, existing, settings) {
   delete recipe.canModify;
   delete recipe.creator;
   delete recipe.owner;
+  // Recipe edits must preserve votes recorded since the editor was opened.
+  for (const key of ['rating', 'ratings']) {
+    if (Object.hasOwn(existing ?? {}, key)) recipe[key] = existing[key];
+    else delete recipe[key];
+  }
+  delete recipe.ratingCount;
+  delete recipe.myRating;
   // Keep Apps Script's stored creator subject when updating a recipe shared with that service.
   if (Object.hasOwn(existing ?? {}, 'creatorSub')) recipe.creatorSub = existing.creatorSub;
   else delete recipe.creatorSub;
@@ -319,7 +337,7 @@ export function createCatalog(store, {publicCookbook = false} = {}) {
     requireCatalogReader(actor);
     const {byId, rootFiles} = await scan();
     const {value:settings} = await snapshotSettings(rootFiles);
-    if (usesPublicView(actor)) return {recipes:[...byId.values()].map(([{recipe}]) => publicRecipe(recipe)), settings:publicSettings(settings)};
+    if (usesPublicView(actor)) return {recipes:[...byId.values()].map(([{recipe}]) => publicRecipe(recipe, actor)), settings:publicSettings(settings)};
     const recipes = [...byId.values()].map(matches => responseRecipe(matches[0], actor, matches));
     return {recipes, settings};
   }
@@ -409,7 +427,7 @@ export function createCatalog(store, {publicCookbook = false} = {}) {
 
   async function rate(actor, id, rating) {
     requireWriter(actor);
-    if (!Number.isInteger(rating) || rating < 1 || rating > 5) throw badRecipe('Choose a whole number from 1 to 5 stars.');
+    if (!validRating(rating)) throw badRecipe('Choose a whole number from 1 to 5 stars.');
     return write(async () => {
       const {byId} = await scan();
       const matches = byId.get(id);
@@ -417,8 +435,14 @@ export function createCatalog(store, {publicCookbook = false} = {}) {
       requireOwned(actor, matches);
       const [location] = matches;
       const {file, folder} = location;
-      const recipe = {...location.recipe, rating};
-      if (location.recipe.rating !== rating) await jsonFile(store, folder.id, file.name, recipe, {file});
+      const ratings = object(location.recipe.ratings) ? location.recipe.ratings : {};
+      const recipe = {...location.recipe, ratings:{...ratings, [actor.sub]:rating}};
+      delete recipe.rating;
+      delete recipe.ratingCount;
+      delete recipe.myRating;
+      if (!Object.hasOwn(ratings, actor.sub) || ratings[actor.sub] !== rating) {
+        await jsonFile(store, folder.id, file.name, recipe, {file});
+      }
       return responseRecipe({...location, recipe}, actor, matches);
     });
   }

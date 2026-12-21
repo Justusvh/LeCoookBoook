@@ -290,12 +290,56 @@ test("contributors add public recipes and can change only recipes they created",
   assert.equal(rated.rating, 4);
   assert.equal(rated.canModify, false);
   assert.equal(Object.hasOwn(rated, "author"), false);
-  assert.deepEqual(stored(), {...beforeRating, rating:4});
+  assert.deepEqual(stored(), {...beforeRating, ratings:{[other.sub]:4}});
   assert.equal(f.storage.exportCatalog(config).recipes[0].rating, 4);
   denied(() => f.storage.remove(reader, input.id, config), 403, "readerOnly");
   denied(() => f.storage.remove(other, input.id, config), 403, "recipeOwnedByAnotherAuthor");
   assert.deepEqual(plain(f.storage.remove(renamedWriter, input.id, config)), {publishedChanged:true, recipe:null});
   assert.equal(f.storage.exportCatalog(config).recipes.length, 0);
+});
+
+test("account ratings replace the voter's score and expose only a rounded average, count and the viewer's vote", () => {
+  const f = fixture();
+  const forged = {rating:3, ratingCount:9, myRating:3, ratings:{[writer.sub]:3}};
+  const created = f.storage.create(writer, {id:"new", title:"New", ...forged}, config);
+  for (const field of Object.keys(forged)) assert.equal(Object.hasOwn(created, field), false);
+
+  const file = f.put("legacy-rated", "cookbook", "legacy.json", {id:"legacy", title:"Legacy", rating:3});
+  const legacy = f.storage.list(writer, config).recipes.find(recipe => recipe.id === "legacy");
+  assert.equal(legacy.rating, 3);
+  assert.equal(Object.hasOwn(legacy, "ratingCount"), false);
+  assert.equal(Object.hasOwn(legacy, "myRating"), false);
+
+  const first = f.storage.rate(writer, legacy.id, 5, config);
+  assert.equal(first.rating, 5);
+  assert.equal(first.ratingCount, 1);
+  assert.equal(first.myRating, 5);
+  f.storage.rate(other, legacy.id, 4, config);
+  const third = f.storage.rate(admin, legacy.id, 4, config);
+  assert.equal(third.rating, 4.5);
+  assert.equal(third.ratingCount, 3);
+  assert.equal(third.myRating, 4);
+
+  const renamedWriter = {...writer, email:"changed@example.test"};
+  f.storage.rate(renamedWriter, legacy.id, 3, config);
+  const edited = f.storage.update(admin, legacy.id, {id:legacy.id, title:"Updated", ...forged}, config);
+  assert.equal(edited.rating, 3.5);
+  assert.equal(edited.ratingCount, 3);
+  assert.equal(edited.myRating, 4);
+  assert.deepEqual(JSON.parse(file.getBlob().getDataAsString()).ratings, {[writer.sub]:3, [other.sub]:4, [admin.sub]:4});
+
+  const writerView = f.storage.list(renamedWriter, config).recipes.find(recipe => recipe.id === legacy.id);
+  assert.equal(writerView.myRating, 3);
+  const readerView = f.storage.list(reader, config).recipes.find(recipe => recipe.id === legacy.id);
+  const publicView = f.storage.exportCatalog(config).recipes.find(recipe => recipe.id === legacy.id);
+  for (const view of [readerView, publicView]) {
+    assert.equal(view.rating, 3.5);
+    assert.equal(view.ratingCount, 3);
+    assert.equal(Object.hasOwn(view, "myRating"), false);
+  }
+  for (const view of [first, third, edited, writerView, readerView, publicView]) {
+    assert.equal(Object.hasOwn(view, "ratings"), false);
+  }
 });
 
 test("legacy drafts stay private and still require an explicit admin approval", () => {

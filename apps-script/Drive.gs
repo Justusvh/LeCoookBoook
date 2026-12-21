@@ -8,7 +8,7 @@ const AppsScriptDrive = (() => {
   const assetName = /^[^/:\\\x00-\x1f\x7f]+\.(?:png|webp|jpe?g|gif|avif)$/i;
   const formats = Object.freeze({"image/png":"png", "image/jpeg":"jpg", "image/gif":"gif", "image/webp":"webp", "image/avif":"avif"});
   const recipeText = ["title", "category", "origin", "cuisine", "meat_type", "imageEmoji", "advance_prep_note"];
-  const recipeNumbers = ["schema_version", "rating", "cook_time", "servings", "pot_count"];
+  const recipeNumbers = ["schema_version", "cook_time", "servings", "pot_count"];
   const recipeFlags = ["advance_prep", "spicy", "human"];
   const ingredientText = ["id", "name", "prep", "section"];
   const stepText = ["action", "stage", "heat", "section"];
@@ -20,6 +20,7 @@ const AppsScriptDrive = (() => {
   const colorModes = ["light", "dark"];
   const text = value => typeof value === "string";
   const number = value => Number.isFinite(value) || (text(value) && value.trim() !== "" && Number.isFinite(Number(value)));
+  const starScore = value => Number.isInteger(value) && value >= 1 && value <= 5;
   const flag = value => typeof value === "boolean";
   const object = value => value !== null && typeof value === "object" && !Array.isArray(value);
   const textList = value => Array.isArray(value) && value.every(text);
@@ -229,11 +230,22 @@ const AppsScriptDrive = (() => {
     return fields;
   }
 
+  function ratingFields(recipe, actor) {
+    const ratings = object(recipe.ratings) ? recipe.ratings : {};
+    const scores = Object.values(ratings).filter(starScore);
+    const ratingCount = scores.length;
+    if (!ratingCount) return number(recipe.rating) ? {rating:recipe.rating} : {};
+    const total = scores.reduce((sum, score) => sum + score, 0);
+    const rating = Math.round(2 * total / ratingCount) / 2;
+    const myRating = actor && has(ratings, actor.sub) && ratings[actor.sub];
+    return {rating, ratingCount, ...(starScore(myRating) && {myRating})};
+  }
+
   function visible(recipe, {actor, canModify = false, pendingRevision} = {}) {
     const image_paths = Array.isArray(recipe.image_paths)
       ? recipe.image_paths.filter(path => text(path) && (assetName.test(path) || externalPhoto(path))) : [];
     const author = actor?.role === "admin" && text(recipe.author) && recipe.author.trim();
-    return {id:recipe.id, ...recipeFields(recipe), image_paths, canModify,
+    return {id:recipe.id, ...recipeFields(recipe), ...ratingFields(recipe, actor), image_paths, canModify,
       ...(author && {author}), ...(pendingRevision && {pending:true, pendingRevision})};
   }
 
@@ -502,7 +514,7 @@ const AppsScriptDrive = (() => {
 
   function rate(actor, id, rating, config) {
     requireWriter(actor);
-    if (!validId(id) || !Number.isInteger(rating) || rating < 1 || rating > 5) throw invalid("Choose a whole number from 1 to 5 stars.");
+    if (!validId(id) || !starScore(rating)) throw invalid("Choose a whole number from 1 to 5 stars.");
     return locked(() => {
       const {root, drafts} = targets(config);
       const matches = scan(root).get(id) || [];
@@ -512,8 +524,11 @@ const AppsScriptDrive = (() => {
       const pending = seesPending(actor, prior) ? prior.record.pending : null;
       if (!location && !pending) throw missing();
       rateLimit(actor);
-      if (pending) return writePendingRecipe(actor, prior, {...pending.recipe, rating});
-      const recipe = {...location.recipe, rating};
+      const previous = pending?.recipe || location.recipe;
+      const ratings = object(previous.ratings) ? previous.ratings : {};
+      const recipe = {...previous, ratings:{...ratings, [actor.sub]:rating}};
+      delete recipe.rating;
+      if (pending) return writePendingRecipe(actor, prior, recipe);
       writeJson(location.folder, location.file, location.file.getName(), recipe);
       return publishedView(actor, {...location, recipe}, prior);
     });
