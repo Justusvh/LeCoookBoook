@@ -1,5 +1,9 @@
 # Le CoookBoook
 
+## Project documentation
+
+Use the [development guide](docs/development.md) for local preview, tests, deployment setup, and recipe behavior.
+
 ## Early development
 
 Support only the current implementation and data formats. When replacing behavior, remove the superseded paths and their tests in the affected area. Breaking changes are allowed. Destructive changes to live data require separate authorization.
