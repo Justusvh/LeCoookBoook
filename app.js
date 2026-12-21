@@ -303,7 +303,8 @@ const App = (() => {
           renderedHash=`#/recipe/${encodeURIComponent(id)}`;
           history.replaceState(history.state,"",renderedHash);
           renderDetail(id);
-        } else if(recipe?canModifyRecipe(recipe):canAddRecipe()) renderEditor(draft?.recipe||recipe,draft);
+        } else if(appsScriptDrive()&&connectingDrive&&!driveConnected) renderDetail(id);
+        else if(recipe?canModifyRecipe(recipe):canAddRecipe()) renderEditor(draft?.recipe||recipe,draft);
         else {
           toast(editPermissionMessage());
           renderDetail(id);
@@ -1688,8 +1689,10 @@ const App = (() => {
     </div>`:"";
   }
   function renderMissingRecipe() {
-    if(!managedCatalogNotice()) { renderDashboard(); return; }
-    app.innerHTML=shell(`<main class="main">${renderManagedCatalogNotice()}</main>`);
+    const notice=renderManagedCatalogNotice()||(appsScriptDrive()&&connectingDrive
+      ? '<div class="card recipe-save-status"><p role="status">Loading contributor recipes…</p></div>' : "");
+    if(!notice) { renderDashboard(); return; }
+    app.innerHTML=shell(`<main class="main">${notice}</main>`);
     bindShell();
   }
   function renderCook(id) {
@@ -1703,7 +1706,7 @@ const App = (() => {
       history.replaceState({recipeRouteIndex:routeIndex},"","#/");
       route();
     };
-    if(!r){if(managedCatalogNotice()) renderMissingRecipe(); else goHome(); return;}
+    if(!r){if(managedCatalogNotice()||(appsScriptDrive()&&connectingDrive)) renderMissingRecipe(); else goHome(); return;}
     const leaveCooking=()=>{
       if(history.state?.fromRecipeDetail===id) history.back();
       else {
@@ -1947,22 +1950,22 @@ const App = (() => {
     if(cached?.expiresAt<=Date.now()) return expireManagedConnection(cached.token);
     connectingDrive=true;
     updateDriveButton();
+    const publicCatalog=appsScriptDrive()&&managedCatalogStatus==="loading"?CookbookConnection.loadPublicCatalog():null;
+    const browsing=publicCatalog&&loadManagedGuest(publicCatalog);
     let guestFallback=false, writeUnavailable=false, reader=false;
     try {
       let authorization=cached||await CookbookConnection.exchange(handoff);
       managedAuthorization=authorization;
       if(appsScriptDrive()&&cached&&cached.actor.role!=="reader"&&!verified) {
         authorization=await CookbookConnection.contributorIdentity("session",cached);
+        if(managedAuthorization!==cached) return;
         managedAuthorization=authorization;
       }
       reader=appsScriptReader();
       if(reader) {
-        driveConnected=false;
-        RecipeService.disconnectDrive();
-        recipes=RecipeService.getCache();
-        applyBackgroundImage("");
+        if(!browsing) resetManagedCatalog();
       } else {
-        recipes=await RecipeService.initManaged(authorization);
+        recipes=await RecipeService.initManaged(authorization,{publicCatalog:browsing&&browsing.then(()=>publicCatalog)});
         driveConnected=true;
         managedCatalogStatus="available";
         void refreshBackgroundImage();
@@ -1973,14 +1976,12 @@ const App = (() => {
       driveExpiryTimer=setTimeout(expireManagedConnection,Math.max(0,authorization.expiresAt-Date.now()));
       if(handoff) toast("Signed in to the cookbook.");
     } catch(error) {
+      if(error.reason==="driveSessionChanged") return;
       guestFallback=!managedAuthorization||driveErrorStatus(error)===401;
       if(!guestFallback&&appsScriptDrive()) {
         writeUnavailable=true;
         managedWriteUnavailable=true;
-        driveConnected=false;
-        RecipeService.disconnectDrive();
-        recipes=RecipeService.getCache();
-        applyBackgroundImage("");
+        if(!browsing) resetManagedCatalog();
         toast(`Could not connect to recipe editing. ${error.message}`);
       } else if(!guestFallback) {
         managedCatalogStatus="error";
@@ -1989,18 +1990,22 @@ const App = (() => {
     } finally {
       connectingDrive=false;
       updateDriveButton();
-      if(!guestFallback&&!writeUnavailable&&!reader) refreshViewAfterDriveConnection();
     }
-    if(guestFallback) {
+    if(browsing) {
+      if(guestFallback&&managedAuthorization) expireManagedConnection(managedAuthorization.token,{keepPublished:true});
+      await browsing;
+      refreshViewAfterDriveConnection();
+    } else if(guestFallback) {
       if(managedAuthorization) await expireManagedConnection();
       else await loadManagedGuest();
     } else if(writeUnavailable||reader) await loadManagedGuest();
+    else refreshViewAfterDriveConnection();
   }
-  async function loadManagedGuest() {
+  async function loadManagedGuest(publicCatalog=null) {
     managedCatalogStatus="loading";
     refreshViewAfterDriveConnection();
     try {
-      recipes=await RecipeService.initManaged();
+      recipes=await RecipeService.initManaged(null,{publicCatalog});
       managedCatalogStatus="available";
     } catch(error) {
       if(error.reason==="driveSessionChanged") return;
@@ -2016,20 +2021,23 @@ const App = (() => {
       await connectManagedOnLoad(null);
     }
   }
-  function resetManagedConnection() {
-    clearTimeout(driveExpiryTimer);
-    managedAuthorization=null;
-    managedWriteUnavailable=false;
+  function resetManagedCatalog() {
     driveConnected=false;
     RecipeService.disconnectDrive();
     recipes=RecipeService.getCache();
     applyBackgroundImage("");
   }
-  function expireManagedConnection(token=managedAuthorization?.token) {
+  function resetManagedConnection({keepPublished=false}={}) {
+    clearTimeout(driveExpiryTimer);
+    managedAuthorization=null;
+    managedWriteUnavailable=false;
+    if(!keepPublished) resetManagedCatalog();
+  }
+  function expireManagedConnection(token=managedAuthorization?.token,{keepPublished=false}={}) {
     CookbookConnection.clear(token);
     managedExpired=true;
-    resetManagedConnection();
-    return loadManagedGuest();
+    resetManagedConnection({keepPublished});
+    if(!keepPublished) return loadManagedGuest();
   }
   async function connectManaged() {
     if((driveConnected||appsScriptReader())&&!driveSessionExpired()) {
