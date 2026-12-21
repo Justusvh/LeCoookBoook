@@ -113,7 +113,7 @@ test("Help opens over the rendered recipe with recipe-specific guidance",()=>{
   assert.equal(page.element("help-dialog").open,true);
   assert.equal(page.element("app").innerHTML,detail);
   assert.match(help,/Reading a recipe/);
-  assert.match(help,/Start cooking/);
+  assert.match(help,/Start coooking/);
   assert.doesNotMatch(help,/Finding recipes|Using the shopping list|Import a recipe/);
 });
 

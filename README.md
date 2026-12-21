@@ -10,7 +10,7 @@ You can browse recipes, plan your shopping, and cook along without signing in.
 
 - **Find a recipe.** Search on **Home** or use **Filters** to narrow the recipes by category, cuisine, or cooking time. Open a recipe to adjust the servings and see the ingredient amounts update.
 - **Make a shopping list.** Select **Add to shopping list** on a recipe. Ingredients from multiple recipes go into one checklist. Check off items as you shop, or copy or print the list.
-- **Cook step by step.** Select **Start cooking** to see what to prep, then follow the instructions with the ingredients and timers for each step.
+- **Cook step by step.** Select **Start coooking** to see what to prep, then follow the instructions with the ingredients and timers for each step.
 
 In **Settings → Your preferences**, choose your default servings, units, and appearance. Sign in with Google to sync your preferences across devices. Your shopping list and cooking history are saved in your browser.
 

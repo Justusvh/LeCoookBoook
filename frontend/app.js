@@ -914,7 +914,7 @@ const App = (() => {
           </div>
         </div>
         <div class="recipe-cook-action">
-          <button class="button button-primary recipe-cook-button" id="cook-detail" ${locked?"disabled":""}>Start cooking</button>
+          <button class="button button-primary recipe-cook-button" id="cook-detail" ${locked?"disabled":""}>Start coooking</button>
         </div>
         ${photo?`<div class="gallery">${recipeArtwork(r,"recipe-mark")}</div>`:""}
       </header>
@@ -1207,7 +1207,7 @@ const App = (() => {
           ${appInstall?.available()?'<button class="button button-ghost" type="button" data-install-entry aria-haspopup="dialog">Add to Home Screen</button>':""}`);
       case "recipe":
         return helpCard("Reading a recipe",`<p>When available, adjust <strong>Servings</strong> to scale ingredient quantities or use the units button to change how amounts are displayed.</p>
-          <p>Select an ingredient to highlight the steps that use it. Choose <strong>Add to shopping list</strong> to add amounts for the current servings, or <strong>Start cooking</strong> to follow the steps one at a time.</p>`);
+          <p>Select an ingredient to highlight the steps that use it. Choose <strong>Add to shopping list</strong> to add amounts for the current servings, or <strong>Start coooking</strong> to follow the steps one at a time.</p>`);
       case "draft":
         return canAddRecipe()?helpCard("Recovering a recipe draft",`<p>Choose <strong>Edit draft</strong> to reopen your submitted changes and photos. Review the error before trying <strong>Save Recipe</strong> again.</p>`):helpTopicContent("access");
       case "shopping":
