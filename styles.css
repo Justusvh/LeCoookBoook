@@ -174,8 +174,7 @@ textarea { min-height:96px; padding:12px; resize:vertical; }
 .recipe-rating-star[data-filled="true"] { color:#9A5700; }
 :root[data-theme="dark"] .recipe-rating-star[data-filled="true"] { color:#FBBF24; }
 .recipe-rating-star:hover { background:var(--surface); }
-.recipe-rating-star:disabled { cursor:wait; }
-.recipe-rating-control[aria-busy="true"] { opacity:.75; }
+.recipe-rating-star:disabled { cursor:default; }
 .ingredients-card,.steps-card { padding:clamp(16px,2.4vw,24px); }
 .ingredients-card { container-type:inline-size; }
 .recipe-ingredient-section,.recipe-step-section { min-width:0; }

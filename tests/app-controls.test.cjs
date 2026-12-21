@@ -16,10 +16,10 @@ const exposed=source.replace("return {init,toast};",`return {
     if(Object.hasOwn(options,"leavingForGoogle")) leavingForGoogle=options.leavingForGoogle;
     if(Object.hasOwn(options,"saving")) savingSettings=options.saving;
     if(Object.hasOwn(options,"refreshing")) refreshingApp=options.refreshing;
-    if(Object.hasOwn(options,"pending")) { pendingRatings.clear(); options.pending.forEach(id=>pendingRatings.add(id)); }
+    if(Object.hasOwn(options,"pending")) { pendingRatings.clear(); options.pending.forEach(([id,rating])=>pendingRatings.set(id,rating)); }
   },
   records:()=>recipes,
-  state:()=>({refreshing:refreshingApp,pending:[...pendingRatings]}),
+  state:()=>({refreshing:refreshingApp,pending:[...pendingRatings.keys()]}),
   connecting:()=>connectingDrive
 };`);
 assert.notEqual(exposed,source);
@@ -106,7 +106,7 @@ function controls(options={}) {
     group.querySelectorAll=()=>buttons;
     node("recipe-rating-status");
     node("edit-detail");
-    api.setRatingControls(record,false);
+    api.setRatingControls(record);
     api.bindRecipeRating(record.id);
     return buttons;
   }
@@ -224,59 +224,117 @@ test("recipe rating renders five accessible stars filled from the left and permi
   assert.equal(ui.api.records()[0].author,"another-cook@example.com");
 });
 
-test("rating saves optimistically, blocks repeated clicks and restores controls and focus after success",async()=>{
-  const operation=deferred(),original=recipe();
-  const ui=controls({recipes:[original],rate:()=>operation.promise});
-  const button=ui.buttons[4];
-  button.focus();
-  const saving=button.fire("click");
-  assert.equal(ui.filled(),5);
+test("stars remain interactive while rating saves and only the latest queued choice is written",async()=>{
+  const first=deferred(),latest=deferred(),original=recipe();
+  const ui=controls({recipes:[original],rate:(_id,rating)=>(rating===5?first:latest).promise});
+  const firstStar=ui.buttons[4];
+  firstStar.focus();
+  const saving=firstStar.fire("click");
+  assert.deepEqual(ui.checked(),[5]);
   assert.equal(ui.api.records()[0].rating,3);
-  assert.equal(ui.group.getAttribute("aria-busy"),"true");
-  assert.ok(ui.buttons.every(star=>star.disabled));
+  assert.equal(ui.group.getAttribute("aria-busy"),null);
+  assert.ok(ui.buttons.every(star=>!star.disabled));
+  assert.equal(ui.document.activeElement,firstStar);
   assert.equal(ui.element("edit-detail").disabled,true);
   assert.equal(ui.element("recipe-rating-status").textContent,"Saving rating…");
-  await ui.buttons[0].fire("click");
-  assert.equal(ui.writes.length,1);
-  operation.resolve({...original,rating:5,title:"Latest shared title"});
+
+  const event=await firstStar.fire("keydown",{key:"ArrowRight"});
+  assert.equal(event.defaultPrevented,true);
+  assert.equal(ui.document.activeElement,ui.buttons[0]);
+  assert.deepEqual(ui.checked(),[1]);
+  await ui.buttons[2].fire("click");
+  assert.deepEqual(ui.checked(),[3],"The last saved value can also be queued while a different value is saving");
+  await ui.buttons[1].fire("click");
+  assert.deepEqual(ui.checked(),[2]);
+  assert.deepEqual(ui.writes,[{id:"soup",rating:5}]);
+
+  const opening=ui.api.renderRecipeRating(original);
+  assert.match(opening,/data-rating="2"[^>]*aria-checked="true"/);
+  assert.match(opening,/Saving rating…/);
+  assert.doesNotMatch(opening,/aria-busy|disabled/);
+  ui.mountRating(original);
+  const latestStar=ui.buttons[1];
+  latestStar.focus();
+  assert.deepEqual(ui.checked(),[2]);
+  assert.equal(ui.element("edit-detail").disabled,true);
+
+  const savedFirst={...original,rating:5,title:"Latest shared title"};
+  first.resolve(savedFirst);
+  await settle();
+  assert.deepEqual(ui.writes,[{id:"soup",rating:5},{id:"soup",rating:2}]);
+  assert.deepEqual(ui.api.records()[0],savedFirst);
+  assert.deepEqual(ui.checked(),[2]);
+  assert.equal(ui.element("recipe-rating-status").textContent,"Saving rating…");
+  assert.deepEqual(ui.messages,[]);
+
+  const savedLatest={...savedFirst,rating:2};
+  latest.resolve(savedLatest);
   await saving;
-  assert.equal(ui.api.records()[0].title,"Latest shared title");
+  assert.deepEqual(ui.api.records()[0],savedLatest);
   assert.equal(original.rating,3);
-  assert.equal(ui.group.getAttribute("aria-busy"),"false");
-  assert.ok(ui.buttons.every(star=>!star.disabled));
   assert.equal(ui.element("edit-detail").disabled,false);
-  assert.equal(ui.document.activeElement,button);
+  assert.equal(ui.document.activeElement,latestStar);
+  assert.equal(ui.element("recipe-rating-status").textContent,"2 out of 5 stars");
   assert.deepEqual(ui.messages,["Rating saved."]);
-  await button.fire("click");
-  assert.equal(ui.writes.length,1,"Selecting the saved rating needs no additional write");
+  await latestStar.fire("click");
+  assert.equal(ui.writes.length,2,"Selecting the saved rating needs no additional write");
 });
 
-test("failed ratings restore the previous stars and can be retried",async()=>{
+test("failure of the latest rating restores the last confirmed stars and allows retry",async()=>{
+  const first=deferred();
   let attempts=0;
-  const ui=controls({rate:async(id,rating)=>{if(++attempts===1) throw new Error("Offline");return recipe(id,rating);}});
-  await ui.buttons[4].fire("click");
-  assert.equal(ui.filled(),3);
-  assert.deepEqual(ui.checked(),[3]);
-  assert.equal(ui.api.records()[0].rating,3);
-  assert.ok(ui.buttons.every(star=>!star.disabled));
-  assert.match(ui.messages.at(-1),/Could not save your rating.*Try again/);
-  await ui.buttons[4].fire("click");
+  const ui=controls({rate:async(id,rating)=>{
+    attempts++;
+    if(attempts===1) return first.promise;
+    if(attempts===2) throw new Error("Offline");
+    return recipe(id,rating);
+  }});
+  const saving=ui.buttons[4].fire("click");
+  await ui.buttons[3].fire("click");
+  first.resolve(recipe("soup",5));
+  await saving;
+  assert.deepEqual(ui.writes,[{id:"soup",rating:5},{id:"soup",rating:4}]);
   assert.equal(ui.filled(),5);
+  assert.deepEqual(ui.checked(),[5]);
   assert.equal(ui.api.records()[0].rating,5);
+  assert.ok(ui.buttons.every(star=>!star.disabled));
+  assert.equal(ui.messages.length,1);
+  assert.match(ui.messages.at(-1),/Could not save your rating.*Try again/);
+  await ui.buttons[3].fire("click");
+  assert.equal(ui.filled(),4);
+  assert.equal(ui.api.records()[0].rating,4);
 });
 
-test("a pending rating cannot overwrite a different recipe's visible stars",async()=>{
-  const operation=deferred(),first=recipe(),other=recipe("salad",2);
-  const ui=controls({recipes:[first,other],rate:()=>operation.promise});
+test("a failed earlier rating does not discard the latest choice",async()=>{
+  const first=deferred();
+  const ui=controls({rate:(id,rating)=>rating===5?first.promise:recipe(id,rating)});
+  const saving=ui.buttons[4].fire("click");
+  await ui.buttons[0].fire("click");
+  first.reject(new Error("Offline"));
+  await saving;
+  assert.deepEqual(ui.writes,[{id:"soup",rating:5},{id:"soup",rating:1}]);
+  assert.equal(ui.api.records()[0].rating,1);
+  assert.deepEqual(ui.checked(),[1]);
+  assert.deepEqual(ui.messages,["Rating saved."]);
+});
+
+test("a rating write does not block or overwrite a different recipe's rating",async()=>{
+  const soupWrite=deferred(),saladWrite=deferred(),first=recipe(),other=recipe("salad",2);
+  const ui=controls({recipes:[first,other],rate:id=>(id==="soup"?soupWrite:saladWrite).promise});
   const saving=ui.buttons[4].fire("click");
   ui.location.hash="#/recipe/salad";
   ui.mountRating(other);
-  operation.resolve({...first,rating:5});
+  const savingOther=ui.buttons[3].fire("click");
+  assert.deepEqual(ui.writes,[{id:"soup",rating:5},{id:"salad",rating:4}]);
+  soupWrite.resolve({...first,rating:5});
   await saving;
   assert.equal(ui.api.records()[0].rating,5);
-  assert.equal(ui.filled(),2);
-  assert.deepEqual(ui.checked(),[2]);
+  assert.deepEqual(ui.checked(),[4]);
   assert.equal(ui.group.dataset.recipeId,"salad");
+  assert.equal(ui.element("recipe-rating-status").textContent,"Saving rating…");
+  saladWrite.resolve({...other,rating:4});
+  await savingOther;
+  assert.equal(ui.api.records()[1].rating,4);
 });
 
 test("a partial Drive cache failure retains the shared rating and explains the browser-copy problem",async()=>{
@@ -293,16 +351,31 @@ test("a changed Drive session keeps the reconnected collection and same-ID star 
   const operation=deferred(),first=recipe(),replacement={...recipe("soup",1),title:"Soup from another collection"};
   const ui=controls({connected:true,rate:()=>operation.promise});
   const saving=ui.buttons[4].fire("click");
+  await ui.buttons[3].fire("click");
   ui.api.configure({recipes:[replacement]});
   ui.mountRating(replacement);
   operation.reject(Object.assign(new Error("The Drive connection changed. Try again."),{
     recipeSaved:true,savedRecipe:{...first,rating:5},reason:"driveSessionChanged"
   }));
   await saving;
+  assert.deepEqual(ui.writes,[{id:"soup",rating:5}]);
   assert.deepEqual(plain(ui.api.records()),[replacement]);
   assert.equal(ui.filled(),1);
   assert.deepEqual(ui.checked(),[1]);
   assert.match(ui.messages.at(-1),/Drive connection changed/);
+});
+
+test("rating timeout stops queued writes and reports the unconfirmed save",async()=>{
+  const operation=deferred();
+  const ui=controls({connected:true,rate:()=>operation.promise});
+  const saving=ui.buttons[4].fire("click");
+  await ui.buttons[0].fire("click");
+  operation.reject(Object.assign(new Error("Timed out waiting for Google Drive"),{reason:"driveRequestTimeout"}));
+  await saving;
+  assert.deepEqual(ui.writes,[{id:"soup",rating:5}]);
+  assert.deepEqual(ui.checked(),[3]);
+  assert.equal(ui.element("edit-detail").disabled,false);
+  assert.match(ui.messages.at(-1),/check .*whether .*saved/i);
 });
 
 test("rating waits for a Drive connection and does not start during an app refresh",async()=>{
@@ -398,7 +471,7 @@ test("a Dev refresh does not navigate away after the route, page, or permission 
 });
 
 test("Dev refresh waits for settings saves, rating writes and Drive connections",async()=>{
-  for(const flags of [{saving:true},{pending:["soup"]},{connecting:true}]) {
+  for(const flags of [{saving:true},{pending:[["soup",5]]},{connecting:true}]) {
     const ui=controls({hash:"#/settings",connected:true,admin:true});
     ui.api.configure(flags);
     await ui.devButton.fire("click");

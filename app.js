@@ -3,7 +3,7 @@ const App = (() => {
   const appInstall=typeof AppInstall==="undefined"?null:AppInstall;
   let recipes=[], layout="grid", driveConnected=false, connectingDrive=false, filter={search:"",category:[],time:[],rating:[],cuisine:[],meat:[],pots:[]};
   let draftCheck=null, renderedHash=null, routeIndex=0, cookActionObserver=null;
-  const pendingRatings=new Set();
+  const pendingRatings=new Map();
   const manualRecipeDrafts=new Map();
   const formRecipeDrafts=new WeakMap();
   let pendingRecipeChange=null;
@@ -714,30 +714,31 @@ const App = (() => {
     button.title=added?"Open shopping list":"Add to shopping list";
     button.setAttribute("aria-label",added?"Added to shopping list. Open shopping list":"Add to shopping list");
   }
-  function recipeRatingValue(recipe) {
-    const rating=Number(recipe.rating);
-    return Number.isInteger(rating)&&rating>=1&&rating<=5 ? String(rating) : "";
+  function displayedRecipeRating(recipe) {
+    const rating=Number(pendingRatings.get(recipe.id)??recipe.rating);
+    return Number.isInteger(rating)&&rating>=1&&rating<=5 ? rating : 0;
   }
   function renderRecipeRating(recipe,locked=false) {
-    const current=Number(recipeRatingValue(recipe));
+    const current=displayedRecipeRating(recipe);
     const busy=pendingRatings.has(recipe.id);
-    return `<div class="recipe-rating-control" id="recipe-rating" role="radiogroup" aria-label="Recipe rating" aria-busy="${busy}" data-recipe-id="${Forms.escapeHtml(recipe.id)}">
-      ${[1,2,3,4,5].map(rating=>`<button type="button" class="recipe-rating-star" role="radio" data-rating="${rating}" data-filled="${rating<=current}" aria-checked="${rating===current}" aria-label="Rate ${rating} out of 5 stars" title="Rate ${rating} out of 5 stars" tabindex="${rating===(current||1)?0:-1}" ${busy||locked?"disabled":""}>${rating<=current?"★":"☆"}</button>`).join("")}
+    return `<div class="recipe-rating-control" id="recipe-rating" role="radiogroup" aria-label="Recipe rating" data-recipe-id="${Forms.escapeHtml(recipe.id)}">
+      ${[1,2,3,4,5].map(rating=>`<button type="button" class="recipe-rating-star" role="radio" data-rating="${rating}" data-filled="${rating<=current}" aria-checked="${rating===current}" aria-label="Rate ${rating} out of 5 stars" title="Rate ${rating} out of 5 stars" tabindex="${rating===(current||1)?0:-1}" ${locked?"disabled":""}>${rating<=current?"★":"☆"}</button>`).join("")}
       <span class="sr-only" id="recipe-rating-status" aria-live="polite">${busy?"Saving rating…":current?`${current} out of 5 stars`:"Not rated"}</span>
     </div>`;
   }
-  function setRatingControls(recipe, busy) {
+  function setRatingControls(recipe) {
     const group=document.getElementById("recipe-rating");
     if(group?.dataset.recipeId!==recipe.id) return;
-    const current=Number(recipeRatingValue(recipe));
-    group.setAttribute("aria-busy",String(busy));
+    const current=displayedRecipeRating(recipe);
+    const busy=pendingRatings.has(recipe.id);
+    const locked=manualRecipeDrafts.has(recipe.id)||!canRateRecipe(recipe);
     group.querySelectorAll("[data-rating]").forEach(button=>{
       const rating=Number(button.dataset.rating);
       button.dataset.filled=String(rating<=current);
       button.textContent=rating<=current?"★":"☆";
       button.setAttribute("aria-checked",String(rating===current));
       button.tabIndex=rating===(current||1)?0:-1;
-      button.disabled=busy||!canRateRecipe(recipe);
+      button.disabled=locked;
     });
     document.getElementById("recipe-rating-status").textContent=busy?"Saving rating…":current?`${current} out of 5 stars`:"Not rated";
     const edit=document.getElementById("edit-detail");
@@ -746,51 +747,68 @@ const App = (() => {
   function bindRecipeRating(id) {
     const group=document.getElementById("recipe-rating");
     const buttons=[...group.querySelectorAll("[data-rating]")];
-    async function rate(rating,button) {
+    async function rate(rating) {
       const recipe=recipes.find(item=>item.id===id);
       if(!recipe||!canRateRecipe(recipe)) return;
       if(managedDrive()&&driveSessionExpired()) { toast(sessionExpiredMessage()); return; }
-      if(pendingRatings.has(id)||rating<1||rating>5||!Number.isInteger(rating)||String(rating)===recipeRatingValue(recipe)) return;
+      if(rating<1||rating>5||!Number.isInteger(rating)||rating===displayedRecipeRating(recipe)) return;
       if(pendingRecipeChange===id||manualRecipeDrafts.has(id)) { toast("Finish saving the recipe before rating it."); return; }
       if(connectingDrive) { toast("Wait for Google Drive to finish connecting, then try again."); return; }
       if(refreshingApp) return;
-      const restoreFocus=document.activeElement===button;
-      pendingRatings.add(id);
-      setRatingControls({...recipe,rating},true);
-      let updated=recipe;
+      const busy=pendingRatings.has(id);
+      pendingRatings.set(id,rating);
+      setRatingControls(recipe);
+      if(busy) return;
+
+      const authorization=managedAuthorization;
+      let savingRating,message;
       try {
-        updated=await RecipeService.rate(id,rating);
-        recipes=recipes.map(item=>item.id===id ? updated : item);
-        toast("Rating saved.");
-        if(!location.hash||location.hash==="#/") {
-          const searchFocused=document.activeElement?.id==="search";
-          renderDashboard();
-          if(searchFocused) document.getElementById("search").focus();
-        }
-      } catch(error) {
-        if(error.recipeSaved&&error.savedRecipe&&error.reason!=="driveSessionChanged") {
-          updated=error.savedRecipe;
-          recipes=recipes.map(item=>item.id===id ? updated : item);
-          toast("Rating saved to Google Drive, but the browser copy could not be updated. Reload the cookbook.");
-        } else toast(error.reason==="driveSessionChanged"?error.message:driveConnected ? `Could not save your rating. ${driveErrorMessage(error)}` : "Could not save your rating. Try again.");
-        void reconcileContributorError(error);
+        // Keep writes in order and skip any selections replaced while a write was in flight.
+        do {
+          savingRating=pendingRatings.get(id);
+          try {
+            rememberSavedRecipe(await RecipeService.rate(id,savingRating));
+            message="Rating saved.";
+          } catch(error) {
+            if(error?.reason==="driveSessionChanged") {
+              message=error.message;
+              break;
+            }
+            if(managedAuthorization?.token!==authorization?.token) {
+              message="The cookbook connection changed before the rating finished. Check the saved rating before trying again.";
+              break;
+            }
+            if(error?.recipeSaved&&error.savedRecipe) {
+              rememberSavedRecipe(error.savedRecipe);
+              message=error.reason==="recipeCacheWriteFailed"
+                ? "Rating saved to Google Drive, but the browser copy could not be updated. Reload the cookbook."
+                : error.message;
+            } else message=driveConnected ? `Could not save your rating. ${driveErrorMessage(error)}` : "Could not save your rating. Try again.";
+            void reconcileContributorError(error,authorization);
+            const status=driveErrorStatus(error);
+            // A timed-out request may still be writing to Drive.
+            if(error?.reason==="driveRequestTimeout"||status===401||status===403) break;
+          }
+        } while(pendingRatings.get(id)!==savingRating);
+        toast(message);
       } finally {
         pendingRatings.delete(id);
-        setRatingControls(recipes.find(item=>item.id===id)||updated,false);
-        if(restoreFocus&&button.isConnected&&document.activeElement===document.body) button.focus();
+        const saved=recipes.find(item=>item.id===id);
+        if(saved) setRatingControls(saved);
+        refreshDashboardIfVisible();
       }
     }
     buttons.forEach(button=>{
-      button.addEventListener("click",()=>rate(Number(button.dataset.rating),button));
+      button.addEventListener("click",()=>rate(Number(button.dataset.rating)));
       button.addEventListener("keydown",event=>{
         const key=event.key;
         if(!["ArrowLeft","ArrowRight","ArrowUp","ArrowDown","Home","End"].includes(key)) return;
         event.preventDefault();
-        if(pendingRatings.has(id)||button.disabled) return;
+        if(button.disabled) return;
         const index=Number(button.dataset.rating)-1;
         const next=key==="Home"?0:key==="End"?4:(index+(["ArrowRight","ArrowUp"].includes(key)?1:4))%5;
         buttons[next].focus();
-        void rate(next+1,buttons[next]);
+        void rate(next+1);
       });
     });
   }
@@ -832,7 +850,7 @@ const App = (() => {
         </button>
         <div class="detail-actions">
           ${canPublish?`<button type="button" class="button button-primary" id="publish-recipe" ${pendingRecipeChange===id?"disabled":""}>Publish recipe</button>`:""}
-          <button class="button button-ghost" id="edit-detail" ${pendingRatings.has(id)||pendingRecipeChange===id||!canModify?"hidden":""}>${draft?.error?"Edit draft":"Edit"}</button>
+          <button class="button button-ghost" id="edit-detail" ${pendingRecipeChange===id||!canModify?"hidden":""} ${pendingRatings.has(id)?"disabled":""}>${draft?.error?"Edit draft":"Edit"}</button>
         </div>
       </div>
       ${draft?draft.error?`<section class="recipe-save-status" data-state="error" aria-label="Recipe draft">
