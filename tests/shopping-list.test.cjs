@@ -156,7 +156,9 @@ test("the recipe search starts empty and saved selections stay editable when the
   assert.doesNotMatch(html,/pumpkin soup/);
   assert.match(html,/data-shopping-servings="pasta"[^>]+ value="4"/);
   assert.match(html,/data-shopping-remove="pasta"/);
-  assert.doesNotMatch(html,/id="shopping-show-quantities"[^>]*\bchecked\b/);
+  assert.match(html,/id="shopping-show-recipes">Show relevant recipe<\/label>/);
+  assert.match(html,/<strong>Pasta<\/strong> <span class="shopping-item-quantity">500 g<\/span>/);
+  assert.match(html,/<small class="shopping-item-sources">pasta: 500 g<\/small>/);
   assert.match(list.listText(),/Pasta — 500 g/);
 });
 
