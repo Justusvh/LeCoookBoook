@@ -1119,7 +1119,7 @@ const AppsScriptDrive = (() => {
       for (const name of new Set(publicCopy.image_paths.filter(path => assetName.test(path)))) {
         const photo = namedImage(folder, name);
         if (!photo) continue;
-        location ||= recipePhotoLocation(file, folder);
+        if (!location) location = recipePhotoLocation(file, folder);
         assets.push(indexRecipePhoto(recipe.id, location, name, photo, index));
       }
       if (location) locations[keyed(recipe.id)] = location;
