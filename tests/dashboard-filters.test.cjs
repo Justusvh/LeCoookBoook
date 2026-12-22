@@ -630,6 +630,21 @@ test("recipe search finds titles using their saved or displayed spelling",()=>{
   }
 });
 
+test("the dashboard counts all recipes across searches, filters, and catalog changes",()=>{
+  const page=dashboard();
+  page.select("category","Dinner");
+  page.api.getFilter().search="fish";
+  const filtered=page.render();
+  assert.match(filtered,/No recipes match your search and filters/);
+  assert.match(filtered,/<p class="recipe-count">5 recipes total<\/p>/);
+
+  page.api.setRecipes([recipe("one")]);
+  assert.match(page.render(),/<p class="recipe-count">1 recipe total<\/p>/);
+
+  page.api.setRecipes([]);
+  assert.match(page.render(),/<p class="recipe-count">0 recipes total<\/p>/);
+});
+
 test("typing in the search field refreshes results and filter options in place",()=>{
   const page=dashboard();
   page.select("category","Dinner");

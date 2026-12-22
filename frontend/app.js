@@ -441,11 +441,15 @@ const App = (() => {
   }
   function renderDashboard() {
     const canAdd=canAddRecipe();
+    const recipeCount=recipes.length;
     const {activeFilterCount,filterMenus,results}=dashboardContent(canAdd);
     const focusedSearch=document.activeElement?.id==="search"?document.activeElement:null;
     app.innerHTML=shell(`<main class="main dashboard-page">
       <header class="dashboard-head">
-        <h1 class="dashboard-title"><img src="assets/recipes-title.png" alt="Recipes"></h1>
+        <div class="dashboard-title">
+          <h1><img src="assets/recipes-title.png" alt="Recipes"></h1>
+          ${recipeCount||!managedCatalogNotice()?`<p class="recipe-count">${recipeCount.toLocaleString()} ${recipeCount===1?"recipe":"recipes"} total</p>`:""}
+        </div>
         ${canAdd?`<button class="button button-primary" id="add-recipe"><span aria-hidden="true">＋</span> Add Recipe</button>`:""}
       </header>
       ${renderManagedCatalogNotice()}
