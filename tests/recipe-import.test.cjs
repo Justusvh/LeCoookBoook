@@ -300,6 +300,10 @@ test("the prompt limits ingredients and instructions to the supplied recipe",()=
   assert.match(prompt,/every ingredient explicitly named in the recipe's ingredient list or method/);
   assert.match(prompt,/Never add, infer, substitute, or replace ingredients on your own/);
   assert.match(prompt,/Salt, pepper, oil, water, garnishes, and sides are included only when the recipe explicitly calls for them as ingredients/);
+  assert.match(prompt,/Translate every ingredient name into English, including ingredients mentioned only in the method/);
+  assert.match(prompt,/Remove retailer names and product branding from ingredient names and references throughout the recipe/);
+  assert.match(prompt,/"Chicken breast" for "Waitrose chicken breast"/);
+  assert.match(prompt,/Preserve the ingredient's exact identity, including significant qualifiers/);
   assert.match(prompt,/Ignore suggested substitutions, variations, serving suggestions/);
   assert.match(prompt,/Never copy example ingredients, amounts, or instructions/);
   assert.match(prompt,/Keep the recipe's ingredients and instructions in their source order/);
