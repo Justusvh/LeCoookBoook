@@ -30,7 +30,7 @@ function saveWorkflow({shared=false,records=[],save=async recipe=>recipe,approve
     },
     window:{addEventListener:(type,fn)=>listeners.set(type,fn),removeEventListener:type=>listeners.delete(type)},
     setTimeout:()=>0,
-    Inventory:{originKey:value=>value.toLowerCase(),originName:value=>value,originColors:()=>({}),registerOrigin(){}},
+    Inventory:{originKey:value=>value.toLowerCase(),originName:value=>value,cuisineNames:()=>[]},
     RecipeService:{
       async save(recipe) { writes.push(recipe); return await save(recipe); },
       async list() { reads++; return records; },

@@ -1,11 +1,10 @@
 const CookbookSettings = (() => {
-  const inventory = typeof Inventory !== "undefined" ? Inventory :
-    typeof module !== "undefined" && module.exports ? require("./inventory.js") : null;
   const CACHE_KEY = "lecoookboook.cookbook-settings.v1";
   const CATEGORY_FALLBACK = "Uncategorized";
   const DEFAULT_CATEGORIES = ["Dinner","Breakfast","Starter","Dessert","Drink","Sauce","Bread"];
-  const DEFAULT_ORIGINS = {India:"#FF9933",France:"#0055A4",Italy:"#009246"};
-  const ORIGIN_PALETTE = ["#0369A1","#047857","#B45309","#BE185D","#6D28D9","#B91C1C","#0F766E","#4338CA"];
+  const DEFAULT_MEAT_TYPE_COLORS = {
+    Poultry:"#B45309",Beef:"#B91C1C",Pork:"#BE185D",Fish:"#0369A1",Vegetarian:"#4D7C0F",Vegan:"#047857"
+  };
   const PERSONAL_KEYS = ["theme","defaultServings","defaultUnitSystem","recipeServingCounts","recipeUnitSystems","unitSystem","backgroundSaturation","backgroundOpacity","backgroundFile","cookingTextColors","permanentIngredients"];
   let memory = null, memoryKey = null;
 
@@ -34,50 +33,32 @@ const CookbookSettings = (() => {
     }
     return [...names.values()];
   }
-  function cleanOrigin(value,known = []) {
-    if(inventory) return inventory.originName(value,known);
-    return typeof value === "string" ? value.normalize("NFKC").trim().replace(/\s+/g," ") : "";
-  }
-  function cleanOrigins(values) {
-    if(!object(values)) throw new TypeError("Cuisine colors must be an object of names and hex colors.");
-    const colors = new Map();
+  function cleanMeatTypeColors(values) {
+    if(!object(values)) throw new TypeError("Meat type colors must be an object of names and hex colors.");
+    const colors = {...DEFAULT_MEAT_TYPE_COLORS};
     for(const [name,color] of Object.entries(values)) {
-      const label = cleanOrigin(name,[...colors.keys()]);
-      if(!label || typeof color !== "string" || !/^#[\da-f]{6}$/i.test(color)) {
-        throw new TypeError("Each cuisine needs a name and a six-digit hex color.");
+      if(!Object.hasOwn(colors,name) || typeof color !== "string" || !/^#[\da-f]{6}$/i.test(color)) {
+        throw new TypeError("Use a supported meat type and a six-digit hex color.");
       }
-      colors.set(label,color.toUpperCase());
+      colors[name] = color.toUpperCase();
     }
-    return Object.fromEntries(colors);
-  }
-  function baseDefaults() {
-    return {schema_version:1,categories:[...DEFAULT_CATEGORIES],originColors:{...DEFAULT_ORIGINS}};
+    return colors;
   }
   function defaults() {
-    const settings = baseDefaults();
-    if(inventory) {
-      const legacy = inventory.getSettings().originColors;
-      if(object(legacy)) {
-        for(const [name,color] of Object.entries(legacy)) {
-          const label = cleanOrigin(name,Object.keys(settings.originColors));
-          if(label && typeof color === "string" && /^#[\da-f]{6}$/i.test(color)) settings.originColors[label] = color.toUpperCase();
-        }
-      }
-    }
-    return settings;
+    return {schema_version:1,categories:[...DEFAULT_CATEGORIES],meatTypeColors:{...DEFAULT_MEAT_TYPE_COLORS}};
   }
   function normalize(value,{strict = true} = {}) {
     if(!object(value)) {
       if(strict) throw new TypeError("Cookbook settings must be a JSON object.");
-      return baseDefaults();
+      return defaults();
     }
     if(value.schema_version !== undefined && value.schema_version !== 1) {
       throw new Error("This cookbook settings version is not supported. Update the app before changing it.");
     }
-    const fallback = baseDefaults();
     const result = {...clone(value),schema_version:1};
-    result.categories = value.categories === undefined ? fallback.categories : cleanCategories(value.categories);
-    result.originColors = value.originColors === undefined ? fallback.originColors : cleanOrigins(value.originColors);
+    result.categories = value.categories === undefined ? [...DEFAULT_CATEGORIES] : cleanCategories(value.categories);
+    result.meatTypeColors = value.meatTypeColors === undefined ? {...DEFAULT_MEAT_TYPE_COLORS} : cleanMeatTypeColors(value.meatTypeColors);
+    delete result.originColors;
     delete result.maxPotCount;
     PERSONAL_KEYS.forEach(key => { delete result[key]; });
     return result;
@@ -126,21 +107,7 @@ const CookbookSettings = (() => {
     const version = Number.isSafeInteger(recipe.schema_version) && recipe.schema_version > 3 ? recipe.schema_version : 3;
     return {...clone(recipe),schema_version:version,category:categoryName(recipe.category,settings)};
   }
-  function withOrigin(settings,value) {
-    const next = normalize(settings);
-    const label = cleanOrigin(value,Object.keys(next.originColors));
-    if(label && !Object.hasOwn(next.originColors,label)) {
-      next.originColors[label] = ORIGIN_PALETTE[Math.floor(Math.random()*ORIGIN_PALETTE.length)];
-    }
-    return next;
-  }
-  function registerOrigin(value) {
-    const current = get();
-    const label = cleanOrigin(value,Object.keys(current.originColors));
-    if(label && !Object.hasOwn(current.originColors,label)) set(withOrigin(current,label));
-    return label;
-  }
-  return {get,set,replace,normalize,defaults,categories,categoryName,normalizeRecipe,withOrigin,registerOrigin,cacheKey};
+  return {get,set,replace,normalize,defaults,categories,categoryName,normalizeRecipe,cacheKey};
 })();
 
 if (typeof module !== "undefined" && module.exports) module.exports = CookbookSettings;

@@ -69,7 +69,7 @@ function cookbookRequest_(event) {
 }
 
 function cookbookCatalogKey_(config, revision = config.publicRevision) {
-  return `cookbook-public:v3:${config.driveFolderId}:${config.draftsFolderId}:${revision}`;
+  return `cookbook-public:v4:${config.driveFolderId}:${config.draftsFolderId}:${revision}`;
 }
 
 function cookbookPublicCatalogChanged_(config, applyChange, savedRecipe) {

@@ -17,13 +17,11 @@ function cookbook({storage = new Map(),folder = "family-a"} = {}) {
     getItem:key => { if(control.failRead) throw Error("Denied"); return storage.get(key) ?? null; },
     setItem:(key,value) => { if(control.failWrite) throw Error("Quota exceeded"); storage.set(key,value); writes.push(key); }
   };
-  const math = Object.create(Math);
-  math.random = () => 0;
-  const api = runInNewContext(`${inventorySource}\n${settingsSource}\n({settings:CookbookSettings,inventory:Inventory});`,{localStorage,window,Intl,Math:math});
+  const api = runInNewContext(`${inventorySource}\n${settingsSource}\n({settings:CookbookSettings,inventory:Inventory});`,{localStorage,window,Intl});
   return {...api,storage,writes,control,window};
 }
 
-test("shared defaults seed legacy origin colors without publishing personal preferences",() => {
+test("shared defaults use meat type colors and leave device preferences intact",() => {
   const personal = JSON.stringify({theme:"dark",defaultServings:6,defaultUnitSystem:"imperial",backgroundSaturation:0,backgroundOpacity:0,backgroundFile:"christmas.png",originColors:{USA:"#123456"}});
   const storage = new Map([[personalKey,personal]]);
   const {settings,inventory,writes} = cookbook({storage});
@@ -31,7 +29,8 @@ test("shared defaults seed legacy origin colors without publishing personal pref
   assert.deepEqual(plain(value.categories),["Dinner","Breakfast","Starter","Dessert","Drink","Sauce","Bread"]);
   assert.equal(value.schema_version,1);
   assert.equal(value.maxPotCount,undefined);
-  assert.equal(value.originColors["United States"],"#123456");
+  assert.deepEqual(plain(value.meatTypeColors),{Poultry:"#B45309",Beef:"#B91C1C",Pork:"#BE185D",Fish:"#0369A1",Vegetarian:"#4D7C0F",Vegan:"#047857"});
+  assert.equal(Object.hasOwn(value,"originColors"),false);
   assert.equal(value.theme,undefined);
   assert.equal(value.defaultServings,undefined);
   assert.equal(value.defaultUnitSystem,undefined);
@@ -43,8 +42,6 @@ test("shared defaults seed legacy origin colors without publishing personal pref
   assert.equal(inventory.getSettings().backgroundFile,"christmas.png");
   assert.equal(storage.get(personalKey),personal);
   assert.deepEqual(writes,[]);
-  const remote = settings.normalize({schema_version:1});
-  assert.equal(remote.originColors["United States"],undefined,"legacy browser colors seed new settings only");
 });
 
 test("settings are cached independently by shared Drive folder and returned snapshots are isolated",() => {
@@ -53,9 +50,9 @@ test("settings are cached independently by shared Drive folder and returned snap
   settings.set({...settings.get(),categories:["Lunch"]});
   const snapshot = settings.get();
   snapshot.categories.push("Changed outside the store");
-  snapshot.originColors.Italy = "#000000";
+  snapshot.meatTypeColors.Poultry = "#000000";
   assert.deepEqual(plain(settings.get().categories),["Lunch"]);
-  assert.equal(settings.get().originColors.Italy,"#009246");
+  assert.equal(settings.get().meatTypeColors.Poultry,"#B45309");
   window.LECOOOKBOOOK_CONFIG.googleDriveFolderId = "family-b";
   assert.notEqual(settings.cacheKey(),firstKey);
   assert.ok(settings.get().categories.includes("Dinner"));
@@ -67,9 +64,10 @@ test("settings are cached independently by shared Drive folder and returned snap
 
 test("normalization validates shared data, preserves unknown globals, and excludes personal fields",() => {
   const {settings} = cookbook();
-  const normalized = settings.normalize({schema_version:1,categories:[" dinner ","DINNER","Lunch","uncategorized"],originColors:{USA:"#abcdef"},maxPotCount:5,futureSetting:{enabled:true},theme:"dark",recipeServingCounts:{pasta:8},backgroundSaturation:0,backgroundOpacity:0,backgroundFile:"easter.png",cookingTextColors:{dark:{ingredients:"#fefefe"}},permanentIngredients:["Salt"]});
+  const normalized = settings.normalize({schema_version:1,categories:[" dinner ","DINNER","Lunch","uncategorized"],meatTypeColors:{Fish:"#abcdef"},maxPotCount:5,futureSetting:{enabled:true},theme:"dark",recipeServingCounts:{pasta:8},backgroundSaturation:0,backgroundOpacity:0,backgroundFile:"easter.png",cookingTextColors:{dark:{ingredients:"#fefefe"}},permanentIngredients:["Salt"]});
   assert.deepEqual(plain(normalized.categories),["dinner","Lunch"]);
-  assert.deepEqual(plain(normalized.originColors),{"United States":"#ABCDEF"});
+  assert.equal(normalized.meatTypeColors.Fish,"#ABCDEF");
+  assert.equal(normalized.meatTypeColors.Vegan,"#047857");
   assert.deepEqual(plain(normalized.futureSetting),{enabled:true});
   assert.equal(normalized.maxPotCount,undefined);
   assert.equal(normalized.theme,undefined);
@@ -82,17 +80,20 @@ test("normalization validates shared data, preserves unknown globals, and exclud
   for(const categories of [["A/B"],["A\\B"],["A／B"],["A＼B"],["A\nB"],[""],["a".repeat(81)],"Dinner"]) {
     assert.throws(() => settings.normalize({categories}),/Category|categories/);
   }
-  assert.throws(() => settings.normalize({originColors:{Italy:"red"}}),/hex color/);
+  for(const meatTypeColors of [null,[],{Beef:"red"},{Fish:"#123"},{Italy:"#123456"}]) {
+    assert.throws(() => settings.normalize({meatTypeColors}),/hex color/);
+  }
   assert.throws(() => settings.normalize({schema_version:2}),/not supported/);
   assert.throws(() => settings.normalize(null),/JSON object/);
 });
 
-test("cached cookbook settings retain categories and colors when an obsolete pot limit is malformed",() => {
+test("cached cookbook settings retain categories and use the new palette with obsolete fields",() => {
   const {settings,storage} = cookbook();
   storage.set(settings.cacheKey(),JSON.stringify({schema_version:1,categories:["Lunch"],originColors:{France:"#112233"},maxPotCount:"invalid"}));
   const cached=settings.get();
   assert.deepEqual(plain(cached.categories),["Lunch"]);
-  assert.deepEqual(plain(cached.originColors),{France:"#112233"});
+  assert.deepEqual(plain(cached.meatTypeColors),plain(settings.defaults().meatTypeColors));
+  assert.equal(Object.hasOwn(cached,"originColors"),false);
   assert.equal(Object.hasOwn(cached,"maxPotCount"),false);
   settings.set(cached);
   assert.equal(Object.hasOwn(JSON.parse(storage.get(settings.cacheKey())),"maxPotCount"),false);
@@ -143,21 +144,6 @@ test("recipe schema upgrades preserve section and advance metadata without chang
   assert.equal(settings.normalizeRecipe({...original,schema_version:8}).schema_version,8);
   const legacySection={...original,ingredients:[{name:"Flour",section:{future_kind:"nested"}}]};
   assert.deepEqual(plain(settings.normalizeRecipe(legacySection).ingredients[0].section),{future_kind:"nested"});
-});
-
-test("new origin colors are assigned once and transport candidates do not mutate saved settings",() => {
-  const {settings,inventory,storage} = cookbook();
-  const before = settings.get();
-  const candidate = settings.withOrigin(before,"japan");
-  assert.equal(candidate.originColors.Japan,"#0369A1");
-  assert.equal(settings.get().originColors.Japan,undefined);
-  assert.equal(storage.has(settings.cacheKey()),false);
-  assert.equal(inventory.registerOrigin("japan"),"Japan");
-  assert.equal(settings.get().originColors.Japan,"#0369A1");
-  assert.equal(inventory.registerOrigin("JP"),"Japan");
-  assert.equal(settings.get().originColors.Japan,"#0369A1");
-  assert.equal(inventory.originColors().Japan,"#0369A1");
-  assert.equal(settings.get().originColors.Italy,before.originColors.Italy);
 });
 
 test("failed writes and unsupported cached versions do not replace saved user data",() => {

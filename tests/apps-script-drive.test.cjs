@@ -14,6 +14,9 @@ const reader = {role:"reader", sub:"reader-id", email:"reader@example.test"};
 const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR4nGNgAAAAAgABSK+kcQAAAABJRU5ErkJggg==", "base64");
 const dataPhoto = `data:image/png;base64,${png.toString("base64")}`;
 const plain = value => JSON.parse(JSON.stringify(value));
+const defaultMeatTypeColors = {
+  Poultry:"#B45309", Beef:"#B91C1C", Pork:"#BE185D", Fish:"#0369A1", Vegetarian:"#4D7C0F", Vegan:"#047857"
+};
 
 function fixture() {
   let counter = 0;
@@ -174,7 +177,7 @@ test("exports the existing flat and nested cookbook with only linked photos and 
     ],
     image_paths:["soup.png", "missing.jpg", "https://photos.example.test/soup.jpg"], canModify:false
   });
-  assert.deepEqual(result.settings, {schema_version:1, categories:["Dinner"], originColors:{France:"#123456"}});
+  assert.deepEqual(result.settings, {schema_version:1, categories:["Dinner"], meatTypeColors:defaultMeatTypeColors});
   assert.equal(result.assets.length, 1);
   const [{key, name, recipeId, mimeType}] = result.assets;
   assert.match(key, /^[\w-]{43}$/);
@@ -236,6 +239,7 @@ test("contributors add public recipes and can change only recipes they created",
   const f = fixture();
   const input = {
     id:"salad", title:"Chopped salad", category:"Starter", image_paths:[dataPhoto],
+    cook_time:15, advance_prep:true, advance_prep_note:"Marinate overnight.", cook_time_excludes_advance_wait:true,
     author:other.email, creatorSub:other.sub, ingredients:[{id:"pepper", name:"Pepper", quantity:"1 tsp"}],
     steps:[
       {action:"Mix the dressing", ingredient_ids:["pepper"], produces:{id:"dressing", name:"Dressing"}},
@@ -244,19 +248,24 @@ test("contributors add public recipes and can change only recipes they created",
   };
   denied(() => f.storage.create(null, input, config), 401, "sessionRequired");
   denied(() => f.storage.create(reader, input, config), 403, "readerOnly");
+  denied(() => f.storage.create(writer, {...input, cook_time_excludes_advance_wait:"true"}, config), 400, "invalidRecipe");
   const first = f.storage.create(writer, input, config);
   assert.equal(first.pending, undefined);
   assert.equal(first.canModify, true);
   assert.equal(first.author, undefined);
+  assert.equal(first.cook_time_excludes_advance_wait, true);
   assert.deepEqual(plain(first.steps), input.steps);
   const [name] = first.image_paths;
   assert.match(name, /^image-[\w-]{43}\.png$/);
   const catalog = f.storage.exportCatalog(config);
   assert.equal(catalog.recipes[0].title, input.title);
+  assert.equal(catalog.recipes[0].cook_time, 15);
+  assert.equal(catalog.recipes[0].cook_time_excludes_advance_wait, true);
   assert.equal(catalog.assets[0].name, name);
   assert.equal(Object.hasOwn(catalog.recipes[0], "author"), false);
   assert.equal(Object.hasOwn(catalog.recipes[0], "creatorSub"), false);
   assert.equal(f.storage.list(reader, config).recipes[0].canModify, false);
+  assert.equal(f.storage.list(reader, config).recipes[0].cook_time_excludes_advance_wait, true);
   assert.equal(f.storage.list(other, config).recipes[0].canModify, false);
   assert.equal(Object.hasOwn(f.storage.list(other, config).recipes[0], "author"), false);
   assert.equal(f.storage.list(admin, config).recipes[0].author, writer.email);
@@ -271,6 +280,7 @@ test("contributors add public recipes and can change only recipes they created",
   const stored = () => JSON.parse(original.getBlob().getDataAsString());
   assert.equal(stored().author, writer.email);
   assert.equal(stored().creatorSub, writer.sub);
+  assert.equal(stored().cook_time_excludes_advance_wait, true);
   const renamedWriter = {...writer, email:"changed@example.test", authoritative:false};
   const updatedByCreator = f.storage.update(renamedWriter, input.id, {...first, title:"Garden salad"}, config);
   assert.equal(updatedByCreator.canModify, true);
@@ -292,6 +302,9 @@ test("contributors add public recipes and can change only recipes they created",
   assert.equal(Object.hasOwn(rated, "author"), false);
   assert.deepEqual(stored(), {...beforeRating, ratings:{[other.sub]:4}});
   assert.equal(f.storage.exportCatalog(config).recipes[0].rating, 4);
+  const withoutAdvancePrep = f.storage.update(writer, input.id, {...first, advance_prep:false}, config);
+  assert.equal(Object.hasOwn(withoutAdvancePrep, "cook_time_excludes_advance_wait"), false);
+  assert.equal(Object.hasOwn(stored(), "cook_time_excludes_advance_wait"), false);
   denied(() => f.storage.remove(reader, input.id, config), 403, "readerOnly");
   denied(() => f.storage.remove(other, input.id, config), 403, "recipeOwnedByAnotherAuthor");
   assert.deepEqual(plain(f.storage.remove(renamedWriter, input.id, config)), {publishedChanged:true, recipe:null});
@@ -503,18 +516,27 @@ test("prunes expired contribution limits once on the next active day and preserv
 
 test("only admins change settings, images and ratings stay scoped, and settings retain stored metadata", () => {
   const f = fixture();
+  const originColors = {France:"#123456"};
   const settings = f.put("settings", "cookbook", "cookbook-settings.json", {
-    categories:["Dinner"], originColors:{France:"#123456"}, privateLabel:"retain"
+    categories:["Dinner"], originColors, privateLabel:"retain"
   });
   f.folder("backgrounds", "cookbook");
   f.put("background", "backgrounds", "default.png", png, "image/png");
   assert.equal(f.storage.background(reader, "default.png", config).base64, png.toString("base64"));
   const before = f.storage.getSettings(reader, config);
-  const next = {...before, categories:["Dinner", "Dessert"]};
-  denied(() => f.storage.settings(writer, next, before, config), 403, "cookbookAdminRequired");
-  f.storage.settings(admin, next, before, config);
-  assert.equal(JSON.parse(settings.getBlob().getDataAsString()).privateLabel, "retain");
-  denied(() => f.storage.settings(admin, next, before, config), 409, "cookbookSettingsConflict");
+  assert.deepEqual(plain(before), {schema_version:1, categories:["Dinner"], meatTypeColors:defaultMeatTypeColors});
+  const draft = {...before, categories:["Dinner", "Dessert"], meatTypeColors:{Vegan:"#ccbbaa", Beef:"#bb8899"}};
+  denied(() => f.storage.settings(writer, draft, before, config), 403, "cookbookAdminRequired");
+  for (const meatTypeColors of [{France:"#123456"}, {Vegan:"#456"}, {Beef:"red"}, null]) {
+    denied(() => f.storage.settings(admin, {...draft, meatTypeColors}, before, config), 400, "invalidCookbookSettings");
+  }
+  const next = {...draft, meatTypeColors:{...defaultMeatTypeColors, Beef:"#BB8899", Vegan:"#CCBBAA"}};
+  const saved = plain(f.storage.settings(admin, draft, before, config));
+  assert.deepEqual(saved, next);
+  assert.deepEqual(Object.keys(saved.meatTypeColors), Object.keys(defaultMeatTypeColors));
+  assert.deepEqual(JSON.parse(settings.getBlob().getDataAsString()), {...next, originColors, privateLabel:"retain"});
+  assert.deepEqual(plain(f.storage.exportCatalog(config)).settings, next);
+  denied(() => f.storage.settings(admin, draft, before, config), 409, "cookbookSettingsConflict");
   const item = f.storage.create(writer, {id:"cake", title:"Cake"}, config);
   const rated = f.storage.rate(other, item.id, 4, config);
   assert.equal(rated.rating, 4);

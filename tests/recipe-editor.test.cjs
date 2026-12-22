@@ -78,6 +78,7 @@ function stepRow(step) {
     ".step-prepares":node(step.produces?.name),
     ".step-disclosure-summary":node(),
     ".step-summary-action":node(),
+    ".step-summary-duration":node(),
     ".step-section":node(typeof step.section==="string"?step.section.trim().replace(/\s+/g," "):"")
   };
   fields[".step-ingredients"].dataset.ids=(step.ingredient_ids||[]).join(",");
@@ -86,7 +87,7 @@ function stepRow(step) {
   row.open=false;
   row.dataset.stage=step.stage||"";
   row.matches=selector=>selector===".step-row";
-  for(const field of [".step-action",".step-section",".step-prepares"]) {
+  for(const field of [".step-action",".step-section",".step-prepares",".step-duration-minutes",".step-duration-seconds"]) {
     fields[field].matches=selector=>selector.split(",").includes(field);
     fields[field].closest=selector=>row.matches(selector)?row:null;
   }
@@ -754,7 +755,7 @@ test("step instructions render in a multiline field and save their line breaks",
   const html=api.renderEditor(original);
   assert.doesNotMatch(html,/Type or ING|Action \(ING for ingredients\)/);
   assert.match(html,/<h2>Coooking steps<\/h2>/);
-  assert.match(html,/while coooking\.<\/span><\/summary>/);
+  assert.match(html,/while coooking\.<\/span>\s*<span class="step-summary-duration">4 min<\/span>/);
   assert.match(html,/<textarea class="step-action" rows="5" required>Heat the pan\.\nKeep it below &lt;200°C&gt; while cooking\.<\/textarea>/);
   assert.match(html,/class="input step-section" value="Cooking"/);
   assert.match(html,/<\/textarea>[\s\S]*class="button button-ghost step-ingredients"[^>]*>Choose ingredients<\/button>[\s\S]*class="input step-duration-minutes"[\s\S]*class="input step-duration-seconds"/);
@@ -776,6 +777,104 @@ test("step durations read exact seconds and fall back to rounded legacy minutes"
     assert.equal(duration({duration:invalid}),0);
   }
   assert.equal(duration(undefined),0);
+});
+
+test("step summaries show the stored timer and reflect changes to either timer field",async()=>{
+  const original=recipe({steps:[
+    {action:"Whisk",duration_seconds:45},
+    {action:"Plate",duration_seconds:0}
+  ]});
+  const {api,steps,form}=editor(original);
+  const html=api.renderEditor(original);
+  assert.match(html,/Whisk<\/span>\s*<span class="step-summary-duration">45 sec<\/span>/);
+  assert.match(html,/Plate<\/span>\s*<span class="step-summary-duration" hidden><\/span>/);
+  const fields=steps[0].fields;
+  const summary=fields[".step-summary-duration"];
+  const minutes=fields[".step-duration-minutes"];
+  const seconds=fields[".step-duration-seconds"];
+  minutes.value="2";
+  await form.fire("input",{target:minutes});
+  assert.equal(summary.textContent,"2 min 45 sec");
+  seconds.value="";
+  await form.fire("input",{target:seconds});
+  assert.equal(summary.textContent,"2 min");
+  minutes.value="";
+  await form.fire("input",{target:minutes});
+  assert.equal(summary.hidden,true);
+  seconds.value="30";
+  await form.fire("input",{target:seconds});
+  assert.equal(summary.textContent,"30 sec");
+  assert.equal(summary.hidden,false);
+});
+
+test("the recipe creator totals live step timers in whole minutes and updates after removal",async()=>{
+  const {api,fields,form,steps,saved,removeRow}=editor(recipe({steps:[
+    {action:"Whisk",duration_seconds:600},
+    {action:"Fold",duration_seconds:0}
+  ]}),{},{creating:true});
+  const total=fields["cook-time"];
+  assert.match(api.renderEditor(),/<input id="cook-time"[^>]*value="10"/);
+  assert.equal(total.value,"10");
+  steps[0].fields[".step-duration-minutes"].value="0";
+  steps[0].fields[".step-duration-seconds"].value="31";
+  await form.fire("input",{target:steps[0].fields[".step-duration-seconds"]});
+  assert.equal(total.value,"1");
+  steps[1].fields[".step-duration-seconds"].value="32";
+  await form.fire("input",{target:steps[1].fields[".step-duration-seconds"]});
+  assert.equal(total.value,"2");
+  await removeRow(steps[1]);
+  assert.equal(total.value,"1");
+  await form.fire("submit");
+  assert.equal(saved[0].cook_time,1);
+  assert.equal(Object.hasOwn(saved[0],"cook_time_excludes_advance_wait"),false);
+  steps[0].fields[".step-duration-seconds"].value="0";
+  await form.fire("input",{target:steps[0].fields[".step-duration-seconds"]});
+  assert.equal(total.value,"");
+});
+
+test("stored cooking time survives unrelated edits and a typed total overrides the timers",async()=>{
+  const {fields,form,steps,saved}=editor(recipe({
+    cook_time:40,
+    steps:[{action:"Simmer",duration:15},{action:"Plate",duration:0}]
+  }));
+  const total=fields["cook-time"];
+  assert.equal(total.value,"40");
+  fields.title.value="Updated curry";
+  await form.fire("submit");
+  assert.equal(saved[0].cook_time,40);
+  const timer=steps[0].fields[".step-duration-minutes"];
+  timer.value="16";
+  await form.fire("input",{target:timer});
+  assert.equal(total.value,"16");
+  total.value="31";
+  await form.fire("input",{target:total});
+  timer.value="20";
+  await form.fire("input",{target:timer});
+  assert.equal(total.value,"31");
+  await form.fire("submit");
+  assert.equal(saved[1].cook_time,31);
+});
+
+test("recipe totals include hands-on advance prep and exclude a stored advance wait",async()=>{
+  const original=recipe({
+    cook_time:1500,advance_prep:true,advance_prep_note:"Marinate for 24 hours.",
+    steps:[
+      {action:"Whisk the marinade.",section:"Day before",duration_seconds:180},
+      {action:"Marinate for 24 hours.",section:"Day before",duration_seconds:86400},
+      {action:"Roast until done.",section:"Cooking",duration_seconds:3420}
+    ]
+  });
+  const {api,fields,form,steps,saved}=editor(original);
+  assert.match(api.renderEditor(original),/<input id="cook-time"[^>]*value="60"/);
+  assert.equal(fields["cook-time"].value,"60");
+  const timer=steps[2].fields[".step-duration-minutes"];
+  timer.value="58";
+  await form.fire("input",{target:timer});
+  assert.equal(fields["cook-time"].value,"61");
+  await form.fire("submit");
+  assert.equal(saved[0].cook_time,61);
+  assert.equal(saved[0].cook_time_excludes_advance_wait,true);
+  assert.equal(saved[0].advance_prep_note,"Marinate for 24 hours.");
 });
 
 test("legacy fractional minutes open as minutes and seconds and survive ordinary edits",async()=>{

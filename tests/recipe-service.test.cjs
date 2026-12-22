@@ -4,6 +4,7 @@ const {readFileSync} = require("node:fs");
 const {test} = require("node:test");
 const vm = require("node:vm");
 const path = require("node:path");
+const CookbookSettings = require("../frontend/cookbookSettings.js");
 
 const source = readFileSync(path.join(__dirname, "..", "frontend", "recipeService.js"), "utf8");
 const appSource = readFileSync(path.join(__dirname, "..", "frontend", "app.js"), "utf8");
@@ -453,7 +454,7 @@ test("connected saves send valid Drive multipart data and reload from the recipe
 
 test("sectioned recipe metadata survives local and Drive saves, reloads and category moves",async()=>{
   const {service,recordedRecipes,uploads}=fakeDrive();
-  const original=recipe("overnight",{category:"Dinner",advance_prep:true,advance_prep_note:"Rest overnight.",
+  const original=recipe("overnight",{category:"Dinner",advance_prep:true,cook_time_excludes_advance_wait:true,advance_prep_note:"Rest overnight.",
     ingredients:[{id:"flour",name:"Flour",quantity:"500 g",section:"Dough"},{id:"oil",name:"Olive Oil",quantity:"1 tbsp",section:"Topping"}],
     steps:[{section:"Day before",stage:"prep",action:"Mix the dough.",ingredient_ids:["flour"],heat:"none",duration:0},
       {section:"Cooking",stage:"finish",action:"Add the oil.",ingredient_ids:["oil"],heat:"none",duration:0}],
@@ -463,17 +464,20 @@ test("sectioned recipe metadata survives local and Drive saves, reloads and cate
   const local=await service.save(original);
   assert.equal(local.schema_version,3);
   assert.equal(local.advance_prep_note,"Rest overnight.");
+  assert.equal(local.cook_time_excludes_advance_wait,true);
   await service.initDrive("fixture-token");
   const shared=await service.save({...local,category:"Bread"});
   const stored=JSON.parse(recordedRecipes()[0].bytes);
   assert.equal(stored.category,"Bread");
   assert.equal(stored.advance_prep,true);
+  assert.equal(stored.cook_time_excludes_advance_wait,true);
   assert.deepEqual(stored.ingredients,original.ingredients);
   assert.deepEqual(stored.steps,original.steps);
   assert.deepEqual(stored.recipe_extension,original.recipe_extension);
   const reloaded=(await service.list()).find(item=>item.id===original.id);
   assert.equal(reloaded.schema_version,3);
   assert.equal(reloaded.advance_prep_note,original.advance_prep_note);
+  assert.equal(reloaded.cook_time_excludes_advance_wait,true);
   assert.deepEqual(JSON.parse(JSON.stringify(reloaded.ingredients)),original.ingredients);
   await service.save({...shared,category:"Dinner"});
   assert.equal(JSON.parse(recordedRecipes()[0].bytes).category,"Dinner");
@@ -486,7 +490,7 @@ test("advance-prep timing notes clear on complete saves while partial legacy sav
   for(const connected of [false,true]) {
     const {service,recordedRecipes,storage}=fakeDrive();
     if(connected) await service.initDrive("fixture-token");
-    const original=recipe("advance-note",{advance_prep:true,advance_prep_note:"Rest overnight.",extension:{source:"family"}});
+    const original=recipe("advance-note",{advance_prep:true,cook_time_excludes_advance_wait:true,advance_prep_note:"Rest overnight.",extension:{source:"family"}});
     const before=JSON.stringify(original);
     await service.save(original);
     if(connected) {
@@ -514,6 +518,7 @@ test("advance-prep timing notes clear on complete saves while partial legacy sav
     const off=await service.save({...original,advance_prep:false});
     assert.equal(off.advance_prep,false);
     assert.equal(Object.hasOwn(off,"advance_prep_note"),false);
+    assert.equal(Object.hasOwn(off,"cook_time_excludes_advance_wait"),false);
     assert.equal(Object.hasOwn(await persisted(),"advance_prep_note"),false);
     assert.equal(JSON.stringify(original),before);
     if(connected) {
@@ -1110,7 +1115,7 @@ function settingsFile(entries) {
 
 test("connecting creates clean shared settings rather than publishing a stale device cache",async()=>{
   const {service,entries,storage,context}=fakeDrive();
-  vm.runInContext('CookbookSettings.set({...CookbookSettings.get(),categories:["Stale device category"],maxPotCount:9})',context);
+  vm.runInContext('CookbookSettings.set({categories:["Stale device category"],meatTypeColors:{Fish:"#123456"},maxPotCount:9})',context);
   storage.set("lecoookboook.settings.v1",JSON.stringify({theme:"dark",defaultServings:9,originColors:{Atlantis:"#123456"}}));
   await service.initDrive("fixture-token");
   const file=settingsFile(entries);
@@ -1120,7 +1125,8 @@ test("connecting creates clean shared settings rather than publishing a stale de
   assert.equal(shared.maxPotCount,undefined);
   assert.ok(shared.categories.includes("Dinner"));
   assert.ok(!shared.categories.includes("Stale device category"));
-  assert.equal(shared.originColors.Atlantis,undefined);
+  assert.equal(shared.originColors,undefined);
+  assert.deepEqual(shared.meatTypeColors,CookbookSettings.defaults().meatTypeColors);
   assert.equal(shared.theme,undefined);
   assert.equal(shared.defaultServings,undefined);
 });
@@ -1135,8 +1141,11 @@ test("shared settings load before recipes and replace cached categories without 
   assert.equal(recipes[0].category,"Supper");
   assert.equal(recipes[0].schema_version,3);
   assert.equal(recipes[0].extension.keep,true);
-  assert.equal(service.getCookbookSettings().maxPotCount,undefined);
-  assert.equal(service.getCookbookSettings().extension.version,7);
+  const settings=service.getCookbookSettings();
+  assert.equal(settings.maxPotCount,undefined);
+  assert.equal(settings.originColors,undefined);
+  assert.deepEqual({...settings.meatTypeColors},CookbookSettings.defaults().meatTypeColors);
+  assert.equal(settings.extension.version,7);
   assert.equal(uploads.length,0);
 });
 
@@ -1147,42 +1156,50 @@ test("settings saves merge nonconflicting remote edits and preserve unknown fiel
   const draft=service.getCookbookSettings();
   const file=settingsFile(entries),remote=JSON.parse(file.bytes);
   remote.categories.push("Lunch");
-  remote.originColors.Japan="#123456";
+  remote.meatTypeColors.Fish="#123456";
   remote.extension={keep:"latest"};
   file.bytes=JSON.stringify(remote);
-  draft.originColors.Spain="#ABCDEF";
+  draft.meatTypeColors.Pork="#abcdef";
   draft.theme="dark";
   const saved=await service.saveCookbookSettings(draft);
   const published=JSON.parse(file.bytes);
   assert.equal(published.maxPotCount,undefined);
   assert.ok(published.categories.includes("Lunch"));
-  assert.equal(published.originColors.Japan,"#123456");
-  assert.equal(published.originColors.Spain,"#ABCDEF");
+  assert.equal(published.meatTypeColors.Fish,"#123456");
+  assert.equal(published.meatTypeColors.Pork,"#ABCDEF");
   assert.equal(published.extension.keep,"latest");
   assert.equal(published.theme,undefined);
   assert.equal(saved.extension.keep,"latest");
 });
 
-test("conflicting shared settings changes reject without overwriting remote or cached values",async()=>{
+test("conflicting category or color edits reject without overwriting remote or cached values",async()=>{
   const {service,entries,uploads}=fakeDrive();
   entries.get(rootId).ownedByMe=true;
   await service.initDrive("fixture-token");
-  const draft=service.getCookbookSettings(),file=settingsFile(entries),remote=JSON.parse(file.bytes);
+  const file=settingsFile(entries),remote=JSON.parse(file.bytes);
+  const categoryDraft=service.getCookbookSettings(),colorDraft=service.getCookbookSettings();
+  const baselineFishColor=colorDraft.meatTypeColors.Fish;
   remote.categories.push("Remote category");
+  remote.meatTypeColors.Fish="#123456";
   file.bytes=JSON.stringify(remote);
-  draft.categories.push("Different category");
+  categoryDraft.categories.push("Different category");
+  colorDraft.meatTypeColors.Fish="#ABCDEF";
   const before=uploads.length;
-  await assert.rejects(service.saveCookbookSettings(draft),error=>error.status===409&&error.reason==="cookbookSettingsConflict");
+  const isConflict=error=>error.status===409&&error.reason==="cookbookSettingsConflict";
+  await assert.rejects(service.saveCookbookSettings(categoryDraft),isConflict);
+  await assert.rejects(service.saveCookbookSettings(colorDraft),isConflict);
   assert.equal(uploads.length,before);
-  assert.ok(JSON.parse(file.bytes).categories.includes("Remote category"));
-  assert.ok(!service.getCookbookSettings().categories.includes("Different category"));
+  assert.deepEqual(JSON.parse(file.bytes),remote);
+  const cached=service.getCookbookSettings();
+  assert.ok(!cached.categories.includes("Different category"));
+  assert.equal(cached.meatTypeColors.Fish,baselineFishColor);
 });
 
-test("nonowners cannot edit shared categories or colors, but recipe saves can register a new cuisine",async()=>{
+test("nonowners cannot edit shared categories or meat type colors",async()=>{
   const {service,entries,uploads}=fakeDrive();
   const draft=service.getCookbookSettings();
   draft.categories.push("Lunch");
-  draft.originColors.Italy="#123456";
+  draft.meatTypeColors.Fish="#123456";
   await assert.rejects(service.saveCookbookSettings(draft),error=>error.reason==="cookbookOwnerRequired");
   await service.initDrive("fixture-token");
   assert.equal(service.canManageCookbook(),false);
@@ -1190,19 +1207,6 @@ test("nonowners cannot edit shared categories or colors, but recipe saves can re
   await assert.rejects(service.saveCookbookSettings(draft),error=>error.status===403&&error.reason==="cookbookOwnerRequired");
   assert.equal(file.bytes,before);
   assert.equal(uploads.length,count);
-
-  const remote=JSON.parse(file.bytes);
-  remote.categories.push("Brunch");
-  remote.originColors.Japan="#123456";
-  file.bytes=JSON.stringify(remote);
-  await service.save(recipe("sushi",{origin:"Japan"}));
-  assert.equal(file.bytes,JSON.stringify(remote));
-  await service.save(recipe("tacos",{origin:"Mexico"}));
-  const resulting=JSON.parse(file.bytes);
-  assert.deepEqual(resulting.categories,remote.categories);
-  assert.equal(resulting.originColors.Italy,remote.originColors.Italy);
-  assert.equal(resulting.originColors.Japan,remote.originColors.Japan);
-  assert.match(resulting.originColors.Mexico,/^#[\dA-F]{6}$/);
 });
 
 test("a background recipe save preserves a rating saved to a different recipe while it uploads",async()=>{
@@ -1243,20 +1247,19 @@ test("failed shared settings upload leaves both the previous cache and remote JS
   assert.ok(service.getCookbookSettings().categories.includes("Lunch"));
 });
 
-test("new recipe origins publish colors without sending unrelated cached settings edits",async()=>{
-  const {service,entries,context}=fakeDrive();
+test("saving a recipe with a new cuisine leaves shared settings untouched",async()=>{
+  const {service,entries,uploads,context}=fakeDrive();
   await service.initDrive("fixture-token");
   const file=settingsFile(entries),remote=JSON.parse(file.bytes);
-  remote.maxPotCount=6;
+  remote.meatTypeColors.Fish="#123456";
   remote.extension={keep:true};
-  file.bytes=JSON.stringify(remote);
-  vm.runInContext('CookbookSettings.set({...CookbookSettings.get(),maxPotCount:9,categories:["Unfinished local edit"]})',context);
-  await service.save(recipe("sushi",{origin:"Japan",category:"Dinner"}));
-  const shared=JSON.parse(file.bytes);
-  assert.match(shared.originColors.Japan,/^#[\dA-F]{6}$/);
-  assert.equal(shared.maxPotCount,undefined);
-  assert.ok(!shared.categories.includes("Unfinished local edit"));
-  assert.equal(shared.extension.keep,true);
+  const before=JSON.stringify(remote),uploadCount=uploads.length;
+  file.bytes=before;
+  vm.runInContext('CookbookSettings.set({...CookbookSettings.get(),categories:["Unfinished local edit"]})',context);
+  const saved=await service.save(recipe("sushi",{origin:"Japan",category:"Dinner"}));
+  assert.equal(saved.origin,"Japan");
+  assert.equal(file.bytes,before);
+  assert.deepEqual(uploads.slice(uploadCount).map(upload=>upload.name),["sushi.json"]);
 });
 
 test("nested categories, flat recipes and legacy root folders remain visible together without moving on connect",async()=>{

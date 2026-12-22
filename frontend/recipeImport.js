@@ -35,7 +35,7 @@ const RecipeImport = (() => {
   function getPrompt(recipes = []) {
     const fence = "```";
     const categories=CookbookSettings.categories();
-    const cuisines = Object.keys(Inventory.originColors(recipes))
+    const cuisines = Inventory.cuisineNames(recipes)
       .filter(name => name !== "Unspecified")
       .sort((a, b) => a.localeCompare(b));
     const cuisineContext = cuisines.length
@@ -56,7 +56,7 @@ Fields
 - title: a nonempty string for the recipe name.
 - category: exactly one of ${categories.map(name=>JSON.stringify(name)).join(", ")}. Choose the best fit, or "Uncategorized" when it is unclear.
 - cuisine: the full English name of the country or region whose cuisine the recipe represents, such as "United States", "South Korea", or "Mediterranean". Use standard capitalization and country names, including "United States" for USA, US, and United States of America.${cuisineContext} Use "Unspecified" if the cuisine is unknown.
-- cook_time: total elapsed minutes as a positive integer, including prep and resting. Account for work done in parallel. Use 90 for 1 hour 30 minutes.
+- cook_time: total elapsed minutes as a positive integer. Count hands-on advance prep and the time spent prepping, cooking, and resting during the cooking session. Exclude passive advance prep waits, such as overnight marinating. Account for work done in parallel. Use 90 for 1 hour 30 minutes.
 - servings: optional positive whole number. Use the number of people the amounts in the source recipe serve. Omit it if the source doesn't say how many people it serves.
 - meat_type: one of ${Forms.meatTypes.join(", ")}.
 - spicy: optional boolean. Set true if the source describes the dish as spicy. Set false if the source describes the flavor as mild. Omit the field when the spice level is unclear.
@@ -64,6 +64,7 @@ Fields
 - imageEmoji: optional string containing one emoji. Leave out id and image_paths. The app creates an ID and lets the user attach photos before saving.
 - advance_prep: a boolean. Set true only when the source requires work several hours or a day before cooking, such as an overnight marinade or dough rest. Otherwise use false. A section title alone does not imply advance prep.
 - advance_prep_note: optional string describing the source's required lead time and task, for example "Marinate overnight" or "Chill at least 4 hours before cooking". Include a nonblank note only with advance_prep true. Do not invent a waiting time or convert a required advance task into an optional suggestion.
+- cook_time_excludes_advance_wait: set true with advance_prep true after confirming cook_time excludes the advance wait. Omit this field otherwise.
 - ingredients: a nonempty array of objects with name (a nonempty string), quantity (a string with the source amount or measurement description, or an empty string for an explicitly unmeasured ingredient), optional section (the source component title), and optional prep (source preparation or optional-use notes). Keep the ingredient identity in name and put its preparation in prep only if the source calls for it. If the recipe marks the ingredient optional, say so in prep and retain that qualification in any step that uses it. Leave section out for an unsectioned recipe. Each row's step ID is its lowercase name with runs of characters outside a-z and 0-9 replaced by hyphens, with hyphens removed from the ends. If that ID is empty or would duplicate another row, add a unique explicit id using lowercase letters, digits, and single separating hyphens. When an ingredient has separate amounts in different sections, retain those rows with unique explicit IDs instead of losing their component assignments.
 - Automatically add a tags array of useful alternate names for each ingredient so those names highlight in the instructions. Include shorter names used in the instructions and common aliases, such as ["chicken"] for "Chicken thighs" or ["sugar", "superfine sugar"] for "Caster sugar". Omit tags only when the ingredient has no useful alternate name. Each tag refers to the existing ingredient. Preserve the full ingredient name and use its ID in ingredient_ids even when the instruction uses a tag. Use the specific ingredient name in instructions where a shorter name would be ambiguous.
 - steps: an array in execution order, or [] if the prep checklist covers the entire recipe. Each step has optional section (a short title such as "Day before", "Cooking", or "Assembly"), optional stage ("prep", "cook", or "finish"), action (one clear, complete instruction), ingredient_ids (an array of matching ingredient IDs, or [] if none), and duration_seconds (the exact timer in nonnegative whole seconds, with 0 when there is no useful single countdown). Use 30 for a 30-second whisk and 300 for a 5-minute simmer. Include any heat level, oven temperature, or appliance power from the recipe in action. Within each contiguous section, stage labels appear in the order prep, cook, finish. Stages may restart when the section changes. Omit a stage label if it would require changing the source order.
@@ -73,6 +74,7 @@ Temperatures and timing
 - Write all temperatures in °C in step instructions, ingredient prep and advance prep notes. Use source Celsius values as the basis when available. Convert Fahrenheit using (°F − 32) × 5 ÷ 9. For non-oven temperatures, preserve existing Celsius values and round converted values to the nearest whole °C.
 - Give both labeled settings for every oven temperature, with fan always 20°C below conventional. Use the source conventional setting as the basis whenever it is supplied and treat an unlabeled oven temperature as conventional. Convert to Celsius first, round the conventional setting to the nearest 10°C, and subtract 20°C for fan. If the source gives only a fan setting, convert it to Celsius, round it to the nearest 10°C, and add 20°C for conventional. Apply the same rules to each end of an oven temperature range. For example, 350°F conventional becomes "180°C conventional or 160°C fan".
 - Keep concrete times and ranges in natural text even when the step has a timer. For example, write "Whisk for 30 seconds" and set duration_seconds to 30. Write "Roast for 15–18 minutes until crisp" and use duration_seconds 0 when the range has no single countdown.
+- For an advance prep step, set duration_seconds to the exact hands-on prep time given by the source, or 0 if no exact hands-on time is given. Keep the required wait in the action and advance_prep_note. For example, "Whisk the marinade for 30 seconds, then coat the meat and marinate overnight" uses duration_seconds 30.
 
 Recipe quantities
 - Preserve source teaspoon and tablespoon amounts as tsp and tbsp for both solids and liquids, including small amounts of spices, baking powder, and oil. For example, keep "1/2 tsp black pepper" and "1 tbsp olive oil" rather than replacing them with grams or mL. Do not invent spoon equivalents when the source supplies only a weight or metric volume.
@@ -83,7 +85,7 @@ Recipe quantities
 - Use these same quantities in prep notes and step instructions whenever they mention a measured quantity, including preserved tsp and tbsp. Do not leave a conflicting amount in an instruction after converting the ingredient list.
 
 How to order the steps
-1. Prep: The app automatically starts with a checklist of only ingredients with nonblank prep notes, including their amounts. Put source directions for simple prep in this checklist only when they can happen before the recipe's steps without changing the order. Keep any prep that depends on timing, another step, or a split quantity at its original place in the instructions. Use a step section such as "Day before" for advance tasks, set advance_prep true, and summarize the source lead time in advance_prep_note. For waits of several hours or overnight, retain the lead time in the action and advance note even when no long timer is useful.
+1. Prep: The app automatically starts with a checklist of only ingredients with nonblank prep notes, including their amounts. Put source directions for simple prep in this checklist only when they can happen before the recipe's steps without changing the order. Keep any prep that depends on timing, another step, or a split quantity at its original place in the instructions. Use a step section such as "Day before" for advance tasks, set advance_prep true, and summarize the source lead time in advance_prep_note.
 2. Cook: Follow the source's sequence and timing. Include preheating, resting, doneness checks, or parallel tasks only when the source directs them. Put each timer on the step where its countdown starts. Skip this stage for a no-cook recipe.
 3. Finish: Include only the source's assembly, finishing, and serving instructions. Skip any stage with no work.
 
@@ -211,6 +213,9 @@ Recipe to convert:
     if(data.advance_prep!==undefined && typeof data.advance_prep!=="boolean") {
       throw new Error("advance_prep must be a boolean when provided.");
     }
+    if(data.cook_time_excludes_advance_wait!==undefined && typeof data.cook_time_excludes_advance_wait!=="boolean") {
+      throw new Error("cook_time_excludes_advance_wait must be a boolean when provided.");
+    }
     const advance_prep = data.advance_prep === true;
     const advance_prep_note = Forms.normalizeTemperatures(optionalText(data.advance_prep_note,"advance_prep_note"));
     if(advance_prep_note && !advance_prep) {
@@ -292,11 +297,13 @@ Recipe to convert:
     if (data.imageEmoji !== undefined && typeof data.imageEmoji !== "string") {
       throw new Error("imageEmoji must be a string.");
     }
+    const cookingMinutes = Forms.recipeCookMinutes({cook_time,advance_prep,advance_prep_note,steps,
+      cook_time_excludes_advance_wait:data.cook_time_excludes_advance_wait});
     return {
-      schema_version: usesSeconds ? schemaVersion : 3, id: Forms.recipeId(title), title, category, origin, cook_time, meat_type: data.meat_type, pot_count,
+      schema_version: usesSeconds ? schemaVersion : 3, id: Forms.recipeId(title), title, category, origin, cook_time:cookingMinutes, meat_type: data.meat_type, pot_count,
       ...(servings !== undefined ? {servings} : {}),
       ...(data.spicy !== undefined ? {spicy:data.spicy} : {}),
-      advance_prep, ...(advance_prep_note ? {advance_prep_note} : {}),
+      advance_prep, ...(advance_prep ? {cook_time_excludes_advance_wait:true} : {}), ...(advance_prep_note ? {advance_prep_note} : {}),
       ingredients, steps, image_paths: [], imageEmoji: data.imageEmoji?.trim() || ""
     };
   }

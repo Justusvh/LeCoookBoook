@@ -91,7 +91,7 @@ function listEntries(value) {
 
 function publicRecipe(recipe, actor) {
   const display = displayFields(recipe, ['id', 'title', 'category', 'cuisine', ...textFields],
-    ['schema_version', 'cook_time', 'servings', 'pot_count'], ['advance_prep', 'spicy', 'human']);
+    ['schema_version', 'cook_time', 'servings', 'pot_count'], ['advance_prep', 'cook_time_excludes_advance_wait', 'spicy', 'human']);
   const ingredients = listEntries(recipe.ingredients).map(ingredient => {
     const row = displayFields(ingredient, ['id', 'name', 'prep', 'section']);
     const tags = ingredient.tags ?? ingredient.ingredient?.tags;
@@ -111,8 +111,8 @@ function publicRecipe(recipe, actor) {
   return {...display, ...ratingSummary(recipe, actor), ingredients, steps, image_paths, canModify:false};
 }
 
-function publicSettings({schema_version, categories, originColors}) {
-  return {schema_version, categories, originColors};
+function publicSettings({schema_version, categories, meatTypeColors}) {
+  return {schema_version, categories, meatTypeColors};
 }
 
 function safeRecipeFields(input) {
@@ -123,6 +123,7 @@ function safeRecipeFields(input) {
   }
   check(input, textFields, text, 'text');
   check(input, ['cook_time', 'servings', 'pot_count'], number, 'a number');
+  check(input, ['cook_time_excludes_advance_wait'], value => typeof value === 'boolean', 'true or false');
   check(input, ['ingredients', 'steps'], value => Array.isArray(value) && value.every(object), 'a list of entries');
   for (const ingredient of input.ingredients ?? []) {
     if (!text(ingredient.name)) throw badRecipe('An ingredient name must be text.');
@@ -187,6 +188,9 @@ function recipeDraft(input, id, actor, existing, settings) {
   if (typeof input.advance_prep === 'boolean' && (!input.advance_prep || typeof input.advance_prep_note !== 'string' || !input.advance_prep_note.trim())) {
     delete recipe.advance_prep_note;
   }
+  if (recipe.advance_prep !== true || recipe.cook_time_excludes_advance_wait == null) {
+    delete recipe.cook_time_excludes_advance_wait;
+  }
   try { return CookbookSettings.normalizeRecipe(recipe, settings); }
   catch (error) { throw badRecipe(error.message); }
 }
@@ -243,18 +247,17 @@ function normalizeSettings(value, writable = false) {
 function mergeSettings(current, proposed, baseline) {
   const changed = (a,b) => JSON.stringify(a) !== JSON.stringify(b);
   const conflict = () => new StorageError(409, 'cookbookSettingsConflict', 'Shared cookbook settings changed. Reload and review them before saving again.');
-  const result = {...current, originColors:{...current.originColors}};
+  const result = {...current, meatTypeColors:{...current.meatTypeColors}};
   if (changed(baseline.categories, proposed.categories)) {
     if (changed(current.categories, baseline.categories) && changed(current.categories, proposed.categories)) throw conflict();
     result.categories = proposed.categories;
   }
-  for (const name of new Set([...Object.keys(proposed.originColors), ...Object.keys(baseline.originColors)])) {
-    const before = baseline.originColors[name];
-    const after = proposed.originColors[name];
+  for (const [type, after] of Object.entries(proposed.meatTypeColors)) {
+    const before = baseline.meatTypeColors[type];
     if (before === after) continue;
-    if (current.originColors[name] !== before && current.originColors[name] !== after) throw conflict();
-    if (after === undefined) delete result.originColors[name];
-    else result.originColors[name] = after;
+    const currentColor = current.meatTypeColors[type];
+    if (currentColor !== before && currentColor !== after) throw conflict();
+    result.meatTypeColors[type] = after;
   }
   return result;
 }
@@ -385,7 +388,7 @@ export function createCatalog(store, {publicCookbook = false} = {}) {
       if (!create && !matches.length) throw notFound();
       if (!create) requireOwned(actor, matches);
       const [existing] = matches;
-      const {file:settingsFile, value:settings} = await snapshotSettings(state.rootFiles);
+      const {value:settings} = await snapshotSettings(state.rootFiles);
       const recipe = recipeDraft(input, id, actor, existing?.recipe, settings);
       const {paths, uploads} = photosFor(recipe, existing?.recipe);
       if (Object.hasOwn(recipe, 'image_paths')) recipe.image_paths = paths;
@@ -403,10 +406,6 @@ export function createCatalog(store, {publicCookbook = false} = {}) {
         if (images.has(upload.name)) continue;
         await store.writeFile({parentId:folder.id, ...upload, appProperties:{[photoKey]:marker}});
         images.add(upload.name);
-      }
-      const next = CookbookSettings.withOrigin(settings, recipe.origin);
-      if (Object.keys(next.originColors).length !== Object.keys(settings.originColors).length) {
-        await jsonFile(store, root, settingsName, next, {file:settingsFile});
       }
       const fileOptions = existing ? {file:existing.file} : {appProperties:{[creatorKey]:actor.sub}};
       const file = await jsonFile(store, folder.id, `${name}.json`, recipe, fileOptions);

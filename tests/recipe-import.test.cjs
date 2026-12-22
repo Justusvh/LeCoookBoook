@@ -160,8 +160,8 @@ test("the prompt uses cuisine and imports accept both cuisine and the legacy ori
 });
 
 test("the prompt recommends existing cookbook cuisines and allows a new cuisine",()=>{
-  const {api,parse}=importer({originColors:{Spain:"#123456",USA:"#654321",Unspecified:"#111111"}});
-  const prompt=api.getPrompt([{origin:"West African"},{origin:"US"},{origin:"Unspecified"}]);
+  const {api,parse}=importer();
+  const prompt=api.getPrompt([{origin:"West African"},{origin:"US"},{origin:"Spain"},{origin:"USA"},{origin:"Unspecified"}]);
   assert.match(prompt,/Existing cookbook cuisines are "Spain", "United States", "West African"\./);
   assert.match(prompt,/Reuse an existing name exactly when it fits\. If none fits, use a new cuisine name/);
   assert.match(prompt,/Use "Unspecified" if the cuisine is unknown\./);
@@ -463,6 +463,7 @@ test("advance-prep imports use strict booleans and do not silently discard timin
   for(const advance_prep of ["true",1,null,{}]) {
     assert.throws(()=>parse(recipe({advance_prep})),/advance_prep must be a boolean/);
   }
+  assert.throws(()=>parse(recipe({cook_time_excludes_advance_wait:"true"})),/cook_time_excludes_advance_wait must be a boolean/);
   for(const advance_prep_note of [null,7,{},[]]) {
     assert.throws(()=>parse(recipe({advance_prep:true,advance_prep_note})),/advance_prep_note must be a string/);
   }
@@ -472,11 +473,22 @@ test("advance-prep imports use strict booleans and do not silently discard timin
   assert.equal(parse(recipe({steps:[{...recipe().steps[0],section:"Day before"}]})).advance_prep,false);
 });
 
+test("imports separate a legacy advance wait from cooking time and retain confirmed totals",()=>{
+  const {parse}=importer();
+  const legacy=recipe({advance_prep:true,advance_prep_note:"Soak for 1 day before cooking.",cook_time:1500});
+  const converted=parse(legacy);
+  assert.equal(converted.cook_time,60);
+  assert.equal(converted.advance_prep_note,legacy.advance_prep_note);
+  assert.equal(converted.cook_time_excludes_advance_wait,true);
+  assert.equal(parse({...legacy,cook_time_excludes_advance_wait:true}).cook_time,1500);
+});
+
 test("the schema 4 prompt describes sections, ingredient tags, Celsius and natural timing",()=>{
   const {api,parse}=importer();
   const prompt=api.getPrompt();
   assert.match(prompt,/- advance_prep: a boolean/);
   assert.match(prompt,/- advance_prep_note: optional string/);
+  assert.match(prompt,/- cook_time_excludes_advance_wait: set true with advance_prep true/);
   assert.match(prompt,/A section title alone does not imply advance prep/);
   assert.match(prompt,/separate amounts in different sections, retain those rows with unique explicit IDs/);
   assert.match(prompt,/Automatically add a tags array of useful alternate names for each ingredient/);
@@ -488,6 +500,7 @@ test("the schema 4 prompt describes sections, ingredient tags, Celsius and natur
   assert.match(prompt,/Use 30 for a 30-second whisk and 300 for a 5-minute simmer/);
   assert.match(prompt,/Include any heat level, oven temperature, or appliance power from the recipe in action/);
   assert.match(prompt,/total elapsed minutes as a positive integer.*Use 90 for 1 hour 30 minutes/);
+  assert.match(prompt,/cook_time: .*Count hands-on advance prep.*Exclude passive advance prep waits/);
   assert.match(prompt,/Write all temperatures in °C in step instructions, ingredient prep and advance prep notes/);
   assert.match(prompt,/Convert Fahrenheit using \(°F − 32\) × 5 ÷ 9/);
   assert.match(prompt,/with fan always 20°C below conventional/);
@@ -495,6 +508,8 @@ test("the schema 4 prompt describes sections, ingredient tags, Celsius and natur
   assert.match(prompt,/If the source gives only a fan setting, convert it to Celsius, round it to the nearest 10°C, and add 20°C for conventional/);
   assert.match(prompt,/350°F conventional becomes "180°C conventional or 160°C fan"/);
   assert.match(prompt,/Keep concrete times and ranges in natural text even when the step has a timer/);
+  assert.match(prompt,/For an advance prep step, set duration_seconds to the exact hands-on prep time given by the source, or 0 if no exact hands-on time is given/);
+  assert.match(prompt,/Keep the required wait in the action and advance_prep_note/);
   const sample=JSON.parse(/Example:\s*\n\x60{3}json\n([\s\S]*?)\n\x60{3}/.exec(prompt)[1]);
   assert.equal(sample.schema_version,4);
   assert.equal(sample.advance_prep,false);

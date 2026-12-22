@@ -271,18 +271,23 @@ test("public catalog reads see each successful public write without rescanning a
   post({action:"update",token,id:"recipe",recipe:{id:"recipe",pending:true}});
   post({action:"remove",token,id:"draft"});
   assert.deepEqual(refresh().data.recipes,[{...approved,canModify:false}]);
-  const recipe = {id:"published",title:"Latest recipe",image_paths:[],author:"private@example.test",creatorSub:"private-subject"};
+  const recipe = {id:"published",title:"Latest recipe",image_paths:[],author:"private@example.test",creatorSub:"private-subject",
+    cook_time:20,advance_prep:true,advance_prep_note:"Marinate overnight.",cook_time_excludes_advance_wait:true};
   assert.deepEqual(post({action:"create",token,recipe}),{ok:true,data:recipe});
-  const visible = {id:recipe.id,title:recipe.title,image_paths:[],canModify:false};
+  const visible = {id:recipe.id,title:recipe.title,image_paths:[],canModify:false,
+    cook_time:20,advance_prep:true,advance_prep_note:"Marinate overnight.",cook_time_excludes_advance_wait:true};
   assert.deepEqual(refresh().data.recipes.at(-1),visible);
-  assert.ok(post({action:"update",token,id:recipe.id,recipe:{...recipe,title:"Updated recipe"}}).ok);
-  assert.equal(refresh().data.recipes.at(-1).title,"Updated recipe");
+  assert.ok(post({action:"update",token,id:recipe.id,recipe:{...recipe,title:"Updated recipe",cook_time:25}}).ok);
+  const updated = {...visible,title:"Updated recipe",cook_time:25};
+  assert.deepEqual(refresh().data.recipes.at(-1),updated);
+  drive.rate.mock.mockImplementationOnce(()=>({...updated,rating:5,ratingCount:1,myRating:5}));
   const vote = post({action:"rate",token,id:recipe.id,rating:5,sub:"forged"});
   assert.equal(vote.data.myRating,5);
   assert.equal(drive.rate.mock.calls[0].arguments[0].sub,user.sub);
-  assert.deepEqual(refresh().data.recipes.at(-1),{...visible,rating:5,ratingCount:1});
-  assert.ok(post({action:"settings",token,draft:{categories:["Dinner"]}}).ok);
-  assert.deepEqual(refresh().data.settings,{categories:["Dinner"]});
+  assert.deepEqual(refresh().data.recipes.at(-1),{...updated,rating:5,ratingCount:1});
+  const settings = {categories:["Dinner"], meatTypeColors:{Vegetarian:"#225522"}};
+  assert.ok(post({action:"settings",token,draft:settings}).ok);
+  assert.deepEqual(refresh().data.settings,settings);
   assert.ok(post({action:"remove",token,id:recipe.id}).ok);
   assert.deepEqual(refresh().data.recipes,[{...approved,canModify:false}]);
   assert.equal(drive.exportCatalog.mock.callCount(),1);

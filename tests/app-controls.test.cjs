@@ -186,6 +186,7 @@ test("removing a permanent ingredient clears matching pending input while keepin
   assert.equal(input.value,"");
   assert.equal(input.validationMessage,"");
   assert.match(list.innerHTML,/<span>Pepper<\/span>/);
+  assert.match(list.innerHTML,/aria-label="Remove Pepper"><svg class="delete-icon"/);
   assert.doesNotMatch(list.innerHTML,/<span>Salt<\/span>/);
   assert.equal(updates,1);
 
@@ -203,14 +204,13 @@ test("removing a permanent ingredient clears matching pending input while keepin
 
 test("shared settings autosave serializes category reorders and preserves unrelated colors",async()=>{
   const write=deferred();
-  const original={categories:["Dinner","Breakfast","Dessert"],originColors:{Italy:"#009246",France:"#0055A4"}};
-  const shown={...original,originColors:{Italy:original.originColors.Italy}};
-  const first={...shown,categories:["Dessert","Dinner","Breakfast"]};
-  const latest={...first,categories:["Breakfast","Dessert","Dinner"],originColors:{Italy:"#112233"}};
+  const original={categories:["Dinner","Breakfast","Dessert"],meatTypeColors:{Pork:"#BE185D",Fish:"#0369A1"}};
+  const first={...original,categories:["Dessert","Dinner","Breakfast"]};
+  const latest={...first,categories:["Breakfast","Dessert","Dinner"],meatTypeColors:{...first.meatTypeColors,Pork:"#112233"}};
   const ui=controls({hash:"#/settings",connected:true,admin:true,cookbookSettings:original,saveCookbookSettings:()=>write.promise});
   const status=ui.node("cookbook-save-status");
   ui.node("retry-cookbook-save");
-  ui.api.queueCookbookSave(shown,first);
+  ui.api.queueCookbookSave(original,first);
   ui.api.queueCookbookSave(first,latest);
   assert.deepEqual(ui.cookbookWrites,[{...original,categories:first.categories}]);
   assert.match(status.textContent,/Saving/);
@@ -218,7 +218,7 @@ test("shared settings autosave serializes category reorders and preserves unrela
   await settle();
   assert.deepEqual(ui.cookbookWrites,[
     {...original,categories:first.categories},
-    {categories:latest.categories,originColors:{Italy:"#112233",France:"#0055A4"}}
+    {categories:latest.categories,meatTypeColors:{Pork:"#112233",Fish:"#0369A1"}}
   ]);
   assert.equal(status.textContent,"Cookbook settings saved.");
   assert.equal(ui.browserEvents.has("beforeunload"),false);

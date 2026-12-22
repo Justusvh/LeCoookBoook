@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createCatalog } from '../backend/catalog.mjs';
 import { createDriveStore, folderMimeType } from '../backend/drive-store.mjs';
+import CookbookSettings from '../frontend/cookbookSettings.js';
 
 const reader = {role:'reader', sub:'reader-123', email:'reader@gmail.com'};
 const writer = {role:'writer', sub:'writer-123', email:'writer@gmail.com'};
@@ -101,6 +102,7 @@ test('ordinary readers can list nested and legacy recipes and load associated im
   assert.deepEqual(recipes.map(result => [result.id,result.canModify]), [['old',false],['soup',false]]);
   assert.equal(Object.hasOwn(recipes.find(recipe => recipe.id === 'old'), 'author'), false);
   assert.ok(settings.categories.includes('Dinner'));
+  assert.deepEqual(settings.meatTypeColors, CookbookSettings.defaults().meatTypeColors);
   assert.deepEqual(await f.catalog.recipeImage(reader, 'soup', 'soup.png'), {mimeType:'image/png', bytes:png});
   assert.deepEqual(await f.catalog.background(reader, 'default.png'), {mimeType:'image/png', bytes:png});
   await rejects(f.catalog.recipeImage(reader, 'soup', 'private.png'), 404, 'assetNotFound');
@@ -119,7 +121,8 @@ test('guests see existing recipes from legacy and categorized folders without pr
   f.recipe('legacy-data', 'legacy', {id:'old', title:'Old family recipe', author:writer.email});
   const soup = {
     id:'soup', title:'Soup', schema_version:4, category:'Starter', origin:'France', cook_time:'25', servings:4,
-    advance_prep:true, advance_prep_note:'Soak overnight', rating:5, meat_type:'Vegetarian', pot_count:1, imageEmoji:'🍲',
+    advance_prep:true, advance_prep_note:'Soak overnight', cook_time_excludes_advance_wait:true,
+    rating:5, meat_type:'Vegetarian', pot_count:1, imageEmoji:'🍲',
     spicy:false, human:true, canModify:true, author:writer.email, creatorSub:writer.sub, driveFileId:'soup-data',
     ingredients:[{id:'tomato', name:'Tomato', quantity:'200 g', prep:'Chop', section:'Soup', tags:['tomatoes'], driveId:'ingredient-id'}],
     steps:[
@@ -130,7 +133,8 @@ test('guests see existing recipes from legacy and categorized folders without pr
     image_paths:['soup.png', 'https://photos.example.test/soup.jpg', '../private.png', 'https://user:pass@photos.example.test/private.jpg']
   };
   f.recipe('soup-data', 'soup', soup);
-  f.recipe('settings', 'cookbook-root', {schema_version:1, categories:['Starter'], originColors:{France:'#123456'}, owner:writer.email}, 'cookbook-settings.json');
+  f.recipe('settings', 'cookbook-root', {schema_version:1, categories:['Starter'],
+    meatTypeColors:{Vegetarian:'#a1b2c3'}, originColors:{France:'#123456'}, owner:writer.email}, 'cookbook-settings.json');
   f.add('soup-image', 'soup', 'image/png', 'soup.png', png);
   f.add('private-image', 'soup', 'image/png', 'private.png', png);
 
@@ -138,7 +142,8 @@ test('guests see existing recipes from legacy and categorized folders without pr
   assert.deepEqual(view, {
     recipes:[{id:'old', title:'Old family recipe', ingredients:[], steps:[], image_paths:[], canModify:false}, {
       id:'soup', title:'Soup', schema_version:4, category:'Starter', origin:'France', cook_time:'25', servings:4,
-      advance_prep:true, advance_prep_note:'Soak overnight', rating:5, meat_type:'Vegetarian', pot_count:1, imageEmoji:'🍲',
+      advance_prep:true, advance_prep_note:'Soak overnight', cook_time_excludes_advance_wait:true,
+      rating:5, meat_type:'Vegetarian', pot_count:1, imageEmoji:'🍲',
       spicy:false, human:true, canModify:false,
       ingredients:[{id:'tomato', name:'Tomato', quantity:'200 g', prep:'Chop', section:'Soup', tags:['tomatoes']}],
       steps:[
@@ -148,7 +153,8 @@ test('guests see existing recipes from legacy and categorized folders without pr
       ],
       image_paths:['soup.png', 'https://photos.example.test/soup.jpg']
     }],
-    settings:{schema_version:1, categories:['Starter'], originColors:{France:'#123456'}}
+    settings:{schema_version:1, categories:['Starter'],
+      meatTypeColors:{...CookbookSettings.defaults().meatTypeColors, Vegetarian:'#A1B2C3'}}
   });
   assert.deepEqual(await f.catalog.getSettings(null), view.settings);
   assert.deepEqual(await f.catalog.list(reader), view);
@@ -252,7 +258,8 @@ test('nested photo upload and move remain recoverable after a failed Drive folde
   const saved = await f.catalog.create(writer, draft);
   const [name] = saved.image_paths;
   assert.match(name, /^image-[a-f0-9]+\.png$/);
-  assert.ok((await f.catalog.getSettings(reader)).originColors.Japan);
+  assert.equal(saved.origin, 'Japan');
+  assert.equal([...f.files.values()].some(file => file.name === 'cookbook-settings.json'), false);
   const savedJson = [...f.files.values()].find(file => file.name === 'soup.json');
   const recipeFolder = f.files.get(savedJson.parents[0]);
   const dinner = recipeFolder.parents[0];
@@ -288,6 +295,7 @@ test('malformed renderable fields never get saved by a writer or an admin', asyn
   const valid = {id:'soup', title:'Soup', cook_time:20, ingredients:[{name:'Tomato', quantity:2}],
     steps:[{action:'Chop', ingredient_ids:['tomato'], duration_seconds:10}]};
   await rejects(f.catalog.create(admin, {...valid, cook_time:{minutes:20}}), 400, 'invalidRecipe');
+  await rejects(f.catalog.create(writer, {...valid, advance_prep:true, cook_time_excludes_advance_wait:'true'}), 400, 'invalidRecipe');
   await rejects(f.catalog.create(writer, {...valid, ingredients:[{name:['Tomato']}]}), 400, 'invalidRecipe');
   await rejects(f.catalog.create(writer, {...valid, steps:[{action:'Chop', ingredient_ids:'tomato'}]}), 400, 'invalidRecipe');
   assert.equal(f.requests.some(request => request.method !== 'GET'), false);
@@ -300,7 +308,8 @@ test('only earlier uniquely identified prepared components can be saved as step 
   const f = fixture(undefined, {publicCookbook:true});
   const make = {action:'Mix the dressing', produces:{id:'dressing', name:'Dressing'}};
   const use = {action:'Add the dressing', prepared_ids:['dressing']};
-  const input = {id:'salad', title:'Salad', steps:[make, use]};
+  const input = {id:'salad', title:'Salad', steps:[make, use], cook_time:15,
+    advance_prep:true, advance_prep_note:'Chill the dressing overnight.', cook_time_excludes_advance_wait:true};
   const invalidSteps = [
     [use, make],
     [make, make],
@@ -314,7 +323,13 @@ test('only earlier uniquely identified prepared components can be saved as step 
   }
   const saved = await f.catalog.create(writer, input);
   assert.deepEqual(saved.steps, input.steps);
-  assert.deepEqual((await f.catalog.list(reader)).recipes[0].steps, input.steps);
+  assert.equal(saved.cook_time_excludes_advance_wait, true);
+  const publicCopy = (await f.catalog.list(reader)).recipes[0];
+  assert.deepEqual(publicCopy.steps, input.steps);
+  assert.equal(publicCopy.cook_time_excludes_advance_wait, true);
+  const updated = await f.catalog.update(writer, input.id, {...input, advance_prep:false});
+  assert.equal(Object.hasOwn(updated, 'cook_time_excludes_advance_wait'), false);
+  assert.equal(Object.hasOwn((await f.catalog.list(reader)).recipes[0], 'cook_time_excludes_advance_wait'), false);
 });
 
 test('deleting a recipe in a mixed legacy folder leaves its other recipes and files in place', async () => {
@@ -369,9 +384,14 @@ test('admin settings preserve nonconflicting changes and reject stale edits to t
   const changed = {...baseline, categories:[...baseline.categories, 'Lunch']};
   await rejects(f.catalog.settings(writer, changed, baseline), 403, 'cookbookAdminRequired');
   await f.catalog.settings(admin, changed, baseline);
-  const updated = await f.catalog.settings(admin, {...baseline, originColors:{...baseline.originColors, Thailand:'#123456'}}, baseline);
-  assert.ok(updated.categories.includes('Lunch'));
-  assert.equal(updated.originColors.Thailand, '#123456');
+  const fishColor = {...baseline, meatTypeColors:{...baseline.meatTypeColors, Fish:'#12ab34'}};
+  const fishUpdated = await f.catalog.settings(admin, fishColor, baseline);
+  assert.deepEqual(fishUpdated, {...changed, meatTypeColors:{...baseline.meatTypeColors, Fish:'#12AB34'}});
+  const veganColor = {...baseline, meatTypeColors:{...baseline.meatTypeColors, Vegan:'#654321'}};
+  const updated = await f.catalog.settings(admin, veganColor, baseline);
+  assert.deepEqual(updated, {...fishUpdated, meatTypeColors:{...fishUpdated.meatTypeColors, Vegan:'#654321'}});
+  const conflictingFishColor = {...baseline, meatTypeColors:{...baseline.meatTypeColors, Fish:'#123456'}};
+  await rejects(f.catalog.settings(admin, conflictingFishColor, baseline), 409, 'cookbookSettingsConflict');
   await rejects(f.catalog.settings(admin, {...baseline, categories:['Tea']}, baseline), 409, 'cookbookSettingsConflict');
   assert.deepEqual(await f.catalog.getSettings(reader), updated);
 });

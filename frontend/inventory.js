@@ -23,7 +23,6 @@ const Inventory = (() => {
     ["unknown", "Unspecified"], ["notspecified", "Unspecified"]
   ]);
   const minorWords = new Set(["and", "of", "the", "de", "del", "la", "y"]);
-  const originPalette = ["#0369A1", "#047857", "#B45309", "#BE185D", "#6D28D9", "#B91C1C", "#0F766E", "#4338CA"];
   const categories = [
     {id:"veg",label:"Fruit & vegetables"},
     {id:"meat",label:"Meat"},
@@ -127,7 +126,7 @@ const Inventory = (() => {
     localStorage.setItem(HISTORY_KEY,JSON.stringify(getCookedHistory().filter(id=>id!==recipeId)));
   }
   function getDeviceSettings() {
-    const fallback = {theme:"system",originColors:{India:"#FF9933",France:"#0055A4",Italy:"#009246"}};
+    const fallback = {theme:"system"};
     try { return {...fallback,...JSON.parse(localStorage.getItem(SETTINGS_KEY))}; } catch { return fallback; }
   }
   function cachedAccountPreferences(session) {
@@ -196,39 +195,18 @@ const Inventory = (() => {
     const known = knownNames.find(label => originKey(label) === key);
     return known ? canonicalOrigin(known) : name;
   }
-  function defaultOriginColor(name) {
-    const key = originKey(name);
-    let index = 0;
-    for (const char of key) index = (index * 31 + char.codePointAt(0)) % originPalette.length;
-    return originPalette[index];
-  }
-  function originColors(recipes = []) {
-    const colors = new Map();
-    const configured = typeof CookbookSettings !== "undefined" ? CookbookSettings.get().originColors : getSettings().originColors;
-    for (const [name, color] of Object.entries(configured ?? {})) {
-      const label = originName(name, [...colors.keys()]);
-      if (label && (!colors.has(label) || cleanOrigin(name) === label)) colors.set(label, color);
+  function cuisineNames(recipes) {
+    const names = new Map();
+    for (const {origin} of recipes) {
+      const name = originName(origin);
+      const key = nameKey(name);
+      if (key && !names.has(key)) names.set(key, name);
     }
-    for (const recipe of recipes) {
-      const label = originName(recipe.origin, [...colors.keys()]);
-      if (label && !colors.has(label)) colors.set(label, defaultOriginColor(label));
-    }
-    return Object.fromEntries(colors);
-  }
-  function registerOrigin(value) {
-    if(typeof CookbookSettings !== "undefined") return CookbookSettings.registerOrigin(value);
-    const settings = getSettings();
-    const colors = originColors();
-    const label = originName(value, Object.keys(colors));
-    if (label && !Object.hasOwn(colors, label)) {
-      settings.originColors = {...colors, [label]: defaultOriginColor(label)};
-      saveSettings(settings);
-    }
-    return label;
+    return [...names.values()];
   }
   return {
     ingredients,categories,ingredientInfo,getCookedHistory,completeCooking,removeCookedRecipe,
-    getSettings,saveSettings,cachedAccountPreferences,setAccountPreferences,originKey,originName,originColors,registerOrigin
+    getSettings,saveSettings,cachedAccountPreferences,setAccountPreferences,originKey,originName,cuisineNames
   };
 })();
 

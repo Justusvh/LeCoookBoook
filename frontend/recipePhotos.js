@@ -197,7 +197,7 @@ const RecipePhotos = (() => {
         remove.type = "button";
         remove.className = "icon-button photo-remove";
         remove.setAttribute("aria-label", `Remove photo ${index + 1}`);
-        remove.textContent = "×";
+        remove.innerHTML = Forms.deleteIcon;
         remove.addEventListener("click", () => {
           if (busy) return;
           images.splice(index, 1);

@@ -78,7 +78,7 @@ test("the public cookbook accepts only selected guest reads and still checks sup
   const reader = {role:"reader", sub:"reader-id", email:"reader@example.test"};
   const auth = {authenticate:header => header === "Bearer reader-session" ? reader : authenticate(header)};
   const recipes = [{id:"soup", title:"Soup", canModify:false}];
-  const settings = {categories:["Dinner"], originColors:{}};
+  const settings = {categories:["Dinner"], meatTypeColors:{Vegetarian:"#123456"}};
   const actors = [];
   const catalog = {
     list(actor) { actors.push(actor); return {recipes, settings}; },
@@ -155,7 +155,7 @@ test("reader preferences are durable and private to the verified account", async
   assert.deepEqual(await saved.json(), {preferences:{...initial, theme:"dark"}});
   assert.deepEqual(await (await request(url, "another-account")).json(), {preferences:null});
 
-  const malformed = await request(url, "browser-one", {preferences:{originColors:{France:"#abc123"}}});
+  const malformed = await request(url, "browser-one", {preferences:{meatTypeColors:{Vegetarian:"#abc123"}}});
   assert.equal(malformed.status, 400);
   assert.equal((await malformed.json()).reason, "invalidPreferences");
   const forged = await request(url, "another-account", {subject:reader.sub, preferences:{theme:"light"}});

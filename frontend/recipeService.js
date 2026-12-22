@@ -157,6 +157,7 @@ const RecipeService = (() => {
       const note=changes.advance_prep===true && typeof changes.advance_prep_note==="string" ? changes.advance_prep_note.trim() : "";
       if(note) merged.advance_prep_note=note;
       else delete merged.advance_prep_note;
+      if(!changes.advance_prep) delete merged.cook_time_excludes_advance_wait;
     }
     return merged;
   }
@@ -476,33 +477,18 @@ const RecipeService = (() => {
     const remote=await readSharedCookbookSettings();
     assertDriveSession(session);
     const same=(first,second)=>JSON.stringify(first)===JSON.stringify(second);
-    const merged={...remote,originColors:{...remote.originColors}};
+    const merged={...remote,meatTypeColors:{...remote.meatTypeColors}};
     if(!same(proposed.categories,settingsBaseline.categories)) {
       if(!same(remote.categories,settingsBaseline.categories)&&!same(remote.categories,proposed.categories)) throw settingsConflict();
       merged.categories=proposed.categories;
     }
-    for(const name of new Set([...Object.keys(settingsBaseline.originColors),...Object.keys(proposed.originColors)])) {
-      const before=settingsBaseline.originColors[name],after=proposed.originColors[name];
+    for(const [name,after] of Object.entries(proposed.meatTypeColors)) {
+      const before=settingsBaseline.meatTypeColors[name];
       if(before===after) continue;
-      if(remote.originColors[name]!==before&&remote.originColors[name]!==after) throw settingsConflict();
-      if(after===undefined) delete merged.originColors[name]; else merged.originColors[name]=after;
+      if(remote.meatTypeColors[name]!==before&&remote.meatTypeColors[name]!==after) throw settingsConflict();
+      merged.meatTypeColors[name]=after;
     }
     return await publishCookbookSettings(CookbookSettings.normalize(merged,{strict:true}));
-  }
-  async function registerSharedCuisine(origin) {
-    const colors=settingsBaseline?.originColors||{};
-    const label=Inventory.originName(origin,Object.keys(colors));
-    if(!label||Object.hasOwn(colors,label)) return;
-    const session=driveSession;
-    const remote=await readSharedCookbookSettings();
-    assertDriveSession(session);
-    const registered=CookbookSettings.withOrigin(remote,label);
-    if(Object.keys(registered.originColors).length>Object.keys(remote.originColors).length) {
-      await publishCookbookSettings(registered);
-    } else {
-      CookbookSettings.set(remote);
-      settingsBaseline=JSON.parse(JSON.stringify(remote));
-    }
   }
   function recipeStorageName(recipe={}) {
     const source=recipe.title || recipe.id || "recipe";
@@ -817,8 +803,6 @@ const RecipeService = (() => {
     const merged=mergeRecipe(remote,recipe,changes);
     if(!changeHuman) preserveHumanMarker(merged,remote);
     recipe=CookbookSettings.normalizeRecipe(await withRecipeAuthor(merged,remote,changeHuman));
-    assertDriveSession(session);
-    await registerSharedCuisine(recipe.origin);
     assertDriveSession(session);
     const recipesFolderId=await findOrCreateFolder("recipes",rootFolderId);
     assertDriveSession(session);

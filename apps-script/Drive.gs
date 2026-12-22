@@ -9,12 +9,14 @@ const AppsScriptDrive = (() => {
   const formats = Object.freeze({"image/png":"png", "image/jpeg":"jpg", "image/gif":"gif", "image/webp":"webp", "image/avif":"avif"});
   const recipeText = ["title", "category", "origin", "cuisine", "meat_type", "imageEmoji", "advance_prep_note"];
   const recipeNumbers = ["schema_version", "cook_time", "servings", "pot_count"];
-  const recipeFlags = ["advance_prep", "spicy", "human"];
+  const recipeFlags = ["advance_prep", "cook_time_excludes_advance_wait", "spicy", "human"];
   const ingredientText = ["id", "name", "prep", "section"];
   const stepText = ["action", "stage", "heat", "section"];
   const stepNumbers = ["duration", "duration_seconds"];
   const defaultCategories = ["Dinner", "Breakfast", "Starter", "Dessert", "Drink", "Sauce", "Bread"];
-  const defaultColors = {India:"#FF9933", France:"#0055A4", Italy:"#009246"};
+  const defaultMeatTypeColors = {
+    Poultry:"#B45309", Beef:"#B91C1C", Pork:"#BE185D", Fish:"#0369A1", Vegetarian:"#4D7C0F", Vegan:"#047857"
+  };
   const maxPreferencesBytes = 65536;
   const colorRoles = ["instructions", "ingredients", "temperature", "time"];
   const colorModes = ["light", "dark"];
@@ -254,11 +256,11 @@ const AppsScriptDrive = (() => {
   }
 
   function settingShape(value, strict = false) {
-    const invalidSettings = () => failure(strict ? 400 : 502, "invalidCookbookSettings", "Use valid category names and cuisine colors.");
+    const invalidSettings = () => failure(strict ? 400 : 502, "invalidCookbookSettings", "Use valid category names and meat type colors.");
     if (!object(value) || (value.schema_version !== undefined && value.schema_version !== 1)) throw invalidSettings();
     const categories = value.categories === undefined ? defaultCategories : value.categories;
-    const originColors = value.originColors === undefined ? defaultColors : value.originColors;
-    if (!textList(categories) || !object(originColors)) throw invalidSettings();
+    const overrides = value.meatTypeColors === undefined ? {} : value.meatTypeColors;
+    if (!textList(categories) || !object(overrides)) throw invalidSettings();
     const names = new Map();
     for (const item of categories) {
       const label = item.normalize("NFKC").trim().replace(/\s+/g, " ");
@@ -266,11 +268,12 @@ const AppsScriptDrive = (() => {
       const key = label.toLowerCase();
       if (key !== "uncategorized" && !names.has(key)) names.set(key, label);
     }
-    const colors = Object.entries(originColors).map(([name, color]) => {
-      if (!name.trim() || !text(color) || !/^#[a-f0-9]{6}$/i.test(color)) throw invalidSettings();
-      return [name, color.toUpperCase()];
-    });
-    return {schema_version:1, categories:[...names.values()], originColors:Object.fromEntries(colors)};
+    const meatTypeColors = {...defaultMeatTypeColors};
+    for (const [name, color] of Object.entries(overrides)) {
+      if (!has(defaultMeatTypeColors, name) || !text(color) || !/^#[a-f0-9]{6}$/i.test(color)) throw invalidSettings();
+      meatTypeColors[name] = color.toUpperCase();
+    }
+    return {schema_version:1, categories:[...names.values()], meatTypeColors};
   }
 
   function readSettings(root) {
@@ -420,6 +423,7 @@ const AppsScriptDrive = (() => {
       recipe.creatorSub = actor.sub;
     }
     if (!recipe.advance_prep || !recipe.advance_prep_note?.trim()) delete recipe.advance_prep_note;
+    if (recipe.advance_prep !== true) delete recipe.cook_time_excludes_advance_wait;
     delete recipe.canModify;
     delete recipe.pending;
     return recipe;
