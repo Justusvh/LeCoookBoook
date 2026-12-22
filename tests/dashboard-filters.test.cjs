@@ -525,22 +525,24 @@ test("the one-hour filter label keeps the inclusive 60-minute threshold",()=>{
   assert.deepEqual(page.ids(),["timed-59","timed-60"]);
 });
 
-test("shortest-first order uses displayed cooking times within each category",()=>{
+test("recipes default to title order within each category and can sort by displayed cooking time",()=>{
   const page=dashboard([
     recipe("untimed",{cook_time:undefined}),
-    recipe("slow-starter",{category:"Starter",cook_time:30}),
+    recipe("slow-starter",{title:"Apple soup",category:"Starter",cook_time:30}),
     recipe("slow-dinner",{cook_time:90}),
     recipe("marinated",{cook_time:155,advance_prep:true,advance_prep_note:"Marinate for 2 hours"}),
     recipe("invalid",{cook_time:-5}),
     recipe("z-fast-dinner",{cook_time:"20"}),
     recipe("a-fast-dinner",{cook_time:20}),
-    recipe("fast-starter",{category:"Starter",cook_time:10}),
+    recipe("fast-starter",{title:"Zucchini salad",category:"Starter",cook_time:10}),
     recipe("no-cook",{cook_time:0})
   ]);
-  const original=["untimed","slow-dinner","marinated","invalid","z-fast-dinner","a-fast-dinner","no-cook","slow-starter","fast-starter"];
+  const alphabetical=["a-fast-dinner","invalid","marinated","no-cook","slow-dinner","untimed","z-fast-dinner","slow-starter","fast-starter"];
   const shortestFirst=["no-cook","z-fast-dinner","a-fast-dinner","marinated","slow-dinner","untimed","invalid","fast-starter","slow-starter"];
   const app=page.element("app");
-  assert.deepEqual(cardIds(page.render()),original);
+  const initial=page.render();
+  assert.match(initial,/<option value="title-asc" selected>Alphabetical<\/option>/);
+  assert.deepEqual(cardIds(initial),alphabetical);
 
   const sort=page.element("recipe-sort");
   sort.value="time-asc";
@@ -557,9 +559,9 @@ test("shortest-first order uses displayed cooking times within each category",()
   assert.match(app.innerHTML,/<option value="time-asc" selected>/);
   assert.deepEqual(cardIds(app.innerHTML),shortestFirst);
 
-  sort.value="default";
+  sort.value="title-asc";
   sort.fire("change");
-  assert.deepEqual(cardIds(app.innerHTML),original);
+  assert.deepEqual(cardIds(app.innerHTML),alphabetical);
 });
 
 test("pot filters use recorded counts and skip unknown values",() => {

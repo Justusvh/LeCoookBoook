@@ -1,7 +1,7 @@
 const App = (() => {
   const app=document.getElementById("app");
   const appInstall=typeof AppInstall==="undefined"?null:AppInstall;
-  let recipes=[], layout="grid", recipeSort="default", driveConnected=false, connectingDrive=false, filter={search:"",category:[],time:[],rating:[],cuisine:[],meat:[],pots:[]};
+  let recipes=[], layout="grid", recipeSort="title-asc", driveConnected=false, connectingDrive=false, filter={search:"",category:[],time:[],rating:[],cuisine:[],meat:[],pots:[]};
   let draftCheck=null, renderedHash=null, routeIndex=0, cookActionObserver=null;
   const pendingRatings=new Map();
   const manualRecipeDrafts=new Map();
@@ -400,9 +400,10 @@ const App = (() => {
     }));
     const filtered=searchMatches.filter(item=>item.excludedBy.length===0);
     const groups=categories.map(category=>({category,items:filtered.filter(item=>item.category===category)})).filter(group=>group.items.length);
-    if(recipeSort==="time-asc") {
-      for(const {items} of groups) items.sort((a,b)=>(a.cookMinutes-b.cookMinutes)||0);
-    }
+    const compareRecipes=recipeSort==="time-asc"
+      ? (a,b)=>(a.cookMinutes-b.cookMinutes)||0
+      : (a,b)=>Forms.displayText(a.recipe.title).localeCompare(Forms.displayText(b.recipe.title));
+    for(const {items} of groups) items.sort(compareRecipes);
     const filterMenus=Object.entries(filterGroups).map(([key,{label,options,matches}])=>{
       const compatible=searchMatches.filter(item=>item.excludedBy.every(group=>group===key));
       const visible=[...new Set([...options,...filter[key]])].filter(value=>
@@ -427,7 +428,7 @@ const App = (() => {
           </div>
           <div class="layout-toggle"><button id="grid-layout" class="${layout==="grid"?"active":""}" aria-label="Grid view">▦</button><button id="list-layout" class="${layout==="list"?"active":""}" aria-label="List view">☷</button></div>
           <select class="input recipe-sort" id="recipe-sort" aria-label="Sort recipes">
-            <option value="default" ${recipeSort==="default"?"selected":""}>Cookbook order</option>
+            <option value="title-asc" ${recipeSort==="title-asc"?"selected":""}>Alphabetical</option>
             <option value="time-asc" ${recipeSort==="time-asc"?"selected":""}>Shortest cook time</option>
           </select>
         </div>
@@ -1176,7 +1177,7 @@ const App = (() => {
   function helpTopicContent(topic,{shortcuts=false}={}) {
     switch(topic) {
       case "home":
-        return helpCard("Finding recipes",`<p>Search by recipe name, cuisine, or category. Open <strong>Filters</strong> to narrow results by time, rating, or other details. Use <strong>Clear filters</strong> to remove the selected filters. Choose <strong>Shortest cook time</strong> to sort recipes within each category.</p>
+        return helpCard("Finding recipes",`<p>Search by recipe name, cuisine, or category. Open <strong>Filters</strong> to narrow results by time, rating, or other details. Use <strong>Clear filters</strong> to remove the selected filters. Recipes appear alphabetically within each category. Choose <strong>Shortest cook time</strong> to change the order.</p>
           <p>Switch between <strong>Grid view</strong> and <strong>List view</strong> next to the search box. Select a recipe to see its ingredients and steps.</p>
           ${canAddRecipe()?"<p>Choose <strong>Add Recipe</strong> to import a recipe or enter one manually.</p>":""}
           ${appInstall?.available()?'<button class="button button-ghost" type="button" data-install-entry aria-haspopup="dialog">Add to Home Screen</button>':""}`);
