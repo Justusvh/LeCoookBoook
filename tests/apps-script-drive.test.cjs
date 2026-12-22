@@ -30,6 +30,7 @@ function fixture() {
   let onSleep = () => {};
   const items = new Map();
   const cached = new Map();
+  const cacheLifetimes = new Map();
   const properties = new Map();
 
   function iterator(items) {
@@ -86,6 +87,7 @@ function fixture() {
   }
 
   const context = {
+    cookbookCatalogCacheSeconds:15 * 60,
     Date:class extends Date { static now() { return now; } },
     DriveApp:{Access:{PRIVATE:"PRIVATE"}, getFileById:id => lookup(id, true), getFolderById:id => lookup(id, false)},
     Utilities:{
@@ -101,7 +103,12 @@ function fixture() {
       }
     },
     CacheService:{getScriptCache:() => ({
-      putAll(values) { for (const [key, value] of Object.entries(values)) cached.set(key, value); },
+      putAll(values, seconds) {
+        for (const [key, value] of Object.entries(values)) {
+          cached.set(key, value);
+          cacheLifetimes.set(key, seconds);
+        }
+      },
       put:(key, value) => cached.set(key, value),
       get:key => cached.get(key) || null
     })},
@@ -123,13 +130,14 @@ function fixture() {
   add("drafts", "Private contributions", "root");
   add("outside", "Unrelated Drive folder", "root");
   return {
-    items, blob, cached, storage:context.storage, folder:(id, parent, name = id) => add(id, name, parent),
+    items, blob, cached, cacheLifetimes, storage:context.storage, folder:(id, parent, name = id) => add(id, name, parent),
     put:(id, parent, name, contents, type = "application/json") => add(id, name, parent,
       blob(type === "application/json" ? JSON.stringify(contents) : contents, type, name)),
     fail:predicate => { failWrite = predicate; },
     onSleep:callback => { onSleep = callback; },
     properties, propertySweeps:() => propertySweeps,
     now:() => now,
+    advanceTime:milliseconds => { now += milliseconds; },
     advanceDay:() => { now += 86400000; return Math.floor(now / 86400000); }
   };
 }
@@ -346,6 +354,75 @@ test("exports the existing flat and nested cookbook with only linked photos and 
   denied(() => f.storage.exportPhoto(config, recipeId, name, refreshed.key), 409, "photoChanged");
 });
 
+test("an evicted public photo location is recovered without scanning the cookbook", () => {
+  const f = fixture();
+  const folder = f.folder("soup-folder", "cookbook");
+  const recipe = {id:"soup", title:"Soup", image_paths:["soup.png"]};
+  const file = f.put("recipe", folder.id, "recipe.json", recipe);
+  const photo = f.put("photo", folder.id, "soup.png", png, "image/png");
+  const {assets:[{recipeId, name, key}]} = f.storage.exportCatalog(config);
+  assert.deepEqual([...f.cacheLifetimes].filter(([key]) => key.startsWith("export-")).map(([, seconds]) => seconds), [900]);
+  const index = [...f.items.values()].find(item => item.name.startsWith("published-photo-locations-"));
+  assert.equal(index.parent, config.draftsFolderId);
+  const indexedAt = index.updated;
+  f.advanceTime(1000);
+  f.storage.exportCatalog(config);
+  assert.equal(index.updated, indexedAt);
+
+  let scans = 0;
+  f.items.get("cookbook").getFiles = () => { scans++; throw new Error("Unexpected cookbook scan"); };
+  f.cached.clear();
+  assert.deepEqual(plain(f.storage.exportPhoto(config, recipeId, name, key)), {mimeType:"image/png", base64:png.toString("base64")});
+  assert.equal([...f.cached.keys()].filter(key => key.startsWith("export-")).length, 1);
+  denied(() => f.storage.exportPhoto(config, "unknown", name, key), 404, "assetNotFound");
+
+  f.cached.clear();
+  photo.updated++;
+  denied(() => f.storage.exportPhoto(config, recipeId, name, key), 409, "photoChanged");
+  photo.updated--;
+  file.setContent(JSON.stringify({...recipe, image_paths:[]}));
+  denied(() => f.storage.exportPhoto(config, recipeId, name, key), 404, "assetNotFound");
+  file.setContent(JSON.stringify(recipe));
+  const backgrounds = f.folder("backgrounds", config.driveFolderId);
+  folder.parent = backgrounds.id;
+  denied(() => f.storage.exportPhoto(config, recipeId, name, key), 404, "assetNotFound");
+  folder.parent = config.draftsFolderId;
+  denied(() => f.storage.exportPhoto(config, recipeId, name, key), 404, "assetNotFound");
+  folder.parent = config.driveFolderId;
+  f.items.get(config.draftsFolderId).editors.push("invited@example.test");
+  denied(() => f.storage.exportPhoto(config, recipeId, name, key), 404, "assetNotFound");
+  assert.equal(scans, 0);
+});
+
+test("an unchanged newer catalog scan protects the durable photo index from an older scan", () => {
+  const f = fixture();
+  const currentFolder = f.folder("current-folder", "cookbook");
+  const olderFolder = f.folder("older-folder", "cookbook");
+  const current = f.put("current-recipe", currentFolder.id, "recipe.json", {id:"soup", title:"Soup", image_paths:["soup.png"]});
+  const older = f.put("older-recipe", "outside", "recipe.json", {id:"soup", title:"Soup", image_paths:["soup.png"]});
+  f.put("current-photo", currentFolder.id, "soup.png", png, "image/png");
+  f.put("older-photo", olderFolder.id, "soup.png", png, "image/png");
+  const currentAsset = f.storage.exportCatalog(config).assets[0];
+
+  f.advanceTime(1000);
+  current.parent = "outside";
+  older.parent = olderFolder.id;
+  const readOlderPhoto = olderFolder.getFilesByName;
+  olderFolder.getFilesByName = function(name) {
+    older.parent = "outside";
+    current.parent = currentFolder.id;
+    f.advanceTime(1000);
+    assert.deepEqual(plain(f.storage.exportCatalog(config).assets), [plain(currentAsset)]);
+    return readOlderPhoto.call(this, name);
+  };
+  assert.notEqual(f.storage.exportCatalog(config).assets[0].key, currentAsset.key);
+
+  f.cached.clear();
+  f.items.get("cookbook").getFiles = () => { throw new Error("Unexpected cookbook scan"); };
+  const {recipeId, name, key} = currentAsset;
+  assert.deepEqual(plain(f.storage.exportPhoto(config, recipeId, name, key)), {mimeType:"image/png", base64:png.toString("base64")});
+});
+
 test("recipe photo reads use a smaller Drive thumbnail with its own MIME type", () => {
   const f = fixture();
   f.folder("soup-folder", "cookbook");
@@ -499,6 +576,8 @@ test("photo metadata from a new save matches a fresh public Drive scan", () => {
   const getFiles = root.getFiles;
   root.getFiles = () => { throw new Error("The indexed photo should not need a catalog scan"); };
   assert.deepEqual(plain(f.storage.exportPhoto(config, saved.id, name, key)), {mimeType:"image/png", base64:png.toString("base64")});
+  f.cached.clear();
+  assert.deepEqual(plain(f.storage.exportPhoto(config, saved.id, name, key)), {mimeType:"image/png", base64:png.toString("base64")});
   root.getFiles = getFiles;
   assert.deepEqual(plain(f.storage.exportCatalog(config).assets), photoAssets);
 });
@@ -575,6 +654,59 @@ test("legacy drafts stay private and still require an explicit admin approval", 
   assert.equal(f.storage.list(duplicateEmail, config).recipes[0].canModify, false);
   assert.equal(f.storage.exportCatalog(config).recipes[0].title, "Chopped garden salad");
   assert.equal(f.storage.exportCatalog(config).assets[0].name, "salad.png");
+});
+
+test("the public scan warms private contributor metadata without adding it to the public catalog", () => {
+  const f = fixture();
+  const {storage} = f;
+  const source = f.put("owner-file", "cookbook", "recipe.json", {
+    id:"soup", title:"Soup", author:writer.email, creatorSub:writer.sub,
+    ratings:{[writer.sub]:4, [other.sub]:2}, image_paths:["missing.png"]
+  });
+  const catalog = plain(storage.exportCatalog(config));
+  assert.equal(catalog.recipes[0].rating, 3);
+  for (const secret of [writer.email, writer.sub, other.sub, source.id]) {
+    assert.equal(JSON.stringify(catalog).includes(secret), false);
+  }
+  f.items.get("cookbook").getFiles = () => { throw new Error("Warm contributor metadata should avoid a recipe scan"); };
+  assert.deepEqual(plain(storage.contributorOverlay(writer, config)), {
+    recipes:[{id:"soup", canModify:true, myRating:4, image_paths:["missing.png"]}], drafts:[]
+  });
+  assert.deepEqual(plain(storage.contributorOverlay(other, config)), {
+    recipes:[{id:"soup", canModify:false, myRating:2}], drafts:[]
+  });
+  assert.deepEqual(plain(storage.contributorOverlay(admin, config)), {
+    recipes:[{id:"soup", canModify:true, author:writer.email, image_paths:["missing.png"]}], drafts:[]
+  });
+  denied(() => storage.contributorOverlay(reader, config), 403, "readerOnly");
+});
+
+test("contributor metadata follows publication revisions and checks draft visibility on each refresh", () => {
+  const f = fixture();
+  const {storage} = f;
+  const initial = {...config, publicRevision:"first"};
+  const changed = {...config, publicRevision:"second"};
+  const source = f.put("published", "cookbook", "recipe.json", {
+    id:"soup", title:"Soup", author:writer.email, ratings:{[writer.sub]:3}
+  });
+  storage.exportCatalog(initial);
+  source.setContent(JSON.stringify({id:"soup", title:"Soup", author:writer.email, ratings:{[writer.sub]:5}}));
+  f.put("duplicate", "cookbook", "same-recipe.json", {id:"soup", title:"Another soup"});
+  legacyDraft(f, {id:"soup", title:"Private soup draft"}, source);
+  legacyDraft(f, {id:"new", title:"New private dish"});
+
+  const writerView = plain(storage.contributorOverlay(writer, changed));
+  assert.deepEqual(writerView.recipes,[{id:"soup", canModify:false, myRating:5}]);
+  assert.deepEqual(writerView.drafts.map(({id, canModify}) => ({id, canModify})),
+    [{id:"soup", canModify:false}, {id:"new", canModify:true}]);
+  assert.deepEqual(plain(storage.contributorOverlay(other, changed)), {
+    recipes:[{id:"soup", canModify:false}], drafts:[]
+  });
+  assert.equal(storage.contributorOverlay(admin, changed).drafts[0].author, writer.email);
+
+  storage.update(writer, "new", {id:"new", title:"Updated private dish"}, changed);
+  f.items.get("cookbook").getFiles = () => { throw new Error("Draft visibility should only need private records"); };
+  assert.equal(storage.contributorOverlay(writer, changed).drafts.find(draft => draft.id === "new").title, "Updated private dish");
 });
 
 test("account preferences are private to the verified subject and merge changes without replacing existing settings", () => {

@@ -65,8 +65,7 @@ const App = (() => {
     if(managed) {
       DriveOAuthCache.clear();
       managedCatalogStatus="loading";
-      if(appsScriptDrive()) void CookbookConnection.recordVisit();
-      route();
+      if(!appsScriptDrive()) route();
       await connectManagedOnLoad(handoff,{cached});
       return;
     }
@@ -218,7 +217,8 @@ const App = (() => {
     return driveConnected?"Connected. New saves go to Google Drive.":"Connect Drive to save recipes to the shared folder.";
   }
   function signInBusy() {
-    return connectingDrive||savingSettings||Boolean(sendingAccountPreferences)||managedCatalogStatus==="loading";
+    return connectingDrive||savingSettings||Boolean(sendingAccountPreferences)||
+      (!appsScriptDrive()&&managedCatalogStatus==="loading");
   }
   function updateDriveButton() {
     for(const id of ["drive-auth","settings-drive-auth"]) {
@@ -2350,9 +2350,10 @@ const App = (() => {
     script.onerror=()=>{ script.remove(); };
     document.head.appendChild(script);
   }
-  async function loadAccountPreferences(authorization) {
+  async function loadAccountPreferences(authorization,restored) {
     try {
-      const result=await CookbookConnection.request("/api/preferences",{token:authorization.token});
+      const result=restored===undefined?await CookbookConnection.request("/api/preferences",{token:authorization.token}):restored;
+      if(result===null) throw new Error("Could not load preferences.");
       if(managedAuthorization?.token!==authorization.token) return;
       useAccountPreferences(result,authorization);
       applyTheme();
@@ -2376,19 +2377,23 @@ const App = (() => {
     const browsing=publicCatalog&&loadManagedGuest(publicCatalog);
     let guestFallback=false, writeUnavailable=false, reader=false, preferencesLoad;
     try {
-      let authorization=cached||await CookbookConnection.exchange(handoff);
+      let authorization=cached, bootstrap;
+      if(appsScriptDrive()) {
+        managedAuthorization=cached;
+        bootstrap=cached?await CookbookConnection.restoreContributor(cached):await CookbookConnection.exchange(handoff,{bootstrap:true});
+        if(cached&&managedAuthorization!==cached) return;
+        authorization=bootstrap.authorization;
+      } else if(!authorization) authorization=await CookbookConnection.exchange(handoff);
       managedAuthorization=authorization;
-      if(appsScriptDrive()&&cached) {
-        authorization=await CookbookConnection.contributorIdentity(cached);
-        if(managedAuthorization!==cached) return;
-        managedAuthorization=authorization;
-      }
       reader=appsScriptReader();
-      preferencesLoad=loadAccountPreferences(authorization);
+      preferencesLoad=loadAccountPreferences(authorization,bootstrap?.preferences);
       if(reader) {
         if(!browsing) resetManagedCatalog();
       } else {
-        recipes=await RecipeService.initManaged(authorization,{publicCatalog:browsing&&browsing.then(()=>publicCatalog)});
+        recipes=await RecipeService.initManaged(authorization,{
+          publicCatalog:browsing&&browsing.then(()=>publicCatalog),
+          overlay:bootstrap?.overlay
+        });
         driveConnected=true;
         managedCatalogStatus="available";
       }
@@ -2444,6 +2449,7 @@ const App = (() => {
       if(error.reason==="driveSessionChanged") return;
       managedCatalogStatus=driveErrorStatus(error)===401?"private":"error";
     }
+    if(appsScriptDrive()) void CookbookConnection.recordVisit();
     updateDriveButton();
     refreshViewAfterDriveConnection();
   }
@@ -2505,7 +2511,7 @@ const App = (() => {
     catch(error) { leavingForGoogle=false; connectingDrive=false; updateDriveButton(); toast(error.message); }
   }
   function connectDrive() {
-    if(connectingDrive||managedCatalogStatus==="loading") return;
+    if(connectingDrive||(!appsScriptDrive()&&managedCatalogStatus==="loading")) return;
     if(pendingRatings.size||savingSettings||sendingAccountPreferences||anyRecipeWritePending()) {
       toast("Wait for the current save to finish, then connect to Google Drive.");
       return;

@@ -45,6 +45,8 @@ Run this in Bash with `curl` and `jq`. The output is the public catalog's `data`
 
 Apps Script caches the public catalog and updates it when a recipe changes through the app, including newly uploaded photos. A cold cache can trigger a fresh Drive scan. Edits made directly in Drive can take up to 15 minutes to appear. [Apps Script quotas](https://developers.google.com/apps-script/guides/services/quotas)
 
+On refresh, the browser displays its saved public recipes and checks the catalog version before downloading a new copy. Photos missing from the browser cache load after that check. If Apps Script evicts a photo lookup, the web app reads its generated index in the private contributions folder and checks the linked recipe and photo in Drive.
+
 For measurement audits, compare each stored quantity with its Metric and Imperial rendering using `RecipeUnits.formatRecipeQuantity(quantity, system, 1, ingredient)`. Use the headless Node setup in the [unit tests](../tests/recipe-units.test.cjs) so the formatter has the ingredient catalogue available. Compare quantities in prep notes and steps with the ingredient list. Dry or unknown ingredients can retain cups in both modes when the catalogue has no weight reference.
 
 ## Set up the Drive owner account

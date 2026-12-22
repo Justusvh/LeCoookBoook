@@ -3,7 +3,7 @@ const {readFileSync} = require("node:fs");
 const {join} = require("node:path");
 const {test} = require("node:test");
 const {runInNewContext} = require("node:vm");
-const {randomBytes} = require("node:crypto");
+const {createHash, randomBytes} = require("node:crypto");
 const {gzipSync, gunzipSync} = require("node:zlib");
 
 const source = ["Code.gs","Members.gs"].map(file=>readFileSync(join(__dirname,"../apps-script",file),"utf8")).join("\n");
@@ -25,6 +25,10 @@ function routes(t, role = "writer") {
   const identity = {sub:user.sub,email:user.email,authoritative:true};
   const drive = {
     list:t.mock.fn(()=>({recipes:[]})),
+    sessionDetails:t.mock.fn(actor=>({
+      preferences:{preferences:null},
+      overlay:actor.role === "reader" ? null : {recipes:[{id:"soup",canModify:true}],drafts:[]}
+    })),
     create:t.mock.fn(recipeWrite((_actor, recipe)=>recipe)),
     update:t.mock.fn(recipeWrite((_actor, _id, recipe)=>recipe)),
     confirmSave:t.mock.fn(()=>null),
@@ -73,6 +77,9 @@ function routes(t, role = "writer") {
     Date:class extends Date { static now() { return now; } },
     Utilities:{
       newBlob:blob,getUuid:()=>String(++version),
+      Charset:{UTF_8:"utf8"}, DigestAlgorithm:{SHA_256:"sha256"},
+      computeDigest:(algorithm,value,encoding)=>createHash(algorithm).update(value,encoding).digest(),
+      base64EncodeWebSafe:bytes=>Buffer.from(bytes).toString("base64url"),
       gzip:value=>blob(gzipSync(value.getBytes())),
       ungzip:value=>blob(gunzipSync(value.getBytes())),
       base64Encode:bytes=>Buffer.from(bytes).toString("base64"),
@@ -278,6 +285,28 @@ test("preference routes use the signed-in reader's identity and preserve the war
   assert.equal(drive.exportCatalog.mock.callCount(),1);
 });
 
+test("session bootstrap resolves account preferences and contributor access in one verified request", t => {
+  const {post, drive} = routes(t);
+  const restored = post({action:"session", token, bootstrap:true, actor:{role:"admin"}});
+  assert.equal(restored.data.actor.role, "writer");
+  assert.deepEqual(restored.data.preferences, {preferences:null});
+  assert.deepEqual(restored.data.overlay, {recipes:[{id:"soup",canModify:true}],drafts:[],catalogRevision:"initial"});
+  assert.equal(drive.sessionDetails.mock.calls[0].arguments[0].sub, "verified-subject");
+  assert.equal(drive.sessionDetails.mock.calls[0].arguments[0].authoritative, true);
+  assert.equal(drive.list.mock.callCount(), 0);
+
+  assert.equal(post({action:"session", token:"invalid", bootstrap:true}).status, 401);
+  assert.equal(drive.sessionDetails.mock.callCount(), 1);
+  drive.sessionDetails.mock.mockImplementation(() => { throw new Error("Drive unavailable"); });
+  const withoutDrive = post({action:"session", token, bootstrap:true}).data;
+  assert.equal(withoutDrive.actor.role, "writer");
+  assert.equal(withoutDrive.preferences, null);
+  assert.equal(withoutDrive.overlay, null);
+
+  const reader = routes(t, "reader");
+  assert.equal(reader.post({action:"session", token, bootstrap:true}).data.overlay, null);
+});
+
 test("visitor submissions are anonymous and totals use the verified session", t => {
   const {post, user, drive, fake} = routes(t,"admin");
   const visitorId = "93a89ee8-44ed-4db4-b000-640574d0d480";
@@ -303,6 +332,39 @@ test("a larger public catalog can be read from multiple cache entries", t => {
   assert.ok(Object.keys(cached).some(key=>key.endsWith(":1")));
   assert.deepEqual(post({action:"publicCatalog"}).data.recipes,[recipe]);
   assert.equal(drive.exportCatalog.mock.callCount(),1);
+});
+
+test("the public snapshot version tracks changes from saves and fresh Drive scans", t => {
+  const {post,drive,tick} = routes(t);
+  const refresh = (snapshotVersion = null) => {
+    const response = post({action:"publicCatalog", snapshotVersion});
+    assert.equal(response.ok,true);
+    return response.data;
+  };
+  const recipe = {id:"new",title:"New recipe",image_paths:[]};
+  const initial = refresh();
+  assert.match(initial.snapshotVersion,/^[A-Za-z0-9_-]{43}$/);
+  assert.deepEqual(initial.recipes,[]);
+  assert.deepEqual(refresh(initial.snapshotVersion),{unchanged:true,snapshotVersion:initial.snapshotVersion,catalogRevision:"initial"});
+  assert.equal(drive.exportCatalog.mock.callCount(),1);
+
+  tick(15*60*1000);
+  assert.deepEqual(refresh(initial.snapshotVersion),{unchanged:true,snapshotVersion:initial.snapshotVersion,catalogRevision:"initial"});
+  assert.equal(drive.exportCatalog.mock.callCount(),2);
+
+  assert.ok(post({action:"create",token,recipe}).ok);
+  const saved = refresh(initial.snapshotVersion);
+  assert.notEqual(saved.snapshotVersion,initial.snapshotVersion);
+  assert.deepEqual(saved.recipes,[{...recipe,canModify:false}]);
+  assert.equal(drive.exportCatalog.mock.callCount(),2);
+
+  tick(15*60*1000);
+  const editedInDrive = {...recipe,title:"Edited in Drive",canModify:false};
+  drive.exportCatalog.mock.mockImplementation(()=>({assets:[],recipes:[editedInDrive],settings:{categories:["Soup"]}}));
+  const fresh = refresh(saved.snapshotVersion);
+  assert.notEqual(fresh.snapshotVersion,saved.snapshotVersion);
+  assert.deepEqual(fresh.recipes,[editedInDrive]);
+  assert.equal(drive.exportCatalog.mock.callCount(),3);
 });
 
 test("public catalog reads see each successful public write without rescanning a warm catalog", t => {

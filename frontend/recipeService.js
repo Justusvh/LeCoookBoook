@@ -1071,7 +1071,7 @@ const RecipeService = (() => {
     CookbookSettings.set(settings,{persist:Boolean(authorization)});
     settingsBaseline=settings;
   }
-  async function initManaged(authorization=null,{publicCatalog=null}={}) {
+  async function initManaged(authorization=null,{publicCatalog=null,overlay=null}={}) {
     // Serve cached public recipes while the live result or the signed-in catalog loads.
     if(!authorization||!publicCatalog) disconnectDrive();
     if(!authorization&&appsScriptMode()) {
@@ -1086,13 +1086,31 @@ const RecipeService = (() => {
         } catch { /* A newer catalog will replace an unreadable browser copy. */ }
       }
     }
-    return listManaged(authorization,publicCatalog);
+    return listManaged(authorization,publicCatalog,overlay);
   }
-  async function listManaged(authorization=managedSession,publicCatalog=null) {
+  function applyContributorOverlay(snapshot,overlay) {
+    const recipes=new Map(snapshot.recipes.map(recipe=>[recipe.id,recipe]));
+    for(const entry of overlay.recipes) {
+      const recipe=recipes.get(entry.id);
+      if(recipe) recipes.set(entry.id,{...recipe,...entry});
+    }
+    for(const draft of overlay.drafts) recipes.set(draft.id,draft);
+    return {recipes:[...recipes.values()],settings:snapshot.settings};
+  }
+  async function listManaged(authorization=managedSession,publicCatalog=null,overlay=null) {
     const session=driveSession;
-    const catalog=publicCatalog&&!authorization?publicCatalog:managedRequest("/api/cookbook",{},authorization);
     const photoCatalog=appsScriptMode()&&authorization
       ? (publicCatalog||CookbookConnection.loadPublicCatalog()).catch(()=>null) : null;
+    const load=()=>managedRequest("/api/cookbook",{},authorization);
+    let catalog;
+    if(publicCatalog&&!authorization) catalog=publicCatalog;
+    else if(photoCatalog&&Array.isArray(overlay?.recipes)&&Array.isArray(overlay?.drafts)) {
+      catalog=photoCatalog.then(snapshot=>{
+        assertDriveSession(session);
+        const sameRevision=snapshot&&snapshot.catalogRevision===overlay.catalogRevision;
+        return sameRevision?applyContributorOverlay(snapshot,overlay):load();
+      });
+    } else catalog=load();
     const [result,snapshot]=await Promise.all([catalog,photoCatalog]);
     assertDriveSession(session);
     const checked=CookbookSettings.normalize(result.settings,{strict:true});

@@ -7,6 +7,7 @@ const CookbookConnection = (() => {
   const VISITOR_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
   const TOKEN = /^[A-Za-z0-9_-]{43}$/;
   let visitRegistration;
+  let publicCatalogLoad;
   const errors = {
     denied:"Google sign-in was cancelled or declined. Sign in again when ready.",
     invalid_state:"This sign-in attempt expired. Start again in the same browser tab.",
@@ -127,13 +128,15 @@ const CookbookConnection = (() => {
     return `${backend()}${path}`;
   }
 
-  function validatePublicCatalog({recipes,settings,assets} = {}) {
-    if (!Array.isArray(recipes) || !settings || !Array.isArray(assets) ||
+  function validatePublicCatalog({recipes,settings,assets,snapshotVersion,catalogRevision} = {}) {
+    if (!Array.isArray(recipes) || !settings || typeof settings !== "object" || Array.isArray(settings) || !Array.isArray(assets) ||
+        (snapshotVersion !== undefined && (typeof snapshotVersion !== "string" || !TOKEN.test(snapshotVersion))) ||
         recipes.some(recipe => typeof recipe?.id !== "string" || recipe.pending || recipe.canModify !== false ||
           Object.hasOwn(recipe,"author") || Object.hasOwn(recipe,"creatorSub"))) {
       throw new Error("The public cookbook has an invalid format.");
     }
-    return {recipes,settings,assets};
+    return {recipes,settings,assets,...(snapshotVersion && {snapshotVersion}),
+      ...(typeof catalogRevision === "string" && {catalogRevision})};
   }
 
   function cachedPublicCatalog() {
@@ -143,11 +146,22 @@ const CookbookConnection = (() => {
     } catch { return null; }
   }
 
-  async function loadPublicCatalog() {
-    const catalog = validatePublicCatalog(await scriptRequest("publicCatalog", {}, {timeout:45000}));
+  async function revalidatePublicCatalog() {
+    const cached = cachedPublicCatalog();
+    const snapshotVersion = cached?.snapshotVersion ?? null;
+    const result = await scriptRequest("publicCatalog", {snapshotVersion}, {timeout:45000});
+    if (result?.unchanged === true && snapshotVersion && result.snapshotVersion === snapshotVersion) {
+      return {...cached, unchanged:true, catalogRevision:result.catalogRevision ?? cached.catalogRevision};
+    }
+    const catalog = validatePublicCatalog(result);
     try { localStorage.setItem(PUBLIC_CATALOG_KEY, JSON.stringify({origin:scriptURL(), catalog})); }
     catch { /* The live cookbook is still usable without browser storage. */ }
     return catalog;
+  }
+
+  function loadPublicCatalog() {
+    publicCatalogLoad ??= revalidatePublicCatalog().finally(() => { publicCatalogLoad = null; });
+    return publicCatalogLoad;
   }
 
   function readVisitor() {
@@ -201,6 +215,8 @@ const CookbookConnection = (() => {
       if (hit) return await hit.blob();
     } catch { /* Private browsing can disable the photo cache. */ }
 
+    // Let recipes reach the page before requesting photos that need the network.
+    if (publicCatalogLoad) await publicCatalogLoad.catch(() => null);
     const photo = await scriptRequest("publicImage", {recipeId,name,key}, {binary:true,timeout:20000});
     if (cache && photo.size <= 2 * 1024 * 1024) void cachePublicPhoto(cache,address.href,photo);
     return photo;
@@ -343,8 +359,11 @@ const CookbookConnection = (() => {
     return saved;
   }
 
-  async function exchange(handoff) {
-    return rememberSession(await request("/auth/exchange", {method:"POST", body:handoff}));
+  async function exchange(handoff, {bootstrap=false} = {}) {
+    const body = bootstrap ? {...handoff, bootstrap:true} : handoff;
+    const {preferences, overlay, ...session} = await request("/auth/exchange", {method:"POST", body});
+    const authorization = rememberSession(session);
+    return bootstrap ? {authorization, preferences, overlay} : authorization;
   }
 
   async function contributorRequest(action, session, fields={}) {
@@ -355,13 +374,14 @@ const CookbookConnection = (() => {
     return scriptRequest(action, {...fields, token:session.token});
   }
 
-  async function contributorIdentity(session) {
-    const {actor} = await contributorRequest("session", session);
+  async function restoreContributor(session) {
+    const {actor, preferences, overlay} = await contributorRequest("session", session, {bootstrap:true});
     const updated = {...session, actor};
     if (!validSession(updated) || typeof actor.sub !== "string" || (session.actor.sub && actor.sub !== session.actor.sub)) {
       throw new Error("The cookbook did not return this Google account. Sign in again to continue.");
     }
-    return load()?.token === session.token ? rememberSession(updated) : updated;
+    const authorization = load()?.token === session.token ? rememberSession(updated) : updated;
+    return {authorization, preferences, overlay};
   }
 
   async function logout(token) {
@@ -370,5 +390,5 @@ const CookbookConnection = (() => {
   }
 
   return {start, takeHandoff, load, clear, exchange, endpoint, request, logout, cachedPublicCatalog, loadPublicCatalog, loadPublicPhoto,
-    recordVisit, loadVisitorStats, contributorRequest, contributorIdentity};
+    recordVisit, loadVisitorStats, contributorRequest, restoreContributor};
 })();

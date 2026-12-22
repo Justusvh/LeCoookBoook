@@ -69,7 +69,7 @@ function cookbookRequest_(event) {
 }
 
 function cookbookCatalogKey_(config, revision = config.publicRevision) {
-  return `cookbook-public:v4:${config.driveFolderId}:${config.draftsFolderId}:${revision}`;
+  return `cookbook-public:v5:${config.driveFolderId}:${config.draftsFolderId}:${revision}`;
 }
 
 function cookbookPublicCatalogChanged_(config, applyChange, savedRecipe) {
@@ -121,65 +121,88 @@ function cookbookAfterRecipeSave_(config, recipe, assets) {
   if (!recipe.pending) cookbookPublicCatalogChanged_(config, catalog => cookbookWithPublicRecipe_(catalog, recipe, assets), recipe);
 }
 
-function cookbookReadCachedCatalog_(cache, key) {
+function cookbookReadCachedCatalog_(cache, key, knownVersion) {
   try {
-    const {count, scannedAt} = JSON.parse(cache.get(key) || "{}");
+    const {count, scannedAt, snapshotVersion} = JSON.parse(cache.get(key) || "{}");
     if (!Number.isInteger(count) || count < 1 || count > cookbookCatalogMaxChunks ||
+        !/^[A-Za-z0-9_-]{43}$/.test(snapshotVersion) ||
         !Number.isFinite(scannedAt) || Date.now() >= scannedAt + cookbookCatalogCacheSeconds * 1000) return null;
-    const keys = Array.from({length:count}, (_, index) => `${key}:${index}`);
+    const keys = Array.from({length:count}, (_, index) => `${key}:${snapshotVersion}:${index}`);
     const chunks = cache.getAll(keys);
     if (keys.some(chunk => !chunks[chunk])) return null;
+    if (knownVersion === snapshotVersion) return {unchanged:true, snapshotVersion};
     const bytes = Utilities.base64Decode(keys.map(chunk => chunks[chunk]).join(""));
     const blob = Utilities.ungzip(Utilities.newBlob(bytes, "application/gzip"));
-    return {catalog:JSON.parse(blob.getDataAsString("UTF-8")), scannedAt};
+    return {catalog:JSON.parse(blob.getDataAsString("UTF-8")), scannedAt, snapshotVersion};
   } catch {
     return null;
   }
 }
 
 function cookbookCacheCatalog_(cache, key, catalog, scannedAt) {
+  const contents = JSON.stringify(catalog);
+  const digest = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, contents, Utilities.Charset.UTF_8);
+  const snapshotVersion = Utilities.base64EncodeWebSafe(digest).replace(/=+$/, "");
   try {
-    const blob = Utilities.gzip(Utilities.newBlob(JSON.stringify(catalog), "application/json"));
+    const blob = Utilities.gzip(Utilities.newBlob(contents, "application/json"));
     const packed = Utilities.base64Encode(blob.getBytes());
     const count = Math.ceil(packed.length / cookbookCatalogChunkSize);
-    if (count > cookbookCatalogMaxChunks) return;
-    const entries = {[key]:JSON.stringify({count, scannedAt})};
+    if (count > cookbookCatalogMaxChunks) return snapshotVersion;
+    const entries = {[key]:JSON.stringify({count, scannedAt, snapshotVersion})};
     for (let index = 0; index < count; index++) {
       const start = index * cookbookCatalogChunkSize;
-      entries[`${key}:${index}`] = packed.slice(start, start + cookbookCatalogChunkSize);
+      entries[`${key}:${snapshotVersion}:${index}`] = packed.slice(start, start + cookbookCatalogChunkSize);
     }
     const secondsLeft = cookbookCatalogCacheSeconds - Math.ceil((Date.now() - scannedAt) / 1000);
     if (secondsLeft > 0) cache.putAll(entries, secondsLeft);
   } catch { /* Drive can still serve the current catalog if its cache is unavailable. */ }
+  return snapshotVersion;
 }
 
-function cookbookPublicCatalog_(config) {
+function cookbookPublicCatalog_(config, knownVersion) {
   const key = cookbookCatalogKey_(config);
   const cache = CacheService.getScriptCache();
-  const cached = cookbookReadCachedCatalog_(cache, key);
-  if (cached) return cached.catalog;
+  let snapshot = cookbookReadCachedCatalog_(cache, key, knownVersion);
+  if (snapshot?.unchanged) return {...snapshot, catalogRevision:config.publicRevision};
+  if (!snapshot) {
+    const scannedAt = Date.now();
+    const {recipes, settings, assets} = AppsScriptDrive.exportCatalog(config);
+    const photoNames = new Set(assets.map(photo => JSON.stringify([photo.recipeId, photo.name])));
+    const catalog = {settings, assets, recipes:recipes.map(recipe => ({
+      ...recipe,
+      image_paths:recipe.image_paths.filter(name => /^https:\/\//i.test(name) || photoNames.has(JSON.stringify([recipe.id, name])))
+    }))};
+    snapshot = {catalog, snapshotVersion:cookbookCacheCatalog_(cache, key, catalog, scannedAt)};
+  }
+  const {catalog, snapshotVersion} = snapshot;
+  if (knownVersion === undefined) return catalog;
+  if (knownVersion === snapshotVersion) return {unchanged:true, snapshotVersion, catalogRevision:config.publicRevision};
+  return {...catalog, snapshotVersion, catalogRevision:config.publicRevision};
+}
 
-  const scannedAt = Date.now();
-  const {recipes, settings, assets} = AppsScriptDrive.exportCatalog(config);
-  const photoNames = new Set(assets.map(photo => JSON.stringify([photo.recipeId, photo.name])));
-  const catalog = {settings, assets, recipes:recipes.map(recipe => ({
-    ...recipe,
-    image_paths:recipe.image_paths.filter(name => /^https:\/\//i.test(name) || photoNames.has(JSON.stringify([recipe.id, name])))
-  }))};
-  cookbookCacheCatalog_(cache, key, catalog, scannedAt);
-  return catalog;
+function cookbookSessionBootstrap_(token, config) {
+  const {identity} = cookbookAuthSession_(token, config);
+  const actor = cookbookAuthActor_(identity, config);
+  try {
+    const {preferences, overlay} = AppsScriptDrive.sessionDetails({...actor, authoritative:identity.authoritative}, config);
+    return {actor, preferences, overlay:overlay && {...overlay, catalogRevision:config.publicRevision}};
+  }
+  catch { return {actor, preferences:null, overlay:null}; }
 }
 
 function cookbookAction_(request, config) {
   const {action, token, id, recipe, name, saveId} = request;
   switch (action) {
     case "probe": return {ready:true};
-    case "publicCatalog": return cookbookPublicCatalog_(config);
+    case "publicCatalog": return cookbookPublicCatalog_(config, request.snapshotVersion);
     case "publicImage": return AppsScriptDrive.exportPhoto(config, request.recipeId, name, request.key);
     case "recordVisitor": return AppsScriptDrive.recordVisitor(request.visitorId, config);
     case "start": return {url:cookbookAuthStart_(request.challenge, config)};
-    case "exchange": return cookbookAuthExchange_(request.state, request.code, request.verifier, config);
-    case "session": return cookbookRestoreSession_(token, config);
+    case "exchange": {
+      const session = cookbookAuthExchange_(request.state, request.code, request.verifier, config);
+      return request.bootstrap === true ? {...session, ...cookbookSessionBootstrap_(session.token, config)} : session;
+    }
+    case "session": return request.bootstrap === true ? cookbookSessionBootstrap_(token, config) : cookbookRestoreSession_(token, config);
     case "logout": return cookbookAuthLogout_(token, config);
   }
 
