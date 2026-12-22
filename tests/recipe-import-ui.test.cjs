@@ -102,13 +102,20 @@ test("copying the prompt refreshes its preview and clipboard text with current c
   assert.equal(copied,nodes["recipe-prompt"].textContent);
 });
 
-test("import submits second-resolution step timers from schema version 4",async()=>{
+test("import submits interleaved steps and second-resolution timers from schema version 4",async()=>{
   const {form,json,saves}=importer();
-  const step={stage:"cook",action:"Fry the mushrooms over medium heat for 30 seconds.",ingredient_ids:["mushrooms"],duration_seconds:30};
-  json.value=JSON.stringify({...recipe(),schema_version:4,steps:[step]});
+  const data=recipe();
+  data.ingredients.push({id:"garlic",name:"Garlic",quantity:"1 clove"});
+  const steps=[
+    {section:"Cooking",stage:"cook",action:"Fry the mushrooms over medium heat for 30 seconds.",ingredient_ids:["mushrooms"],duration_seconds:30},
+    {section:"Cooking",stage:"prep",action:"Mince the garlic while the mushrooms cook.",ingredient_ids:["garlic"],duration_seconds:0},
+    {section:"Cooking",stage:"cook",action:"Stir in the garlic and fry for 15 seconds.",ingredient_ids:["garlic"],duration_seconds:15}
+  ];
+  json.value=JSON.stringify({...data,schema_version:4,steps});
   await form.fire("submit");
+  assert.equal(saves.length,1);
   assert.equal(saves[0].schema_version,4);
-  assert.deepEqual(saves[0].steps,[step]);
+  assert.deepEqual(saves[0].steps,steps);
 });
 
 test("import shows saving progress and blocks duplicate submissions while inputs stay editable",async()=>{

@@ -303,7 +303,7 @@ test("the prompt limits ingredients and instructions to the supplied recipe",()=
   assert.match(prompt,/Ignore suggested substitutions, variations, serving suggestions/);
   assert.match(prompt,/Never copy example ingredients, amounts, or instructions/);
   assert.match(prompt,/Keep the recipe's ingredients and instructions in their source order/);
-  assert.match(prompt,/Omit a stage label if it would require changing the source order/);
+  assert.match(prompt,/Keep steps in the source's execution order, even when stage labels alternate or repeat/);
   assert.match(prompt,/check every ingredient row, prep note, and step against the source/);
 });
 
@@ -391,13 +391,10 @@ test("import retains metric quantities and source cup notes as separate values",
   assert.deepEqual(JSON.parse(JSON.stringify(result.ingredients)),ingredients);
 });
 
-test("category support retains ingredient-reference and stage-order validation",()=>{
+test("category support retains ingredient-reference and stage-label validation",()=>{
   const {parse}=importer();
   assert.throws(()=>parse(recipe({category:"Dinner",steps:[{action:"Cook",ingredient_ids:["missing"],heat:"low",duration:1}]})),/ingredient_ids must be an array of IDs from ingredients/);
-  assert.throws(()=>parse(recipe({category:"Dinner",steps:[
-    {stage:"finish",action:"Serve",ingredient_ids:[],heat:"none",duration:0},
-    {stage:"cook",action:"Cook",ingredient_ids:[],heat:"low",duration:1}
-  ]})),/out of order/);
+  assert.throws(()=>parse(recipe({category:"Dinner",steps:[{...recipe().steps[0],stage:"serve"}]})),/Step 1 stage must be prep, cook, or finish/);
 });
 
 test("sectioned imports retain source order, component amounts and explicit ingredient references",()=>{
@@ -457,15 +454,20 @@ test("prepared component links require the right namespace and an earlier unique
   assert.throws(()=>parseSteps(make,{...use,prepared_ids:"sauce"}),/Step 2 prepared_ids must be an array/);
 });
 
-test("stage order restarts only for a different normalized contiguous section and never reorders steps",()=>{
+test("imports preserve the order and links of interleaved prep and cook steps within one section",()=>{
   const {parse}=importer();
-  const step=(section,stage,action)=>({section,stage,action,ingredient_ids:[],heat:"none",duration:0});
-  const result=parse(recipe({schema_version:3,steps:[
-    step("Day before","finish","Put aside."),step("Cooking","prep","Prepare the pan."),step("Day before","cook","Finish reheating.")
-  ]}));
-  assert.deepEqual(Array.from(result.steps,value=>value.action),["Put aside.","Prepare the pan.","Finish reheating."]);
-  assert.throws(()=>parse(recipe({steps:[step(" Day   before ","finish","Put aside."),step("Day before","prep","Chop.")]})),/out of order.*within each section/);
-  assert.throws(()=>parse(recipe({steps:[step("  ","finish","Serve."),step("","cook","Cook.")]})),/out of order/);
+  for (const schema_version of [undefined,1,2,3,4]) {
+    const timing=schema_version===4?{duration_seconds:0}:{heat:"none",duration:0};
+    const cooking=schema_version===4?{duration_seconds:300}:{heat:"medium",duration:5};
+    const steps=[
+      {section:"Cooking",stage:"prep",action:"Warm the pan.",ingredient_ids:[],...timing},
+      {section:"Cooking",stage:"cook",action:"Fry half the mushrooms for 5 minutes.",ingredient_ids:["mushrooms"],...cooking},
+      {section:"  Cooking  ",stage:"prep",action:"Slice the remaining mushrooms while the first batch cooks.",ingredient_ids:["mushrooms"],produces:{id:"sliced-mushrooms",name:"Sliced mushrooms"},...timing},
+      {section:"Cooking",stage:"cook",action:"Add the sliced mushrooms to the pan.",ingredient_ids:[],prepared_ids:["sliced-mushrooms"],...timing}
+    ];
+    const result=parse(recipe({schema_version,steps}));
+    assert.deepEqual(JSON.parse(JSON.stringify(result.steps)),steps.map(step=>({...step,section:"Cooking"})));
+  }
 });
 
 test("optional section titles validate types and omit blank values",()=>{
@@ -546,7 +548,7 @@ test("the schema 4 prompt describes sections, ingredient tags, Celsius and natur
   assert.match(prompt,/Automatically add a tags array of useful alternate names for each ingredient/);
   assert.match(prompt,/\["chicken"\] for "Chicken thighs" or \["sugar", "superfine sugar"\] for "Caster sugar"/);
   assert.match(prompt,/Each tag refers to the existing ingredient\. Preserve the full ingredient name and use its ID in ingredient_ids/);
-  assert.match(prompt,/stages may restart when the section changes/i);
+  assert.match(prompt,/The stage label describes the individual step/);
   assert.match(prompt,/checklist of only ingredients with nonblank prep notes/);
   assert.match(prompt,/Do not invent a waiting time/);
   assert.match(prompt,/Use 30 for a 30-second whisk and 300 for a 5-minute simmer/);
@@ -569,6 +571,9 @@ test("the schema 4 prompt describes sections, ingredient tags, Celsius and natur
   assert.deepEqual(sample.ingredients.find(item=>item.name==="Chickpeas").tags,["garbanzo beans"]);
   assert.ok(sample.steps.some(step=>step.action.includes("garbanzo beans")&&step.ingredient_ids.includes("chickpeas")));
   assert.ok(sample.steps.every(item=>item.section));
+  assert.deepEqual(sample.steps.slice(0,3).map(step=>[step.section,step.stage]),[
+    ["Cooking","cook"],["Cooking","prep"],["Cooking","cook"]
+  ]);
   assert.ok(sample.steps.every(item=>!Object.hasOwn(item,"duration")&&!Object.hasOwn(item,"heat")));
   assert.match(sample.steps.find(item=>item.duration_seconds===30).action,/medium heat for 30 seconds/);
   assert.ok(sample.steps.some(step=>step.action.includes("200°C conventional or 180°C fan")));

@@ -24,8 +24,8 @@ const RecipeImport = (() => {
       {id: "lemon", name: "Lemon", quantity: "1", prep: "Juice the lemon.", section: "Chickpeas"}
     ],
     steps: [
-      {section: "Cooking", stage: "prep", action: "Preheat the oven to 200°C conventional or 180°C fan.", ingredient_ids: [], duration_seconds: 0},
-      {section: "Cooking", stage: "cook", action: "Bring the rice and water to a boil, then cover and simmer on low for about 15 minutes. Move on to the chickpeas while the rice cooks.", ingredient_ids: ["rice", "water"], duration_seconds: 0},
+      {section: "Cooking", stage: "cook", action: "Bring the rice and water to a boil, then cover and simmer on low for about 15 minutes.", ingredient_ids: ["rice", "water"], duration_seconds: 0},
+      {section: "Cooking", stage: "prep", action: "While the rice cooks, preheat the oven to 200°C conventional or 180°C fan.", ingredient_ids: [], duration_seconds: 0},
       {section: "Cooking", stage: "cook", action: "Warm the olive oil in an ovenproof skillet over medium heat for 30 seconds.", ingredient_ids: ["olive-oil"], duration_seconds: 30},
       {section: "Cooking", stage: "cook", action: "Sauté the onion in the olive oil over medium heat until softened, then stir in the garbanzo beans.", ingredient_ids: ["olive-oil", "onion", "chickpeas"], produces: {id: "chickpea-mixture", name: "Chickpea mixture"}, duration_seconds: 0},
       {section: "Cooking", stage: "cook", action: "Transfer the skillet to the oven and roast the chickpea mixture for 15–18 minutes until crisp. Check that the rice is tender before plating.", ingredient_ids: ["rice"], prepared_ids: ["chickpea-mixture"], duration_seconds: 0},
@@ -68,7 +68,7 @@ Fields
 - ingredients: a nonempty array of objects with id (a unique string), name (a nonempty string), quantity (a string with the amount or measurement description, or an empty string for an explicitly unmeasured ingredient), optional section (the source component title), and optional prep (source preparation, optional-use notes, or a reference cup measure). Keep the ingredient identity in name and put its preparation in prep only if the source calls for it. If the recipe marks the ingredient optional, say so in prep and retain that qualification in any step that uses it. Leave section out for an unsectioned recipe.
 - Give every ingredient row an explicit id using lowercase ASCII letters (a–z), digits (0–9), and single separating hyphens. For "Jalapeño", use an id such as "jalapeno" and keep the original name. When an ingredient has separate amounts in different sections, retain those rows with unique explicit IDs, such as "oil-marinade" and "oil-topping". Copy each ingredient's id verbatim into ingredient_ids.
 - Automatically add a tags array of useful alternate names for each ingredient so those names highlight in the instructions. Include shorter names used in the instructions and common aliases, such as ["chicken"] for "Chicken thighs" or ["sugar", "superfine sugar"] for "Caster sugar". Omit tags only when the ingredient has no useful alternate name. Each tag refers to the existing ingredient. Preserve the full ingredient name and use its ID in ingredient_ids even when the instruction uses a tag. Use the specific ingredient name in instructions where a shorter name would be ambiguous.
-- steps: an array in execution order, or [] if the prep checklist covers the entire recipe. Each step has optional section (a short title such as "Day before", "Cooking", or "Assembly"), optional stage ("prep", "cook", or "finish"), action (one clear, complete instruction), ingredient_ids (an array of matching ingredient IDs, or [] if none), and duration_seconds (the exact timer in nonnegative whole seconds, with 0 when there is no useful single countdown). Use 30 for a 30-second whisk and 300 for a 5-minute simmer. Include any heat level, oven temperature, or appliance power from the recipe in action. Within each contiguous section, stage labels appear in the order prep, cook, finish. Stages may restart when the section changes. Omit a stage label if it would require changing the source order.
+- steps: an array in execution order, or [] if the prep checklist covers the entire recipe. Each step has optional section (a short title such as "Day before", "Cooking", or "Assembly"), optional stage ("prep", "cook", or "finish"), action (one clear, complete instruction), ingredient_ids (an array of matching ingredient IDs, or [] if none), and duration_seconds (the exact timer in nonnegative whole seconds, with 0 when there is no useful single countdown). Use 30 for a 30-second whisk and 300 for a 5-minute simmer. Include any heat level, oven temperature, or appliance power from the recipe in action. The stage label describes the individual step. Keep steps in the source's execution order, even when stage labels alternate or repeat within a section.
 - When a step makes a sauce, dressing, or other component that a later step uses, give the making step an optional produces object with id and name. Use a short name consistent with the source and an ID unique among the prepared components, using lowercase ASCII letters, digits, and single separating hyphens. Link the ingredients used to make it in that step's ingredient_ids. In each later step that uses the component, mention its name in the action and add its exact produces.id to prepared_ids, an array of strings even for one component, such as ["chickpea-mixture"]. List only ingredients used directly in that later step in ingredient_ids. Do not repeat the component's ingredients unless the step adds more of them separately. Omit prepared_ids where unused and keep prepared components out of the ingredients array.
 
 Temperatures and timing
@@ -89,10 +89,9 @@ Recipe quantities
 - If a cup conversion cannot be verified, ask me for the source metric amount, the cup size, or the measured ingredient weight, whichever is needed. Wait for the answer before returning JSON. Never put a cup-only amount in quantity. For other customary measures without a reliable conversion, keep the qualified source measure where the amount is clear, for example "1 fl oz, system unspecified".
 - When a step uses the full listed amount, refer to the ingredient by name and link its ID so the app can show the amount in the selected units and servings. When the source splits an ingredient across steps, preserve the split using a fraction of the total (such as "half the stock") when clear, or keep the explicit portions when needed. Reconcile those portions with the listed total. Keep quantities consistent in prep notes, advance prep notes, and step instructions, including preserved tsp and tbsp. Use sensible precision and check the arithmetic before rounding.
 
-How to order the steps
-1. Prep: The app automatically starts with a checklist of only ingredients with nonblank prep notes, including their amounts. Put source directions for simple prep in this checklist only when they can happen before the recipe's steps without changing the order. Keep any prep that depends on timing, another step, or a split quantity at its original place in the instructions. Use a step section such as "Day before" for advance tasks, set advance_prep true, and summarize the source lead time in advance_prep_note.
-2. Cook: Follow the source's sequence and timing. Include preheating, resting, doneness checks, or parallel tasks only when the source directs them. Put each timer on the step where its countdown starts. Skip this stage for a no-cook recipe.
-3. Finish: Include only the source's assembly, finishing, and serving instructions. Skip any stage with no work.
+Recipe sequence
+- The app automatically starts with a checklist of only ingredients with nonblank prep notes, including their amounts. Put source directions for simple prep in this checklist only when they can happen before the recipe's steps without changing the order. Keep any prep that depends on timing, another step, or a split quantity at its original place in the instructions. Use a step section such as "Day before" for advance tasks, set advance_prep true, and summarize the source lead time in advance_prep_note.
+- Keep preheating, resting, doneness checks, parallel tasks, assembly, and serving in the order the source gives them. Put each timer on the step where its countdown starts.
 
 Before responding, check every ingredient row, prep note, and step against the source. Verify that every cup measure has a metric quantity and a cup reference in prep. Remove anything unsupported by the recipe or my explicit changes and check that all stated ingredients are accounted for. Verify that every tag and step link refers to the intended ingredient, all temperatures use °C, and every fan setting is 20°C below its conventional setting.
 
@@ -262,7 +261,6 @@ Recipe to convert:
     });
 
     const preparedIds = new Set();
-    let lastStage = -1, lastSection = "";
     const steps = data.steps.map((step, index) => {
       const field = `Step ${index + 1}`;
       const action = Forms.normalizeTemperatures(requiredText(step?.action, `${field} action`));
@@ -276,8 +274,6 @@ Recipe to convert:
         ? {duration_seconds: integer(step.duration_seconds, `${field} duration_seconds`, 0)}
         : {heat: step.heat, duration: integer(step.duration, `${field} duration`, 0)};
       const section = optionalText(step.section,`${field} section`,true);
-      if(section !== lastSection) lastStage = -1;
-      lastSection = section;
       const result = {action, ingredient_ids: [...new Set(step.ingredient_ids)], ...timing, ...(section ? {section} : {})};
       if (step.prepared_ids !== undefined) {
         if (!Array.isArray(step.prepared_ids) || !step.prepared_ids.every(id => preparedIds.has(id))) {
@@ -294,10 +290,7 @@ Recipe to convert:
         preparedIds.add(id);
       }
       if (step.stage !== undefined) {
-        const order = stages.indexOf(step.stage);
-        if (order === -1) throw new Error(`${field} stage must be prep, cook, or finish.`);
-        if (order < lastStage) throw new Error(`${field} is out of order. Use prep, then cook, then finish within each section.`);
-        lastStage = order;
+        if (!stages.includes(step.stage)) throw new Error(`${field} stage must be prep, cook, or finish.`);
         result.stage = step.stage;
       }
       return result;
