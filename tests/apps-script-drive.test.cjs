@@ -506,6 +506,50 @@ test("account preferences are private to the verified subject and merge changes 
   denied(() => storage.getPreferences(reader,config),503,"draftsNotPrivate");
 });
 
+test("visitor analytics durably counts browser IDs once and exposes only the total to admins", () => {
+  const f = fixture();
+  const {storage} = f;
+  const first = "93a89ee8-44ed-4db4-b000-640574d0d480";
+  const second = "af548792-2249-438d-a001-120516935b63";
+  assert.deepEqual(plain(storage.visitorStats(admin,config)),{uniqueVisitors:0});
+  for (const id of [null, first.toUpperCase(), `${first}\n`]) {
+    denied(() => storage.recordVisitor(id,config),400,"invalidVisitorId");
+  }
+  assert.equal(f.items.get("drafts").getFolders().hasNext(),false);
+
+  assert.deepEqual(plain(storage.recordVisitor(first,config)),{recorded:true});
+  assert.deepEqual(plain(storage.recordVisitor(second,config)),{recorded:true});
+  f.properties.clear();
+  assert.deepEqual(plain(storage.recordVisitor(first,config)),{recorded:true});
+  assert.deepEqual(plain(storage.visitorStats(admin,config)),{uniqueVisitors:2});
+  denied(() => storage.visitorStats(reader,config),403,"cookbookAdminRequired");
+  denied(() => storage.visitorStats(writer,config),403,"cookbookAdminRequired");
+  const ledger = [...f.items.values()].find(item => item.name === "visitor-analytics");
+  assert.equal(ledger.parent,"drafts");
+  assert.equal(storage.exportCatalog(config).recipes.length,0);
+  assert.equal(storage.list(admin,config).recipes.length,0);
+});
+
+test("failed visitor writes can retry and damaged visitor records never read as zero", () => {
+  const f = fixture();
+  const {storage} = f;
+  const first = "93a89ee8-44ed-4db4-b000-640574d0d480";
+  const second = "93a89ee8-44ed-4db4-b000-640574d0d481";
+  storage.recordVisitor(first,config);
+  f.fail(file => file.name === "visitors-9.json");
+  assert.throws(() => storage.recordVisitor(second,config),/Unsuccessful Drive write/);
+  assert.equal(storage.visitorStats(admin,config).uniqueVisitors,1);
+
+  f.fail(() => false);
+  storage.recordVisitor(second,config);
+  assert.equal(storage.visitorStats(admin,config).uniqueVisitors,2);
+  const shard = [...f.items.values()].find(item => item.name === "visitors-9.json");
+  shard.setContent("[");
+  denied(() => storage.recordVisitor(second,config),503,"visitorStatsUnavailable");
+  denied(() => storage.visitorStats(admin,config),503,"visitorStatsUnavailable");
+  assert.equal(shard.getBlob().getDataAsString(),"[");
+});
+
 test("rejects malformed, duplicate and forward prepared component links", () => {
   const f = fixture();
   const make = {action:"Mix the sauce", produces:{id:"sauce", name:"Sauce"}};

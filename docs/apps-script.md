@@ -1,6 +1,6 @@
 # Connect the live cookbook with Apps Script
 
-GitHub Pages hosts the app. A public read-only Apps Script endpoint reads recipes and photos from the private Drive cookbook folder. Saving a recipe or approving a previously submitted draft updates what visitors see on their next refresh. Recipe updates take effect independently of Pages deployments.
+GitHub Pages hosts the app. Apps Script serves public recipes and photos from the private Drive cookbook folder. Saving a recipe or approving a previously submitted draft updates what visitors see on their next refresh. Recipe updates take effect independently of Pages deployments.
 
 Google sign-in lets approved contributors add recipes, edit or remove recipes they created, and rate any shared recipe. Admins can edit or remove any recipe and see its recorded creator’s email on the recipe page. Google returns users to the cookbook automatically, and the cookbook restores the page where they started. A cookbook session lasts seven days in the same browser.
 
@@ -9,6 +9,10 @@ New recipes record the creator’s Google account ID. For older recipes, the coo
 Only administrators can open **Settings → Contributors**. The section shows full email addresses for contributors and signed-in readers. Under **Signed-in readers**, the list shows the most recent sign-in for each account with an active session. Choose **Add as contributor**, then ask the reader to reload the cookbook to start adding recipes and editing their own. Administrators can also remove existing contributors from this section.
 
 Administrators can manage shared categories and the recipe card colors for each meat type, including Vegetarian and Vegan, in **Cookbook**, below **Your preferences** in Settings. They can also review drafts from the former approval flow.
+
+**Settings → Unique visitors** shows administrators the estimated total since tracking began. The app records a random ID saved in each browser, including for signed-out visitors. The count can increase when someone uses another browser or clears their site data. The visit record contains the random ID alone, and the admin panel receives only the total.
+
+The visit records live in `visitor-analytics` in the private contributions folder. Pages releases and Apps Script versions reuse that data as long as the deployment points at the same `COOKBOOK_DRAFTS_FOLDER_ID`. Preserve this subfolder when moving cookbook data. The web app creates it on the first successful visit registration.
 
 Signed-in readers and contributors can sync **Your preferences** across devices. The web app stores each account's preferences in the private contributions folder.
 
@@ -37,7 +41,7 @@ Run this in Bash with `curl` and `jq`. The output is the public catalog's `data`
 )
 ```
 
-`--data-binary` sends the anonymous POST. `--location` follows the Apps Script response redirect. The response contains published recipes, settings, and photo metadata. Drafts and writes require an authorized cookbook session. Raw Drive files require separate Drive access.
+`--data-binary` sends the anonymous POST. `--location` follows the Apps Script response redirect. The response contains published recipes, settings, and photo metadata. Reading drafts and editing recipes require an authorized cookbook session. Raw Drive files require separate Drive access.
 
 Apps Script caches the public catalog and updates it when a recipe changes through the app. A cold cache or a save that adds a new photo can trigger a fresh Drive scan. Edits made directly in Drive can take up to 15 minutes to appear. [Apps Script quotas](https://developers.google.com/apps-script/guides/services/quotas)
 
@@ -87,5 +91,6 @@ If the runtime matches, skip the Apps Script rollout. When it changes, the scrip
 7. On a test cookbook, sign in with a reader account. Refresh the administrator’s **Signed-in readers** list, locate that account by its full email address, and choose **Add as contributor**. Verify that the reader can add and edit their own recipes after reloading. Refresh the private window after each recipe save. Check that only administrators can view the list, grant access, or remove contributors. Use an administrator account to save shared categories and a recipe card color from the **Cookbook** section below **Your preferences**. Reload the private window to verify the updated category and card color appear for signed-out visitors.
 8. Use two contributor accounts on a test cookbook. Have one add a recipe, reload it, and edit it. Check that the other account can read and rate the recipe and that the edit route and API reject an attempt to edit or delete it. Verify that an administrator sees **Created by**, can edit the recipe, and leaves the original contributor’s access intact. Check that the creator email is absent from contributor and public responses.
 9. To verify preference sync, sign in from a browser with device preferences and change a preference. Sign in with the same account from a second browser and confirm the preferences load.
+10. On a test cookbook, note the count in **Settings → Unique visitors**. Open the cookbook signed out in a fresh browser profile and refresh the admin panel to verify the count increases by one. Reload the signed-out browser and refresh the panel again to verify the count stays the same. Update the Apps Script version with the same test Drive folders and verify the total is still available.
 
 After the live deployment works, the legacy read-only exporter and its export key are no longer needed by Pages. Retire that deployment once older clients have refreshed.

@@ -8,7 +8,7 @@ const source=readFileSync(join(__dirname,"..","frontend","app.js"),"utf8");
 const formsSource=readFileSync(join(__dirname,"..","frontend","forms.js"),"utf8");
 const exposed=source.replace("return {init,toast};",`return {
   renderRecipeRating,bindRecipeRating,setRatingControls,bindDevRefresh,applyCookingTextColors,bindPermanentIngredients,bindGlobal,updateDriveButton,queueCookbookSave,
-  renderContributorSettings,bindContributorSettings,helpTopicContent,refreshViewAfterDriveConnection,
+  renderContributorSettings,bindContributorSettings,renderVisitorSettings,bindVisitorSettings,helpTopicContent,refreshViewAfterDriveConnection,
   applyBackgroundImage,
   configure(options) {
     if(Object.hasOwn(options,"recipes")) recipes=options.recipes;
@@ -89,7 +89,7 @@ function controls(options={}) {
       removeEventListener(name){browserEvents.delete(name);}
     },
     DriveOAuthCache:{usable:authorization=>authorization.expires_at>Date.now()},
-    CookbookConnection:{contributorRequest:options.contributorRequest},
+    CookbookConnection:{contributorRequest:options.contributorRequest,loadVisitorStats:options.loadVisitorStats},
     RecipeService:{
       canManageCookbook:()=>options.admin??false,
       canCreateRecipe:()=>options.connected??false,
@@ -530,7 +530,7 @@ test("Developer settings and refresh require an active cookbook administrator",a
   }
 });
 
-test("the Contributors section and its help require an active Apps Script administrator",()=>{
+test("Contributors and Unique visitors require an active Apps Script administrator",()=>{
   const activeUntil=Date.now()+60_000;
   for(const [role,expiresAt,appsScript,connected,visible] of [
     [undefined,activeUntil,true,false,false],
@@ -543,8 +543,48 @@ test("the Contributors section and its help require an active Apps Script admini
     const {api}=controls({appsScript,connected,admin:role==="admin"});
     api.configure({managedAuthorization:role?{actor:{role},expiresAt}:null});
     assert.equal(api.renderContributorSettings().includes('id="contributor-settings"'),visible);
+    assert.equal(api.renderVisitorSettings().includes('id="visitor-settings"'),visible);
     assert.equal(api.helpTopicContent("settings").includes("<h2>Contributors</h2>"),visible);
   }
+});
+
+test("visitor stats can refresh in place and discard results when administrator access changes",async()=>{
+  const pending=deferred(), requests=[];
+  const {api,node,document}=controls({appsScript:true,connected:true,admin:true,hash:"#/settings",loadVisitorStats:async session=>{
+    requests.push(session);
+    if(requests.length===1) throw new Error("Offline");
+    if(requests.length===2) return {uniqueVisitors:0};
+    return pending.promise;
+  }});
+  const authorization={actor:{role:"admin"},token:"session",expiresAt:Date.now()+60_000};
+  api.configure({managedAuthorization:authorization,renderedHash:"#/settings"});
+  const panel=node("visitor-settings"),total=node("visitor-total"),status=node("visitor-status");
+  const refresh=node("refresh-visitor-count");
+  node("settings-fields").dataset.edited="true";
+  api.bindVisitorSettings();
+  assert.match(status.textContent,/Loading visitor count/);
+  assert.equal(refresh.getAttribute("aria-disabled"),"true");
+  await refresh.fire("click");
+  await settle();
+  assert.deepEqual(requests,[authorization]);
+  assert.match(status.textContent,/Use Refresh to try again/);
+
+  refresh.focus();
+  await refresh.fire("click");
+  assert.equal(document.activeElement,refresh);
+  assert.equal(total.textContent,"0");
+  assert.equal(status.textContent,"");
+  assert.equal(refresh.getAttribute("aria-disabled"),null);
+
+  const reloading=refresh.fire("click");
+  api.configure({managedAuthorization:{...authorization,actor:{role:"writer"}}});
+  api.refreshViewAfterDriveConnection();
+  assert.equal(panel.isConnected,false);
+  pending.resolve({uniqueVisitors:300});
+  await reloading;
+  assert.equal(total.textContent,"0");
+  await refresh.fire("click");
+  assert.deepEqual(requests,[authorization,authorization,authorization]);
 });
 
 test("the administrator roster shows full email addresses and is removed when access changes",async()=>{

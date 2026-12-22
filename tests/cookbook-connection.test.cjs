@@ -18,7 +18,8 @@ function storage() {
   return {getItem:key=>entries.get(key)??null,setItem:(key,value)=>entries.set(key,String(value)),removeItem:key=>entries.delete(key)};
 }
 
-function page({search="", hash="#/recipe/a%20b", appsScriptUrl="", sessionStorage=storage(), localStorage=storage(), caches, render, now=Date.now, fetchImpl=async()=>{throw new Error("Unexpected request");}}={}) {
+function page({search="", hash="#/recipe/a%20b", appsScriptUrl="", sessionStorage=storage(), localStorage=storage(), caches, render, now=Date.now,
+  recordVisitor=async()=>ok({recorded:true}), fetchImpl=async()=>{throw new Error("Unexpected request");}}={}) {
   const navigations = [];
   const location = new URL(frontend+search+hash);
   location.assign = url => navigations.push(url);
@@ -43,7 +44,11 @@ function page({search="", hash="#/recipe/a%20b", appsScriptUrl="", sessionStorag
   const context = runInNewContext(`${scripts.join("\n")}\n({connection:CookbookConnection,recipes:RecipeService,inventory:Inventory,app:typeof App==="undefined"?null:App})`,{
     window,location,history:{state:{},replaceState(_state,_title,url){ location.href=new URL(url,location).href; }},
     Date:class extends Date { static now() { return now(); } },
-    crypto:webcrypto,btoa,atob,Blob,Response,TextEncoder,URL,URLSearchParams,AbortController,AbortSignal,setTimeout,clearTimeout,sessionStorage,localStorage,fetch:fetchImpl,
+    crypto:webcrypto,btoa,atob,Blob,Response,TextEncoder,URL,URLSearchParams,AbortController,AbortSignal,setTimeout,clearTimeout,sessionStorage,localStorage,
+    fetch:(url,options)=>{
+      const request=options.body && JSON.parse(options.body);
+      return request?.action==="recordVisitor" ? recordVisitor(url,options,request) : fetchImpl(url,options);
+    },
     ...browser
   });
   return {...context,location,navigations,sessionStorage,localStorage,document:browser.document};
@@ -95,6 +100,63 @@ function contributorStartup(preferencesReply={ok:true,data:{preferences:null}},l
 }
 
 const nextTurn = () => new Promise(resolve=>setImmediate(resolve));
+
+test("a guest visit is recorded in the background and acknowledged across app reloads",async()=>{
+  const pending=Promise.withResolvers();
+  const visits=[];
+  const localStorage=storage();
+  const setup={appsScriptUrl,localStorage,render:()=>{},recordVisitor:async(url,options,request)=>{
+    assert.equal(url,appsScriptUrl);
+    assert.equal(options.credentials,"omit");
+    visits.push(request);
+    return pending.promise;
+  },fetchImpl:async(_url,options)=>{
+    assert.deepEqual(JSON.parse(options.body),{action:"publicCatalog"});
+    return ok(publicCatalog());
+  }};
+
+  const guest=page(setup);
+  await guest.app.init();
+  assert.equal(visits.length,1);
+  assert.match(visits[0].visitorId,/^[0-9a-f-]{36}$/);
+  assert.deepEqual(Object.keys(visits[0]),["action","visitorId"]);
+  pending.resolve(ok({recorded:true}));
+  await guest.connection.recordVisit();
+
+  await page(setup).app.init();
+  assert.equal(visits.length,1);
+});
+
+test("an unconfirmed visit retries with the same ID and storage-free browsers skip registration",async()=>{
+  const localStorage=storage();
+  const ids=[];
+  const setup={appsScriptUrl,localStorage,recordVisitor:async(_url,_options,{visitorId})=>{
+    ids.push(visitorId);
+    return response(ids.length===1 ? {ok:false,status:503} : {ok:true,data:{recorded:true}});
+  }};
+  await page(setup).connection.recordVisit();
+  await page(setup).connection.recordVisit();
+  assert.equal(ids.length,2);
+  assert.equal(ids[0],ids[1]);
+
+  const blockedStorage={...localStorage,getItem:()=>null,setItem(){ throw new Error("Storage blocked"); }};
+  await page({...setup,localStorage:blockedStorage}).connection.recordVisit();
+  await page({...setup,appsScriptUrl:""}).connection.recordVisit();
+  assert.equal(ids.length,2);
+});
+
+test("the visitor total is requested with the admin session and checked before display",async()=>{
+  const admin={token,expiresAt:Date.now()+60000,actor:{email:"admin@example.org",role:"admin"}};
+  let result={uniqueVisitors:0};
+  const {connection}=page({appsScriptUrl,fetchImpl:async(url,options)=>{
+    assert.equal(url,appsScriptUrl);
+    assert.deepEqual(JSON.parse(options.body),{action:"visitorStats",token});
+    return ok(result);
+  }});
+  assert.deepEqual(plain(await connection.loadVisitorStats(admin)),result);
+  result={uniqueVisitors:null};
+  await assert.rejects(connection.loadVisitorStats(admin),/invalid visitor count/);
+});
 
 test("a signed-in refresh renders live public recipes while contributor access loads, then enables editing before photos",async()=>{
   const {actor,recipes,requests,renders,catalog,session,list,image,startup} = contributorStartup();

@@ -4,6 +4,9 @@ const AppsScriptDrive = (() => {
   const compactRecipePhotoBytes = 128 * 1024; // Matches the upload budget in frontend/recipePhotos.js.
   const settingsName = "cookbook-settings.json";
   const recordName = "contribution.json";
+  const visitorFolderName = "visitor-analytics";
+  const visitorIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+  const visitorShardName = /^visitors-([0-9a-f])\.json$/;
   const driveWritePrefix = "cookbook-drive-write:";
   // An Apps Script web app execution times out after six minutes.
   const driveWriteDuration = 10 * 60 * 1000;
@@ -505,10 +508,10 @@ const AppsScriptDrive = (() => {
     return visible(recipe, {actor, canModify:true});
   }
 
-  function sharedFolder(parent, name, message) {
+  function sharedFolder(parent, name, message, busyMessage = "Another save is setting up this recipe folder. Wait a moment and try again.") {
     const found = () => unique(parent.getFoldersByName(name), message);
     return found() || withDriveWrite("folder", JSON.stringify([parent.getId(), name]), () =>
-      found() || parent.createFolder(name), "Another save is setting up this recipe folder. Wait a moment and try again.", sharedDriveWriteWait);
+      found() || parent.createFolder(name), busyMessage, sharedDriveWriteWait);
   }
 
   function updatedLocation(root, recipe) {
@@ -757,6 +760,59 @@ const AppsScriptDrive = (() => {
     });
   }
 
+  function visitorLedger(config, create = false) {
+    const {drafts} = targets(config);
+    const message = "The cookbook has duplicate visitor analytics folders.";
+    return create
+      ? sharedFolder(drafts, visitorFolderName, message, "Visitor analytics is being set up. Try again shortly.")
+      : unique(drafts.getFoldersByName(visitorFolderName), message);
+  }
+
+  function validVisitorId(id) { return text(id) && id.length === 36 && visitorIdPattern.test(id); }
+
+  function readVisitorIds(file, shard) {
+    if (!file) return new Set();
+    const values = readJson(file);
+    if (Array.isArray(values) && values.every(id => validVisitorId(id) && id[0] === shard)) {
+      const ids = new Set(values);
+      if (ids.size === values.length) return ids;
+    }
+    throw failure(503, "visitorStatsUnavailable", "Could not read the cookbook's visitor records.");
+  }
+
+  function recordVisitor(id, config) {
+    if (!validVisitorId(id)) throw failure(400, "invalidVisitorId", "The visitor ID is invalid.");
+    const folder = visitorLedger(config, true);
+    const shard = id[0];
+    const name = `visitors-${shard}.json`;
+    return withDriveWrite("visitors", JSON.stringify([folder.getId(), shard]), () => {
+      const file = unique(folder.getFilesByName(name), "The cookbook has duplicate visitor records.");
+      const ids = readVisitorIds(file, shard);
+      if (!ids.has(id)) {
+        ids.add(id);
+        writeJson(folder, file, name, [...ids]);
+      }
+      return {recorded:true};
+    }, "Visitor analytics is busy. Try again shortly.", sharedDriveWriteWait);
+  }
+
+  function visitorStats(actor, config) {
+    requireAdmin(actor);
+    const folder = visitorLedger(config);
+    if (!folder) return {uniqueVisitors:0};
+    const shards = new Set();
+    let uniqueVisitors = 0;
+    for (const file of live(folder.getFiles())) {
+      const match = visitorShardName.exec(file.getName());
+      if (!match) continue;
+      const shard = match[1];
+      if (shards.has(shard)) throw conflict("The cookbook has duplicate visitor records.");
+      shards.add(shard);
+      uniqueVisitors += readVisitorIds(file, shard).size;
+    }
+    return {uniqueVisitors};
+  }
+
   function assetKey(file) {
     return keyed(`${file.getId()}:${file.getLastUpdated().getTime()}:${file.getSize()}`);
   }
@@ -820,6 +876,6 @@ const AppsScriptDrive = (() => {
   return {
     list, create:(actor, recipe, config, afterWrite) => save(actor, recipe?.id, recipe, config, true, afterWrite),
     update:(actor, id, recipe, config, afterWrite) => save(actor, id, recipe, config, false, afterWrite), rate, remove,
-    image, background, getSettings, settings, getPreferences, savePreferences, publish, exportCatalog, exportPhoto
+    image, background, getSettings, settings, getPreferences, savePreferences, recordVisitor, visitorStats, publish, exportCatalog, exportPhoto
   };
 })();

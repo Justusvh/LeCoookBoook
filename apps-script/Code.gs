@@ -172,6 +172,7 @@ function cookbookAction_(request, config) {
     case "probe": return {ready:true};
     case "publicCatalog": return cookbookPublicCatalog_(config);
     case "publicImage": return AppsScriptDrive.exportPhoto(config, request.recipeId, name, request.key);
+    case "recordVisitor": return AppsScriptDrive.recordVisitor(request.visitorId, config);
     case "start": return {url:cookbookAuthStart_(request.challenge, config)};
     case "exchange": return cookbookAuthExchange_(request.state, request.code, request.verifier, config);
     case "session": return cookbookRestoreSession_(token, config);
@@ -183,6 +184,7 @@ function cookbookAction_(request, config) {
   switch (action) {
     case "getPreferences": return AppsScriptDrive.getPreferences(actor, config);
     case "savePreferences": return AppsScriptDrive.savePreferences(actor, request.preferences, request.initialPreferences, config);
+    case "visitorStats": return AppsScriptDrive.visitorStats(actor, config);
     case "contributors": return cookbookContributors_(identity, config);
     case "addContributor": return cookbookAddContributor_(identity, id, config);
     case "removeContributor": return cookbookRemoveContributor_(identity, id, config);

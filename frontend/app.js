@@ -65,6 +65,7 @@ const App = (() => {
     if(managed) {
       DriveOAuthCache.clear();
       managedCatalogStatus="loading";
+      if(appsScriptDrive()) void CookbookConnection.recordVisit();
       route();
       await connectManagedOnLoad(handoff,{cached});
       return;
@@ -1732,6 +1733,51 @@ const App = (() => {
       });
     });
   }
+  function renderVisitorSettings() {
+    if(!canManageContributors()) return "";
+    return `<section class="card settings-card visitor-settings" id="visitor-settings" aria-labelledby="visitor-settings-heading">
+      <div class="settings-section-heading">
+        <h2 id="visitor-settings-heading">Unique visitors</h2>
+        <button type="button" class="button button-ghost" id="refresh-visitor-count" aria-label="Refresh visitor count">Refresh</button>
+      </div>
+      <p class="small">All-time estimate based on a visitor ID saved in each browser.</p>
+      <p class="visitor-count" role="status" aria-label="Visitor count">
+        <strong id="visitor-total"></strong><span id="visitor-status">Loading visitor count…</span>
+      </p>
+    </section>`;
+  }
+  function bindVisitorSettings() {
+    const panel=document.getElementById("visitor-settings");
+    if(!panel||!canManageContributors()) return;
+    const authorization=managedAuthorization;
+    const total=document.getElementById("visitor-total");
+    const status=document.getElementById("visitor-status");
+    const refreshButton=document.getElementById("refresh-visitor-count");
+    const isCurrent=()=>panel.isConnected&&location.hash==="#/settings"&&managedAuthorization?.token===authorization.token&&canManageContributors();
+    let busy=false;
+    async function refresh() {
+      if(busy||!isCurrent()) return;
+      busy=true;
+      refreshButton.setAttribute("aria-disabled","true");
+      status.textContent=total.textContent?"Refreshing…":"Loading visitor count…";
+      try {
+        const {uniqueVisitors}=await CookbookConnection.loadVisitorStats(authorization);
+        if(!isCurrent()) return;
+        total.textContent=uniqueVisitors.toLocaleString();
+        status.textContent="";
+      } catch(error) {
+        if(!isCurrent()) return;
+        total.textContent="";
+        status.textContent="Could not load the visitor count. Use Refresh to try again.";
+        void reconcileContributorError(error,authorization);
+      } finally {
+        busy=false;
+        refreshButton.removeAttribute("aria-disabled");
+      }
+    }
+    refreshButton.addEventListener("click",refresh);
+    void refresh();
+  }
   function renderSettings() {
     const settings=managedAuthorization
       ? previewPreferences(Inventory.getSettings(),mergePreferenceChanges(sendingAccountPreferences,pendingAccountPreferences))
@@ -1781,6 +1827,7 @@ const App = (() => {
           <button type="button" class="button button-primary" id="settings-drive-auth" ${signInBusy()?"disabled":""}>${driveButtonLabel()}</button>
         </section>
         ${renderContributorSettings()}
+        ${renderVisitorSettings()}
         <section class="card settings-card" id="dev-settings" aria-labelledby="dev-settings-heading" ${showCookbook?"":"hidden"}>
           <h2 id="dev-settings-heading">Developer</h2>
           <p class="small">Reload the latest app files. Saved recipes, preferences, shopping lists, and your Drive sign-in are kept.</p>
@@ -1793,6 +1840,7 @@ const App = (() => {
     bindShell("settings");
     document.getElementById("settings-drive-auth")?.addEventListener("click",connectDrive);
     bindContributorSettings();
+    bindVisitorSettings();
     bindDevRefresh();
     const fields=document.getElementById("settings-fields");
     const markEdited=()=>{fields.dataset.edited="true";};
@@ -2202,7 +2250,10 @@ const App = (() => {
     void flushCookbookSave();
     const cookbookPanel=document.getElementById("cookbook-settings");
     if(cookbookPanel) cookbookPanel.hidden=!canManageCookbook();
-    if(!canManageContributors()) document.getElementById("contributor-settings")?.remove();
+    if(!canManageContributors()) {
+      document.getElementById("contributor-settings")?.remove();
+      document.getElementById("visitor-settings")?.remove();
+    }
     const settingsEdited=document.getElementById("settings-fields")?.dataset?.edited==="true";
     if(location.hash===renderedHash&&(settingsEdited||draftCheck?.())) {
       document.querySelector("#help-dialog[open]")?.close();
@@ -2357,6 +2408,7 @@ const App = (() => {
     if(driveErrorStatus(error)===401) await expireManagedConnection(authorization.token);
     else if(driveErrorStatus(error)===403&&["contributorRequired","cookbookAdminRequired","contributorRosterAdminRequired"].includes(error.reason)) {
       document.getElementById("contributor-settings")?.remove();
+      document.getElementById("visitor-settings")?.remove();
       await connectManagedOnLoad(null);
     }
   }

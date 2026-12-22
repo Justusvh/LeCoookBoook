@@ -33,6 +33,8 @@ function routes(t, role = "writer") {
     settings:t.mock.fn((_actor, draft)=>draft),
     getPreferences:t.mock.fn(()=>({preferences:null})),
     savePreferences:t.mock.fn((_actor, preferences)=>({preferences})),
+    recordVisitor:t.mock.fn(()=>({recorded:true})),
+    visitorStats:t.mock.fn(()=>({uniqueVisitors:7})),
     image:t.mock.fn(()=>({mimeType:"image/jpeg",base64:"bytes"})),
     background:t.mock.fn(()=>({mimeType:"image/jpeg",base64:"bytes"})),
     publish:t.mock.fn(recipeWrite((_actor, id)=>({id,title:"Approved recipe",image_paths:[]}))),
@@ -252,6 +254,22 @@ test("preference routes use the signed-in reader's identity and preserve the war
   assert.equal(drive.savePreferences.mock.callCount(),1);
   assert.deepEqual(post({action:"publicCatalog"}),catalog);
   assert.equal(drive.exportCatalog.mock.callCount(),1);
+});
+
+test("visitor submissions are anonymous and totals use the verified session", t => {
+  const {post, user, drive, fake} = routes(t,"admin");
+  const visitorId = "93a89ee8-44ed-4db4-b000-640574d0d480";
+  const catalog = post({action:"publicCatalog"});
+  assert.deepEqual(post({action:"recordVisitor",visitorId}),{ok:true,data:{recorded:true}});
+  assert.equal(drive.recordVisitor.mock.calls[0].arguments[0],visitorId);
+  assert.equal(fake.cookbookAuthSession_.mock.callCount(),0);
+  assert.deepEqual(post({action:"publicCatalog"}),catalog);
+  assert.equal(drive.exportCatalog.mock.callCount(),1);
+
+  assert.equal(post({action:"visitorStats",role:"admin"}).status,401);
+  assert.equal(drive.visitorStats.mock.callCount(),0);
+  assert.deepEqual(post({action:"visitorStats",token,sub:"forged"}),{ok:true,data:{uniqueVisitors:7}});
+  assert.equal(drive.visitorStats.mock.calls[0].arguments[0],user);
 });
 
 test("a larger public catalog can be read from multiple cache entries", t => {

@@ -3,7 +3,10 @@ const CookbookConnection = (() => {
   const SESSION_KEY = "lecoookboook.cookbook-session.v1";
   const SCRIPT_SESSION_KEY = "lecoookboook.apps-script-session.v1";
   const PUBLIC_CATALOG_KEY = "lecoookboook.live-public-catalog.v1";
+  const VISITOR_KEY = "lecoookboook.visitor.v1";
+  const VISITOR_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
   const TOKEN = /^[A-Za-z0-9_-]{43}$/;
+  let visitRegistration;
   const errors = {
     denied:"Google sign-in was cancelled or declined. Sign in again when ready.",
     invalid_state:"This sign-in attempt expired. Start again in the same browser tab.",
@@ -145,6 +148,47 @@ const CookbookConnection = (() => {
     try { localStorage.setItem(PUBLIC_CATALOG_KEY, JSON.stringify({origin:scriptURL(), catalog})); }
     catch { /* The live cookbook is still usable without browser storage. */ }
     return catalog;
+  }
+
+  function readVisitor() {
+    try { return JSON.parse(localStorage.getItem(VISITOR_KEY)); }
+    catch { return null; }
+  }
+
+  function getVisitor() {
+    const saved = readVisitor();
+    if (typeof saved?.id === "string" && saved.id.length === 36 && VISITOR_ID.test(saved.id)) return saved;
+    const visitor = {id:crypto.randomUUID()};
+    localStorage.setItem(VISITOR_KEY, JSON.stringify(visitor));
+    return visitor;
+  }
+
+  async function registerVisit() {
+    try {
+      const target = scriptURL();
+      const locks = window.navigator?.locks;
+      // Share the initial ID across tabs and let the server deduplicate concurrent requests.
+      const visitor = locks ? await locks.request(VISITOR_KEY, getVisitor) : getVisitor();
+      if (visitor.recordedFor === target) return;
+      const result = await scriptRequest("recordVisitor", {visitorId:visitor.id}, {timeout:15000});
+      if (result?.recorded === true && readVisitor()?.id === visitor.id) {
+        localStorage.setItem(VISITOR_KEY, JSON.stringify({...visitor, recordedFor:target}));
+      }
+    } catch { /* Recording a visit is optional and will retry on a subsequent load. */ }
+  }
+
+  function recordVisit() {
+    if (appsScriptMode()) visitRegistration ??= registerVisit();
+    return visitRegistration;
+  }
+
+  async function loadVisitorStats(session) {
+    await visitRegistration;
+    const stats = await contributorRequest("visitorStats", session);
+    if (!Number.isSafeInteger(stats?.uniqueVisitors) || stats.uniqueVisitors < 0) {
+      throw new Error("The cookbook returned an invalid visitor count.");
+    }
+    return stats;
   }
 
   async function loadPublicPhoto({recipeId,name,key}) {
@@ -320,5 +364,5 @@ const CookbookConnection = (() => {
   }
 
   return {start, takeHandoff, load, clear, exchange, endpoint, request, logout, cachedPublicCatalog, loadPublicCatalog, loadPublicPhoto,
-    contributorRequest, contributorIdentity};
+    recordVisit, loadVisitorStats, contributorRequest, contributorIdentity};
 })();
