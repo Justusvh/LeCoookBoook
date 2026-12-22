@@ -11,6 +11,7 @@ on:
 
 # Sets permissions of the GITHUB_TOKEN to allow deployment to GitHub Pages
 permissions:
+  actions: read
   contents: read
   pages: write
   id-token: write
@@ -41,7 +42,7 @@ jobs:
       - name: Stamp app version
         env:
           # First Pages run that uses the 0.2.01 counter.
-          COOKBOOK_VERSION_START_RUN: '110'
+          COOKBOOK_VERSION_START_RUN: '111'
         run: node scripts/stamp-version.cjs
       - name: Stage browser files
         env:
@@ -60,6 +61,18 @@ jobs:
         uses: actions/upload-pages-artifact@v3
         with:
           path: '_site'
+      - name: Wait for Pages artifact availability
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for delay in 0 1 2 4 8 16; do
+            sleep "$delay"
+            if count=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?name=github-pages" --jq '.artifacts | length') && [[ "$count" -gt 0 ]]; then
+              exit 0
+            fi
+          done
+          echo 'GitHub could not list the uploaded Pages artifact.' >&2
+          exit 1
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v5
