@@ -1091,11 +1091,14 @@ const App = (() => {
     if(draft) recipe={...recipe,spicy:recipe.spicy??savedRecipe?.spicy};
     app.innerHTML=shell(`<main class="main recipe-editor-page">
       <header class="recipe-editor-header">
-        <div class="recipe-editor-heading">
-          <h1>${draft?"Edit recipe draft":"Edit Recipe"}</h1>
-          ${draft?"":`<button type="button" class="icon-button" id="delete-recipe" aria-label="Delete recipe" title="Delete recipe">
-            ${Forms.deleteIcon}
-          </button>`}
+        <div class="recipe-editor-summary">
+          <div class="recipe-editor-heading">
+            <h1>${draft?"Edit recipe draft":"Edit Recipe"}</h1>
+            ${draft?"":`<button type="button" class="icon-button" id="delete-recipe" aria-label="Delete recipe" title="Delete recipe">
+              ${Forms.deleteIcon}
+            </button>`}
+          </div>
+          <p class="recipe-editor-title" hidden></p>
         </div>
         ${Forms.renderEditorActions()}
       </header>
@@ -1190,7 +1193,13 @@ const App = (() => {
   function renderAddRecipe(startManual) {
     const cuisineNames=cuisineOptions();
     app.innerHTML=shell(`<main class="main recipe-editor-page add-recipe-page">
-      <header class="recipe-editor-header"><h1 id="add-recipe-heading" tabindex="-1">Add Recipe</h1>${Forms.renderEditorActions()}</header>
+      <header class="recipe-editor-header">
+        <div class="recipe-editor-summary">
+          <h1 id="add-recipe-heading" tabindex="-1">Add Recipe</h1>
+          <p class="recipe-editor-title" hidden></p>
+        </div>
+        ${Forms.renderEditorActions()}
+      </header>
       <div id="recipe-import-panel">${RecipeImport.render(recipes)}</div>
       <button type="button" class="button add-recipe-alternative" id="recipe-entry-method" aria-controls="recipe-import-panel recipe-manual-panel">Enter manually</button>
       <div id="recipe-manual-panel" hidden>${Forms.renderEditor(null,cuisineNames)}</div>

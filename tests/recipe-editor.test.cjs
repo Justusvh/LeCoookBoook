@@ -146,9 +146,9 @@ function editor(recipe,config={},options={}) {
   emojiPreview.textContent=recipe.imageEmoji||"🍽️";
   const emojiTrigger=node("",{"[data-emoji-preview]":emojiPreview});
   saveButton.innerHTML="Save Recipe";
-  const cancelButton=node(),status=node();
+  const cancelButton=node(),status=node(),editorTitle=node();
   status.hidden=true;
-  const page=node("",{"[data-save-recipe]":saveButton,"[data-back]":cancelButton,"#recipe-save-status":status});
+  const page=node("",{"[data-save-recipe]":saveButton,"[data-back]":cancelButton,"#recipe-save-status":status,".recipe-editor-title":editorTitle});
   const selectors=Object.fromEntries(Object.entries(fields).map(([key,value])=>[`#${key}`,value]));
   Object.assign(selectors,{
     "#ingredient-editor":ingredientEditor,"#ingredient-manager":ingredientManager,"#step-builder":stepBuilder,
@@ -203,7 +203,7 @@ function editor(recipe,config={},options={}) {
     onSave:async (result,isCurrent,editingId)=>{saved.push(plain(result));return options.onSave ? options.onSave(result,isCurrent,editingId) : true;}
   });
   return {
-    api:Forms,settings:CookbookSettings,fields,ingredients,steps,form,saved,isDirty,saveButton,cancelButton,status,emojiTrigger,emojiPreview,emojiEvents,pickerCalls,draftChanges,confirmationMessages,ingredientEditor,ingredientManager,stepsEditor,stepBuilder,reorderStatus,
+    api:Forms,settings:CookbookSettings,fields,ingredients,steps,form,saved,isDirty,saveButton,cancelButton,status,editorTitle,emojiTrigger,emojiPreview,emojiEvents,pickerCalls,draftChanges,confirmationMessages,ingredientEditor,ingredientManager,stepsEditor,stepBuilder,reorderStatus,
     get modalMarkup(){return modalMarkup;},
     get modalOptionsMarkup(){return modalOptions.innerHTML;},
     moveIngredient:(index,key)=>ingredientManager.fire("keydown",{target:ingredients[index].fields["[data-ingredient-drag]"],key}),
@@ -220,6 +220,25 @@ function editor(recipe,config={},options={}) {
     }
   };
 }
+
+test("the editor header follows the current recipe name",async()=>{
+  const editing=editor(recipe());
+  assert.equal(editing.editorTitle.textContent,"Curry");
+  assert.equal(editing.editorTitle.hidden,false);
+  const adding=editor(recipe({title:""}),{},{creating:true});
+  assert.equal(adding.editorTitle.hidden,true);
+
+  for(const {editorTitle,fields,form} of [editing,adding]) {
+    fields.title.value="  Tomato & lentil soup  ";
+    await form.fire("input",{target:fields.title});
+    assert.equal(editorTitle.textContent,"Tomato & lentil soup");
+    assert.equal(editorTitle.hidden,false);
+
+    fields.title.value="";
+    await form.fire("input",{target:fields.title});
+    assert.equal(editorTitle.hidden,true);
+  }
+});
 
 test("editing a category retains unknown recipe and row metadata after deletions",async()=>{
   const original=recipe({

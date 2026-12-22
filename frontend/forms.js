@@ -649,6 +649,15 @@ function recipeId(value="") {
   function bindEditor(recipe, {savedRecipe=recipe, onCancel, onSave, onDraftStateChange} = {}) {
     const form=document.getElementById("recipe-form");
     const editor=form.closest(".recipe-editor-page");
+    const titleInput=form.querySelector("#title");
+    const editorTitle=editor.querySelector(".recipe-editor-title");
+    function updateEditorTitle() {
+      const title=titleInput.value.trim();
+      editorTitle.textContent=title;
+      editorTitle.title=title;
+      editorTitle.hidden=!title;
+    }
+    updateEditorTitle();
     const saveButton=editor.querySelector("[data-save-recipe]");
     const cancelButton=editor.querySelector("[data-back]");
     const feedback=bindSaveFeedback(saveButton,editor.querySelector("#recipe-save-status"));
@@ -823,7 +832,7 @@ function recipeId(value="") {
       }
       const draft=CookbookSettings.normalizeRecipe({
         ...recipe,
-        title:field("title").trim(),
+        title:titleInput.value.trim(),
         category:field("category"),
         origin:field("origin").trim(),
         cook_time:Number(cookTime.value),
@@ -885,6 +894,7 @@ function recipeId(value="") {
     cancelButton.addEventListener("click",()=>onCancel?.());
     form.addEventListener("input",event=>{
       const input=event.target;
+      if(input===titleInput) updateEditorTitle();
       if(input===cookTime) estimateCookTime=false;
       if(input.matches(".ingredient-section,.step-section")) {
         sectionEdits.add(input);
