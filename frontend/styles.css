@@ -816,7 +816,14 @@ body:has(.cooking-overlay) .app-version { display:none; }
   .filter-actions .button { padding-inline:12px; }
   .search-toolbar .search { flex-basis:100%; max-width:none; }
   .filter-select { flex:1 1 calc(50% - 4px); min-width:0; max-width:none; }
-  .recipe-grid { grid-template-columns:1fr; gap:16px; }
+  .recipe-grid { grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; }
+  .recipe-grid.list { gap:16px; }
+  .recipe-grid:not(.list) .recipe-card { min-height:0; }
+  .recipe-grid:not(.list) .card-image { height:auto; max-height:190px; aspect-ratio:4 / 3; }
+  .recipe-grid:not(.list) .card-body { gap:6px; padding:10px 12px; }
+  .recipe-grid:not(.list) .card-title-row { flex-direction:column; gap:2px; }
+  .recipe-grid:not(.list) .card-title-row h3 { font-size:16px; overflow-wrap:anywhere; }
+  .recipe-grid:not(.list) .rating { font-size:14px; }
   .recipe-grid.list .recipe-card { grid-template-columns:140px 1fr; }
   .recipe-grid.list .card-image { height:150px; }
   .recipe-detail-page { padding:8px 12px 48px; }

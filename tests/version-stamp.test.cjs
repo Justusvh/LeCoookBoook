@@ -22,7 +22,7 @@ function fixture(t,content=html) {
     rmSync(root,{recursive:true,force:true});
   });
   writeFileSync(join(root,"index.html"),content);
-  writeFileSync(join(root,"version.js"),"original development version\n");
+  writeFileSync(join(root,"version.js"),'window.LECOOOKBOOOK_VERSION = Object.freeze({\n  version: "2.3.4",\n  development: true\n});\n');
   return root;
 }
 function metadata(root) {
@@ -31,11 +31,11 @@ function metadata(root) {
   return context.window.LECOOOKBOOOK_VERSION;
 }
 
-test("successive deployment runs increment visible versions and stamp every local resource consistently",t=>{
+test("successive deployments keep the release version and stamp every local resource consistently",t=>{
   const root=fixture(t);
   const first=stamp({root,runNumber:"41",commit,builtAt});
   const deployed=metadata(root);
-  assert.equal(deployed.version,"0.1.41");
+  assert.equal(deployed.version,"2.3.4");
   assert.equal(deployed.commit,commit);
   assert.equal(deployed.buildNumber,41);
   assert.equal(deployed.runAttempt,1);
@@ -44,7 +44,7 @@ test("successive deployment runs increment visible versions and stamp every loca
   assert.ok(Object.isFrozen(deployed));
   assert.equal(readFileSync(join(root,"index.html"),"utf8"),html.replaceAll("?v=old",`?v=${first.cacheKey}`).replace("?v=dev",`?v=${first.cacheKey}`));
   const next=stamp({root,runNumber:42,commit:"abcdef1234567890abcdef1234567890abcdef12",builtAt:"2026-12-07T13:00:00Z"});
-  assert.equal(metadata(root).version,"0.1.42");
+  assert.equal(metadata(root).version,deployed.version);
   assert.equal(metadata(root).builtAt,"2026-12-07T13:00:00.000Z");
   assert.notEqual(next.cacheKey,first.cacheKey);
   const page=readFileSync(join(root,"index.html"),"utf8");
@@ -105,9 +105,27 @@ test("the visible fallback badge is stamped without changing attributes, comment
 `;
   const root=fixture(t,content);
   stamp({root,runNumber:42,commit,builtAt});
-  assert.equal(readFileSync(join(root,"index.html"),"utf8"),content.replace("  v0.1.0-dev\n</span>","  v0.1.42\n</span>"));
+  const expected=content.replace("  v0.1.0-dev\n</span>","  v2.3.4\n</span>");
+  assert.equal(readFileSync(join(root,"index.html"),"utf8"),expected);
   stamp({root,runNumber:43,commit,builtAt});
-  assert.match(readFileSync(join(root,"index.html"),"utf8"),/  v0\.1\.43\n<\/span>/);
+  assert.equal(readFileSync(join(root,"index.html"),"utf8"),expected);
+});
+
+test("the published badge displays only the release version and still links to its commit",t=>{
+  const root=fixture(t);
+  stamp({root,runNumber:42,commit,builtAt});
+  const link={setAttribute() {}};
+  const badge={
+    removeAttribute() {},
+    replaceChildren() {},
+    append(child) { this.child=child; }
+  };
+  const document={getElementById:()=>badge,createElement:()=>link};
+  const source=readFileSync(join(__dirname,"../frontend/versionBadge.js"),"utf8");
+  runInNewContext(source,{document,window:{LECOOOKBOOOK_VERSION:metadata(root)}});
+  assert.equal(badge.child,link);
+  assert.equal(link.textContent,"v2.3.4");
+  assert.equal(link.href,`https://github.com/Justusvh/LeCoookBoook/commit/${commit}`);
 });
 
 test("invalid build inputs leave both files unchanged and do not expose supplied values",t=>{
@@ -138,4 +156,14 @@ test("a missing input page is detected before writing version metadata",t=>{
   rmSync(join(root,"index.html"));
   assert.throws(()=>stamp({root,runNumber:1,commit,builtAt}),/ENOENT/);
   assert.deepEqual(readFileSync(join(root,"version.js")),original);
+});
+
+test("an invalid release version leaves the source files untouched",t=>{
+  const root=fixture(t);
+  const path=join(root,"version.js");
+  const original=readFileSync(path,"utf8").replace("2.3.4","2.3.invalid");
+  writeFileSync(path,original);
+  assert.throws(()=>stamp({root,runNumber:1,commit,builtAt}),/major\.minor\.patch/);
+  assert.equal(readFileSync(path,"utf8"),original);
+  assert.equal(readFileSync(join(root,"index.html"),"utf8"),html);
 });

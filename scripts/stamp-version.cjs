@@ -70,17 +70,21 @@ function stamp({root,runNumber,commit,builtAt,runAttempt=1,development=false}={}
   if(timestamp.replace(".000Z","Z")!==builtAt.replace(".000Z","Z")) throw new TypeError("builtAt must be a valid UTC ISO timestamp.");
   if(typeof development!=="boolean") throw new TypeError("development must be a boolean.");
   const normalizedCommit=commit.toLowerCase();
-  const metadata={version:`0.1.${buildNumber}${development?"-dev":""}`,commit:normalizedCommit,buildNumber,runAttempt:attempt,builtAt:timestamp,development};
   const cacheKey=`${normalizedCommit.slice(0,12)}-${buildNumber}${attempt>1?`-${attempt}`:""}`;
   const projectRoot=resolve(root);
   const indexPath=join(projectRoot,"index.html");
+  const versionPath=join(projectRoot,"version.js");
+  const source=readFileSync(versionPath,"utf8");
+  const version=/^\s*(?:version|"version")\s*:\s*"((?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*))"\s*,/m.exec(source)?.[1];
+  if(!version) throw new TypeError("version.js must declare a major.minor.patch release version.");
+  const metadata={version,commit:normalizedCommit,buildNumber,runAttempt:attempt,builtAt:timestamp,development};
   // Validate inputs and read/transform the entire page before touching either
   // file, so an invalid CI environment cannot leave partially stamped assets.
   const original=readFileSync(indexPath,"utf8");
   const rewritten=stampBadge(stampReferences(original,cacheKey),metadata.version);
   const newline=original.includes("\r\n")?"\r\n":"\n";
   const versionSource=`window.LECOOOKBOOOK_VERSION = Object.freeze(${JSON.stringify(metadata,null,2)});\n`.replaceAll("\n",newline);
-  writeFileSync(join(projectRoot,"version.js"),versionSource,"utf8");
+  writeFileSync(versionPath,versionSource,"utf8");
   writeFileSync(indexPath,rewritten,"utf8");
   return {...metadata,cacheKey};
 }
