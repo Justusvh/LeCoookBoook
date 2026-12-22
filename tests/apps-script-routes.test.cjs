@@ -452,7 +452,8 @@ test("public catalog reads see each successful public write without rescanning a
   assert.equal(drive.publish.mock.calls[0].arguments[3],revision);
   assert.deepEqual(refresh().data.recipes,[{...approved,canModify:false}]);
   post({action:"update",token,id:"recipe",recipe:{id:"recipe",pending:true}});
-  post({action:"remove",token,id:"draft"});
+  post({action:"remove",token,id:"draft",pendingRevision:revision});
+  assert.equal(drive.remove.mock.calls[0].arguments[4],revision);
   assert.deepEqual(refresh().data.recipes,[{...approved,canModify:false}]);
   const recipe = {id:"published",title:"Latest recipe",image_paths:[],author:"private@example.test",creatorSub:"private-subject",
     cook_time:20,advance_prep:true,advance_prep_note:"Marinate overnight.",cook_time_excludes_advance_wait:true};
@@ -474,6 +475,28 @@ test("public catalog reads see each successful public write without rescanning a
   assert.ok(post({action:"remove",token,id:recipe.id}).ok);
   assert.deepEqual(refresh().data.recipes,[{...approved,canModify:false}]);
   assert.equal(drive.exportCatalog.mock.callCount(),1);
+});
+
+test("a transient catalog error retries publication without deleting the Drive recipe twice", t => {
+  const {post,drive,evict,refreshPublishedCatalog} = routes(t);
+  const recipe = {id:"published",title:"Soup",image_paths:["soup.png"],canModify:false};
+  const asset = {recipeId:recipe.id,name:"soup.png"};
+  drive.exportCatalog.mock.mockImplementation(()=>({assets:[asset],recipes:[recipe],settings:{}}));
+  refreshPublishedCatalog();
+  const before = post({action:"publicCatalog",snapshotVersion:null}).data;
+  drive.writePublicSnapshot.mock.mockImplementationOnce(()=>{ throw new Error("Temporary Drive error"); });
+
+  assert.deepEqual(post({action:"remove",token,id:recipe.id,pendingRevision:null}),
+    {ok:true,data:{publishedChanged:true}});
+  assert.equal(drive.remove.mock.callCount(),1);
+  assert.equal(drive.remove.mock.calls[0].arguments[4],null);
+  assert.equal(drive.writePublicSnapshot.mock.callCount(),3);
+  assert.equal(drive.exportCatalog.mock.callCount(),1);
+  evict();
+  const after = post({action:"publicCatalog",snapshotVersion:before.snapshotVersion}).data;
+  assert.notEqual(after.snapshotVersion,before.snapshotVersion);
+  assert.deepEqual(after.recipes,[]);
+  assert.deepEqual(after.assets,[]);
 });
 
 test("a save can publish uploaded photos without rescanning a warm catalog", t => {

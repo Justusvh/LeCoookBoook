@@ -323,14 +323,38 @@ const RecipeService = (() => {
     }
     return updated;
   }
-  async function remove(id) {
+  async function removeScriptRecipe(existing,pendingRevision) {
+    const {id}=existing;
+    const revision=pendingRevision===undefined?(existing.pending?existing.pendingRevision:null):pendingRevision;
+    if(revision!==null&&(typeof revision!=="string"||!revision)) {
+      throw new Error("Reload the cookbook and open the current draft before withdrawing it.");
+    }
+    const session=driveSession;
+    let result;
+    try { result=await managedRequest(managedRecipePath(id),{method:"DELETE",body:{pendingRevision:revision}}); }
+    catch(error) {
+      if(session!==driveSession||revision!==null||!["catalogRefreshFailed","recipeNotFound"].includes(error.reason)) throw error;
+      // Drive has no live recipe to remove. Check whether visitors still see a copy.
+      const absent=await CookbookConnection.confirmPublicRemoval(id).catch(()=>false);
+      assertDriveSession(session);
+      if(!absent) throw error;
+      result={publishedChanged:true,recipe:null};
+    }
+    if(typeof result?.publishedChanged!=="boolean") {
+      throw Object.assign(new Error("The cookbook returned an invalid removal result."),{reason:"recipeRemovalUnconfirmed"});
+    }
+    if(result.publishedChanged) CookbookConnection.forgetPublicRecipe(id);
+    return result;
+  }
+  async function remove(id,{pendingRevision}={}) {
     if(managedMode()) {
       const existing=getCache().find(recipe=>recipe.id===id);
       if(!existing) throw recipeNotFoundError();
       if(!canModifyRecipe(existing)) throw recipePermissionError("delete");
       let restored;
       if(managedRecipes.some(recipe=>recipe.id===id)) {
-        const result=await managedRequest(managedRecipePath(id),{method:"DELETE"});
+        const result=appsScriptMode()?await removeScriptRecipe(existing,pendingRevision)
+          :await managedRequest(managedRecipePath(id),{method:"DELETE"});
         managedRecipes=managedRecipes.filter(recipe=>recipe.id!==id);
         if(appsScriptMode()&&result?.recipe) restored=updateManagedRecipe(result.recipe);
       }

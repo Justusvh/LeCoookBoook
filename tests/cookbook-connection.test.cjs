@@ -695,11 +695,63 @@ test("Apps Script writers publish new recipes directly and admins send the revie
   assert.equal(updated.pending,true);
   const restored=await recipes.remove(loaded.id);
   assert.equal(restored.title,"Published stew");
+  assert.deepEqual(calls.at(-1),{action:"remove",token,id:draft.id,pendingRevision:draft.pendingRevision});
   assert.equal(recipes.getCache().find(recipe=>recipe.id===loaded.id).pending,undefined);
   const [reviewed]=await recipes.initManaged({token,actor:{role:"admin"}});
   assert.equal((await recipes.publishRecipe(reviewed)).pending,undefined);
   assert.equal(calls.at(-1).revision,reviewed.pendingRevision);
   assert.equal(recipes.getCache().find(recipe=>recipe.id===reviewed.id).pending,undefined);
+});
+
+test("a published deletion removes the recipe and its photos from the next cached view",async()=>{
+  const second={...soup,id:"stew",title:"Stew"};
+  const secondPhoto={...soupPhoto,recipeId:second.id};
+  const snapshot={...publicCatalog([soup,second],[soupPhoto,secondPhoto]),snapshotVersion:"v".repeat(43),catalogRevision:"a:before"};
+  const updated=publicCatalog([second],[secondPhoto]);
+  let published=snapshot;
+  const setup={appsScriptUrl,localStorage:storage(),fetchImpl:async(_url,options)=>{
+    const request=JSON.parse(options.body);
+    if(request.action==="publicCatalog") {
+      assert.equal(request.snapshotVersion,null);
+      return ok(published);
+    }
+    if(request.action==="list") return ok({recipes:[{...soup,canModify:true},second],settings:{}});
+    assert.deepEqual(request,{action:"remove",token,id:soup.id,pendingRevision:null});
+    published=updated;
+    return ok({publishedChanged:true,recipe:null});
+  }};
+  const {connection,recipes}=page(setup);
+  await recipes.initManaged({token,actor:{role:"writer"}});
+  await recipes.remove(soup.id);
+  assert.deepEqual(Array.from(recipes.getCache(),recipe=>recipe.id),[second.id]);
+  assert.deepEqual(plain(connection.cachedPublicCatalog()),updated);
+  const refreshed=page(setup).recipes;
+  const loading=refreshed.initManaged();
+  assert.deepEqual(Array.from(refreshed.getCache(),recipe=>recipe.id),[second.id]);
+  assert.deepEqual(Array.from(await loading,recipe=>recipe.id),[second.id]);
+});
+
+test("an interrupted deletion requires a retry and confirms that a missing Drive recipe is gone from public view",async()=>{
+  let attempts=0, published=true;
+  const requests=[];
+  const {recipes}=page({appsScriptUrl,fetchImpl:async(_url,options)=>{
+    const {action}=JSON.parse(options.body);
+    requests.push(action);
+    if(action==="publicCatalog") return ok(published?publicCatalog():publicCatalog([],[]));
+    if(action==="list") return ok({recipes:[{...soup,canModify:true}],settings:{}});
+    assert.equal(action,"remove");
+    if(++attempts===1) return new Response(null,{status:502});
+    return response({ok:false,status:404,reason:"recipeNotFound"});
+  }});
+  await recipes.initManaged({token,actor:{role:"writer"}});
+  await assert.rejects(recipes.remove(soup.id),{reason:"recipeRemovalUnconfirmed"});
+  assert.deepEqual(requests,["publicCatalog","list","remove"]);
+  await assert.rejects(recipes.remove(soup.id),{reason:"recipeNotFound"});
+  assert.equal(recipes.getCache()[0].id,soup.id);
+  published=false;
+  await recipes.remove(soup.id);
+  assert.deepEqual(requests.slice(3),["remove","publicCatalog","remove","publicCatalog"]);
+  assert.equal(recipes.getCache().length,0);
 });
 
 test("Apps Script contributors request public photos without credentials and legacy draft photos with credentials",async()=>{

@@ -333,7 +333,7 @@ const AppsScriptDrive = (() => {
     const cached = readRecipeIds(root);
     const entries = Object.create(null);
     const matches = [];
-    // Enumerate current files on every create. Reuse an ID only when its file still matches the cached metadata.
+    // Enumerate current files. Reuse an ID only when its file still matches the cached metadata.
     for (const {file, folder} of recipeFiles(root, privateFolderId)) {
       const {id:found, recipe} = inspectRecipeId(file, entries, cached);
       if (found === id) matches.push({file, folder, recipe});
@@ -601,7 +601,7 @@ const AppsScriptDrive = (() => {
   function list(actor, config) {
     requireActor(actor);
     const {root, drafts} = targets(config);
-    const files = scan(root);
+    const files = scan(root, config.draftsFolderId, {rememberIds:true});
     const records = actor.role === "reader" ? new Map() : privateRecords(drafts);
     const recipes = [];
     for (const id of new Set([...files.keys(), ...records.keys()])) {
@@ -648,7 +648,7 @@ const AppsScriptDrive = (() => {
       }
     } catch { /* Drive is authoritative if the cache is unavailable. */ }
     const scannedAt = Date.now();
-    const entries = contributorMetadata(scan(root, config.draftsFolderId));
+    const entries = contributorMetadata(scan(root, config.draftsFolderId, {rememberIds:true}));
     cacheContributorMetadata(config, entries, scannedAt);
     return entries;
   }
@@ -908,31 +908,39 @@ const AppsScriptDrive = (() => {
     }, afterWrite);
   }
 
-  function remove(actor, id, config, afterWrite) {
+  function remove(actor, id, config, afterWrite, pendingRevision) {
     requireWriter(actor);
     if (!validId(id)) throw missing();
     return recipeWrite(id, () => {
       const {root, drafts} = targets(config);
       const entry = recordFor(drafts, id);
-      const matches = scan(root).get(id) || [];
-      if (seesPending(actor, entry)) {
+      const pending = seesPending(actor, entry) ? entry.record.pending : null;
+      if (pendingRevision === null && pending) {
+        throw conflict("This recipe now has a draft. Reload before deleting it.");
+      }
+      if (pendingRevision != null && (!pending || pendingRevision !== keyed(JSON.stringify(pending)))) {
+        throw conflict("This draft changed or was already withdrawn. Reload the cookbook.");
+      }
+      const matches = recipeIdLocations(root, id, config.draftsFolderId);
+      if (!pending && matches.length > 1) throw conflict("Resolve duplicate recipes before deleting this ID.");
+      const location = readLocation(matches[0]);
+      if (location && (!isRecipe(location.recipe) || location.recipe.id !== id)) {
+        throw conflict("This recipe changed during deletion. Reload the cookbook.");
+      }
+      if (pending) {
         rateLimit(actor);
-        const [current] = matches;
-        const pending = entry.record.pending;
-        const revision = current && keyed(JSON.stringify(current.recipe));
+        const revision = location && keyed(JSON.stringify(location.recipe));
         if (revision !== pending.base && revision === keyed(JSON.stringify(pending.recipe))) {
           throw conflict("This draft has already been written to the cookbook. Finish its approval before discarding it.");
         }
         if (!entry.record.publishedFileId) entry.folder.setTrashed(true);
         else writeJson(entry.folder, entry.file, recordName, {id, owner:entry.record.owner, publishedFileId:entry.record.publishedFileId});
-        const result = {publishedChanged:false, recipe:current ? publishedView(actor, current, entry, matches.length === 1) : null};
+        const result = {publishedChanged:false, recipe:location ? publishedView(actor, location, entry, matches.length === 1) : null};
         afterWrite?.(result);
         return result;
       }
-      if (matches.length > 1) throw conflict("Resolve duplicate recipes before deleting this ID.");
       const properties = PropertiesService.getScriptProperties();
       const key = `cookbook-removal:${keyed(JSON.stringify([config.driveFolderId, config.draftsFolderId, id]))}`;
-      const [location] = matches;
       if (location) {
         if (!canModifyPublished(actor, location, entry)) throw creatorRequired();
         rateLimit(actor);

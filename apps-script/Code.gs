@@ -283,12 +283,16 @@ function cookbookAction_(request, config) {
     case "confirmSave": return AppsScriptDrive.confirmSave(recipeActor, id, saveId, config, afterRecipeSave);
     case "rate": return AppsScriptDrive.rate(recipeActor, id, request.rating, config, afterRecipeSave);
     case "remove": return AppsScriptDrive.remove(recipeActor, id, config, result => {
-      if (result?.publishedChanged) cookbookPublicCatalogChanged_(config, catalog => ({
+      if (!result?.publishedChanged) return;
+      const publishRemoval = () => cookbookPublicCatalogChanged_(config, catalog => ({
         ...catalog,
         recipes:catalog.recipes.filter(recipe => recipe.id !== id),
         assets:catalog.assets.filter(asset => asset.recipeId !== id)
-      }));
-    });
+      }), undefined, true);
+      // Retry publication while this request still holds the recipe reservation.
+      try { publishRemoval(); }
+      catch { publishRemoval(); }
+    }, request.pendingRevision);
     case "getSettings": return AppsScriptDrive.getSettings(actor, config);
     case "settings": {
       const settings = AppsScriptDrive.settings(actor, request.draft, request.baseline, config);

@@ -167,12 +167,12 @@ const App = (() => {
     return pendingRecipeSaves.size>0||publishingOrDeletingRecipeId!==null;
   }
   function warnBeforeUnload(event) {
-    if (!pendingRecipeSaves.size&&!submittedRecipeDrafts.size&&!draftCheck?.()&&!pendingAccountPreferences&&!sendingAccountPreferences&&!(pendingCookbookSave&&!pendingCookbookSave.error)) return;
+    if (!anyRecipeWritePending()&&!submittedRecipeDrafts.size&&!draftCheck?.()&&!pendingAccountPreferences&&!sendingAccountPreferences&&!(pendingCookbookSave&&!pendingCookbookSave.error)) return;
     event.preventDefault();
     event.returnValue="";
   }
   function syncDraftWarning() {
-    if (pendingRecipeSaves.size||submittedRecipeDrafts.size||draftCheck?.()||pendingAccountPreferences||sendingAccountPreferences||(pendingCookbookSave&&!pendingCookbookSave.error)) window.addEventListener("beforeunload",warnBeforeUnload);
+    if (anyRecipeWritePending()||submittedRecipeDrafts.size||draftCheck?.()||pendingAccountPreferences||sendingAccountPreferences||(pendingCookbookSave&&!pendingCookbookSave.error)) window.addEventListener("beforeunload",warnBeforeUnload);
     else window.removeEventListener("beforeunload",warnBeforeUnload);
   }
   function watchDraft(check=null) {
@@ -1158,6 +1158,7 @@ const App = (() => {
     if(driveSessionExpired()) { toast(sessionExpiredMessage()); return; }
     if(!confirm(`Publish “${Forms.displayText(recipe.title)}” to the public cookbook?`)) return;
     publishingOrDeletingRecipeId=recipe.id;
+    syncDraftWarning();
     button.disabled=true;
     try {
       const published=await RecipeService.publishRecipe(recipe);
@@ -1172,6 +1173,7 @@ const App = (() => {
       }
     } finally {
       publishingOrDeletingRecipeId=null;
+      syncDraftWarning();
       void flushCookbookSave();
       if(button.isConnected) { button.disabled=false; route(); }
       else refreshDashboardIfVisible();
@@ -1213,7 +1215,9 @@ const App = (() => {
   function bindRecipeDelete(recipe,form,isDirty) {
     const button=document.getElementById("delete-recipe");
     const editor=form.closest(".recipe-editor-page");
-    const saveButton=editor.querySelector("[data-save-recipe]");
+    const header=editor.querySelector(".recipe-editor-header");
+    const saveButton=header.querySelector("[data-save-recipe]");
+    const status=editor.querySelector("#recipe-save-status");
     const withdrawing=appsScriptDrive()&&recipe.pending===true;
     if(withdrawing) {
       button.setAttribute("aria-label","Withdraw draft");
@@ -1224,7 +1228,7 @@ const App = (() => {
         toast(editPermissionMessage());
         return;
       }
-      if(editor.inert || saveButton.disabled) return;
+      if(form.inert || saveButton.disabled) return;
       if(anyRecipeWritePending()||savingSettings||pendingRatings.has(recipe.id)) {
         toast("Wait for the current save to finish, then delete the recipe.");
         return;
@@ -1236,18 +1240,43 @@ const App = (() => {
       if(isDirty()) warnings.push("Your unsaved changes will also be lost.");
       if(!confirm(warnings.join("\n\n"))) return;
       const startHash=location.hash;
+      const authorization=managedAuthorization;
       publishingOrDeletingRecipeId=recipe.id;
-      editor.inert=true;
+      header.inert=form.inert=true;
+      syncDraftWarning();
+      status.dataset.state="deleting";
+      status.setAttribute("role","status");
+      status.setAttribute("aria-live","polite");
+      status.textContent=withdrawing?"Withdrawing draft…":"Deleting recipe…";
+      status.hidden=false;
+      status.scrollIntoView?.({block:"nearest"});
       let restored;
-      try { restored=await RecipeService.remove(recipe.id); }
-      catch(error) {
-        editor.inert=false;
-        if(button.isConnected) button.focus();
-        toast(`${withdrawing?"Could not withdraw the draft.":"Could not delete the recipe."} ${driveErrorMessage(error)}`);
-        void reconcileContributorError(error);
+      try {
+        restored=await RecipeService.remove(recipe.id,{pendingRevision:withdrawing?(recipe.pendingRevision??""):null});
+      } catch(error) {
+        header.inert=form.inert=false;
+        let message;
+        if(error?.reason==="catalogRefreshFailed") {
+          message="The recipe was removed from Google Drive. Choose Delete recipe again to update the public cookbook.";
+        } else if(error?.reason==="recipeRemovalUnconfirmed") {
+          message=withdrawing?"Could not confirm the withdrawal. Reload the cookbook to check the draft."
+            :"Could not confirm the deletion. Wait a moment, then try again.";
+        } else {
+          message=`${withdrawing?"Could not withdraw the draft.":"Could not delete the recipe."} ${driveErrorMessage(error)}`;
+        }
+        if(editor.isConnected&&location.hash===startHash) {
+          status.dataset.state="error";
+          status.setAttribute("role","alert");
+          status.setAttribute("aria-live","assertive");
+          status.textContent=Forms.displayText(message);
+          if(button.isConnected) button.focus({preventScroll:true});
+          status.scrollIntoView?.({block:"nearest"});
+        } else toast(message);
+        void reconcileContributorError(error,authorization);
         return;
       } finally {
         publishingOrDeletingRecipeId=null;
+        syncDraftWarning();
         void flushCookbookSave();
       }
       if(restored) rememberSavedRecipe(restored);
@@ -1262,7 +1291,7 @@ const App = (() => {
       if(editor.isConnected&&location.hash===startHash) {
         watchDraft();
         location.hash="#/";
-      } else refreshDashboardIfVisible();
+      } else refreshRecipeSaveView(`#/recipe/${encodeURIComponent(recipe.id)}`);
     });
   }
   function addGoogleButtonLabel() {

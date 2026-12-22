@@ -1013,15 +1013,52 @@ test("the owner can retry publishing a removal after the Drive file was already 
   f.storage.create(writer, recipe, config);
   assert.throws(() => f.storage.remove(writer, recipe.id, config, () => {
     throw new Error("Could not publish removal");
-  }), /Could not publish removal/);
+  }, null), /Could not publish removal/);
   assert.equal(f.storage.exportCatalog(config).recipes.length, 0);
   denied(() => f.storage.remove(other, recipe.id, config), 404, "recipeNotFound");
 
   const published = [];
   const result = {publishedChanged:true, recipe:null};
-  assert.deepEqual(plain(f.storage.remove(writer, recipe.id, config, removal => published.push(plain(removal)))), result);
+  assert.deepEqual(plain(f.storage.remove(writer, recipe.id, config, removal => published.push(plain(removal)), null)), result);
   assert.deepEqual(published, [result]);
   denied(() => f.storage.remove(writer, recipe.id, config), 404, "recipeNotFound");
+});
+
+test("deletion uses the warm recipe ID cache and still detects new duplicates", () => {
+  const f = fixture();
+  const source = f.put("target", "cookbook", "target.json", {id:"target", title:"Target", creatorSub:writer.sub});
+  const unrelated = f.put("unrelated", "cookbook", "unrelated.json", {id:"unrelated", title:"Unrelated"});
+  f.storage.contributorOverlay(writer, config);
+  unrelated.getBlob = () => { throw new Error("Deletion read an unrelated recipe body"); };
+
+  const duplicate = f.put("new-duplicate", "cookbook", "new-duplicate.json", {id:"target", title:"Duplicate"});
+  denied(() => f.storage.remove(writer, "target", config, undefined, null), 409, "recipeConflict");
+  assert.equal(source.isTrashed(), false);
+  assert.equal(duplicate.isTrashed(), false);
+  duplicate.setTrashed(true);
+
+  denied(() => f.storage.remove(other, "target", config, undefined, null), 403, "recipeOwnedByAnotherAuthor");
+  assert.equal(source.isTrashed(), false);
+  assert.deepEqual(plain(f.storage.remove(writer, "target", config, undefined, null)), {publishedChanged:true, recipe:null});
+  assert.equal(source.isTrashed(), true);
+});
+
+test("retrying a draft withdrawal cannot delete the published recipe", () => {
+  const f = fixture();
+  const published = f.put("target", "cookbook", "target.json", {id:"target", title:"Published", creatorSub:writer.sub});
+  legacyDraft(f, {id:"target", title:"Draft"}, published);
+  const revision = f.storage.list(writer, config).recipes[0].pendingRevision;
+  f.storage.update(writer, "target", {id:"target", title:"Updated draft"}, config);
+  denied(() => f.storage.remove(writer, "target", config, undefined, revision), 409, "recipeConflict");
+  denied(() => f.storage.remove(writer, "target", config, undefined, null), 409, "recipeConflict");
+  assert.equal(f.storage.list(writer, config).recipes[0].title, "Updated draft");
+
+  const currentRevision = f.storage.list(writer, config).recipes[0].pendingRevision;
+  const withdrawn = f.storage.remove(writer, "target", config, undefined, currentRevision);
+  assert.equal(withdrawn.publishedChanged, false);
+  assert.equal(withdrawn.recipe.title, "Published");
+  denied(() => f.storage.remove(writer, "target", config, undefined, currentRevision), 409, "recipeConflict");
+  assert.equal(published.isTrashed(), false);
 });
 
 test("retries an approval after a metadata write failure without adding a duplicate", () => {

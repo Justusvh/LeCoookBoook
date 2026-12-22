@@ -52,6 +52,101 @@ function saveWorkflow({shared=false,records=[],save=async recipe=>recipe,approve
   return {api,form,location,history,messages,writes,uploads,listeners,reads:()=>reads,confirmations:()=>confirmations};
 }
 
+function deleteWorkflow(recipe,remove) {
+  const messages=[],removals=[],requests=[],confirmations=[];
+  const listeners=new Map(),attributes=new Map();
+  const location={hash:`#/recipe/${recipe.id}/edit`};
+  const status={dataset:{},hidden:true,setAttribute:(name,value)=>attributes.set(name,value)};
+  const header={querySelector:()=>({disabled:false})};
+  const editor={isConnected:true,querySelector:selector=>selector===".recipe-editor-header"?header:status};
+  const form={closest:()=>editor};
+  let click,focused=false;
+  const button={
+    isConnected:true,setAttribute(){},
+    addEventListener(_type,listener) { click=listener; },
+    focus() { focused=true; }
+  };
+  const exposed=source.replace("return {init,toast};",`return {
+    bindRecipeDelete,
+    configure(recipe) { driveConnected=true; recipes=[recipe]; },
+    recipes:()=>recipes
+  };`);
+  const api=runInNewContext(`${formsSource}\n${exposed}\nApp;`,{
+    location,confirm:message=>{confirmations.push(message);return true;},
+    document:{
+      getElementById:id=>id==="delete-recipe"?button:{appendChild:node=>messages.push(node.textContent)},
+      createElement:()=>({remove(){}})
+    },
+    window:{
+      LECOOOKBOOOK_CONFIG:{appsScriptUrl:"https://cookbook.test/exec"},
+      addEventListener:(type,fn)=>listeners.set(type,fn),removeEventListener:type=>listeners.delete(type)
+    },
+    setTimeout:()=>0,
+    Inventory:{removeCookedRecipe:id=>removals.push(id)},
+    RecipeService:{
+      canModifyRecipe:()=>true,
+      remove(id,{pendingRevision}) {
+        requests.push({id,pendingRevision});
+        return remove();
+      }
+    }
+  });
+  api.configure(recipe);
+  api.bindRecipeDelete(recipe,form,()=>false);
+  return {api,click,location,status,attributes,header,form,listeners,messages,removals,requests,confirmations,focused:()=>focused};
+}
+
+test("deleting shows progress, guards against repeats and reload, and leaves a retryable failure in the editor",async()=>{
+  let fail;
+  const pending=new Promise((_resolve,reject)=>{fail=reject;});
+  let attempts=0;
+  const {api,click,location,status,attributes,header,form,listeners,messages,removals,requests,confirmations,focused}=
+    deleteWorkflow(draft,()=>++attempts===1?pending:Promise.resolve());
+  const deletion=click();
+  assert.equal(status.hidden,false);
+  assert.equal(status.textContent,"Deleting recipe…");
+  assert.equal(attributes.get("role"),"status");
+  assert.equal(header.inert,true);
+  assert.equal(form.inert,true);
+  let prevented=false;
+  listeners.get("beforeunload")({preventDefault(){prevented=true;}});
+  assert.equal(prevented,true);
+  await click();
+  assert.deepEqual(requests,[{id:draft.id,pendingRevision:null}]);
+  assert.equal(confirmations.length,1);
+  assert.equal(api.recipes()[0],draft);
+
+  fail(Object.assign(new Error("Publication failed"),{reason:"catalogRefreshFailed"}));
+  await deletion;
+  assert.match(status.textContent,/removed from Google Drive.*Delete recipe again/);
+  assert.equal(attributes.get("role"),"alert");
+  assert.equal(header.inert,false);
+  assert.equal(form.inert,false);
+  assert.equal(focused(),true);
+  assert.equal(listeners.has("beforeunload"),false);
+  assert.equal(location.hash,"#/recipe/spinach/edit");
+  assert.equal(api.recipes()[0],draft);
+
+  await click();
+  assert.equal(requests.length,2);
+  assert.equal(api.recipes().length,0);
+  assert.equal(location.hash,"#/");
+  assert.deepEqual(removals,[draft.id]);
+  assert.deepEqual(messages,["Recipe deleted"]);
+  assert.equal(listeners.has("beforeunload"),false);
+});
+
+test("withdrawing a draft sends the reviewed revision and restores the published recipe",async()=>{
+  const pending={...draft,pending:true,pendingRevision:"reviewed-revision"};
+  const {api,click,location,requests,removals,messages}=deleteWorkflow(pending,async()=>draft);
+  await click();
+  assert.deepEqual(requests,[{id:draft.id,pendingRevision:pending.pendingRevision}]);
+  assert.equal(api.recipes()[0],draft);
+  assert.deepEqual(removals,[]);
+  assert.deepEqual(messages,["Draft withdrawn."]);
+  assert.equal(location.hash,"#/");
+});
+
 test("manual save opens a submitted preview before announcing success or committing the recipe",async()=>{
   let complete;
   const pending=new Promise(resolve=>{complete=resolve;});

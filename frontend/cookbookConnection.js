@@ -146,6 +146,11 @@ const CookbookConnection = (() => {
     } catch { return null; }
   }
 
+  function cachePublicCatalog(catalog) {
+    try { localStorage.setItem(PUBLIC_CATALOG_KEY, JSON.stringify({origin:scriptURL(), catalog})); }
+    catch { /* The live cookbook is still usable without browser storage. */ }
+  }
+
   async function revalidatePublicCatalog() {
     const cached = cachedPublicCatalog();
     const snapshotVersion = cached?.snapshotVersion ?? null;
@@ -154,14 +159,27 @@ const CookbookConnection = (() => {
       return {...cached, unchanged:true, catalogRevision:result.catalogRevision ?? cached.catalogRevision};
     }
     const catalog = validatePublicCatalog(result);
-    try { localStorage.setItem(PUBLIC_CATALOG_KEY, JSON.stringify({origin:scriptURL(), catalog})); }
-    catch { /* The live cookbook is still usable without browser storage. */ }
+    cachePublicCatalog(catalog);
     return catalog;
   }
 
   function loadPublicCatalog() {
     publicCatalogLoad ??= revalidatePublicCatalog().finally(() => { publicCatalogLoad = null; });
     return publicCatalogLoad;
+  }
+
+  async function confirmPublicRemoval(id) {
+    // A request already in flight could have started before the removal.
+    const catalog = await revalidatePublicCatalog();
+    return !catalog.recipes.some(recipe => recipe.id === id);
+  }
+
+  function forgetPublicRecipe(id) {
+    const catalog = cachedPublicCatalog();
+    if (!catalog?.recipes.some(recipe => recipe.id === id)) return;
+    cachePublicCatalog({settings:catalog.settings,
+      recipes:catalog.recipes.filter(recipe => recipe.id !== id),
+      assets:catalog.assets.filter(asset => asset.recipeId !== id)});
   }
 
   function readVisitor() {
@@ -236,7 +254,10 @@ const CookbookConnection = (() => {
   }
 
   async function scriptRequest(action, fields, {binary=false,timeout=90000}={}) {
-    const recipeWrite = action === "create" || action === "update";
+    const removing = action === "remove";
+    const unconfirmed = removing ? "recipeRemovalUnconfirmed"
+      : action === "create" || action === "update" ? "recipeSaveUnconfirmed" : undefined;
+    const recipeWrite = Boolean(unconfirmed);
     const controller = recipeWrite ? new AbortController() : null;
     const signal = controller?.signal ?? AbortSignal.timeout(timeout);
     const deadline = Date.now() + timeout;
@@ -257,12 +278,12 @@ const CookbookConnection = (() => {
         body:JSON.stringify({action,...fields}), credentials:"omit", redirect:"follow", cache:"no-store", signal
       });
       if (!response.ok) {
-        const reason = recipeWrite && response.status >= 500 ? "recipeSaveUnconfirmed" : undefined;
+        const reason = response.status >= 500 ? unconfirmed : undefined;
         throw responseError(response.status, {reason});
       }
       const result = await response.json().catch(() => {
         const error = new Error("Apps Script did not return cookbook data. Check the deployment and try again.");
-        if (recipeWrite) error.reason = "recipeSaveUnconfirmed";
+        if (unconfirmed) error.reason = unconfirmed;
         throw error;
       });
       if (result?.ok !== true) throw responseError(result?.status || 500, result || {});
@@ -274,14 +295,15 @@ const CookbookConnection = (() => {
       return new Blob([Uint8Array.from(atob(base64), character => character.charCodeAt(0))], {type:mimeType});
     } catch (error) {
       if (signal.aborted) {
-        const message = action === "confirmSave" ? "The cookbook took too long to check this save."
+        const message = removing ? "The cookbook took too long to confirm this removal."
+          : action === "confirmSave" ? "The cookbook took too long to check this save."
           : timeout < 90000 ? "The public cookbook took too long to respond."
           : "Apps Script took too long to respond. Check whether your change was saved before retrying.";
-        throw Object.assign(new Error(message), {reason:"driveRequestTimeout"});
+        throw Object.assign(new Error(message), {reason:removing ? unconfirmed : "driveRequestTimeout"});
       }
       if (error instanceof TypeError) {
         const unavailable = new Error("Could not reach Apps Script. Check your connection and try again.");
-        if (recipeWrite) unavailable.reason = "recipeSaveUnconfirmed";
+        if (unconfirmed) unavailable.reason = unconfirmed;
         throw unavailable;
       }
       throw error;
@@ -313,7 +335,7 @@ const CookbookConnection = (() => {
     if (recipe[2] === "rating") return send("rate", {id,rating:body.rating});
     if (recipe[2] === "publish") return send("publish", {id,revision:body.revision});
     if (recipe[2] === "save-status") return send("confirmSave", {id,saveId:searchParams.get("saveId")});
-    return method === "DELETE" ? send("remove", {id}) : send("update", {id,recipe:body,saveId});
+    return method === "DELETE" ? send("remove", {id,pendingRevision:body?.pendingRevision}) : send("update", {id,recipe:body,saveId});
   }
 
   async function request(path, {token, method="GET", body, binary=false, timeout=90000, saveId}={}) {
@@ -390,5 +412,6 @@ const CookbookConnection = (() => {
   }
 
   return {start, takeHandoff, load, clear, exchange, endpoint, request, logout, cachedPublicCatalog, loadPublicCatalog, loadPublicPhoto,
+    confirmPublicRemoval, forgetPublicRecipe,
     recordVisit, loadVisitorStats, contributorRequest, restoreContributor};
 })();
