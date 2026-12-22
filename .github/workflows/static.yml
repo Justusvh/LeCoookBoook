@@ -39,6 +39,9 @@ jobs:
       - name: Run tests
         run: node --test
       - name: Stamp app version
+        env:
+          # First Pages run that uses the 0.2.01 counter.
+          COOKBOOK_VERSION_START_RUN: '110'
         run: node scripts/stamp-version.cjs
       - name: Stage browser files
         env:

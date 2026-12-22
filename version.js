@@ -1,5 +1,5 @@
 window.LECOOOKBOOOK_VERSION = Object.freeze({
-  version: "0.2.0",
+  version: "0.2.01",
   commit: null,
   buildNumber: null,
   runAttempt: null,

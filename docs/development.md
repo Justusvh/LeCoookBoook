@@ -20,7 +20,7 @@ node --test
 
 Drive tests use fake services. GitHub Actions also runs the tests on pushes and pull requests.
 
-The bottom-left badge shows the release version, such as `v0.2.0`. Hover for build details or select the published badge to open its commit.
+The bottom-left badge shows the release version, such as `v0.2.01`. Hover for build details or select the published badge to open its commit.
 
 A connected cookbook administrator can use **Settings → Developer → Dev: Refresh app** to reload the latest app page, scripts, styles, and loaded local assets on the current route. It preserves authorization and saved data. If a refresh fails, the current page shows an error and allows a retry.
 
@@ -28,7 +28,9 @@ A connected cookbook administrator can use **Settings → Developer → Dev: Ref
 
 Set **Settings → Pages → Source** to **GitHub Actions** on the repository. The [Pages workflow](../.github/workflows/static.yml) deploys pushes to `main` to `https://<your-github-username>.github.io/<your-repo-name>/`. The [live cookbook](https://justusvh.github.io/LeCoookBoook/) is hosted on GitHub Pages.
 
-The workflow runs the Node.js tests, stamps the build metadata, and stages the browser files with `node scripts/stage-pages.cjs _site`. The public artifact contains only frontend scripts, styles, and assets. Set the release version in `version.js` and update the fallback badge in `index.html` for local previews. Each workflow run and rerun uses its own cache key for local scripts and styles. Reload an open tab to pick up a newer build.
+The workflow runs the Node.js tests, stamps the release version and build metadata, and stages the browser files with `node scripts/stage-pages.cjs _site`. The deployment counter starts at `v0.2.01`, and each new Pages run advances the patch number. A rerun adds its attempt, such as `v0.2.01-r2`. Failed or cancelled runs can leave gaps in the sequence. Each run and rerun also uses its own cache key for local scripts and styles. Reload an open tab to pick up a newer build.
+
+To start a new major or minor series, set its `major.minor.01` version in `version.js` and the fallback badge in `index.html`. Set `COOKBOOK_VERSION_START_RUN` in the Pages workflow to the first run number for that series.
 
 For changes that also affect the active storage connection, follow its rollout guide before releasing Pages. The repository instructions cover [live deployment verification](../AGENTS.md#live-deployment).
 

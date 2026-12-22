@@ -15,15 +15,18 @@ const html=`<!doctype html>
 <script src="frontend/app.js?v=old"></script>
 `;
 
-function fixture(t,content=html) {
+function fixture(t,content=html,version="0.2.01") {
   const root=mkdtempSync(join(tmpdir(),"lecoookboook-version-"));
   t.after(()=>{
     assert.equal(dirname(resolve(root)),resolve(tmpdir()),"Only the dedicated temporary fixture folder can be removed");
     rmSync(root,{recursive:true,force:true});
   });
   writeFileSync(join(root,"index.html"),content);
-  writeFileSync(join(root,"version.js"),'window.LECOOOKBOOOK_VERSION = Object.freeze({\n  version: "2.3.4",\n  development: true\n});\n');
+  writeFileSync(join(root,"version.js"),`window.LECOOOKBOOOK_VERSION = Object.freeze({\n  version: "${version}",\n  development: true\n});\n`);
   return root;
+}
+function stampBuild(root,options={}) {
+  return stamp({root,runNumber:109,firstReleaseRunNumber:"109",commit,builtAt,...options});
 }
 function metadata(root) {
   const context={window:{}};
@@ -31,26 +34,34 @@ function metadata(root) {
   return context.window.LECOOOKBOOOK_VERSION;
 }
 
-test("successive deployments keep the release version and stamp every local resource consistently",t=>{
+test("successive deployments advance the release version and stamp every local resource consistently",t=>{
   const root=fixture(t);
-  const first=stamp({root,runNumber:"41",commit,builtAt});
+  const first=stampBuild(root,{runNumber:"109"});
   const deployed=metadata(root);
-  assert.equal(deployed.version,"2.3.4");
+  assert.equal(deployed.version,"0.2.01");
   assert.equal(deployed.commit,commit);
-  assert.equal(deployed.buildNumber,41);
+  assert.equal(deployed.buildNumber,109);
   assert.equal(deployed.runAttempt,1);
   assert.equal(deployed.builtAt,builtAt);
   assert.equal(deployed.development,false);
   assert.ok(Object.isFrozen(deployed));
   assert.equal(readFileSync(join(root,"index.html"),"utf8"),html.replaceAll("?v=old",`?v=${first.cacheKey}`).replace("?v=dev",`?v=${first.cacheKey}`));
-  const next=stamp({root,runNumber:42,commit:"abcdef1234567890abcdef1234567890abcdef12",builtAt:"2026-12-07T13:00:00Z"});
-  assert.equal(metadata(root).version,deployed.version);
+  const next=stampBuild(root,{runNumber:110,commit:"abcdef1234567890abcdef1234567890abcdef12",builtAt:"2026-12-07T13:00:00Z"});
+  assert.equal(metadata(root).version,"0.2.02");
   assert.equal(metadata(root).builtAt,"2026-12-07T13:00:00.000Z");
   assert.notEqual(next.cacheKey,first.cacheKey);
   const page=readFileSync(join(root,"index.html"),"utf8");
   assert.equal(page.match(new RegExp(next.cacheKey,"g")).length,4);
   assert.ok(!page.includes(first.cacheKey));
   assert.deepEqual([...page.matchAll(/src="([^?"]+)/g)].map(match=>match[1]),["version.js","frontend/config.js","frontend/app.js"]);
+});
+
+test("the source selects the release series and skipped runs advance its deployment number",t=>{
+  const root=fixture(t,html,"2.3.4");
+  stampBuild(root,{firstReleaseRunNumber:80,runNumber:80});
+  assert.equal(metadata(root).version,"2.3.01");
+  stampBuild(root,{firstReleaseRunNumber:80,runNumber:83});
+  assert.equal(metadata(root).version,"2.3.04");
 });
 
 test("cache stamping preserves external resources, route hashes, query data, comments and inline scripts",t=>{
@@ -68,7 +79,7 @@ test("cache stamping preserves external resources, route hashes, query data, com
 <script>window.template = '<script src="inline-string.js?v=keep">';</script>
 `;
   const root=fixture(t,content);
-  const result=stamp({root,runNumber:7,commit,builtAt});
+  const result=stampBuild(root);
   const expected=content.replace("./styles.css?theme=dark&amp;v=old#palette",`./styles.css?theme=dark&amp;v=${result.cacheKey}#palette`)
     .replace("./module.mjs?mode=prod#entry",`./module.mjs?mode=prod&v=${result.cacheKey}#entry`)
     .replace("/assets/app.js?v=old",`/assets/app.js?v=${result.cacheKey}`);
@@ -78,7 +89,7 @@ test("cache stamping preserves external resources, route hashes, query data, com
 test("stamping preserves existing CRLF newlines and a UTF-8 BOM",t=>{
   const content="\ufeff"+html.replaceAll("\n","\r\n");
   const root=fixture(t,content);
-  stamp({root,runNumber:1,commit,builtAt});
+  stampBuild(root);
   const page=readFileSync(join(root,"index.html"),"utf8");
   assert.equal(page[0],"\ufeff");
   assert.ok(!/(?<!\r)\n/.test(page));
@@ -86,15 +97,17 @@ test("stamping preserves existing CRLF newlines and a UTF-8 BOM",t=>{
   assert.ok(!/(?<!\r)\n/.test(readFileSync(join(root,"version.js"),"utf8")));
 });
 
-test("reruns retain the version and give the same commit a distinct attempt cache key",t=>{
+test("reruns add a version suffix and a distinct attempt cache key",t=>{
   const root=fixture(t);
-  const first=stamp({root,runNumber:17,commit,builtAt});
-  const second=stamp({root,runNumber:17,runAttempt:"2",commit:commit.toUpperCase(),builtAt});
-  assert.equal(second.version,first.version);
+  const first=stampBuild(root);
+  const second=stampBuild(root,{runAttempt:"2",commit:commit.toUpperCase()});
+  assert.equal(second.version,"0.2.01-r2");
   assert.equal(second.commit,commit);
   assert.notEqual(second.cacheKey,first.cacheKey);
   assert.equal(second.cacheKey,`${first.cacheKey}-2`);
   assert.equal(metadata(root).runAttempt,2);
+  const next=stampBuild(root,{runNumber:110});
+  assert.equal(next.version,"0.2.02");
 });
 
 test("the visible fallback badge is stamped without changing attributes, comments or inline script strings",t=>{
@@ -104,16 +117,15 @@ test("the visible fallback badge is stamped without changing attributes, comment
 <span class='app-version' id = 'app-version' title="Local development build">  v0.1.0-dev\n</span>
 `;
   const root=fixture(t,content);
-  stamp({root,runNumber:42,commit,builtAt});
-  const expected=content.replace("  v0.1.0-dev\n</span>","  v2.3.4\n</span>");
+  stampBuild(root);
+  const expected=content.replace("  v0.1.0-dev\n</span>","  v0.2.01\n</span>");
   assert.equal(readFileSync(join(root,"index.html"),"utf8"),expected);
-  stamp({root,runNumber:43,commit,builtAt});
-  assert.equal(readFileSync(join(root,"index.html"),"utf8"),expected);
+  stampBuild(root,{runNumber:110});
+  assert.equal(readFileSync(join(root,"index.html"),"utf8"),expected.replace("v0.2.01","v0.2.02"));
 });
 
 test("the published badge displays only the release version and still links to its commit",t=>{
   const root=fixture(t);
-  stamp({root,runNumber:42,commit,builtAt});
   const link={setAttribute() {}};
   const badge={
     removeAttribute() {},
@@ -122,24 +134,30 @@ test("the published badge displays only the release version and still links to i
   };
   const document={getElementById:()=>badge,createElement:()=>link};
   const source=readFileSync(join(__dirname,"../frontend/versionBadge.js"),"utf8");
-  runInNewContext(source,{document,window:{LECOOOKBOOOK_VERSION:metadata(root)}});
-  assert.equal(badge.child,link);
-  assert.equal(link.textContent,"v2.3.4");
-  assert.equal(link.href,`https://github.com/Justusvh/LeCoookBoook/commit/${commit}`);
+  for(const [options,version] of [[{},"v0.2.01"],[{runAttempt:2},"v0.2.01-r2"],[{runNumber:208},"v0.2.100"]]) {
+    stampBuild(root,options);
+    runInNewContext(source,{document,window:{LECOOOKBOOOK_VERSION:metadata(root)}});
+    assert.equal(badge.child,link);
+    assert.equal(link.textContent,version);
+    assert.equal(link.href,`https://github.com/Justusvh/LeCoookBoook/commit/${commit}`);
+  }
 });
 
 test("invalid build inputs leave both files unchanged and do not expose supplied values",t=>{
   const root=fixture(t);
   const originalIndex=readFileSync(join(root,"index.html"));
   const originalVersion=readFileSync(join(root,"version.js"));
+  const invalidNumbers=[undefined,null,0,-1,1.5,"01","1e3","1; secret",Number.MAX_SAFE_INTEGER+1];
   const cases=[
-    ...[undefined,null,0,-1,1.5,"01","1e3","1; secret",Number.MAX_SAFE_INTEGER+1].map(runNumber=>({runNumber})),
+    ...invalidNumbers.map(runNumber=>({runNumber})),
+    ...invalidNumbers.map(firstReleaseRunNumber=>({firstReleaseRunNumber})),
+    {runNumber:108},
     ...[undefined,"short","x".repeat(40),"private-value-do-not-print"].map(commit=>({commit})),
     ...[undefined,"not-a-date","2026-02-31T12:00:00Z","2026-12-07T12:00:00+01:00"].map(builtAt=>({builtAt})),
     {runAttempt:0},{development:"false"}
   ];
   for(const invalid of cases) {
-    assert.throws(()=>stamp({root,runNumber:1,commit,builtAt,...invalid}),error=>{
+    assert.throws(()=>stampBuild(root,invalid),error=>{
       assert.ok(!error.message.includes("private-value-do-not-print"));
       assert.ok(!error.message.includes("1; secret"));
       return error instanceof TypeError;
@@ -154,16 +172,16 @@ test("a missing input page is detected before writing version metadata",t=>{
   const root=fixture(t);
   const original=readFileSync(join(root,"version.js"));
   rmSync(join(root,"index.html"));
-  assert.throws(()=>stamp({root,runNumber:1,commit,builtAt}),/ENOENT/);
+  assert.throws(()=>stampBuild(root),/ENOENT/);
   assert.deepEqual(readFileSync(join(root,"version.js")),original);
 });
 
 test("an invalid release version leaves the source files untouched",t=>{
   const root=fixture(t);
   const path=join(root,"version.js");
-  const original=readFileSync(path,"utf8").replace("2.3.4","2.3.invalid");
+  const original=readFileSync(path,"utf8").replace("0.2.01","0.2.invalid");
   writeFileSync(path,original);
-  assert.throws(()=>stamp({root,runNumber:1,commit,builtAt}),/major\.minor\.patch/);
+  assert.throws(()=>stampBuild(root),/major\.minor\.patch/);
   assert.equal(readFileSync(path,"utf8"),original);
   assert.equal(readFileSync(join(root,"index.html"),"utf8"),html);
 });

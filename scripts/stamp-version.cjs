@@ -58,9 +58,11 @@ function stampBadge(html,version) {
   });
 }
 
-function stamp({root,runNumber,commit,builtAt,runAttempt=1,development=false}={}) {
+function stamp({root,runNumber,firstReleaseRunNumber,commit,builtAt,runAttempt=1,development=false}={}) {
   if(typeof root!=="string"||!root.trim()) throw new TypeError("A project root is required.");
   const buildNumber=positiveInteger(runNumber,"GITHUB_RUN_NUMBER");
+  const firstRun=positiveInteger(firstReleaseRunNumber,"COOKBOOK_VERSION_START_RUN");
+  if(buildNumber<firstRun) throw new TypeError("GITHUB_RUN_NUMBER must be at least COOKBOOK_VERSION_START_RUN.");
   const attempt=positiveInteger(runAttempt,"GITHUB_RUN_ATTEMPT");
   if(typeof commit!=="string"||!/^[\da-f]{40}$/i.test(commit)) throw new TypeError("GITHUB_SHA must be a full 40-character hexadecimal commit hash.");
   if(typeof builtAt!=="string"||!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/.test(builtAt)||!Number.isFinite(Date.parse(builtAt))) {
@@ -75,8 +77,10 @@ function stamp({root,runNumber,commit,builtAt,runAttempt=1,development=false}={}
   const indexPath=join(projectRoot,"index.html");
   const versionPath=join(projectRoot,"version.js");
   const source=readFileSync(versionPath,"utf8");
-  const version=/^\s*(?:version|"version")\s*:\s*"((?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*))"\s*,/m.exec(source)?.[1];
-  if(!version) throw new TypeError("version.js must declare a major.minor.patch release version.");
+  const series=/^\s*(?:version|"version")\s*:\s*"((?:0|[1-9]\d*)\.(?:0|[1-9]\d*))\.\d+(?:-r[1-9]\d*)?"\s*,/m.exec(source)?.[1];
+  if(!series) throw new TypeError("version.js must declare a major.minor.patch release version.");
+  const patch=String(buildNumber-firstRun+1).padStart(2,"0");
+  const version=`${series}.${patch}${attempt>1?`-r${attempt}`:""}`;
   const metadata={version,commit:normalizedCommit,buildNumber,runAttempt:attempt,builtAt:timestamp,development};
   // Validate inputs and read/transform the entire page before touching either
   // file, so an invalid CI environment cannot leave partially stamped assets.
@@ -91,7 +95,14 @@ function stamp({root,runNumber,commit,builtAt,runAttempt=1,development=false}={}
 
 if(require.main===module) {
   try {
-    const result=stamp({root:resolve(__dirname,".."),runNumber:process.env.GITHUB_RUN_NUMBER,commit:process.env.GITHUB_SHA,runAttempt:process.env.GITHUB_RUN_ATTEMPT||1,builtAt:new Date().toISOString()});
+    const result=stamp({
+      root:resolve(__dirname,".."),
+      runNumber:process.env.GITHUB_RUN_NUMBER,
+      firstReleaseRunNumber:process.env.COOKBOOK_VERSION_START_RUN,
+      runAttempt:process.env.GITHUB_RUN_ATTEMPT||1,
+      commit:process.env.GITHUB_SHA,
+      builtAt:new Date().toISOString()
+    });
     console.log(`Stamped version ${result.version} (${result.commit.slice(0,12)}).`);
   } catch(error) {
     console.error(error.message);
