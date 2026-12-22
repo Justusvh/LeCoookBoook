@@ -585,6 +585,33 @@ test("recipe search finds titles using their saved or displayed spelling",()=>{
   }
 });
 
+test("typing in the search field refreshes results and filter options in place",()=>{
+  const page=dashboard();
+  page.select("category","Dinner");
+  const initialDashboard=page.render();
+  const search=page.element("search");
+  const results=page.element("recipe-results");
+  const menus=page.element("recipe-filters");
+
+  for(const query of ["v","ve","veg","vega","vegan"]) {
+    search.value=query;
+    search.fire("input");
+    assert.equal(page.element("app").innerHTML,initialDashboard);
+  }
+  assert.deepEqual(cardIds(results.innerHTML),["vegan-dinner"]);
+  assert.match(menus.innerHTML,/data-filter-option="cuisine" value="France"/);
+  assert.doesNotMatch(menus.innerHTML,/data-filter-option="cuisine" value="Italy"/);
+
+  search.value="veganx";
+  search.fire("input");
+  assert.match(results.innerHTML,/No recipes match your search and filters/);
+
+  search.value="";
+  search.fire("input");
+  assert.deepEqual(cardIds(results.innerHTML).sort(),["beef-dinner","vegan-dinner","vegetarian-dinner"]);
+  assert.match(menus.innerHTML,/data-filter-option="cuisine" value="Italy"/);
+});
+
 test("available options follow both the search and the other active filter groups",() => {
   const page = dashboard();
   const values=key=>page.options(key).map(option=>option.value);

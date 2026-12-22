@@ -367,8 +367,7 @@ const App = (() => {
     const count=typeof value==="string"&&/^\d+$/.test(value.trim())?Number(value):value;
     return Number.isSafeInteger(count)&&count>=0?count:null;
   }
-  function renderDashboard() {
-    const canAdd=canAddRecipe();
+  function dashboardContent(canAdd) {
     const categories=CookbookSettings.categories(recipes);
     const potCounts=[...new Set(recipes.map(recipePotCount).filter(value=>value!==null))].sort((a,b)=>a-b);
     filter.category=[...new Set(filter.category.map(value=>CookbookSettings.categoryName(value)).filter(value=>categories.includes(value)))];
@@ -411,6 +410,27 @@ const App = (() => {
       );
       return filterSelect(key,label,visible);
     }).join("");
+    let results="";
+    if(filtered.length) {
+      results=`<div class="recipe-groups">${groups.map(({category,items},index)=>`
+        <section class="recipe-category-group" aria-labelledby="recipe-category-${index}">
+          <h2 class="recipe-category-heading" id="recipe-category-${index}">${Forms.escapeDisplayText(category)}</h2>
+          <div class="recipe-grid ${layout==="list"?"list":""}" id="${index?`recipe-grid-${index}`:"recipe-grid"}">
+            ${items.map(({recipe})=>card(recipe,meatTypeColors)).join("")}
+          </div>
+        </section>`).join("")}</div>`;
+    } else if(recipes.length||!managedCatalogNotice()) {
+      const message=recipes.length?"No recipes match your search and filters."
+        :canAdd?"Add your first recipe to get started.":"No recipes have been added yet.";
+      results=`<div class="empty-state"><div class="empty-icon" aria-hidden="true">🥣</div><h2>${message}</h2>
+        ${canAdd?'<button class="button button-primary" id="empty-add">Add Recipe</button>':""}</div>`;
+    }
+    return {activeFilterCount:activeFilters.length,filterMenus,results};
+  }
+  function renderDashboard() {
+    const canAdd=canAddRecipe();
+    const {activeFilterCount,filterMenus,results}=dashboardContent(canAdd);
+    const focusedSearch=document.activeElement?.id==="search"?document.activeElement:null;
     app.innerHTML=shell(`<main class="main dashboard-page">
       <header class="dashboard-head">
         <h1 class="dashboard-title"><img src="assets/recipes-title.png" alt="Recipes"></h1>
@@ -423,8 +443,8 @@ const App = (() => {
         <div class="search-toolbar">
           <div class="search"><span class="search-icon" aria-hidden="true">⌕</span><input id="search" class="input" aria-label="Search recipes" placeholder="Search recipes…" value="${Forms.escapeHtml(filter.search)}"></div>
           <div class="filter-actions">
-            <button type="button" class="button button-ghost filter-toggle" id="toggle-filters" aria-controls="recipe-filters" aria-expanded="${filtersExpanded}">Filters${activeFilters.length ? ` (${activeFilters.length})` : ""}</button>
-            <button type="button" class="button button-ghost filter-reset" id="clear-filters" ${activeFilters.length?"":"disabled"}>Clear filters</button>
+            <button type="button" class="button button-ghost filter-toggle" id="toggle-filters" aria-controls="recipe-filters" aria-expanded="${filtersExpanded}">Filters${activeFilterCount ? ` (${activeFilterCount})` : ""}</button>
+            <button type="button" class="button button-ghost filter-reset" id="clear-filters" ${activeFilterCount?"":"disabled"}>Clear filters</button>
           </div>
           <div class="layout-toggle"><button id="grid-layout" class="${layout==="grid"?"active":""}" aria-label="Grid view">▦</button><button id="list-layout" class="${layout==="list"?"active":""}" aria-label="List view">☷</button></div>
           <select class="input recipe-sort" id="recipe-sort" aria-label="Sort recipes">
@@ -436,11 +456,19 @@ const App = (() => {
           ${filterMenus}
         </div>
       </div>
-      ${filtered.length?`<div class="recipe-groups">${groups.map((group,index)=>`<section class="recipe-category-group" aria-labelledby="recipe-category-${index}"><h2 class="recipe-category-heading" id="recipe-category-${index}">${Forms.escapeDisplayText(group.category)}</h2><div class="recipe-grid ${layout==="list"?"list":""}" id="${index?`recipe-grid-${index}`:"recipe-grid"}">${group.items.map(({recipe})=>card(recipe,meatTypeColors)).join("")}</div></section>`).join("")}</div>`:managedCatalogNotice()&&!recipes.length?"":`<div class="empty-state"><div class="empty-icon" aria-hidden="true">🥣</div><h2>${recipes.length?"No recipes match your search and filters.":canAdd?"Add your first recipe to get started.":"No recipes have been added yet."}</h2>${canAdd?'<button class="button button-primary" id="empty-add">Add Recipe</button>':""}</div>`}</main>`);
+      <div id="recipe-results">${results}</div></main>`);
     bindShell();
     document.getElementById("add-recipe")?.addEventListener("click",()=>location.hash="#/add");
-    document.getElementById("empty-add")?.addEventListener("click",()=>location.hash="#/add");
-    document.getElementById("search").addEventListener("input",e=>{filter.search=e.target.value;renderDashboard();document.getElementById("search")?.focus();});
+    document.getElementById("search").addEventListener("input",e=>{
+      // Keep native text editing state by updating only what depends on the query.
+      filter.search=e.target.value;
+      const {filterMenus,results}=dashboardContent(canAddRecipe());
+      document.getElementById("recipe-filters").innerHTML=filterMenus;
+      const resultsRegion=document.getElementById("recipe-results");
+      resultsRegion.innerHTML=results;
+      if(appsScriptDrive()) RecipePhotos.bindArtwork(resultsRegion);
+      bindDashboardResults();
+    });
     document.getElementById("recipe-sort").addEventListener("change",e=>{
       recipeSort=e.target.value;
       renderDashboard();
@@ -453,6 +481,22 @@ const App = (() => {
       document.getElementById("recipe-filters").hidden=!filtersExpanded;
       if(!filtersExpanded) document.querySelectorAll(".filter-select[open]").forEach(menu=>{menu.open=false;});
     });
+    document.getElementById("clear-filters").addEventListener("click",()=>{
+      Object.keys(filter).filter(key=>key!=="search").forEach(key=>{filter[key]=[];});
+      renderDashboard();
+      document.getElementById("toggle-filters").focus();
+    });
+    document.getElementById("grid-layout").addEventListener("click",()=>{layout="grid";renderDashboard();});
+    document.getElementById("list-layout").addEventListener("click",()=>{layout="list";renderDashboard();});
+    bindDashboardResults();
+    if(focusedSearch) {
+      const search=document.getElementById("search");
+      search.focus({preventScroll:true});
+      search.setSelectionRange(focusedSearch.selectionStart,focusedSearch.selectionEnd,focusedSearch.selectionDirection);
+    }
+  }
+  function bindDashboardResults() {
+    document.getElementById("empty-add")?.addEventListener("click",()=>location.hash="#/add");
     document.querySelectorAll("[data-filter-option]").forEach(input=>input.addEventListener("change",()=>{
       const key=input.dataset.filterOption;
       const value=input.value;
@@ -473,13 +517,6 @@ const App = (() => {
       menu.open=true;
       menu.querySelector("summary").focus({preventScroll:true});
     }));
-    document.getElementById("clear-filters").addEventListener("click",()=>{
-      Object.keys(filter).filter(key=>key!=="search").forEach(key=>{filter[key]=[];});
-      renderDashboard();
-      document.getElementById("toggle-filters").focus();
-    });
-    document.getElementById("grid-layout").addEventListener("click",()=>{layout="grid";renderDashboard();});
-    document.getElementById("list-layout").addEventListener("click",()=>{layout="list";renderDashboard();});
     document.querySelectorAll(".recipe-card").forEach(c=>c.addEventListener("click",()=>location.hash=`#/recipe/${encodeURIComponent(c.dataset.id)}`));
   }
   function updateFilterSelection(key,value,checked) {
@@ -1928,13 +1965,7 @@ const App = (() => {
   }
   function refreshDashboardIfVisible() {
     if(renderedHash!=="#/"||(location.hash&&location.hash!=="#/")) return;
-    const focusedSearch=document.activeElement?.id==="search"?document.activeElement:null;
     renderDashboard();
-    if(focusedSearch) {
-      const search=document.getElementById("search");
-      search.focus();
-      search.setSelectionRange(focusedSearch.selectionStart,focusedSearch.selectionEnd,focusedSearch.selectionDirection);
-    }
   }
   function refreshRecipeSaveView(hash) {
     if(renderedHash===hash&&location.hash===hash) route();
