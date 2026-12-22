@@ -16,12 +16,12 @@ const RecipeImport = (() => {
     imageEmoji: "🍋",
     advance_prep: false,
     ingredients: [
-      {name: "Rice", quantity: "150 g", prep: "Rinse under cold water.", section: "Rice"},
-      {name: "Water", quantity: "300 mL", section: "Rice"},
-      {name: "Onion", quantity: "1", prep: "Finely dice.", section: "Chickpeas"},
-      {name: "Chickpeas", quantity: "1 can (400 g)", prep: "Drain and rinse.", section: "Chickpeas", tags: ["garbanzo beans"]},
-      {name: "Olive oil", quantity: "1 tbsp", section: "Chickpeas"},
-      {name: "Lemon", quantity: "1", prep: "Juice the lemon.", section: "Chickpeas"}
+      {id: "rice", name: "Rice", quantity: "150 g", prep: "Rinse under cold water.", section: "Rice"},
+      {id: "water", name: "Water", quantity: "300 mL", section: "Rice"},
+      {id: "onion", name: "Onion", quantity: "1", prep: "Finely dice.", section: "Chickpeas"},
+      {id: "chickpeas", name: "Chickpeas", quantity: "1 can (400 g)", prep: "Drain and rinse.", section: "Chickpeas", tags: ["garbanzo beans"]},
+      {id: "olive-oil", name: "Olive oil", quantity: "1 tbsp", section: "Chickpeas"},
+      {id: "lemon", name: "Lemon", quantity: "1", prep: "Juice the lemon.", section: "Chickpeas"}
     ],
     steps: [
       {section: "Cooking", stage: "prep", action: "Preheat the oven to 200°C conventional or 180°C fan.", ingredient_ids: [], duration_seconds: 0},
@@ -52,23 +52,24 @@ Source fidelity
 - Leave out recipe ratings and review counts.
 
 Fields
-- schema_version: ${schemaVersion}.
+- schema_version: ${schemaVersion}. Include this key with its numeric value in every recipe.
 - title: a nonempty string for the recipe name.
 - category: exactly one of ${categories.map(name=>JSON.stringify(name)).join(", ")}. Choose the best fit, or "Uncategorized" when it is unclear.
 - cuisine: the full English name of the country or region whose cuisine the recipe represents, such as "United States", "South Korea", or "Mediterranean". Use standard capitalization and country names, including "United States" for USA, US, and United States of America.${cuisineContext} Use "Unspecified" if the cuisine is unknown.
 - cook_time: total elapsed minutes as a positive integer. Count hands-on advance prep and the time spent prepping, cooking, and resting during the cooking session. Exclude passive advance prep waits, such as overnight marinating. Account for work done in parallel. Use 90 for 1 hour 30 minutes.
-- servings: optional positive whole number. Use the number of people the amounts in the source recipe serve. Omit it if the source doesn't say how many people it serves.
+- servings: optional positive whole number. Use the number of people the amounts in the source recipe serve. Omit servings if the source gives only a range such as "serves 4–6", only a yield such as "makes 12 cookies", or no serving count.
 - meat_type: one of ${Forms.meatTypes.join(", ")}.
 - spicy: optional boolean. Set true if the source describes the dish as spicy. Set false if the source describes the flavor as mild. Omit the field when the spice level is unclear.
 - pot_count: a nonnegative whole number. Count the pots and pans needed for the source method. Use 0 if no pots or pans are needed.
-- imageEmoji: optional string containing one emoji. Leave out id and image_paths. The app creates an ID and lets the user attach photos before saving.
+- imageEmoji: optional string containing one emoji. Leave out the recipe's top-level id and image_paths. The app creates the recipe ID and lets the user attach photos before saving.
 - advance_prep: a boolean. Set true only when the source requires work several hours or a day before cooking, such as an overnight marinade or dough rest. Otherwise use false. A section title alone does not imply advance prep.
 - advance_prep_note: optional string describing the source's required lead time and task, for example "Marinate overnight" or "Chill at least 4 hours before cooking". Include a nonblank note only with advance_prep true. Do not invent a waiting time or convert a required advance task into an optional suggestion.
 - cook_time_excludes_advance_wait: set true with advance_prep true after confirming cook_time excludes the advance wait. Omit this field otherwise.
-- ingredients: a nonempty array of objects with name (a nonempty string), quantity (a string with the source amount or measurement description, or an empty string for an explicitly unmeasured ingredient), optional section (the source component title), and optional prep (source preparation or optional-use notes). Keep the ingredient identity in name and put its preparation in prep only if the source calls for it. If the recipe marks the ingredient optional, say so in prep and retain that qualification in any step that uses it. Leave section out for an unsectioned recipe. Each row's step ID is its lowercase name with runs of characters outside a-z and 0-9 replaced by hyphens, with hyphens removed from the ends. If that ID is empty or would duplicate another row, add a unique explicit id using lowercase letters, digits, and single separating hyphens. When an ingredient has separate amounts in different sections, retain those rows with unique explicit IDs instead of losing their component assignments.
+- ingredients: a nonempty array of objects with id (a unique string), name (a nonempty string), quantity (a string with the source amount or measurement description, or an empty string for an explicitly unmeasured ingredient), optional section (the source component title), and optional prep (source preparation or optional-use notes). Keep the ingredient identity in name and put its preparation in prep only if the source calls for it. If the recipe marks the ingredient optional, say so in prep and retain that qualification in any step that uses it. Leave section out for an unsectioned recipe.
+- Give every ingredient row an explicit id using lowercase ASCII letters (a–z), digits (0–9), and single separating hyphens. For "Jalapeño", use an id such as "jalapeno" and keep the original name. When an ingredient has separate amounts in different sections, retain those rows with unique explicit IDs, such as "oil-marinade" and "oil-topping". Copy each ingredient's id verbatim into ingredient_ids.
 - Automatically add a tags array of useful alternate names for each ingredient so those names highlight in the instructions. Include shorter names used in the instructions and common aliases, such as ["chicken"] for "Chicken thighs" or ["sugar", "superfine sugar"] for "Caster sugar". Omit tags only when the ingredient has no useful alternate name. Each tag refers to the existing ingredient. Preserve the full ingredient name and use its ID in ingredient_ids even when the instruction uses a tag. Use the specific ingredient name in instructions where a shorter name would be ambiguous.
 - steps: an array in execution order, or [] if the prep checklist covers the entire recipe. Each step has optional section (a short title such as "Day before", "Cooking", or "Assembly"), optional stage ("prep", "cook", or "finish"), action (one clear, complete instruction), ingredient_ids (an array of matching ingredient IDs, or [] if none), and duration_seconds (the exact timer in nonnegative whole seconds, with 0 when there is no useful single countdown). Use 30 for a 30-second whisk and 300 for a 5-minute simmer. Include any heat level, oven temperature, or appliance power from the recipe in action. Within each contiguous section, stage labels appear in the order prep, cook, finish. Stages may restart when the section changes. Omit a stage label if it would require changing the source order.
-- When a step makes a sauce, dressing, or other component that a later step uses, give the making step an optional produces object with id and name. Use a short name consistent with the source and an ID unique among the prepared components, using lowercase letters, digits, and separating hyphens. Link the ingredients used to make it in that step's ingredient_ids. In each later step that uses the component, mention its name in the action and add its ID to prepared_ids. List only ingredients used directly in that later step in ingredient_ids. Do not repeat the component's ingredients unless the step adds more of them separately. Omit prepared_ids where unused and keep prepared components out of the ingredients array.
+- When a step makes a sauce, dressing, or other component that a later step uses, give the making step an optional produces object with id and name. Use a short name consistent with the source and an ID unique among the prepared components, using lowercase ASCII letters, digits, and single separating hyphens. Link the ingredients used to make it in that step's ingredient_ids. In each later step that uses the component, mention its name in the action and add its exact produces.id to prepared_ids, an array of strings even for one component, such as ["chickpea-mixture"]. List only ingredients used directly in that later step in ingredient_ids. Do not repeat the component's ingredients unless the step adds more of them separately. Omit prepared_ids where unused and keep prepared components out of the ingredients array.
 
 Temperatures and timing
 - Write all temperatures in °C in step instructions, ingredient prep and advance prep notes. Use source Celsius values as the basis when available. Convert Fahrenheit using (°F − 32) × 5 ÷ 9. For non-oven temperatures, preserve existing Celsius values and round converted values to the nearest whole °C.
@@ -170,8 +171,8 @@ Recipe to convert:
     let text = source.trim();
     // Bound repeated wrappers/encoding; every accepted result still needs validation.
     for (let attempt = 0; attempt < 6; attempt++) {
-      const fenced = /^\x60{3}(?:json)?[^\S\r\n]*\r?\n([\s\S]*?)\r?\n\x60{3}$/i.exec(text);
-      if (fenced) text = fenced[1].trim();
+      const fenced = /^(\x60{3,}|~{3,})[ \t]*(?:json[ \t]*)?(?:\r\n?|\n)([\s\S]*?)(?:\r\n?|\n) {0,3}(\x60{3,}|~{3,})$/i.exec(text);
+      if (fenced && fenced[3].startsWith(fenced[1])) text = fenced[2].trim();
       let data;
       try {
         data = JSON.parse(text);
@@ -194,6 +195,10 @@ Recipe to convert:
     }
     if(data.schema_version!==undefined && ![1,2,3,schemaVersion].includes(data.schema_version)) {
       throw new Error(`Unsupported schema_version. Import a recipe using schema version 1, 2, 3, or ${schemaVersion}.`);
+    }
+    if (data.schema_version === undefined && Array.isArray(data.steps)
+        && data.steps.some(step => step != null && Object.hasOwn(step, "duration_seconds"))) {
+      throw new Error(`Missing schema_version. Add "schema_version": ${schemaVersion} to the recipe JSON when steps use duration_seconds.`);
     }
     const usesSeconds = data.schema_version === schemaVersion;
 
@@ -347,7 +352,8 @@ Recipe to convert:
               <input id="import-recipe-file" type="file" accept=".json,application/json" aria-label="Choose a recipe JSON file">
               <button type="submit" class="button button-primary">Import recipe</button>
             </div>
-            <p class="import-status recipe-save-status" id="import-recipe-status" role="status" aria-live="polite" aria-atomic="true" hidden></p>
+            <p class="import-status recipe-save-status" id="import-recipe-status" role="status" aria-live="polite" aria-atomic="true" tabindex="-1" hidden></p>
+            <button type="button" class="button button-ghost import-copy-error" id="copy-import-error" hidden>Copy error</button>
           </form>
         </section>
     </div>`;
@@ -369,6 +375,7 @@ Recipe to convert:
     const json = document.getElementById("import-recipe-json");
     const file = document.getElementById("import-recipe-file");
     const status = document.getElementById("import-recipe-status");
+    const copyError = document.getElementById("copy-import-error");
     const submit = form.querySelector('button[type="submit"]');
     const feedback = Forms.bindSaveFeedback(submit, status);
     let draft, savedDraft;
@@ -394,12 +401,22 @@ Recipe to convert:
 
     function show(message, error = false) {
       status.hidden = !message;
+      copyError.hidden = !error || !message;
       if (error) status.dataset.state = "error";
       else delete status.dataset.state;
       status.setAttribute("role", error ? "alert" : "status");
       status.setAttribute("aria-live", error ? "assertive" : "polite");
       status.textContent = message;
       status.classList.toggle("error", error);
+    }
+
+    function selectText(element) {
+      const selection = window.getSelection();
+      const range = document.createRange();
+      range.selectNodeContents(element);
+      element.focus();
+      selection.removeAllRanges();
+      selection.addRange(range);
     }
 
     function setOutputStep(active) {
@@ -441,16 +458,24 @@ Recipe to convert:
         if (!copy.isConnected) return;
         promptDetails.open = true;
         continueButton.hidden = false;
-        const selection = window.getSelection();
-        const range = document.createRange();
-        range.selectNodeContents(promptPreview);
-        promptPreview.focus();
-        selection.removeAllRanges();
-        selection.addRange(range);
+        selectText(promptPreview);
         toast("Prompt selected. Copy it, then choose I’ve copied the prompt.");
       } finally {
         copy.disabled = false;
       }
+    });
+    copyError.addEventListener("click", async () => {
+      const message = status.textContent;
+      if (copyError.hidden || !message) return;
+      try {
+        await navigator.clipboard.writeText(message);
+      } catch {
+        if (!status.isConnected || copyError.hidden || outputStep.hidden || status.textContent !== message) return;
+        selectText(status);
+        toast("Error selected. Copy it using your keyboard or device’s Copy menu.");
+        return;
+      }
+      if (status.isConnected) toast("Import error copied");
     });
     back.addEventListener("click", () => {
       if (!readingInput) setOutputStep(false);
@@ -538,7 +563,10 @@ Recipe to convert:
           onDraftStateChange();
         }
       } catch (error) {
-        if (form.isConnected) feedback.fail(error);
+        if (form.isConnected) {
+          feedback.fail(error);
+          copyError.hidden = false;
+        }
       } finally {
         saving = false;
         updateSubmit();

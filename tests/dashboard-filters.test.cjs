@@ -10,6 +10,7 @@ const appSource = readFileSync(join(__dirname,"..","frontend","app.js"),"utf8");
 const instrumented = appSource.replace("return {init,toast};",
   "return {renderDashboard,renderDetail,renderHelp,card,dietaryLabels,ingredientRows,detailSteps,advancePrepNotice,updateFilterSelection,getFilter:()=>filter,setRecipes:value=>{recipes=value;},setCookbookSettings:value=>CookbookSettings.set(value),setSession:session=>{managedAuthorization=session;driveConnected=Boolean(session);}};");
 const plain = value => JSON.parse(JSON.stringify(value));
+const cardIds = html => [...html.matchAll(/<article\b[^>]*\bdata-id="([^"]*)"/g)].map(match=>match[1]);
 
 function recipe(id,fields = {}) {
   return {id,title:id,category:"Dinner",origin:"Italy",meat_type:"Vegetarian",cook_time:30,rating:4,pot_count:1,...fields};
@@ -63,7 +64,7 @@ function dashboard(recipes = samples(), config) {
     help() { api.renderHelp(); return document.getElementById("app").innerHTML; },
     openHelp() { this.click("page-help"); return document.getElementById("help-dialog-content").innerHTML; },
     detail(id) { api.renderDetail(id); return document.getElementById("app").innerHTML; },
-    ids() { return [...this.render().matchAll(/<article\b[^>]*\bdata-id="([^"]*)"/g)].map(match=>match[1]).sort(); },
+    ids() { return cardIds(this.render()).sort(); },
     options(key) {
       const inputs=[...this.render().matchAll(new RegExp(`<input\\b[^>]*data-filter-option="${key}"[^>]*>`,"g"))];
       return inputs.map(([input])=>({
@@ -522,6 +523,43 @@ test("the one-hour filter label keeps the inclusive 60-minute threshold",()=>{
   assert.match(page.render(),/class="filter-summary-text">Time \(Up to 1 hour\)<\/span>/);
   assert.deepEqual(page.options("time").filter(option=>option.checked),[{value:"60",type:"radio",checked:true}]);
   assert.deepEqual(page.ids(),["timed-59","timed-60"]);
+});
+
+test("shortest-first order uses displayed cooking times within each category",()=>{
+  const page=dashboard([
+    recipe("untimed",{cook_time:undefined}),
+    recipe("slow-starter",{category:"Starter",cook_time:30}),
+    recipe("slow-dinner",{cook_time:90}),
+    recipe("marinated",{cook_time:155,advance_prep:true,advance_prep_note:"Marinate for 2 hours"}),
+    recipe("invalid",{cook_time:-5}),
+    recipe("z-fast-dinner",{cook_time:"20"}),
+    recipe("a-fast-dinner",{cook_time:20}),
+    recipe("fast-starter",{category:"Starter",cook_time:10}),
+    recipe("no-cook",{cook_time:0})
+  ]);
+  const original=["untimed","slow-dinner","marinated","invalid","z-fast-dinner","a-fast-dinner","no-cook","slow-starter","fast-starter"];
+  const shortestFirst=["no-cook","z-fast-dinner","a-fast-dinner","marinated","slow-dinner","untimed","invalid","fast-starter","slow-starter"];
+  const app=page.element("app");
+  assert.deepEqual(cardIds(page.render()),original);
+
+  const sort=page.element("recipe-sort");
+  sort.value="time-asc";
+  sort.fire("change");
+  assert.deepEqual(cardIds(app.innerHTML),shortestFirst);
+
+  page.select("time",45);
+  assert.deepEqual(cardIds(page.render()),["no-cook","z-fast-dinner","a-fast-dinner","marinated","fast-starter","slow-starter"]);
+  page.click("clear-filters");
+  assert.deepEqual(cardIds(app.innerHTML),shortestFirst);
+
+  page.click("list-layout");
+  assert.match(app.innerHTML,/class="recipe-grid list"/);
+  assert.match(app.innerHTML,/<option value="time-asc" selected>/);
+  assert.deepEqual(cardIds(app.innerHTML),shortestFirst);
+
+  sort.value="default";
+  sort.fire("change");
+  assert.deepEqual(cardIds(app.innerHTML),original);
 });
 
 test("pot filters use recorded counts and skip unknown values",() => {

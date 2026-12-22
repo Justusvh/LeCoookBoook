@@ -459,7 +459,7 @@ function recipeId(value="") {
           <div class="field"><label for="origin">Cuisine</label><input id="origin" class="input" value="${escapeHtml(origin)}" list="origin-list" required><datalist id="origin-list">${originNames.map(name=>`<option value="${escapeHtml(name)}"></option>`).join("")}</datalist></div>
           <div class="field"><label for="category">Category</label><select id="category" class="input">${CookbookSettings.categories([r]).map(name=>`<option value="${escapeHtml(name)}" ${name===category?"selected":""}>${escapeDisplayText(name)}</option>`).join("")}</select></div>
           <div class="field"><label for="meat-type">Meat type</label><select id="meat-type" class="input">${meatTypes.map(v=>`<option ${v===r.meat_type?"selected":""}>${v}</option>`).join("")}</select></div>
-          <div class="field"><label for="cook-time">Cooking time (minutes)</label><input id="cook-time" type="number" min="1" class="input" value="${escapeHtml(cookMinutes)}" aria-describedby="cook-time-help" required><p class="section-help" id="cook-time-help">Updates from step timers. You can adjust it for untimed work or overlapping steps.</p></div>
+          <div class="field"><label for="cook-time">Cooking time (minutes)</label><input id="cook-time" type="number" min="1" class="input" value="${escapeHtml(cookMinutes)}" aria-describedby="cook-time-help" required><p class="section-help" id="cook-time-help">${recipe?"Enter the total elapsed time, including untimed work.":"Step timers estimate the total until you enter one."} Count overlapping time once.</p></div>
           <div class="field"><label for="servings">Servings (optional)</label><input id="servings" type="number" min="1" max="${Number.MAX_SAFE_INTEGER}" step="1" class="input" value="${escapeHtml(r.servings??"")}" placeholder="e.g. 4"></div>
           <div class="field"><label for="pot-count">Pot / pan count</label><input id="pot-count" type="number" min="0" step="1" class="input" value="${escapeHtml(r.pot_count)}" required></div>
           <div class="field"><label for="choose-emoji">Card emoji</label><input id="emoji" type="hidden" value="${escapeHtml(r.imageEmoji||"")}"><button type="button" class="button button-ghost emoji-picker-trigger" id="choose-emoji" aria-haspopup="dialog" aria-label="${escapeHtml(r.imageEmoji?`Choose emoji. Current: ${r.imageEmoji}`:"Choose emoji. Using default.")}"><span data-emoji-preview aria-hidden="true">${escapeHtml(r.imageEmoji||"🍽️")}</span><span>Choose emoji</span></button></div>
@@ -702,7 +702,9 @@ function recipeId(value="") {
     const advancePrep=form.querySelector("#advance-prep");
     const advancePrepNote=form.querySelector("#advance-prep-note");
     const cookTime=form.querySelector("#cook-time");
-    let stepMinutes,untimedMinutes="",manualCookTime=false;
+    const storedCookMinutes=recipe?recipeCookMinutes(recipe):0;
+    let estimateCookTime=!Number.isSafeInteger(storedCookMinutes)||storedCookMinutes<1;
+    if(!estimateCookTime) cookTime.value=String(storedCookMinutes);
     const spicy=form.querySelector("#spicy");
     let savedSpicy=savedRecipe?.spicy===true;
     function updateSectionTitles() {
@@ -815,15 +817,10 @@ function recipeId(value="") {
         return step;
       });
       const timing={advance_prep:advancePrep.checked,advance_prep_note:normalizeTemperatures(advancePrepNote.value.trim())};
-      const minutes=totalStepMinutes(steps.filter(step=>!isAdvanceWait(step,timing)));
-      if(stepMinutes===undefined) {
-        const stored=recipe?recipeCookMinutes(recipe):0;
-        cookTime.value=String(stored||minutes||"");
-        if(stored&&Number(stored)!==minutes) untimedMinutes=String(stored);
-      } else if(!manualCookTime&&minutes!==stepMinutes) {
-        cookTime.value=String(minutes||untimedMinutes);
+      if(estimateCookTime) {
+        const minutes=totalStepMinutes(steps.filter(step=>!isAdvanceWait(step,timing)));
+        cookTime.value=String(minutes||"");
       }
-      stepMinutes=minutes;
       const draft=CookbookSettings.normalizeRecipe({
         ...recipe,
         title:field("title").trim(),
@@ -888,7 +885,7 @@ function recipeId(value="") {
     cancelButton.addEventListener("click",()=>onCancel?.());
     form.addEventListener("input",event=>{
       const input=event.target;
-      if(input===cookTime) manualCookTime=true;
+      if(input===cookTime) estimateCookTime=false;
       if(input.matches(".ingredient-section,.step-section")) {
         sectionEdits.add(input);
         updateSectionTitles();
@@ -999,6 +996,7 @@ function recipeId(value="") {
         if(saved===true||saved?.id) {
           id=saved.id||id;
           editingId=id;
+          estimateCookTime=false;
           savedSpicy=draft.spicy;
           savedSeconds=draft.schema_version===4||out.steps.some(hasExactStepDuration);
           savedDraft=draftKey;

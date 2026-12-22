@@ -92,6 +92,7 @@ textarea { min-height:96px; padding:12px; resize:vertical; }
 .recipe-search { margin-bottom:12px; }
 .search-toolbar,.filter-options { display:flex; align-items:center; flex-wrap:wrap; gap:12px; }
 .search-toolbar .search { flex:1 1 220px; max-width:360px; position:relative; }
+.recipe-sort { width:auto; background:var(--surface); cursor:pointer; }
 .filter-options { margin-top:12px; }
 .filter-actions { display:flex; flex-wrap:wrap; align-items:center; gap:12px; }
 .filter-toggle,.filter-reset { padding-inline:16px; }
@@ -124,10 +125,10 @@ textarea { min-height:96px; padding:12px; resize:vertical; }
 .layout-toggle button.active { background:var(--surface-raised); }
 .recipe-grid { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:24px; }
 .recipe-grid.list { grid-template-columns:1fr; }
-.recipe-card { min-height:300px; padding-bottom:7px; position:relative; cursor:pointer; transition:transform var(--transition),box-shadow var(--transition); }
+.recipe-card { display:flex; flex-direction:column; min-height:300px; padding-bottom:7px; position:relative; cursor:pointer; transition:transform var(--transition),box-shadow var(--transition); }
 .recipe-card:hover { transform:translateY(-3px); box-shadow:var(--shadow-lg); }
 .meat-type-stripe { position:absolute; inset:auto 0 0; height:7px; }
-.card-image { position:relative; height:190px; background:linear-gradient(135deg,#FED7AA,#FDE68A); display:grid; grid-template:minmax(0,1fr) / minmax(0,1fr); place-items:center; overflow:hidden; }
+.card-image { position:relative; flex:none; height:190px; background:linear-gradient(135deg,#FED7AA,#FDE68A); display:grid; grid-template:minmax(0,1fr) / minmax(0,1fr); place-items:center; overflow:hidden; }
 .advance-prep-badge { position:absolute; top:10px; right:10px; display:inline-flex; align-items:center; gap:6px; max-width:calc(100% - 20px); padding:4px 9px; border:1px solid var(--primary); border-radius:999px; background:var(--surface); color:var(--text-primary); font-size:12px; font-weight:700; line-height:1.5; }
 .advance-prep-badge > span { font-size:18px; line-height:1; }
 .advance-prep-notice { margin-top:16px; padding:12px 14px; border:1px solid var(--primary); border-inline-start-width:4px; border-radius:var(--radius-md); background:var(--surface-raised); color:var(--text-primary); overflow-wrap:anywhere; }
@@ -135,11 +136,11 @@ textarea { min-height:96px; padding:12px; resize:vertical; }
 .advance-prep-notice p { margin:4px 0 0; font-size:14px; }
 .card-image img { width:100%; height:100%; object-fit:cover; }
 .card-placeholder { font-size:52px; }
-.card-body { padding:16px; }
+.card-body { display:flex; flex:1; flex-direction:column; gap:8px; padding:16px; }
 .card-title-row { display:flex; align-items:flex-start; justify-content:space-between; gap:8px; }
 .card-title-row h3 { margin:0; }
 .rating { color:#B45309; white-space:nowrap; }
-.card-meta { display:flex; flex-wrap:wrap; align-items:center; gap:4px 12px; color:var(--text-secondary); font-size:14px; margin-top:8px; }
+.card-meta { display:flex; flex-wrap:wrap; align-items:center; gap:4px 12px; color:var(--text-secondary); font-size:14px; margin-top:auto; }
 .card-meta > span:first-child { white-space:nowrap; }
 .card-diets { display:flex; flex-wrap:wrap; gap:4px 8px; }
 .recipe-card-markers { display:inline-flex; gap:6px; margin-inline-start:auto; font-size:16px; }
@@ -622,6 +623,7 @@ textarea { min-height:96px; padding:12px; resize:vertical; }
 .import-actions .button-primary { margin-inline-start:auto; }
 .import-status { margin:12px 0 0; overflow-wrap:anywhere; }
 .import-status:empty { margin:0; }
+.import-copy-error { margin-top:8px; }
 .import-status.error { color:#B91C1C; }
 :root[data-theme="dark"] .import-status.error { color:#FCA5A5; }
 .cooking-overlay {

@@ -824,35 +824,50 @@ test("the recipe creator totals live step timers in whole minutes and updates af
   assert.equal(total.value,"2");
   await removeRow(steps[1]);
   assert.equal(total.value,"1");
+  const timer=steps[0].fields[".step-duration-seconds"];
+  timer.value="0";
+  await form.fire("input",{target:timer});
+  assert.equal(total.value,"");
+  timer.value="31";
+  await form.fire("input",{target:timer});
   await form.fire("submit");
   assert.equal(saved[0].cook_time,1);
   assert.equal(Object.hasOwn(saved[0],"cook_time_excludes_advance_wait"),false);
-  steps[0].fields[".step-duration-seconds"].value="0";
-  await form.fire("input",{target:steps[0].fields[".step-duration-seconds"]});
-  assert.equal(total.value,"");
+  timer.value="0";
+  await form.fire("input",{target:timer});
+  assert.equal(total.value,"1");
 });
 
-test("stored cooking time survives unrelated edits and a typed total overrides the timers",async()=>{
+test("adding an overlapping timer preserves the stored cooking time even when it matched the previous timers",async()=>{
   const {fields,form,steps,saved}=editor(recipe({
-    cook_time:40,
-    steps:[{action:"Simmer",duration:15},{action:"Plate",duration:0}]
+    cook_time:30,
+    steps:[{action:"Simmer the curry",duration:30},{action:"Cook the rice while the curry simmers",duration:0}]
   }));
   const total=fields["cook-time"];
-  assert.equal(total.value,"40");
-  fields.title.value="Updated curry";
-  await form.fire("submit");
-  assert.equal(saved[0].cook_time,40);
-  const timer=steps[0].fields[".step-duration-minutes"];
-  timer.value="16";
+  assert.equal(total.value,"30");
+  const timer=steps[1].fields[".step-duration-minutes"];
+  timer.value="10";
   await form.fire("input",{target:timer});
-  assert.equal(total.value,"16");
+  assert.equal(total.value,"30");
+  await form.fire("submit");
+  assert.equal(saved[0].cook_time,30);
+  assert.equal(saved[0].steps[1].duration_seconds,600);
+});
+
+test("an entered cooking time overrides the timer estimate for a new recipe",async()=>{
+  const {fields,form,steps,saved}=editor(recipe({
+    steps:[{action:"Simmer",duration:15},{action:"Plate",duration:0}]
+  }),{},{creating:true});
+  const total=fields["cook-time"];
+  assert.equal(total.value,"15");
   total.value="31";
   await form.fire("input",{target:total});
+  const timer=steps[0].fields[".step-duration-minutes"];
   timer.value="20";
   await form.fire("input",{target:timer});
   assert.equal(total.value,"31");
   await form.fire("submit");
-  assert.equal(saved[1].cook_time,31);
+  assert.equal(saved[0].cook_time,31);
 });
 
 test("recipe totals include hands-on advance prep and exclude a stored advance wait",async()=>{
@@ -870,9 +885,9 @@ test("recipe totals include hands-on advance prep and exclude a stored advance w
   const timer=steps[2].fields[".step-duration-minutes"];
   timer.value="58";
   await form.fire("input",{target:timer});
-  assert.equal(fields["cook-time"].value,"61");
+  assert.equal(fields["cook-time"].value,"60");
   await form.fire("submit");
-  assert.equal(saved[0].cook_time,61);
+  assert.equal(saved[0].cook_time,60);
   assert.equal(saved[0].cook_time_excludes_advance_wait,true);
   assert.equal(saved[0].advance_prep_note,"Marinate for 24 hours.");
 });

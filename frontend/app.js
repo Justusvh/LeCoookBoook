@@ -1,7 +1,7 @@
 const App = (() => {
   const app=document.getElementById("app");
   const appInstall=typeof AppInstall==="undefined"?null:AppInstall;
-  let recipes=[], layout="grid", driveConnected=false, connectingDrive=false, filter={search:"",category:[],time:[],rating:[],cuisine:[],meat:[],pots:[]};
+  let recipes=[], layout="grid", recipeSort="default", driveConnected=false, connectingDrive=false, filter={search:"",category:[],time:[],rating:[],cuisine:[],meat:[],pots:[]};
   let draftCheck=null, renderedHash=null, routeIndex=0, cookActionObserver=null;
   const pendingRatings=new Map();
   const manualRecipeDrafts=new Map();
@@ -370,10 +370,7 @@ const App = (() => {
     const cuisineNames=cuisineOptions();
     const filterGroups={
       category:{label:"Category",options:categories,matches:(item,value)=>item.category===value},
-      time:{label:"Time",options:timeOptions,matches:({recipe},value)=>{
-        const minutes=Forms.recipeCookMinutes(recipe);
-        return Number.isSafeInteger(minutes)&&minutes>=0&&minutes<=Number(value);
-      }},
+      time:{label:"Time",options:timeOptions,matches:({cookMinutes},value)=>cookMinutes<=Number(value)},
       rating:{label:"Rating",options:["3","4","5"],matches:({recipe},value)=>recipeRating(recipe)>=Number(value)},
       cuisine:{label:"Cuisine",options:cuisineNames,matches:(item,value)=>item.cuisineKey===Inventory.originKey(value)},
       meat:{label:"Meat",options:Forms.meatTypes,matches:({recipe},value)=>recipe.meat_type===value},
@@ -383,7 +380,9 @@ const App = (() => {
     const query=filter.search.toLowerCase();
     const searchMatches=recipes.map(recipe=>{
       const cuisine=Inventory.originName(recipe.origin,cuisineNames);
-      return {recipe,cuisine,cuisineKey:Inventory.originKey(cuisine),potCount:recipePotCount(recipe),category:CookbookSettings.categoryName(recipe.category)};
+      const minutes=Forms.recipeCookMinutes(recipe);
+      const cookMinutes=Number.isSafeInteger(minutes)&&minutes>=0?minutes:Infinity;
+      return {recipe,cuisine,cuisineKey:Inventory.originKey(cuisine),potCount:recipePotCount(recipe),category:CookbookSettings.categoryName(recipe.category),cookMinutes};
     }).filter(({recipe,cuisine,category})=>{
       if(!query) return true;
       const text=`${recipe.title} ${recipe.origin} ${cuisine} ${dietaryLabels(recipe.meat_type).join(" ")} ${category}`;
@@ -394,6 +393,9 @@ const App = (() => {
     }));
     const filtered=searchMatches.filter(item=>item.excludedBy.length===0);
     const groups=categories.map(category=>({category,items:filtered.filter(item=>item.category===category)})).filter(group=>group.items.length);
+    if(recipeSort==="time-asc") {
+      for(const {items} of groups) items.sort((a,b)=>(a.cookMinutes-b.cookMinutes)||0);
+    }
     const filterMenus=Object.entries(filterGroups).map(([key,{label,options,matches}])=>{
       const compatible=searchMatches.filter(item=>item.excludedBy.every(group=>group===key));
       const visible=[...new Set([...options,...filter[key]])].filter(value=>
@@ -417,6 +419,10 @@ const App = (() => {
             <button type="button" class="button button-ghost filter-reset" id="clear-filters" ${activeFilters.length?"":"disabled"}>Clear filters</button>
           </div>
           <div class="layout-toggle"><button id="grid-layout" class="${layout==="grid"?"active":""}" aria-label="Grid view">▦</button><button id="list-layout" class="${layout==="list"?"active":""}" aria-label="List view">☷</button></div>
+          <select class="input recipe-sort" id="recipe-sort" aria-label="Sort recipes">
+            <option value="default" ${recipeSort==="default"?"selected":""}>Cookbook order</option>
+            <option value="time-asc" ${recipeSort==="time-asc"?"selected":""}>Shortest cook time</option>
+          </select>
         </div>
         <div class="filter-options" id="recipe-filters" role="group" aria-label="Recipe filters" ${filtersExpanded?"":"hidden"}>
           ${filterMenus}
@@ -427,6 +433,11 @@ const App = (() => {
     document.getElementById("add-recipe")?.addEventListener("click",()=>location.hash="#/add");
     document.getElementById("empty-add")?.addEventListener("click",()=>location.hash="#/add");
     document.getElementById("search").addEventListener("input",e=>{filter.search=e.target.value;renderDashboard();document.getElementById("search")?.focus();});
+    document.getElementById("recipe-sort").addEventListener("change",e=>{
+      recipeSort=e.target.value;
+      renderDashboard();
+      document.getElementById("recipe-sort").focus({preventScroll:true});
+    });
     const filterToggle=document.getElementById("toggle-filters");
     filterToggle.addEventListener("click",()=>{
       filtersExpanded=!filtersExpanded;
@@ -1157,7 +1168,7 @@ const App = (() => {
   function helpTopicContent(topic,{shortcuts=false}={}) {
     switch(topic) {
       case "home":
-        return helpCard("Finding recipes",`<p>Search by recipe name, cuisine, or category. Open <strong>Filters</strong> to narrow results by time, rating, or other details. Use <strong>Clear filters</strong> to remove the selected filters.</p>
+        return helpCard("Finding recipes",`<p>Search by recipe name, cuisine, or category. Open <strong>Filters</strong> to narrow results by time, rating, or other details. Use <strong>Clear filters</strong> to remove the selected filters. Choose <strong>Shortest cook time</strong> to sort recipes within each category.</p>
           <p>Switch between <strong>Grid view</strong> and <strong>List view</strong> next to the search box. Select a recipe to see its ingredients and steps.</p>
           ${canAddRecipe()?"<p>Choose <strong>Add Recipe</strong> to import a recipe or enter one manually.</p>":""}
           ${appInstall?.available()?'<button class="button button-ghost" type="button" data-install-entry aria-haspopup="dialog">Add to Home Screen</button>':""}`);
@@ -1193,7 +1204,7 @@ const App = (() => {
         return helpCard(topic==="manual"?"Add a recipe manually":"Editing a recipe",`<ul>
           <li>Set the original servings so quantities can scale. Record waits like overnight marinating under <strong>Requires advance prep</strong>.</li>
           <li>Give ingredients a quantity and unit, such as <em>200 g</em>. Add prep notes for the coooking checklist and use section names to group ingredients.</li>
-          <li>Write steps in order and set timers to calculate the cooking time. Use <strong>Choose ingredients</strong> to link ingredients. If a step makes a component you’ll use later, name it in <strong>Prepares (optional)</strong> and link it from the later step.</li>
+          <li>Set the cooking time to the total elapsed time, counting overlapping work once. Set a timer for any step that needs a countdown. Use <strong>Choose ingredients</strong> to link ingredients. If a step makes a component you’ll use later, name it in <strong>Prepares (optional)</strong> and link it from the later step.</li>
           <li>Upload, paste, or link a photo under <strong>Photos</strong>, then choose <strong>Save Recipe</strong>.</li>
         </ul>${shortcuts?'<a class="button button-ghost" href="#/add/manual">Enter a recipe manually</a>':""}`);
       case "access":

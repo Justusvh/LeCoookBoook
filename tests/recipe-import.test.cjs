@@ -32,11 +32,18 @@ function markdownClipboard(source, whitespace="&#x20;") {
   ).join("\n")+'"';
 }
 
-test("plain and fenced recipe JSON still import unchanged",()=>{
+test("plain JSON and single Markdown JSON fences import unchanged",()=>{
   const {api}=importer();
   const plain=JSON.stringify(recipe(),null,2);
   const expected=JSON.stringify(api.parse(plain));
-  for(const copied of [plain,"  "+plain+"\n",`\x60\x60\x60json\n${plain}\n\x60\x60\x60`,`\x60\x60\x60\r\n${plain}\r\n\x60\x60\x60`]) {
+  for(const copied of [
+    plain,
+    "  "+plain+"\n",
+    `\x60\x60\x60json\n${plain}\n\x60\x60\x60`,
+    `\x60\x60\x60\r\n${plain}\r\n\x60\x60\x60`,
+    ` \x60\x60\x60\x60 JSON\t\r\n${plain.replaceAll("\n","\r\n")}\r\n   \x60\x60\x60\x60\x60`,
+    `   ~~~\tjson \n${plain}\n  ~~~\t`
+  ]) {
     assert.equal(JSON.stringify(api.parse(copied)),expected);
   }
 });
@@ -90,7 +97,10 @@ test("cleanup rejects incomplete, malformed or ambiguous recipe JSON",()=>{
     markdownClipboard(plain.slice(0,-1)),
     plain.replace(/\n}$/,",\n}"),
     plain+"\n"+plain,
-    `\x60\x60\x60json\n${plain}\n\x60\x60\x60\n\x60\x60\x60json\n${plain}\n\x60\x60\x60`
+    `\x60\x60\x60json\n${plain}\n\x60\x60\x60\n\x60\x60\x60json\n${plain}\n\x60\x60\x60`,
+    `\x60\x60\x60\x60json\n${plain}\n\x60\x60\x60`,
+    `~~~json\n${plain}\n\x60\x60\x60`,
+    `Here is the recipe.\n~~~json\n${plain}\n~~~`
   ]) {
     assert.throws(()=>api.parse(copied),/JSON/i);
   }
@@ -200,6 +210,13 @@ test("schema version 4 uses whole seconds and keeps heat guidance in the action"
   }
 });
 
+test("unversioned recipes with a seconds timer request schema version 4",()=>{
+  const {parse}=importer();
+  const modern=recipe({steps:[{action:"Serve the mushrooms.",ingredient_ids:["mushrooms"],duration_seconds:0}]});
+  assert.throws(()=>parse(modern),/Missing schema_version[^\n]*"schema_version": 4[^\n]*duration_seconds/);
+  assert.equal(parse({...modern,schema_version:4}).steps[0].duration_seconds,0);
+});
+
 test("imports use Celsius in notes and instructions without changing elapsed time or countdowns",()=>{
   const {parse}=importer();
   const action="Bake at 350°F (180°C) for 15–18 minutes.\nUse the 350–400 °F setting for the next batch.";
@@ -264,6 +281,20 @@ test("the prompt requests an easily copied JSON code block without encoded wrapp
   assert.doesNotThrow(()=>api.parse(example));
 });
 
+test("the prompt specifies explicit ingredient IDs and omission of uncertain serving counts",()=>{
+  const {api,parse}=importer();
+  const prompt=api.getPrompt();
+  assert.match(prompt,/- servings: [^\n]*omit[^\n]*range[^\n]*yield/i);
+  assert.match(prompt,/Give every ingredient row an explicit id/i);
+  assert.match(prompt,/ingredient_ids[^\n]*verbatim|verbatim[^\n]*ingredient_ids/i);
+  const example=JSON.parse(/Example:\s*\n\x60{3}json\n([\s\S]*?)\n\x60{3}/.exec(prompt)[1]);
+  const ids=new Set(example.ingredients.map(ingredient=>ingredient.id));
+  assert.equal(ids.size,example.ingredients.length);
+  for(const id of ids) assert.match(id,/^[a-z0-9]+(?:-[a-z0-9]+)*$/);
+  assert.ok(example.steps.every(step=>step.ingredient_ids.every(id=>ids.has(id))));
+  assert.equal(parse({...example,servings:undefined}).servings,undefined);
+});
+
 test("the prompt limits ingredients and instructions to the supplied recipe",()=>{
   const prompt=importer().api.getPrompt();
   assert.match(prompt,/every ingredient explicitly named in the recipe's ingredient list or method/);
@@ -313,7 +344,7 @@ test("the prompt example keeps counts, metric package sizes and practical spoon 
 test("the prompt models reusable components without adding them to the ingredient list",()=>{
   const {api,parse}=importer();
   const prompt=api.getPrompt();
-  assert.match(prompt,/add its ID to prepared_ids/);
+  assert.match(prompt,/produces\.id to prepared_ids, an array of strings even for one component/i);
   assert.match(prompt,/Do not repeat the component's ingredients unless the step adds more of them separately/);
   const example=JSON.parse(/Example:\s*\n\x60{3}json\n([\s\S]*?)\n\x60{3}/.exec(prompt)[1]);
   const result=parse(example);
@@ -490,7 +521,7 @@ test("the schema 4 prompt describes sections, ingredient tags, Celsius and natur
   assert.match(prompt,/- advance_prep_note: optional string/);
   assert.match(prompt,/- cook_time_excludes_advance_wait: set true with advance_prep true/);
   assert.match(prompt,/A section title alone does not imply advance prep/);
-  assert.match(prompt,/separate amounts in different sections, retain those rows with unique explicit IDs/);
+  assert.match(prompt,/separate amounts in different sections[^\n]*unique[^\n]*IDs/i);
   assert.match(prompt,/Automatically add a tags array of useful alternate names for each ingredient/);
   assert.match(prompt,/\["chicken"\] for "Chicken thighs" or \["sugar", "superfine sugar"\] for "Caster sugar"/);
   assert.match(prompt,/Each tag refers to the existing ingredient\. Preserve the full ingredient name and use its ID in ingredient_ids/);

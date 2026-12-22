@@ -53,11 +53,16 @@ function importer(options={}) {
   const form=node("",{'button[type="submit"]':submit,"[data-recipe-photos]":photoPicker});
   const ids=["copy-recipe-prompt","paste-recipe-output","recipe-import-copy","recipe-import-output",
     "import-manual-output","recipe-prompt-details","recipe-prompt","import-prompt-continue",
-    "import-recipe-json","import-recipe-file","import-recipe-status","import-back-to-prompt","import-skip-prompt"];
+    "import-recipe-json","import-recipe-file","import-recipe-status","copy-import-error","import-back-to-prompt","import-skip-prompt"];
   const nodes=Object.fromEntries(ids.map(id=>[id,node()]));
   nodes["import-recipe-form"]=form;
   const json=nodes["import-recipe-json"],status=nodes["import-recipe-status"];
+  nodes["copy-import-error"].hidden=true;
   json.value=JSON.stringify(recipe(),null,2);
+  const selection={
+    removeAllRanges() { this.range=null; },
+    addRange(range) { this.range=range; }
+  };
   const photos={
     snapshot:()=>[...(options.photos?.() || [])],
     isBusy:()=>Boolean(options.photosBusy?.()),
@@ -66,7 +71,11 @@ function importer(options={}) {
   };
   const api=runInNewContext(source+"\nRecipeImport;",{
     localStorage:{getItem:key=>storage.get(key)??null,setItem:(key,value)=>storage.set(key,value)},
-    document:{getElementById:id=>nodes[id],querySelectorAll:()=>[node(),node()]},
+    document:{
+      getElementById:id=>nodes[id],querySelectorAll:()=>[node(),node()],
+      createRange:()=>({selectNodeContents(target) { this.target=target; }})
+    },
+    window:{getSelection:()=>selection},
     navigator:{clipboard:{readText:async()=>JSON.stringify(recipe()),writeText:options.writeText}},
     RecipePhotos:{render:()=>"",bind:()=>photos}
   });
@@ -74,7 +83,7 @@ function importer(options={}) {
     saves.push(JSON.parse(JSON.stringify(result)));
     return options.save ? options.save(result,isCurrent,editingId) : true;
   },message=>toasts.push(message),()=>{},options.getRecipes);
-  return {api,nodes,submit,status,form,json,photoPicker,saves,toasts,isDirty};
+  return {api,nodes,submit,status,form,json,photoPicker,saves,toasts,selection,isDirty};
 }
 
 test("copying the prompt refreshes its preview and clipboard text with current cookbook cuisines",async()=>{
@@ -281,6 +290,37 @@ test("invalid JSON receives an accessible validation error before any save begin
   assert.match(status.textContent,/complete JSON/);
 });
 
+test("Copy error copies the displayed schema mismatch and disappears after an edit",async()=>{
+  const clipboard=[];
+  const {api,form,json,nodes,status,toasts}=importer({writeText:async text=>clipboard.push(text)});
+  const copyError=nodes["copy-import-error"];
+  assert.match(api.render(),/<button\b[^>]*id="copy-import-error"[^>]*\bhidden[^>]*>Copy error<\/button>/);
+
+  json.value=JSON.stringify({...recipe(),schema_version:99});
+  await form.fire("submit");
+  assert.match(status.textContent,/Unsupported schema_version/);
+  assert.equal(copyError.hidden,false);
+  await copyError.fire("click");
+  assert.deepEqual(clipboard,[status.textContent]);
+  assert.deepEqual(toasts,["Import error copied"]);
+
+  await json.fire("input");
+  assert.equal(copyError.hidden,true);
+});
+
+test("Copy error selects a file error for manual copying when clipboard access fails",async()=>{
+  const {nodes,selection,status,toasts}=importer({writeText:async()=>{throw new Error("Clipboard denied");}});
+  const file=nodes["import-recipe-file"],copyError=nodes["copy-import-error"];
+  file.files=[{text:async()=>{throw new Error("File unreadable");}}];
+  await file.fire("change");
+  assert.match(status.textContent,/Could not read that file/);
+  assert.equal(copyError.hidden,false);
+
+  await copyError.fire("click");
+  assert.equal(selection.range?.target,status);
+  assert.match(toasts.at(-1),/^Error selected\./);
+});
+
 test("declining overwrite clears progress without a success or failure message",async()=>{
   const {form,submit,status,json}=importer({save:()=>false});
   const draft=json.value;
@@ -297,12 +337,14 @@ test("errors without details get a retry message and later clipboard output clea
   await form.fire("submit");
   assert.match(status.textContent,/Could not save the recipe.*changes are still here.*Try again/);
   assert.equal(submit.disabled,false);
+  assert.equal(nodes["copy-import-error"].hidden,false);
   await nodes["paste-recipe-output"].fire("click");
   assert.match(status.textContent,/Output pasted/);
   assert.equal(status.hidden,false);
   assert.equal(status.dataset.state,undefined);
   assert.equal(status.getAttribute("role"),"status");
   assert.equal(status.getAttribute("aria-live"),"polite");
+  assert.equal(nodes["copy-import-error"].hidden,true);
 });
 
 test("the empty import status stays hidden initially and after an error is cleared by editing",async()=>{
