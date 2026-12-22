@@ -12,6 +12,37 @@ Administrators can manage shared categories and the recipe card colors for each 
 
 Signed-in readers and contributors can sync **Your preferences** across devices. The web app stores each account's preferences in the private contributions folder.
 
+## Audit published recipes without the UI
+
+Read the live catalog directly over HTTP for recipe audits and data checks. Get `appsScriptUrl` from the [deployed Pages configuration](https://justusvh.github.io/LeCoookBoook/frontend/config.js). The checked-in value is blank because Pages supplies it at build time.
+
+Run this in Bash with `curl` and `jq`. The output is the public catalog's `data` object.
+
+```bash
+(
+  set -euo pipefail
+  config=$(curl --fail --silent --show-error --location \
+    'https://justusvh.github.io/LeCoookBoook/frontend/config.js')
+  cookbook_url=$(sed -nE 's/^[[:space:]]*appsScriptUrl:[[:space:]]*"([^"]+)".*/\1/p' <<< "$config")
+  if [[ "$cookbook_url" != https://script.google.com/macros/s/*/exec ]]; then
+    echo 'The live Pages configuration has no Apps Script /exec URL.' >&2
+    exit 1
+  fi
+  curl --fail --silent --show-error --location \
+    --header 'Content-Type: text/plain' \
+    --data-binary '{"action":"publicCatalog"}' "$cookbook_url" |
+    jq -e 'if .ok == true and (.data.recipes | type == "array") and
+      (.data.settings | type == "object") and (.data.assets | type == "array")
+      then .data else error(.message // "Invalid public catalog response") end'
+)
+```
+
+`--data-binary` sends the anonymous POST. `--location` follows the Apps Script response redirect. The response contains published recipes, settings, and photo metadata. Drafts and writes require an authorized cookbook session. Raw Drive files require separate Drive access.
+
+Apps Script caches the public catalog and updates it when a recipe changes through the app. A cold cache or a save that adds a new photo can trigger a fresh Drive scan. Edits made directly in Drive can take up to 15 minutes to appear. [Apps Script quotas](https://developers.google.com/apps-script/guides/services/quotas)
+
+For measurement audits, compare each stored quantity with its Metric and Imperial rendering using `RecipeUnits.formatRecipeQuantity(quantity, system, 1, ingredient)`. Use the headless Node setup in the [unit tests](../tests/recipe-units.test.cjs) so the formatter has the ingredient catalogue available. Compare quantities in prep notes and steps with the ingredient list. Dry or unknown ingredients can retain cups in both modes when the catalogue has no weight reference.
+
 ## Set up the Drive owner account
 
 1. Use the existing cookbook folder in Drive. The account that deploys Apps Script needs permission to read and modify recipes and photos in that folder. Keep Drive access restricted to the accounts that manage it.
@@ -49,7 +80,7 @@ If the runtime matches, skip the Apps Script rollout. When it changes, the scrip
 
 1. Before updating an existing deployment, register its `COOKBOOK_FRONTEND_URL` under **Authorized redirect URIs** on the existing Google OAuth client. Confirm that the registered URI matches the script property exactly, including its trailing slash.
 2. Update the contributor Apps Script project and select **Deploy → Manage deployments → Edit → New version → Deploy** on its active web app. Include the release commit in the version description for the next rollout. Reuse the active `/exec` URL and keep the existing credentials and auth key to preserve saved sessions. [Manage Apps Script deployments](https://developers.google.com/apps-script/concepts/deployments)
-3. Before deploying Pages, verify that an anonymous request to the Apps Script `/exec` URL with the `text/plain` JSON body `{"action":"publicCatalog"}` returns the cookbook. Verify that only shared recipes and their photos appear.
+3. Before deploying Pages, verify the release's Apps Script `/exec` URL using the [public catalog request](#audit-published-recipes-without-the-ui). Verify that only shared recipes and their photos appear.
 4. In GitHub **Settings → Secrets and variables → Actions**, set the repository variable `COOKBOOK_CONTRIBUTOR_SCRIPT_URL` to that `/exec` URL. Set the optional `COOKBOOK_PRIVACY_POLICY_URL` to the published policy for contributor accounts. [Google OAuth branding](https://developers.google.com/identity/verification/authentication-verification)
 5. Release Pages promptly after the script checks pass. Merge the app changes to `main` or run **Deploy static content to Pages** in GitHub Actions. Reload any cookbook tabs opened before the Pages release before starting sign-in.
 6. Open the Pages URL in a private browser window to verify anonymous browsing, photos, and cooking steps. On a test cookbook, try sign-in from Home, a recipe, and Settings. Each time, verify that the original page reopens in the same tab. Reload and verify the session is still active. In a separate signed-out window, decline Google sign-in and verify that the cookbook reopens the original page and explains that sign-in was cancelled.
@@ -58,5 +89,3 @@ If the runtime matches, skip the Apps Script rollout. When it changes, the scrip
 9. To verify preference sync, sign in from a browser with device preferences and change a preference. Sign in with the same account from a second browser and confirm the preferences load.
 
 After the live deployment works, the legacy read-only exporter and its export key are no longer needed by Pages. Retire that deployment once older clients have refreshed.
-
-Apps Script reuses a recent public catalog and updates it when a recipe changes. When the cache is cold or a save adds a new photo, the next reader loads the catalog from Drive. Edits made directly in Drive can take up to 15 minutes to appear. [Apps Script quotas](https://developers.google.com/apps-script/guides/services/quotas)

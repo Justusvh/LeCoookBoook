@@ -27,7 +27,7 @@ Support only the current implementation and data formats. When replacing behavio
 
 ## Google Apps Script
 
-Use `$cookbook-apps-script` for cookbook deploy requests and whenever working on the cookbook's Apps Script web app.
+Use `$cookbook-apps-script` for cookbook deploy requests, live recipe audits, and work on the cookbook's Apps Script web app. For live recipe data checks, use the [public catalog API](docs/apps-script.md#audit-published-recipes-without-the-ui).
 
 ## Finish a task
 
