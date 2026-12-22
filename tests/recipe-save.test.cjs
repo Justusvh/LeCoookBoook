@@ -34,14 +34,14 @@ function saveWorkflow({shared=false,records=[],save=async recipe=>recipe,approve
     setTimeout:()=>0,
     Inventory:{originKey:value=>value.toLowerCase(),originName:value=>value,cuisineNames:()=>[]},
     RecipeService:{
-      async save(recipe) { writes.push(recipe); return await save(recipe); },
+      async save(recipe,options) { writes.push(recipe); return await save(recipe,options); },
       async list() { reads++; return records; },
       isDeviceOnlyRecipe:id=>localRecipe?.id===id,
       canUploadDeviceOnlyRecipe:id=>localRecipe?.id===id,
-      async uploadDeviceOnlyRecipe(id) {
+      async uploadDeviceOnlyRecipe(id,options) {
         assert.equal(id,localRecipe?.id);
         uploads.push(localRecipe);
-        const saved=await upload(localRecipe);
+        const saved=await upload(localRecipe,options);
         localRecipe=undefined;
         return saved;
       },
@@ -281,6 +281,74 @@ test("timed-out saves explain that the result needs checking before retry",async
   const {api,form,location}=saveWorkflow({shared:true,save:async()=>{throw failure;}});
   await assert.rejects(api.saveAndOpen(draft,"Recipe saved",form),/Could not confirm the save.*whether the recipe was saved before trying again/);
   assert.equal(location.hash,"#/recipe/spinach");
+});
+
+test("an unconfirmed draft offers a check and keeps its attempt ID until the recipe is confirmed",async()=>{
+  const saveId="14256e4b-18d2-48f6-b620-409c48486f73";
+  const failure=Object.assign(new Error("Timeout"),{reason:"driveRequestTimeout",saveId});
+  const published={...draft,canModify:true};
+  const attempts=[];
+  let finish;
+  const {api,form,messages}=saveWorkflow({shared:true,save:async(_recipe,options)=>{
+    attempts.push(options.saveId);
+    if(attempts.length===1) throw failure;
+    options.onConfirming();
+    return new Promise(resolve=>{finish=resolve;});
+  }});
+  await assert.rejects(api.saveAndOpen(draft,"Recipe saved",form),/Could not confirm the save.*Check upload/);
+  assert.match(api.renderSubmittedRecipeDrafts(),/Save not confirmed/);
+  const banner=api.renderRecipeSyncStatus(draft.id,false,api.recovery(draft.id));
+  assert.match(banner,/Save not confirmed/);
+  assert.match(banner,/>Check upload<\/button>/);
+  assert.doesNotMatch(banner,/Changes not uploaded/);
+  const checking=api.retryRecipeUpload(draft.id);
+  assert.deepEqual(attempts,[undefined,saveId]);
+  assert.match(api.renderSubmittedRecipeDrafts(),/Checking whether the recipe saved/);
+  finish(published);
+  await checking;
+  assert.equal(api.recovery(draft.id),undefined);
+  assert.equal(api.renderSubmittedRecipeDrafts(),"");
+  assert.equal(api.recipes()[0],published);
+  assert.deepEqual(messages,["Recipe uploaded to Google Drive."]);
+});
+
+test("editing an unconfirmed draft starts a new save attempt",async()=>{
+  const attempts=[];
+  const {api,form,location}=saveWorkflow({shared:true,save:async(recipe,options)=>{
+    attempts.push(options.saveId);
+    if(attempts.length===1) throw Object.assign(new Error("Timeout"),{
+      reason:"driveRequestTimeout",saveId:"14256e4b-18d2-48f6-b620-409c48486f73"
+    });
+    return recipe;
+  }});
+  await assert.rejects(api.saveAndOpen(draft,"Recipe saved",form),/Could not confirm the save/);
+  location.hash="#/recipe/spinach/edit";
+  const edited={...draft,title:"Spinach for two"};
+  await api.saveAndOpen(edited,"Recipe saved",{isConnected:true},{recoveryId:draft.id});
+  assert.deepEqual(attempts,[undefined,undefined]);
+  assert.equal(api.recovery(draft.id),undefined);
+  assert.equal(api.recipes()[0].title,edited.title);
+});
+
+test("an unconfirmed device upload checks the original attempt on retry",async()=>{
+  const local={...draft};
+  const published={...draft,canModify:true};
+  const saveId="14256e4b-18d2-48f6-b620-409c48486f73";
+  const attempts=[];
+  const {api,location}=saveWorkflow({shared:true,records:[local],deviceCopy:local,upload:async(_recipe,options)=>{
+    attempts.push(options.saveId);
+    if(attempts.length===1) throw Object.assign(new Error("Timeout"),{reason:"driveRequestTimeout",saveId});
+    return published;
+  }});
+  location.hash="#/recipe/spinach";
+  await api.retryRecipeUpload(draft.id);
+  const banner=api.renderRecipeSyncStatus(draft.id,true);
+  assert.match(banner,/Save not confirmed/);
+  assert.match(banner,/>Check upload<\/button>/);
+  assert.doesNotMatch(banner,/Only on this device/);
+  await api.retryRecipeUpload(draft.id);
+  assert.deepEqual(attempts,[undefined,saveId]);
+  assert.equal(api.recipes()[0],published);
 });
 
 test("an ID conflict keeps the draft and prompts the contributor to check for an earlier save",async()=>{

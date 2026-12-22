@@ -257,7 +257,12 @@ const CookbookConnection = (() => {
       }
       return new Blob([Uint8Array.from(atob(base64), character => character.charCodeAt(0))], {type:mimeType});
     } catch (error) {
-      if (signal.aborted) throw Object.assign(new Error(timeout < 90000 ? "The public cookbook took too long to respond." : "Apps Script took too long to respond. Check whether your change was saved before retrying."), {reason:"driveRequestTimeout"});
+      if (signal.aborted) {
+        const message = action === "confirmSave" ? "The cookbook took too long to check this save."
+          : timeout < 90000 ? "The public cookbook took too long to respond."
+          : "Apps Script took too long to respond. Check whether your change was saved before retrying.";
+        throw Object.assign(new Error(message), {reason:"driveRequestTimeout"});
+      }
       if (error instanceof TypeError) {
         const unavailable = new Error("Could not reach Apps Script. Check your connection and try again.");
         if (recipeWrite) unavailable.reason = "recipeSaveUnconfirmed";
@@ -273,7 +278,7 @@ const CookbookConnection = (() => {
     }
   }
 
-  function routeScriptRequest(path, {token, method, body, binary, timeout}) {
+  function routeScriptRequest(path, {token, method, body, binary, timeout, saveId}) {
     const send = (action, fields) => scriptRequest(action, {token,...fields}, {binary,timeout});
     if (path === "/auth/exchange") return scriptRequest("exchange", body);
     if (path === "/auth/logout") return send("logout");
@@ -281,21 +286,22 @@ const CookbookConnection = (() => {
     if (!token) throw responseError(401, {reason:"sessionRequired", message:"Sign in to change the cookbook."});
     if (path === "/api/preferences") return method === "PUT" ? send("savePreferences", body) : send("getPreferences");
     if (path === "/api/settings") return method === "PUT" ? send("settings", body) : send("getSettings");
-    if (path === "/api/recipes" && method === "POST") return send("create", {recipe:body});
+    if (path === "/api/recipes" && method === "POST") return send("create", {recipe:body,saveId});
     const {pathname,searchParams} = new URL(path,"https://cookbook.invalid");
     const name = searchParams.get("name");
     if (pathname === "/api/background") return send("background", {name});
-    const recipe = /^\/api\/recipes\/([^/]+)(?:\/(image|rating|publish))?$/.exec(pathname);
+    const recipe = /^\/api\/recipes\/([^/]+)(?:\/(image|rating|publish|save-status))?$/.exec(pathname);
     if (!recipe) throw new Error("Unknown Apps Script cookbook action.");
     const id = decodeURIComponent(recipe[1]);
     if (recipe[2] === "image") return send("image", {id,name});
     if (recipe[2] === "rating") return send("rate", {id,rating:body.rating});
     if (recipe[2] === "publish") return send("publish", {id,revision:body.revision});
-    return method === "DELETE" ? send("remove", {id}) : send("update", {id,recipe:body});
+    if (recipe[2] === "save-status") return send("confirmSave", {id,saveId:searchParams.get("saveId")});
+    return method === "DELETE" ? send("remove", {id}) : send("update", {id,recipe:body,saveId});
   }
 
-  async function request(path, {token, method="GET", body, binary=false, timeout=90000}={}) {
-    if (appsScriptMode()) return routeScriptRequest(path, {token,method,body,binary,timeout});
+  async function request(path, {token, method="GET", body, binary=false, timeout=90000, saveId}={}) {
+    if (appsScriptMode()) return routeScriptRequest(path, {token,method,body,binary,timeout,saveId});
     const url = endpoint(path);
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeout);

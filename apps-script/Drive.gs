@@ -5,8 +5,9 @@ const AppsScriptDrive = (() => {
   const settingsName = "cookbook-settings.json";
   const recordName = "contribution.json";
   const recipeIdCacheSeconds = 15 * 60;
+  const maxSaveReceipts = 10;
   const visitorFolderName = "visitor-analytics";
-  const visitorIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+  const uuidV4Pattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
   const visitorShardName = /^visitors-([0-9a-f])\.json$/;
   const driveWritePrefix = "cookbook-drive-write:";
   // An Apps Script web app execution times out after six minutes.
@@ -37,6 +38,7 @@ const AppsScriptDrive = (() => {
   const tagList = value => text(value) || textList(value);
   const has = (value, key) => Object.prototype.hasOwnProperty.call(value, key);
   const validId = id => text(id) && Boolean(id.trim()) && !/[\x00-\x1f\x7f]/.test(id) && id.length <= 512;
+  const isUuidV4 = id => text(id) && id.length === 36 && uuidV4Pattern.test(id);
   const isRecipe = value => object(value) && validId(value.id) && text(value.title);
   const isPreparedComponent = value => object(value) && validId(value.id) && text(value.name) && Boolean(value.name.trim());
   const externalPhoto = path => !/[\\\x00-\x1f\x7f]/.test(path) && /^https?:\/\/[^\s/@:]+(?::\d+)?(?:[/?#][^\s]*)?$/i.test(path);
@@ -87,8 +89,10 @@ const AppsScriptDrive = (() => {
     props.setProperty(sweepKey, day);
   }
 
+  function driveWriteKey(kind, id) { return `${driveWritePrefix}${kind}:${keyed(id)}`; }
+
   function withDriveWrite(kind, id, operation, message, wait = 0) {
-    const key = `${driveWritePrefix}${kind}:${keyed(id)}`;
+    const key = driveWriteKey(kind, id);
     const props = PropertiesService.getScriptProperties();
     const deadline = Date.now() + wait;
     const reserve = () => locked(() => {
@@ -253,13 +257,14 @@ const AppsScriptDrive = (() => {
     return {id, recipe};
   }
 
-  function countRecipeId(root, id, privateFolderId) {
+  function recipeIdLocations(root, id, privateFolderId) {
     const cached = readRecipeIds(root);
     const entries = Object.create(null);
-    let matches = 0;
+    const matches = [];
     // Enumerate current files on every create. Reuse an ID only when its file still matches the cached metadata.
-    for (const {file} of recipeFiles(root, privateFolderId)) {
-      if (inspectRecipeId(file, entries, cached).id === id) matches++;
+    for (const {file, folder} of recipeFiles(root, privateFolderId)) {
+      const {id:found, recipe} = inspectRecipeId(file, entries, cached);
+      if (found === id) matches.push({file, folder, recipe});
     }
     const fileIds = Object.keys(entries);
     if (fileIds.length !== Object.keys(cached).length || fileIds.some(fileId => entries[fileId] !== cached[fileId])) {
@@ -428,6 +433,62 @@ const AppsScriptDrive = (() => {
     return visible(current.recipe, {actor, canModify:isUnique && canModifyPublished(actor, current, entry)});
   }
 
+  function saveReceiptMatches(recipe, id, actor, saveId) {
+    return recipe?.id === id && Array.isArray(recipe.saveReceipts) &&
+      recipe.saveReceipts.some(receipt => receipt?.id === saveId && receipt.actor === actor.sub);
+  }
+
+  function confirmedRecipe(actor, id, saveId, location, entry) {
+    if (seesPending(actor, entry)) {
+      const {pending} = entry.record;
+      return saveReceiptMatches(pending.recipe, id, actor, saveId) ? pendingView(actor, pending) : null;
+    }
+    if (saveReceiptMatches(location?.recipe, id, actor, saveId) && canModifyPublished(actor, location, entry)) {
+      return visible(location.recipe, {actor, canModify:true});
+    }
+    return null;
+  }
+
+  function savedLocationKey(root, id) { return `cookbook-saved-recipe:${root.getId()}:${keyed(id)}`; }
+
+  function rememberSavedLocation(root, id, file) {
+    try { CacheService.getScriptCache().put(savedLocationKey(root, id), file.getId(), recipeIdCacheSeconds); }
+    catch { /* Confirmation can still locate the saved recipe in Drive. */ }
+  }
+
+  function savedLocation(root, id) {
+    try {
+      const fileId = CacheService.getScriptCache().get(savedLocationKey(root, id));
+      if (!fileId) return null;
+      const file = DriveApp.getFileById(fileId);
+      if (!under(file, root.getId()) || !jsonFile(file)) return null;
+      const recipe = readJson(file);
+      return recipe?.id === id ? {file, recipe} : null;
+    } catch { return null; }
+  }
+
+  function readLocation(location) {
+    return location && {...location, recipe:location.recipe ?? readJson(location.file)};
+  }
+
+  function confirmSave(actor, id, saveId, config) {
+    requireWriter(actor);
+    if (!validId(id) || !isUuidV4(saveId)) throw invalid("Use a valid recipe ID and save ID.");
+    const reservation = PropertiesService.getScriptProperties().getProperty(driveWriteKey("recipe", id));
+    const {root, drafts} = targets(config);
+    const entry = recordFor(drafts, id);
+    const pending = seesPending(actor, entry);
+    const location = pending ? null : savedLocation(root, id);
+    const confirmed = confirmedRecipe(actor, id, saveId, location, entry);
+    if (confirmed) return confirmed;
+
+    if (Number(reservation) > Date.now()) throw failure(503, "busy", "This recipe is still being saved.");
+    if (location || pending) return null;
+
+    const matches = recipeIdLocations(root, id, config.draftsFolderId);
+    return matches.length === 1 ? confirmedRecipe(actor, id, saveId, readLocation(matches[0]), entry) : null;
+  }
+
   function list(actor, config) {
     requireActor(actor);
     const {root, drafts} = targets(config);
@@ -552,10 +613,14 @@ const AppsScriptDrive = (() => {
     return pendingView(actor, pending);
   }
 
-  function writeRecipeVersion(actor, id, input, root, location, entry) {
+  function writeRecipeVersion(actor, id, input, root, location, entry, saveId) {
     const pending = seesPending(actor, entry) ? entry.record.pending : null;
     const original = pending?.recipe || location?.recipe;
     const recipe = recipeForSave(actor, id, input, original);
+    if (saveId) {
+      const recent = Array.isArray(recipe.saveReceipts) ? recipe.saveReceipts.slice(0, maxSaveReceipts - 1) : [];
+      recipe.saveReceipts = [{id:saveId, actor:actor.sub}, ...recent];
+    }
     const {paths, uploads} = imagesFor(input.image_paths, original?.image_paths);
     recipe.image_paths = paths;
     const folder = pending ? entry.folder : location?.folder || updatedLocation(root, recipe);
@@ -565,6 +630,7 @@ const AppsScriptDrive = (() => {
     }
     if (pending) return {saved:writePendingRecipe(actor, entry, recipe)};
     const file = writeJson(folder, location?.file, `${slug(recipe.title)}.json`, recipe);
+    if (saveId) rememberSavedLocation(root, id, file);
     const saved = visible(recipe, {actor, canModify:true});
     return {saved, assets:savedPhotoAssets(recipe.id, file, folder, photos)};
   }
@@ -608,28 +674,29 @@ const AppsScriptDrive = (() => {
     return visible(recipe, {actor, canModify:true});
   }
 
-  function save(actor, id, input, config, creating, afterWrite) {
+  function save(actor, id, input, config, creating, afterWrite, saveId) {
     requireWriter(actor);
     if (!validId(id)) throw invalid("A recipe needs a valid ID.");
+    if (saveId !== undefined && !isUuidV4(saveId)) throw invalid("Use a valid recipe save ID.");
     return recipeWrite(id, () => {
       const {root, drafts} = targets(config);
       const prior = recordFor(drafts, id);
-      let location;
-      if (creating) {
-        const matches = countRecipeId(root, id, config.draftsFolderId);
-        if (matches > 1) throw conflict("Resolve duplicate recipes before editing this ID.");
-        if (matches || prior?.record?.pending) throw failure(409, "recipeAlreadyExists", "A recipe with this ID already exists.");
-      } else {
-        const matches = scan(root).get(id) || [];
-        if (matches.length > 1) throw conflict("Resolve duplicate recipes before editing this ID.");
-        [location] = matches;
+      const matches = creating ? recipeIdLocations(root, id, config.draftsFolderId) : (scan(root).get(id) || []);
+      if (matches.length > 1) throw conflict("Resolve duplicate recipes before editing this ID.");
+      const [location] = matches;
+      if (saveId) {
+        const confirmed = confirmedRecipe(actor, id, saveId, readLocation(location), prior);
+        if (confirmed) return confirmed;
+      }
+      if (creating && (location || prior?.record?.pending)) {
+        throw failure(409, "recipeAlreadyExists", "A recipe with this ID already exists.");
       }
       if (!creating && !seesPending(actor, prior)) {
         if (!location) throw missing();
         if (!canModifyPublished(actor, location, prior)) throw creatorRequired();
       }
       rateLimit(actor);
-      const {saved, assets} = writeRecipeVersion(actor, id, input, root, location, prior);
+      const {saved, assets} = writeRecipeVersion(actor, id, input, root, location, prior, saveId);
       afterWrite?.(saved, assets);
       return saved;
     });
@@ -837,12 +904,10 @@ const AppsScriptDrive = (() => {
       : unique(drafts.getFoldersByName(visitorFolderName), message);
   }
 
-  function validVisitorId(id) { return text(id) && id.length === 36 && visitorIdPattern.test(id); }
-
   function readVisitorIds(file, shard) {
     if (!file) return new Set();
     const values = readJson(file);
-    if (Array.isArray(values) && values.every(id => validVisitorId(id) && id[0] === shard)) {
+    if (Array.isArray(values) && values.every(id => isUuidV4(id) && id[0] === shard)) {
       const ids = new Set(values);
       if (ids.size === values.length) return ids;
     }
@@ -850,7 +915,7 @@ const AppsScriptDrive = (() => {
   }
 
   function recordVisitor(id, config) {
-    if (!validVisitorId(id)) throw failure(400, "invalidVisitorId", "The visitor ID is invalid.");
+    if (!isUuidV4(id)) throw failure(400, "invalidVisitorId", "The visitor ID is invalid.");
     const folder = visitorLedger(config, true);
     const shard = id[0];
     const name = `visitors-${shard}.json`;
@@ -961,8 +1026,9 @@ const AppsScriptDrive = (() => {
   }
 
   return {
-    list, create:(actor, recipe, config, afterWrite) => save(actor, recipe?.id, recipe, config, true, afterWrite),
-    update:(actor, id, recipe, config, afterWrite) => save(actor, id, recipe, config, false, afterWrite), rate, remove,
+    list, create:(actor, recipe, config, afterWrite, saveId) => save(actor, recipe?.id, recipe, config, true, afterWrite, saveId),
+    update:(actor, id, recipe, config, afterWrite, saveId) => save(actor, id, recipe, config, false, afterWrite, saveId),
+    confirmSave, rate, remove,
     image, background, getSettings, settings, getPreferences, savePreferences, recordVisitor, visitorStats, publish, exportCatalog, exportPhoto
   };
 })();

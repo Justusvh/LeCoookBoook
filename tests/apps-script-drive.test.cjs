@@ -13,6 +13,8 @@ const other = {role:"writer", sub:"other-id", email:"other@example.test"};
 const reader = {role:"reader", sub:"reader-id", email:"reader@example.test"};
 const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR4nGNgAAAAAgABSK+kcQAAAABJRU5ErkJggg==", "base64");
 const dataPhoto = `data:image/png;base64,${png.toString("base64")}`;
+const saveId = "93a89ee8-44ed-4db4-b000-640574d0d480";
+const laterSaveId = "af548792-2249-438d-a001-120516935b63";
 const plain = value => JSON.parse(JSON.stringify(value));
 const defaultMeatTypeColors = {
   Poultry:"#B45309", Beef:"#B91C1C", Pork:"#BE185D", Fish:"#0369A1", Vegetarian:"#4D7C0F", Vegan:"#047857"
@@ -121,7 +123,7 @@ function fixture() {
   add("drafts", "Private contributions", "root");
   add("outside", "Unrelated Drive folder", "root");
   return {
-    items, blob, storage:context.storage, folder:(id, parent, name = id) => add(id, name, parent),
+    items, blob, cached, storage:context.storage, folder:(id, parent, name = id) => add(id, name, parent),
     put:(id, parent, name, contents, type = "application/json") => add(id, name, parent,
       blob(type === "application/json" ? JSON.stringify(contents) : contents, type, name)),
     fail:predicate => { failWrite = predicate; },
@@ -231,6 +233,61 @@ test("failed and expired recipe reservations allow a retry", () => {
   assert.equal(f.properties.has(abandoned), false);
   f.fail(() => false);
   assert.equal(f.storage.update(writer, recipe.id, {...recipe, title:"Dinner updated"}, config).title, "Dinner updated");
+});
+
+test("a recipe committed to Drive can be confirmed while its response and public catalog update are still pending", () => {
+  const f = fixture();
+  const input = {id:"salad", title:"  Chopped salad  ", image_paths:[dataPhoto]};
+  const root = f.items.get("cookbook");
+  const getFiles = root.getFiles;
+  let saved;
+  assert.throws(() => f.storage.create(writer, input, config, recipe => {
+    saved = plain(recipe);
+    root.getFiles = () => { throw new Error("Confirming a committed recipe should use its cached file location"); };
+    assert.deepEqual(plain(f.storage.confirmSave(writer, input.id, saveId, config)), saved);
+    root.getFiles = getFiles;
+    throw new Error("The catalog response was lost");
+  }, saveId), /The catalog response was lost/);
+  assert.equal(saved.title, "Chopped salad");
+  assert.match(saved.image_paths[0], /^image-.+\.png$/);
+  assert.equal(Object.hasOwn(saved, "saveReceipts"), false);
+  assert.equal(f.storage.confirmSave(admin, input.id, saveId, config), null);
+  denied(() => f.storage.confirmSave(reader, input.id, saveId, config), 403, "readerOnly");
+  denied(() => f.storage.confirmSave(writer, input.id, "invalid", config), 400, "invalidRecipe");
+  assert.equal(f.storage.confirmSave(writer, input.id, laterSaveId, config), null);
+  assert.equal(f.storage.confirmSave(writer, "different-recipe", saveId, config), null);
+  assert.equal(Object.hasOwn(f.storage.list(admin, config).recipes[0], "saveReceipts"), false);
+  assert.equal(Object.hasOwn(f.storage.exportCatalog(config).recipes[0], "saveReceipts"), false);
+  f.cached.clear();
+  assert.deepEqual(plain(f.storage.confirmSave(writer, input.id, saveId, config)), saved);
+  const file = [...f.items.values()].find(item => item.name === "chopped-salad.json");
+  file.parent = "outside";
+  assert.equal(f.storage.confirmSave(writer, input.id, saveId, config), null);
+});
+
+test("replaying a recorded recipe save returns the current recipe without overwriting a later edit", () => {
+  const f = fixture();
+  const input = {id:"salad", title:"Chopped salad"};
+  f.properties.set(driveWriteKey("recipe", input.id), String(f.now() + 600000));
+  denied(() => f.storage.confirmSave(writer, input.id, saveId, config), 503, "busy");
+  f.properties.delete(driveWriteKey("recipe", input.id));
+  denied(() => f.storage.create(writer, input, config, undefined, "bad-id"), 400, "invalidRecipe");
+
+  const saved = f.storage.create(writer, input, config, undefined, saveId);
+  denied(() => f.storage.create(other, input, config, undefined, saveId), 409, "recipeAlreadyExists");
+  const updatedInput = {...saved,title:"Newer salad"};
+  const updated = f.storage.update(writer, input.id, updatedInput, config, undefined, laterSaveId);
+  const file = [...f.items.values()].find(item => item.name === "chopped-salad.json");
+  const writtenAt = file.getLastUpdated().getTime();
+
+  assert.deepEqual(plain(f.storage.create(writer, input, config, undefined, saveId)), plain(updated));
+  assert.deepEqual(plain(f.storage.update(writer, input.id, updatedInput, config, undefined, laterSaveId)), plain(updated));
+  assert.equal(file.getLastUpdated().getTime(), writtenAt);
+  const limit = [...f.properties].find(([key]) => /^contribution-limit-[\w-]{43}$/.test(key));
+  assert.equal(JSON.parse(limit[1]).hourly, 2);
+
+  const newest = f.storage.update(writer, input.id, {...updated,title:"Another edit"}, config);
+  assert.deepEqual(plain(f.storage.confirmSave(writer, input.id, saveId, config)), plain(newest));
 });
 
 test("exports the existing flat and nested cookbook with only linked photos and public recipe fields", () => {

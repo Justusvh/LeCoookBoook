@@ -171,7 +171,7 @@ function cookbookPublicCatalog_(config) {
 }
 
 function cookbookAction_(request, config) {
-  const {action, token, id, recipe, name} = request;
+  const {action, token, id, recipe, name, saveId} = request;
   switch (action) {
     case "probe": return {ready:true};
     case "publicCatalog": return cookbookPublicCatalog_(config);
@@ -198,8 +198,9 @@ function cookbookAction_(request, config) {
   const afterRecipeSave = (saved, assets) => cookbookAfterRecipeSave_(config, saved, assets);
   switch (action) {
     case "list": return AppsScriptDrive.list(recipeActor, config);
-    case "create": return AppsScriptDrive.create(actor, recipe, config, afterRecipeSave);
-    case "update": return AppsScriptDrive.update(recipeActor, id, recipe, config, afterRecipeSave);
+    case "create": return AppsScriptDrive.create(actor, recipe, config, afterRecipeSave, saveId);
+    case "update": return AppsScriptDrive.update(recipeActor, id, recipe, config, afterRecipeSave, saveId);
+    case "confirmSave": return AppsScriptDrive.confirmSave(recipeActor, id, saveId, config);
     case "rate": return AppsScriptDrive.rate(recipeActor, id, request.rating, config, afterRecipeSave);
     case "remove": return AppsScriptDrive.remove(recipeActor, id, config, result => {
       if (result?.publishedChanged) cookbookPublicCatalogChanged_(config, catalog => ({

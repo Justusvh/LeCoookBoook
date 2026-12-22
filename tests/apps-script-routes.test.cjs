@@ -13,7 +13,7 @@ const sessionMilliseconds = 7 * 24 * 60 * 60 * 1000;
 
 function recipeWrite(implementation) {
   return (...args) => {
-    const afterWrite = args.pop();
+    const afterWrite = args.find(arg => typeof arg === "function");
     const result = implementation(...args);
     afterWrite(result);
     return result;
@@ -27,6 +27,7 @@ function routes(t, role = "writer") {
     list:t.mock.fn(()=>({recipes:[]})),
     create:t.mock.fn(recipeWrite((_actor, recipe)=>recipe)),
     update:t.mock.fn(recipeWrite((_actor, _id, recipe)=>recipe)),
+    confirmSave:t.mock.fn(()=>null),
     rate:t.mock.fn(recipeWrite((_actor, id, rating)=>({id,title:"Latest recipe",rating,ratingCount:1,myRating:rating,image_paths:[]}))),
     remove:t.mock.fn(recipeWrite((_actor, id)=>({publishedChanged:id === "published"}))),
     getSettings:t.mock.fn(()=>({categories:["Soup"]})),
@@ -169,6 +170,27 @@ test("contributor routes authenticate before Drive, ignore supplied identity and
   }
   assert.deepEqual(post({action:"logout",token}),{ok:true});
   assert.equal(fake.cookbookAuthLogout_.mock.calls[0].arguments[0],token);
+});
+
+test("recipe writes and their authenticated confirmation carry the browser save ID", t => {
+  const {post,drive,user} = routes(t);
+  const recipe = {id:"recipe",title:"Soup",image_paths:[]};
+  const saveId = "93a89ee8-44ed-4db4-b000-640574d0d480";
+  const confirmation = {action:"confirmSave",id:recipe.id,saveId};
+  assert.equal(post(confirmation).status,401);
+  const reader = routes(t,"reader");
+  assert.equal(reader.post({...confirmation,token}).status,403);
+  assert.equal(reader.drive.confirmSave.mock.callCount(),0);
+  assert.deepEqual(post({...confirmation,token}),{ok:true,data:null});
+  assert.equal(drive.list.mock.callCount(),0);
+  const [actor,id,receivedSaveId] = drive.confirmSave.mock.calls[0].arguments;
+  assert.deepEqual({...actor},{...user,authoritative:true});
+  assert.equal(id,recipe.id);
+  assert.equal(receivedSaveId,saveId);
+  assert.ok(post({action:"create",token,recipe,saveId}).ok);
+  assert.equal(drive.create.mock.calls[0].arguments.at(-1),saveId);
+  assert.ok(post({action:"update",token,id:recipe.id,recipe,saveId}).ok);
+  assert.equal(drive.update.mock.calls[0].arguments.at(-1),saveId);
 });
 
 test("anonymous readers get the sanitized Drive catalog and request only linked public photos", t => {

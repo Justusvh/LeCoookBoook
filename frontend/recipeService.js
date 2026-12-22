@@ -193,17 +193,17 @@ const RecipeService = (() => {
     const recipe=deviceOnlyRecipe(id);
     return Boolean(recipe&&canUploadDeviceCopy(recipe));
   }
-  async function uploadDeviceOnlyRecipe(id,{onConfirming}={}) {
+  async function uploadDeviceOnlyRecipe(id,options) {
     const recipe=deviceOnlyRecipe(id);
     if(!recipe) throw Object.assign(new Error("This recipe is no longer saved only on this device. Check the shared cookbook."),{status:409,reason:"recipeNotDeviceOnly"});
     if(!canUploadDeviceCopy(recipe)) {
       const message=managedMode()?"Sign in with contributor access to upload this recipe.":"Connect the recipe author's Google Drive account to upload this recipe.";
       throw Object.assign(new Error(message),{status:403,reason:"recipeUploadPermissionRequired"});
     }
-    return managedMode()?saveManaged(recipe,{onConfirming}):saveDirect(recipe,{deviceUpload:true});
+    return managedMode()?saveManaged(recipe,options):saveDirect(recipe,{deviceUpload:true});
   }
-  async function save(recipe,{onConfirming}={}) {
-    return managedMode()?saveManaged(recipe,{onConfirming}):saveDirect(recipe);
+  async function save(recipe,options) {
+    return managedMode()?saveManaged(recipe,options):saveDirect(recipe);
   }
   async function saveDirect(recipe,{deviceUpload=false}={}) {
     const shared=Boolean(token);
@@ -1154,26 +1154,52 @@ const RecipeService = (() => {
       } catch { /* The photo can still be fetched from Drive when it is displayed. */ }
     }
   }
-  function scriptSaveContents(recipe,paths) {
-    const {author,creatorSub,canModify,pending,pendingRevision,image_paths,ingredients=[],steps=[],...content}=recipeContent(recipe);
-    return JSON.stringify({...content,ingredients,steps,image_paths:paths},(_key,value)=>{
-      if(!value||typeof value!=="object"||Array.isArray(value)) return value;
-      // Compare structure independently of field order and empty optional fields.
-      return Object.fromEntries(Object.keys(value).sort().filter(key=>value[key]!=null).map(key=>[key,value[key]]));
-    });
+  async function checkScriptSave(id,saveId,onConfirming) {
+    onConfirming?.();
+    const path=`${managedRecipePath(id)}/save-status?${new URLSearchParams({saveId})}`;
+    const session=driveSession;
+    for(const delay of [1000,2000,0]) {
+      assertDriveSession(session);
+      try {
+        const saved=await managedRequest(path,{timeout:30000});
+        if(saved===null||(saved?.id===id&&saved.canModify===true)) return saved;
+        throw new Error("The cookbook returned an invalid save status.");
+      } catch(error) {
+        if(error.reason!=="busy"||!delay) throw error;
+        await new Promise(resolve=>setTimeout(resolve,delay));
+      }
+    }
   }
-  async function checkScriptSave(body,submittedPhotos) {
-    const {recipes}=await managedRequest("/api/cookbook",{timeout:20000});
-    const candidate=recipes.find(item=>item.id===body.id&&item.canModify===true);
-    if(!candidate||Boolean(candidate.pending)!==Boolean(body.pending)) return null;
-    const saved=CookbookSettings.normalizeRecipe(candidate);
-    const photos=await submittedPhotos;
-    if(!photos) return null;
-    const submitted=scriptSaveContents(body,photos.map(photo=>photo.name));
-    const current=scriptSaveContents(saved,(saved.image_paths||[]).filter(Boolean));
-    return submitted===current?saved:null;
+  async function writeScriptRecipe(path,method,body,{saveId,onConfirming,onWriting}) {
+    const session=driveSession;
+    if(saveId) {
+      try {
+        const saved=await checkScriptSave(body.id,saveId,onConfirming);
+        assertDriveSession(session);
+        if(saved) return saved;
+      } catch(error) {
+        throw Object.assign(error,{saveId});
+      }
+      onWriting?.();
+    } else saveId=crypto.randomUUID();
+
+    try {
+      const saved=await managedRequest(path,{method,body,saveId});
+      if(saved?.id===body.id) return saved;
+      throw Object.assign(new Error("The cookbook returned an invalid save result."),{reason:"recipeSaveUnconfirmed"});
+    } catch(error) {
+      if(session!==driveSession||error.savedRecipe||![
+        "driveRequestTimeout","recipeSaveUnconfirmed","recipeAlreadyExists","cookbookUnavailable","busy"
+      ].includes(error.reason)) throw error;
+
+      // Drive may have committed the recipe before the browser lost the response.
+      const saved=await checkScriptSave(body.id,saveId,onConfirming).catch(()=>undefined);
+      if(saved) return saved;
+      if(saved!==null||error.reason!=="recipeAlreadyExists") error.saveId=saveId;
+      throw error;
+    }
   }
-  async function saveManaged(recipe,{deviceVote,onConfirming}={}) {
+  async function saveManaged(recipe,{deviceVote,saveId,onConfirming,onWriting}={}) {
     const existing=getCache().find(item=>item.id===recipe.id);
     if(existing?!canModifyRecipe(existing):!canCreateRecipe()) throw recipePermissionError("save");
     const merged=mergeRecipe(existing,recipe);
@@ -1188,23 +1214,18 @@ const RecipeService = (() => {
     const path=creating?"/api/recipes":managedRecipePath(recipe.id);
     const session=driveSession;
     const body=CookbookSettings.normalizeRecipe(recipeContent(merged));
-    const write=managedRequest(path,{method:creating?"POST":"PUT",body});
-    const photoUploads=appsScriptMode()?scriptPhotoPaths(body.image_paths).catch(()=>null):null;
+    const method=creating?"POST":"PUT";
+    const script=appsScriptMode();
+    const write=script?writeScriptRecipe(path,method,body,{saveId,onConfirming,onWriting}):managedRequest(path,{method,body});
+    const photoUploads=script?scriptPhotoPaths(body.image_paths).catch(()=>null):null;
     let saved;
     try { saved=await write; }
     catch(error) {
-      if(session===driveSession&&appsScriptMode()&&["driveRequestTimeout","recipeSaveUnconfirmed","recipeAlreadyExists"].includes(error.reason)) {
-        // A suspended browser can lose the response after Drive saves the recipe.
-        onConfirming?.();
-        saved=await checkScriptSave(body,photoUploads).catch(()=>null);
+      if(error.savedRecipe&&session===driveSession) {
+        const photos=await photoUploads;
+        if(session===driveSession) error.savedRecipe=updateManagedRecipe(error.savedRecipe,{photosChanged:true,photoUploads:photos});
       }
-      if(!saved||session!==driveSession) {
-        if(error.savedRecipe&&session===driveSession) {
-          const photos=await photoUploads;
-          if(session===driveSession) error.savedRecipe=updateManagedRecipe(error.savedRecipe,{photosChanged:true,photoUploads:photos});
-        }
-        throw error;
-      }
+      throw error;
     }
     const photos=await photoUploads;
     assertDriveSession(session);

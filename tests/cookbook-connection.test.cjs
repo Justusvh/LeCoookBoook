@@ -781,32 +781,54 @@ test("managed reader loads and forgets shared recipes, while device-only recipes
   assert.equal(requests.length,1);
 });
 
-test("a recipe save interrupted by phone sleep checks Drive and confirms the saved snapshot",async()=>{
-  let time=Date.now(), saved, writeSignal;
-  const actions=[];
+const recipeSaveIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+test("an interrupted recipe save confirms its Drive commit while another recipe saves independently",async()=>{
+  let time=Date.now(), saved, writeSignal, saveId, receiptChecks=0;
+  const requests=[];
+  const firstWrite=Promise.withResolvers();
+  const originalSoup={...soup,schema_version:3,category:"Uncategorized",canModify:true};
   const photo="AQID";
   const {recipes,document}=page({appsScriptUrl,now:()=>time,fetchImpl:async(_url,options)=>{
     const request=JSON.parse(options.body);
-    actions.push(request.action);
+    requests.push(request);
     if(request.action==="publicCatalog") return ok(publicCatalog([],[]));
     assert.equal(request.token,token);
-    if(request.action==="list") return ok(publicCatalog(saved?[saved]:[],[]));
+    if(request.action==="list") return ok(publicCatalog([originalSoup],[]));
+    if(request.action==="confirmSave") {
+      assert.deepEqual(request,{action:"confirmSave",token,id:"tagine",saveId});
+      if(++receiptChecks===1) return response({ok:false,status:503,reason:"busy",message:"The recipe is still saving."});
+      return ok(saved);
+    }
+    assert.match(request.saveId,recipeSaveIdPattern);
+    if(request.action==="update") {
+      assert.equal(request.id,originalSoup.id);
+      assert.notEqual(request.saveId,saveId);
+      return ok(request.recipe);
+    }
     assert.equal(request.action,"create");
-    const {ingredients,steps,...content}=request.recipe;
-    saved={ingredients,steps,...content,canModify:true,rating:5,
+    saveId=request.saveId;
+    const {pot_count,...content}=request.recipe;
+    saved={...content,title:content.title.trim(),canModify:true,rating:5,
+      ingredients:[{name:"Lamb",quantity:"500 g",tags:["Meat"]}],
       image_paths:[`image-${createHash("sha256").update(photo).digest("base64url")}.jpg`]};
-    delete saved.pot_count;
+    assert.equal(pot_count,null);
     writeSignal=options.signal;
     return new Promise((_resolve,reject)=>{
       writeSignal.addEventListener("abort",()=>reject(writeSignal.reason),{once:true});
+      firstWrite.resolve();
     });
   }});
   await recipes.initManaged({token,actor:{role:"writer"}});
-  actions.length=0;
-  const draft={id:"tagine",title:"Tagine",pot_count:null,ingredients:[{name:"Lamb",quantity:"500 g"}],
+  requests.length=0;
+  const draft={id:"tagine",title:" Tagine ",pot_count:null,ingredients:[{name:"Lamb",quantity:"500 g",ingredient:{tags:["Meat"]}}],
     steps:[{action:"Brown the lamb"}],image_paths:[`data:image/jpeg;base64,${photo}`]};
   let checks=0;
   const saving=recipes.save(draft,{onConfirming:()=>checks++});
+  await Promise.race([firstWrite.promise,saving]);
+  const editedSoup=plain(await recipes.save({...originalSoup,title:"Edited soup"}));
+  assert.equal(editedSoup.title,"Edited soup");
+  assert.deepEqual(plain(recipes.getCache()),[editedSoup]);
   time+=60000;
   document.dispatchEvent(new Event("visibilitychange"));
   assert.equal(writeSignal.aborted,false);
@@ -814,36 +836,105 @@ test("a recipe save interrupted by phone sleep checks Drive and confirms the sav
   document.dispatchEvent(new Event("visibilitychange"));
   assert.equal(writeSignal.aborted,true);
   assert.deepEqual(plain(await saving),saved);
-  assert.deepEqual(plain(recipes.getCache()),[saved]);
-  assert.deepEqual(actions,["create","list"]);
+  assert.deepEqual(plain(recipes.getCache()),[saved,editedSoup]);
+  assert.deepEqual(requests.map(request=>request.action),["create","update","confirmSave","confirmSave"]);
   assert.equal(checks,1);
 });
 
-test("an ID conflict checks the submitted version and preserves a real conflict without overwriting",async()=>{
-  for(const matches of [true,false]) {
-    let found;
-    const actions=[];
-    const {recipes}=page({appsScriptUrl,fetchImpl:async(_url,options)=>{
-      const request=JSON.parse(options.body);
-      actions.push(request.action);
-      if(request.action==="publicCatalog") return ok(publicCatalog([],[]));
-      if(request.action==="list") return ok(publicCatalog(found?[found]:[],[]));
-      assert.equal(request.action,"create");
-      found={...request.recipe,canModify:true};
-      if(!matches) found.steps=[{action:"Deep fry the lamb"}];
-      return response({ok:false,status:409,reason:"recipeAlreadyExists",message:"A recipe with this ID already exists."});
-    }});
-    await recipes.initManaged({token,actor:{role:"writer"}});
-    actions.length=0;
-    const saving=recipes.save({id:"tagine",title:"Tagine",ingredients:[],
-      steps:[{action:"Brown the lamb"}],image_paths:[]});
-    if(matches) assert.deepEqual(plain(await saving),found);
-    else {
-      await assert.rejects(saving,{status:409,reason:"recipeAlreadyExists"});
-      assert.equal(recipes.getCache().length,0);
+test("retrying an unconfirmed save checks the same operation before uploading again",async()=>{
+  let saveId, saved, commitVisible=false;
+  const requests=[];
+  const draft={id:"tagine",title:"Tagine",ingredients:[],steps:[{action:"Brown the lamb"}],image_paths:[]};
+  const {recipes}=page({appsScriptUrl,fetchImpl:async(_url,options)=>{
+    const request=JSON.parse(options.body);
+    requests.push(request);
+    if(request.action==="publicCatalog"||request.action==="list") return ok(publicCatalog([],[]));
+    if(request.action==="confirmSave") {
+      assert.deepEqual(request,{action:"confirmSave",token,id:draft.id,saveId});
+      return ok(commitVisible?saved:null);
     }
-    assert.deepEqual(actions,["create","list"]);
-  }
+    assert.equal(request.action,"create");
+    assert.equal(saveId,undefined,"A retry of the same confirmed operation must not upload again");
+    assert.match(request.saveId,recipeSaveIdPattern);
+    saveId=request.saveId;
+    saved={...request.recipe,canModify:true};
+    return new Response("Connection lost before the recipe result arrived");
+  }});
+  await recipes.initManaged({token,actor:{role:"writer"}});
+  requests.length=0;
+  let firstError;
+  await assert.rejects(recipes.save(draft),error=>{
+    firstError=error;
+    assert.equal(error.reason,"recipeSaveUnconfirmed");
+    assert.equal(error.saveId,saveId);
+    return true;
+  });
+  assert.deepEqual(plain(recipes.getCache()),[]);
+  assert.deepEqual(requests.map(request=>request.action),["create","confirmSave"]);
+
+  commitVisible=true;
+  assert.deepEqual(plain(await recipes.save(draft,{saveId:firstError.saveId})),saved);
+  assert.deepEqual(plain(recipes.getCache()),[saved]);
+  assert.deepEqual(requests.map(request=>request.action),["create","confirmSave","confirmSave"]);
+});
+
+test("retrying a save after an Apps Script error resends the same operation when no commit is found",async()=>{
+  let saveId, saved;
+  const activity=[];
+  const draft={id:"tagine",title:"Tagine",ingredients:[],steps:[{action:"Brown the lamb"}],image_paths:[]};
+  const {recipes}=page({appsScriptUrl,fetchImpl:async(_url,options)=>{
+    const request=JSON.parse(options.body);
+    if(request.action==="publicCatalog"||request.action==="list") return ok(publicCatalog([],[]));
+    activity.push(request.action);
+    if(request.action==="confirmSave") {
+      assert.deepEqual(request,{action:"confirmSave",token,id:draft.id,saveId});
+      return ok(null);
+    }
+    assert.equal(request.action,"create");
+    if(saveId===undefined) {
+      assert.match(request.saveId,recipeSaveIdPattern);
+      saveId=request.saveId;
+      return response({ok:false,status:500,reason:"cookbookUnavailable",message:"The cookbook could not complete this request."});
+    }
+    assert.equal(request.saveId,saveId);
+    saved={...request.recipe,canModify:true};
+    return ok(saved);
+  }});
+  await recipes.initManaged({token,actor:{role:"writer"}});
+  await assert.rejects(recipes.save(draft),error=>{
+    assert.equal(error.reason,"cookbookUnavailable");
+    assert.equal(error.saveId,saveId);
+    return true;
+  });
+  assert.deepEqual(activity,["create","confirmSave"]);
+
+  const result=await recipes.save(draft,{saveId,onWriting:()=>activity.push("uploading")});
+  assert.deepEqual(plain(result),saved);
+  assert.deepEqual(activity,["create","confirmSave","confirmSave","uploading","create"]);
+});
+
+test("an ID conflict without a matching save operation stays a conflict",async()=>{
+  let saveId;
+  const requests=[];
+  const draft={id:"tagine",title:"Tagine",ingredients:[],steps:[{action:"Brown the lamb"}],image_paths:[]};
+  const {recipes}=page({appsScriptUrl,fetchImpl:async(_url,options)=>{
+    const request=JSON.parse(options.body);
+    requests.push(request);
+    if(request.action==="publicCatalog"||request.action==="list") return ok(publicCatalog([],[]));
+    if(request.action==="confirmSave") {
+      assert.deepEqual(request,{action:"confirmSave",token,id:draft.id,saveId});
+      return ok(null);
+    }
+    assert.equal(request.action,"create");
+    assert.match(request.saveId,recipeSaveIdPattern);
+    saveId=request.saveId;
+    return response({ok:false,status:409,reason:"recipeAlreadyExists",message:"A recipe with this ID already exists."});
+  }});
+  await recipes.initManaged({token,actor:{role:"writer"}});
+  requests.length=0;
+  await assert.rejects(recipes.save(draft),{status:409,reason:"recipeAlreadyExists"});
+  assert.deepEqual(plain(recipes.getCache()),[]);
+  assert.deepEqual(requests.map(request=>request.action),["create","confirmSave"]);
 });
 
 test("managed save uses explicit create and update routes and preserves backend authorization errors",async()=>{
