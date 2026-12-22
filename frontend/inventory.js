@@ -3,8 +3,9 @@ const Inventory = (() => {
   const LEGACY_HISTORY_KEY = "lecoookboook.pantry.v1";
   const SETTINGS_KEY = "lecoookboook.settings.v1";
   const ACCOUNT_PREFERENCES_KEY = "lecoookboook.account-preferences.v1";
+  const FAVOURITES_KEY = "lecoookboook.favourites.v1";
   const preferenceKeys = ["theme","backgroundFile","backgroundSaturation","backgroundOpacity","cookingTextColors",
-    "permanentIngredients","defaultUnitSystem","defaultServings"];
+    "permanentIngredients","defaultUnitSystem","defaultServings","favouriteRecipes"];
   let accountPreferences = null;
   const regionNames = new Intl.DisplayNames("en", {type:"region", fallback:"none"});
   const originAliases = new Map([
@@ -166,6 +167,23 @@ const Inventory = (() => {
     }
     localStorage.setItem(SETTINGS_KEY,JSON.stringify(settings));
   }
+  function accountFavouriteRecipes() {
+    return accountPreferences === null ? null : accountPreferences.favouriteRecipes ?? {};
+  }
+  function deviceFavouritesKey(cookbook, subject) {
+    return `${FAVOURITES_KEY}.${JSON.stringify([cookbook,subject])}`;
+  }
+  function deviceFavouriteRecipes(cookbook, subject) {
+    try {
+      const saved = JSON.parse(localStorage.getItem(deviceFavouritesKey(cookbook, subject)));
+      return saved && typeof saved === "object" && !Array.isArray(saved) ? saved : {};
+    } catch { return {}; }
+  }
+  function saveDeviceFavourite(cookbook, subject, id, favourite) {
+    const updated = {...deviceFavouriteRecipes(cookbook, subject),[id]:true};
+    if (!favourite) delete updated[id];
+    localStorage.setItem(deviceFavouritesKey(cookbook, subject),JSON.stringify(updated));
+  }
   function cleanOrigin(value) {
     return typeof value === "string" ? value.normalize("NFKC").trim().replace(/\s+/g, " ") : "";
   }
@@ -206,7 +224,8 @@ const Inventory = (() => {
   }
   return {
     ingredients,categories,ingredientInfo,getCookedHistory,completeCooking,removeCookedRecipe,
-    getSettings,saveSettings,cachedAccountPreferences,setAccountPreferences,originKey,originName,cuisineNames
+    getSettings,saveSettings,cachedAccountPreferences,setAccountPreferences,accountFavouriteRecipes,
+    deviceFavouriteRecipes,saveDeviceFavourite,originKey,originName,cuisineNames
   };
 })();
 

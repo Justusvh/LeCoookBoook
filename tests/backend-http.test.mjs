@@ -158,20 +158,32 @@ test("reader preferences are durable and private to the verified account", async
   const malformed = await request(url, "browser-one", {preferences:{meatTypeColors:{Vegetarian:"#abc123"}}});
   assert.equal(malformed.status, 400);
   assert.equal((await malformed.json()).reason, "invalidPreferences");
+  for (const favouriteRecipes of [["soup"], {soup:1}, {" ":true}]) {
+    const invalid = await request(url, "browser-one", {preferences:{favouriteRecipes}});
+    assert.equal(invalid.status, 400);
+    assert.equal((await invalid.json()).reason, "invalidPreferences");
+  }
   const forged = await request(url, "another-account", {subject:reader.sub, preferences:{theme:"light"}});
   assert.equal(forged.status, 400);
 
   const restarted = await start();
-  const changedTheme = {cookingTextColors:{dark:{time:"#a1b2c3"}}};
+  const changes = {cookingTextColors:{dark:{time:"#a1b2c3"}}, favouriteRecipes:{soup:true}};
   const results = await Promise.all([
-    request(restarted, "browser-two", {initialPreferences:{theme:"light", defaultUnitSystem:"imperial"}, preferences:changedTheme}),
-    request(restarted, "browser-one", {preferences:{defaultServings:4}})
+    request(restarted, "browser-two", {initialPreferences:{theme:"light", defaultUnitSystem:"imperial"}, preferences:changes}),
+    request(restarted, "browser-one", {preferences:{defaultServings:4, favouriteRecipes:{"Noël cake":true}}})
   ]);
   assert.deepEqual(results.map(result => result.status), [200, 200]);
   const persisted = {...initial, theme:"dark", defaultServings:4,
-    cookingTextColors:{...initial.cookingTextColors, ...changedTheme.cookingTextColors}};
+    cookingTextColors:{...initial.cookingTextColors, ...changes.cookingTextColors},
+    favouriteRecipes:{soup:true,"Noël cake":true}};
   assert.deepEqual(await (await request(restarted, "browser-two")).json(), {preferences:persisted});
-  const reset = await request(restarted, "browser-two", {preferences:{cookingTextColors:{dark:null}, defaultServings:null}});
+  assert.deepEqual(await (await request(restarted, "another-account")).json(), {preferences:null});
+  const reset = await request(restarted, "browser-two", {preferences:{
+    cookingTextColors:{dark:null}, defaultServings:null, favouriteRecipes:{soup:false}
+  }});
   assert.equal(reset.status, 200);
-  assert.deepEqual(await reset.json(), {preferences:{...persisted, cookingTextColors:initial.cookingTextColors, defaultServings:null}});
+  const afterRemoval = {preferences:{...persisted, cookingTextColors:initial.cookingTextColors,
+    defaultServings:null, favouriteRecipes:{"Noël cake":true}}};
+  assert.deepEqual(await reset.json(), afterRemoval);
+  assert.deepEqual(await (await request(restarted, "browser-one")).json(), afterRemoval);
 });

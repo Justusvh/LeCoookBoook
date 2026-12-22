@@ -44,6 +44,22 @@ test("shared defaults use meat type colors and leave device preferences intact",
   assert.deepEqual(writes,[]);
 });
 
+test("browser favourites survive reloads and stay separate by cookbook and Drive account",() => {
+  const {inventory,storage} = cookbook();
+  inventory.saveDeviceFavourite("family-a",null,"guest-recipe",true);
+  inventory.saveDeviceFavourite("family-a","account-a","__proto__",true);
+  inventory.saveDeviceFavourite("family-a","account-a","soup",true);
+  inventory.saveDeviceFavourite("family-a","account-a","soup",false);
+  inventory.saveDeviceFavourite("family-a","account-b","other-recipe",true);
+
+  const refreshed = cookbook({storage}).inventory;
+  assert.deepEqual(plain(refreshed.deviceFavouriteRecipes("family-a",null)),{"guest-recipe":true});
+  assert.equal(plain(refreshed.deviceFavouriteRecipes("family-a","account-a")).__proto__,true);
+  assert.equal(refreshed.deviceFavouriteRecipes("family-a","account-a").soup,undefined);
+  assert.deepEqual(plain(refreshed.deviceFavouriteRecipes("family-a","account-b")),{"other-recipe":true});
+  assert.deepEqual(plain(refreshed.deviceFavouriteRecipes("family-b","account-a")),{});
+});
+
 test("settings are cached independently by shared Drive folder and returned snapshots are isolated",() => {
   const {settings,window,storage} = cookbook();
   const firstKey = settings.cacheKey();
@@ -64,7 +80,7 @@ test("settings are cached independently by shared Drive folder and returned snap
 
 test("normalization validates shared data, preserves unknown globals, and excludes personal fields",() => {
   const {settings} = cookbook();
-  const normalized = settings.normalize({schema_version:1,categories:[" dinner ","DINNER","Lunch","uncategorized"],meatTypeColors:{Fish:"#abcdef"},maxPotCount:5,futureSetting:{enabled:true},theme:"dark",recipeServingCounts:{pasta:8},backgroundSaturation:0,backgroundOpacity:0,backgroundFile:"easter.png",cookingTextColors:{dark:{ingredients:"#fefefe"}},permanentIngredients:["Salt"]});
+  const normalized = settings.normalize({schema_version:1,categories:[" dinner ","DINNER","Lunch","uncategorized"],meatTypeColors:{Fish:"#abcdef"},maxPotCount:5,futureSetting:{enabled:true},theme:"dark",recipeServingCounts:{pasta:8},backgroundSaturation:0,backgroundOpacity:0,backgroundFile:"easter.png",cookingTextColors:{dark:{ingredients:"#fefefe"}},permanentIngredients:["Salt"],favouriteRecipes:{soup:true}});
   assert.deepEqual(plain(normalized.categories),["dinner","Lunch"]);
   assert.equal(normalized.meatTypeColors.Fish,"#ABCDEF");
   assert.equal(normalized.meatTypeColors.Vegan,"#047857");
@@ -73,6 +89,7 @@ test("normalization validates shared data, preserves unknown globals, and exclud
   assert.equal(normalized.theme,undefined);
   assert.equal(normalized.recipeServingCounts,undefined);
   assert.equal(normalized.backgroundSaturation,undefined);
+  assert.equal(normalized.favouriteRecipes,undefined);
   assert.equal(normalized.backgroundOpacity,undefined);
   assert.equal(normalized.backgroundFile,undefined);
   assert.equal(normalized.cookingTextColors,undefined);

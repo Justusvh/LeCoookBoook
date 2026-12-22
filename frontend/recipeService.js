@@ -1315,6 +1315,6 @@ const RecipeService = (() => {
     list,save,rate,remove,publishRecipe,initDrive,initManaged,disconnectDrive,getCache,imageSource,canLoadRecipeImage,loadRecipeImage,
     isDeviceOnlyRecipe,canUploadDeviceOnlyRecipe,uploadDeviceOnlyRecipe,
     isRecipeAuthor,canModifyRecipe,canCreateRecipe,canRateRecipe,canManageCookbook,getAuthor:()=>managedSession?.actor.email||currentAuthor,loadAppBackgroundImage,appBackgroundImageSource,
-    getCookbookSettings,saveCookbookSettings
+    getDriveAccountId:()=>currentVoter,getCookbookSettings,saveCookbookSettings
   };
 })();

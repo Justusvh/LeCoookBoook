@@ -4,6 +4,7 @@ import {homedir} from "node:os";
 import {join} from "node:path";
 
 const colorNames = new Set(["instructions", "ingredients", "temperature", "time"]);
+const maxPreferencesBytes = 65536;
 const isObject = value => Boolean(value && typeof value === "object" && !Array.isArray(value));
 const digest = value => createHash("sha256").update(value).digest("hex");
 const isPercentage = (value, maximum) => value === null || (Number.isInteger(value) && value >= 0 && value <= maximum);
@@ -27,7 +28,9 @@ const validators = {
   permanentIngredients: value => Array.isArray(value) && value.length <= 100 && value.every(name =>
     typeof name === "string" && name.length <= 160 && Boolean(name.trim()) && !/[\x00-\x1f\x7f]/.test(name)),
   defaultUnitSystem: value => ["original", "metric", "imperial"].includes(value),
-  defaultServings: value => value === null || (Number.isSafeInteger(value) && value > 0)
+  defaultServings: value => value === null || (Number.isSafeInteger(value) && value > 0),
+  favouriteRecipes: value => isObject(value) && Object.entries(value).every(([id, selected]) =>
+    id.isWellFormed() && id.trim() && !/[\x00-\x1f\x7f]/.test(id) && typeof selected === "boolean")
 };
 
 function validPreferences(value) {
@@ -44,6 +47,10 @@ function mergePreferences(current, changes) {
       else colors[mode] = values;
     }
     updated.cookingTextColors = colors;
+  }
+  if (Object.hasOwn(changes, "favouriteRecipes")) {
+    const favourites = {...current?.favouriteRecipes, ...changes.favouriteRecipes};
+    updated.favouriteRecipes = Object.fromEntries(Object.entries(favourites).filter(([, selected]) => selected));
   }
   return updated;
 }
@@ -81,10 +88,14 @@ export function createPreferencesStore({directory, deploymentOrigin}) {
       await previousWrite?.catch(() => {});
       const current = await readPreferences(file) ?? mergePreferences({}, initialPreferences || {});
       const updated = mergePreferences(current, preferences);
+      const json = JSON.stringify(updated);
+      if (Buffer.byteLength(json) > maxPreferencesBytes) {
+        throw Object.assign(new Error("The account preferences are too large to save."), {status:413, reason:"preferencesTooLarge"});
+      }
       await mkdir(storage, {recursive:true, mode:0o700});
       const temporary = join(storage, `${randomUUID()}.tmp`);
       try {
-        await writeFile(temporary, JSON.stringify(updated), {mode:0o600, flag:"wx", flush:true});
+        await writeFile(temporary, json, {mode:0o600, flag:"wx", flush:true});
         await rename(temporary, file);
       } catch (error) {
         if (error.code !== "EEXIST") await rm(temporary, {force:true}).catch(() => {});

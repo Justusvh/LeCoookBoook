@@ -886,8 +886,16 @@ test("account preferences are private to the verified subject and merge changes 
     cookingTextColors:{light:{ingredients:"#234ABC"},dark:{time:"#FF0066"}}}});
   const sameSubject = {...reader,email:"another@example.test"};
   storage.savePreferences(sameSubject,{cookingTextColors:{light:null}},undefined,config);
-  assert.deepEqual(plain(storage.getPreferences(reader,config)),{preferences:{theme:"dark",defaultUnitSystem:"metric",
-    defaultServings:4,cookingTextColors:{dark:{time:"#FF0066"}}}});
+  const saved = {theme:"dark",defaultUnitSystem:"metric",defaultServings:4,cookingTextColors:{dark:{time:"#FF0066"}}};
+  assert.deepEqual(plain(storage.getPreferences(reader,config)),{preferences:saved});
+
+  storage.savePreferences(reader,{favouriteRecipes:{soup:true}},undefined,config);
+  assert.deepEqual(plain(storage.savePreferences(sameSubject,{favouriteRecipes:{"Noël cake":true}},undefined,config)),
+    {preferences:{...saved,favouriteRecipes:{soup:true,"Noël cake":true}}});
+  storage.savePreferences(reader,{favouriteRecipes:{soup:false}},undefined,config);
+  const favourites = {preferences:{...saved,favouriteRecipes:{"Noël cake":true}}};
+  assert.deepEqual(plain(storage.getPreferences(reader,config)),favourites);
+  assert.deepEqual(plain(storage.sessionDetails(sameSubject,config)).preferences,favourites);
   assert.deepEqual(plain(storage.getPreferences({...reader,sub:"other-id"},config)),{preferences:null});
   assert.deepEqual(plain(storage.getPreferences(admin,config)),{preferences:null});
   assert.equal(f.items.get("drafts").getFiles().hasNext(),true);
@@ -896,6 +904,9 @@ test("account preferences are private to the verified subject and merge changes 
   assert.equal(storage.list(admin,config).recipes.length,0);
   denied(() => storage.savePreferences(reader,{backgroundOpacity:101},undefined,config),400,"invalidPreferences");
   denied(() => storage.savePreferences(reader,{categories:["Dinner"]},undefined,config),400,"invalidPreferences");
+  denied(() => storage.savePreferences(reader,{favouriteRecipes:["soup"]},undefined,config),400,"invalidPreferences");
+  denied(() => storage.savePreferences(reader,{favouriteRecipes:{soup:1}},undefined,config),400,"invalidPreferences");
+  denied(() => storage.savePreferences(reader,{favouriteRecipes:{" ":true}},undefined,config),400,"invalidPreferences");
   denied(() => storage.savePreferences(reader,{}, {cookingTextColors:{dark:{time:"invalid"}}},config),400,"invalidPreferences");
   f.items.get("drafts").access = "ANYONE";
   denied(() => storage.getPreferences(reader,config),503,"draftsNotPrivate");

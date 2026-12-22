@@ -23,7 +23,7 @@ const App = (() => {
     temperature:"--temperature-color",
     time:"--time-color"
   };
-  let filtersExpanded=false, savingSettings=false, refreshingApp=false;
+  let filtersExpanded=false, favouritesOnly=false, savingSettings=false, refreshingApp=false;
   let pendingCookbookSave=null;
   let pendingAccountPreferences=null, sendingAccountPreferences=null;
   let accountPreferencesMessage="", accountPreferencesFailed=false, accountPreferencesStored=false;
@@ -239,6 +239,7 @@ const App = (() => {
     if(status) status.textContent=driveStatusText();
     const preferenceFields=document.getElementById("personal-preferences");
     if(preferenceFields) preferenceFields.inert=managedDrive()&&(connectingDrive||managedCatalogStatus==="loading");
+    document.querySelectorAll("[data-favourite-recipe]").forEach(button=>{button.disabled=!canToggleFavourite();});
     const devSettings=document.getElementById("dev-settings");
     if(devSettings) devSettings.hidden=!canManageCookbook();
   }
@@ -395,8 +396,10 @@ const App = (() => {
       pots:{label:"Pot count",options:potCounts.map(String),matches:({potCount},value)=>potCount!==null&&potCount<=Number(value)}
     };
     const activeFilters=Object.keys(filterGroups).filter(key=>filter[key].length);
+    const favourites=favouriteRecipes();
+    const visibleRecipes=favouritesOnly?recipes.filter(recipe=>favourites[recipe.id]===true):recipes;
     const query=filter.search.toLowerCase();
-    const searchMatches=recipes.map(recipe=>{
+    const searchMatches=visibleRecipes.map(recipe=>{
       const cuisine=Inventory.originName(recipe.origin,cuisineNames);
       const minutes=Forms.recipeCookMinutes(recipe);
       const cookMinutes=Number.isSafeInteger(minutes)&&minutes>=0?minutes:Infinity;
@@ -411,9 +414,14 @@ const App = (() => {
     }));
     const filtered=searchMatches.filter(item=>item.excludedBy.length===0);
     const groups=categories.map(category=>({category,items:filtered.filter(item=>item.category===category)})).filter(group=>group.items.length);
-    const compareRecipes=recipeSort==="time-asc"
-      ? (a,b)=>(a.cookMinutes-b.cookMinutes)||0
-      : (a,b)=>Forms.displayText(a.recipe.title).localeCompare(Forms.displayText(b.recipe.title));
+    const compareTitles=(a,b)=>Forms.displayText(a.recipe.title).localeCompare(Forms.displayText(b.recipe.title));
+    let compareRecipes=compareTitles;
+    if(recipeSort==="time-asc") compareRecipes=(a,b)=>(a.cookMinutes-b.cookMinutes)||0;
+    if(recipeSort==="rating-desc") compareRecipes=(a,b)=>recipeRating(b.recipe)-recipeRating(a.recipe)||compareTitles(a,b);
+    if(recipeSort==="favourites-first") {
+      const isFavourite=item=>favourites[item.recipe.id]===true;
+      compareRecipes=(a,b)=>Number(isFavourite(b))-Number(isFavourite(a))||compareTitles(a,b);
+    }
     for(const {items} of groups) items.sort(compareRecipes);
     const filterMenus=Object.entries(filterGroups).map(([key,{label,options,matches}])=>{
       const compatible=searchMatches.filter(item=>item.excludedBy.every(group=>group===key));
@@ -428,14 +436,15 @@ const App = (() => {
         <section class="recipe-category-group" aria-labelledby="recipe-category-${index}">
           <h2 class="recipe-category-heading" id="recipe-category-${index}">${Forms.escapeDisplayText(category)}</h2>
           <div class="recipe-grid ${layout==="list"?"list":""}" id="${index?`recipe-grid-${index}`:"recipe-grid"}">
-            ${items.map(({recipe})=>card(recipe,meatTypeColors)).join("")}
+            ${items.map(({recipe})=>card(recipe,meatTypeColors,favourites[recipe.id]===true)).join("")}
           </div>
         </section>`).join("")}</div>`;
     } else if(recipes.length||!managedCatalogNotice()) {
-      const message=recipes.length?"No recipes match your search and filters."
-        :canAdd?"Add your first recipe to get started.":"No recipes have been added yet.";
+      let message=canAdd?"Add your first recipe to get started.":"No recipes have been added yet.";
+      if(favouritesOnly&&!visibleRecipes.length) message="Choose a heart on a recipe to add it to your favourites.";
+      else if(recipes.length) message="No recipes match your search and filters.";
       results=`<div class="empty-state"><div class="empty-icon" aria-hidden="true">🥣</div><h2>${message}</h2>
-        ${canAdd?'<button class="button button-primary" id="empty-add">Add Recipe</button>':""}</div>`;
+        ${canAdd&&!favouritesOnly?'<button class="button button-primary" id="empty-add">Add Recipe</button>':""}</div>`;
     }
     return {activeFilterCount:activeFilters.length,filterMenus,results};
   }
@@ -460,12 +469,15 @@ const App = (() => {
           <div class="search"><span class="search-icon" aria-hidden="true">⌕</span><input id="search" class="input" aria-label="Search recipes" placeholder="Search recipes…" value="${Forms.escapeHtml(filter.search)}"></div>
           <div class="filter-actions">
             <button type="button" class="button button-ghost filter-toggle" id="toggle-filters" aria-controls="recipe-filters" aria-expanded="${filtersExpanded}">Filters${activeFilterCount ? ` (${activeFilterCount})` : ""}</button>
-            <button type="button" class="button button-ghost filter-reset" id="clear-filters" ${activeFilterCount?"":"disabled"}>Clear filters</button>
+            <button type="button" class="button button-ghost favourites-filter" id="favourites-only" aria-pressed="${favouritesOnly}" aria-controls="recipe-results"><span class="favourite-heart" aria-hidden="true"></span>Favourites</button>
+            <button type="button" class="button button-ghost filter-reset" id="clear-filters" ${activeFilterCount||favouritesOnly?"":"disabled"}>Clear filters</button>
           </div>
           <div class="layout-toggle"><button id="grid-layout" class="${layout==="grid"?"active":""}" aria-label="Grid view">▦</button><button id="list-layout" class="${layout==="list"?"active":""}" aria-label="List view">☷</button></div>
           <select class="input recipe-sort" id="recipe-sort" aria-label="Sort recipes">
             <option value="title-asc" ${recipeSort==="title-asc"?"selected":""}>Alphabetical</option>
             <option value="time-asc" ${recipeSort==="time-asc"?"selected":""}>Shortest cook time</option>
+            <option value="rating-desc" ${recipeSort==="rating-desc"?"selected":""}>Highest rated</option>
+            <option value="favourites-first" ${recipeSort==="favourites-first"?"selected":""}>Favourites first</option>
           </select>
         </div>
         <div class="filter-options" id="recipe-filters" role="group" aria-label="Recipe filters" ${filtersExpanded?"":"hidden"}>
@@ -497,7 +509,13 @@ const App = (() => {
       document.getElementById("recipe-filters").hidden=!filtersExpanded;
       if(!filtersExpanded) document.querySelectorAll(".filter-select[open]").forEach(menu=>{menu.open=false;});
     });
+    document.getElementById("favourites-only").addEventListener("click",()=>{
+      favouritesOnly=!favouritesOnly;
+      renderDashboard();
+      document.getElementById("favourites-only").focus({preventScroll:true});
+    });
     document.getElementById("clear-filters").addEventListener("click",()=>{
+      favouritesOnly=false;
       Object.keys(filter).filter(key=>key!=="search").forEach(key=>{filter[key]=[];});
       renderDashboard();
       document.getElementById("toggle-filters").focus();
@@ -534,6 +552,7 @@ const App = (() => {
       menu.querySelector("summary").focus({preventScroll:true});
     }));
     document.querySelectorAll(".recipe-card").forEach(c=>c.addEventListener("click",()=>location.hash=`#/recipe/${encodeURIComponent(c.dataset.id)}`));
+    bindFavouriteButtons();
   }
   function updateFilterSelection(key,value,checked) {
     if(thresholdFilters.has(key)) {
@@ -599,14 +618,52 @@ const App = (() => {
     if(recipe.advance_prep!==true) return "";
     return `<div class="advance-prep-notice" role="note"><strong><span aria-hidden="true">◷</span> Advance prep required</strong><p id="recipe-advance-prep-note">${advancePrepText(recipe,system)}</p></div>`;
   }
-  function card(r, meatTypeColors) {
+  function canToggleFavourite() {
+    return !connectingDrive&&(!managedDrive()||!driveSessionExpired());
+  }
+  function favouriteButton(recipe,selected,{card=false}={}) {
+    const title=selected?"Remove from favourites":"Add to favourites";
+    const placement=card?" card-favourite":"";
+    return `<button type="button" class="button button-ghost favourite-button${placement}" data-favourite-recipe="${Forms.escapeHtml(recipe.id)}" aria-label="Favourite ${Forms.escapeDisplayText(recipe.title)}" aria-pressed="${selected}" title="${title}" ${canToggleFavourite()?"":"disabled"}><span class="favourite-heart" aria-hidden="true"></span>${card?"":"Favourite"}</button>`;
+  }
+  function refreshFavouriteView(button=null) {
+    if(isActive("/")&&(favouritesOnly||recipeSort==="favourites-first")) {
+      const active=button||document.activeElement;
+      const id=active?.dataset?.favouriteRecipe;
+      renderDashboard();
+      if(id!==undefined) {
+        const replacement=[...document.querySelectorAll("[data-favourite-recipe]")].find(item=>item.dataset.favouriteRecipe===id);
+        (replacement||document.getElementById("favourites-only")).focus({preventScroll:true});
+      } else if(["favourites-only","recipe-sort"].includes(active?.id)) {
+        document.getElementById(active.id).focus({preventScroll:true});
+      }
+      return;
+    }
+    const favourites=favouriteRecipes();
+    const buttons=button?[button]:document.querySelectorAll("[data-favourite-recipe]");
+    buttons.forEach(item=>{
+      const selected=favourites[item.dataset.favouriteRecipe]===true;
+      item.setAttribute("aria-pressed",String(selected));
+      item.title=selected?"Remove from favourites":"Add to favourites";
+    });
+  }
+  function bindFavouriteButtons() {
+    document.querySelectorAll("[data-favourite-recipe]").forEach(button=>button.addEventListener("click",event=>{
+      event.stopPropagation();
+      if(!canToggleFavourite()) return;
+      const id=button.dataset.favouriteRecipe;
+      const selected=favouriteRecipes()[id]!==true;
+      if(saveFavourite(id,selected)) refreshFavouriteView(button);
+    }));
+  }
+  function card(r, meatTypeColors, selected=favouriteRecipes()[r.id]===true) {
     const stripeColor=Object.hasOwn(meatTypeColors,r.meat_type)?meatTypeColors[r.meat_type]:"var(--border)";
     const length=formatRecipeLength(Forms.recipeCookMinutes(r));
     const rating=recipeRatingLabel(r);
     const note=typeof r.advance_prep_note==="string"?r.advance_prep_note.trim():"";
     const badge=r.advance_prep===true?`<span class="advance-prep-badge" title="${Forms.escapeDisplayText(note||"Prepare some steps hours or a day before cooking.")}"><span aria-hidden="true">◷</span> Advance prep</span>`:"";
     const spicy=r.spicy===true?`<span class="recipe-card-markers" role="img" aria-label="Spicy" title="Spicy">🌶️</span>`:"";
-    return `<article class="card recipe-card" data-id="${Forms.escapeHtml(r.id)}"><div class="meat-type-stripe" style="background:${Forms.escapeHtml(stripeColor)}"></div><div class="card-image">${recipeArtwork(r,"card-placeholder",{lazy:true})}${badge}</div><div class="card-body"><div class="card-title-row"><h3>${Forms.escapeDisplayText(r.title)}</h3>${rating?`<span class="rating">${rating}</span>`:""}</div><div class="card-meta">${length?`<span class="time-mention">${length}</span>`:""}<span class="card-diets">${Forms.escapeHtml(r.meat_type)}</span>${spicy}</div></div></article>`;
+    return `<article class="card recipe-card" data-id="${Forms.escapeHtml(r.id)}"><div class="meat-type-stripe" style="background:${Forms.escapeHtml(stripeColor)}"></div><div class="card-image">${recipeArtwork(r,"card-placeholder",{lazy:true})}${badge}${favouriteButton(r,selected,{card:true})}</div><div class="card-body"><div class="card-title-row"><h3>${Forms.escapeDisplayText(r.title)}</h3>${rating?`<span class="rating" title="${recipeRatingSource(r)}">${rating}</span>`:""}</div><div class="card-meta">${length?`<span class="time-mention">${length}</span>`:""}<span class="card-diets">${Forms.escapeHtml(r.meat_type)}</span>${spicy}</div></div></article>`;
   }
   function detailStep(step,index,instruction,componentNotes) {
     const number=index+1;
@@ -818,22 +875,33 @@ const App = (() => {
     button.title=added?"Open shopping list":"Add to shopping list";
     button.setAttribute("aria-label",added?"Added to shopping list. Open shopping list":"Add to shopping list");
   }
+  function personalRecipeRating(recipe) {
+    const vote=recipe.myRating;
+    return Number.isInteger(vote)&&vote>=1&&vote<=5 ? vote : 0;
+  }
   function recipeRating(recipe) {
+    const personal=personalRecipeRating(recipe);
+    if(personal) return personal;
     const rating=Number(recipe.rating);
     return Number.isInteger(rating*2)&&rating>=1&&rating<=5 ? rating : 0;
   }
   function recipeRatingLabel(recipe) {
     const rating=recipeRating(recipe);
     const count=recipe.ratingCount;
-    return rating ? `★ ${rating}${Number.isSafeInteger(count)&&count>0?` (${count})`:""}` : "";
+    const showCount=!personalRecipeRating(recipe)&&Number.isSafeInteger(count)&&count>0;
+    return rating ? `★ ${rating}${showCount?` (${count})`:""}` : "";
   }
-  function personalRecipeRating(recipe) {
-    return pendingRatings.get(recipe.id)??recipe.myRating??0;
+  function recipeRatingSource(recipe) {
+    if(personalRecipeRating(recipe)) return "Your rating";
+    return recipeRating(recipe)?"Average rating":"";
+  }
+  function selectedRecipeRating(recipe) {
+    return pendingRatings.get(recipe.id)??personalRecipeRating(recipe);
   }
   function renderRecipeRating(recipe,locked=false) {
-    const current=personalRecipeRating(recipe);
+    const current=selectedRecipeRating(recipe);
     const busy=pendingRatings.has(recipe.id);
-    return `<span class="tag" id="recipe-rating-summary">${recipeRatingLabel(recipe)||"Not rated"}</span>
+    return `<span class="tag" id="recipe-rating-summary" title="${recipeRatingSource(recipe)}">${recipeRatingLabel(recipe)||"Not rated"}</span>
     ${locked?"":`<div class="recipe-rating-control" id="recipe-rating" role="radiogroup" aria-label="Your rating" data-recipe-id="${Forms.escapeHtml(recipe.id)}">
       ${[1,2,3,4,5].map(rating=>`<button type="button" class="recipe-rating-star" role="radio" data-rating="${rating}" data-filled="${rating<=current}" aria-checked="${rating===current}" aria-label="Rate ${rating} out of 5 stars" title="Rate ${rating} out of 5 stars" tabindex="${rating===(current||1)?0:-1}">${rating<=current?"★":"☆"}</button>`).join("")}
       <span class="sr-only" id="recipe-rating-status" aria-live="polite">${busy?"Saving rating…":current?`${current} out of 5 stars`:"You haven’t rated this recipe"}</span>
@@ -842,7 +910,7 @@ const App = (() => {
   function setRatingControls(recipe) {
     const group=document.getElementById("recipe-rating");
     if(group?.dataset.recipeId!==recipe.id) return;
-    const current=personalRecipeRating(recipe);
+    const current=selectedRecipeRating(recipe);
     const busy=pendingRatings.has(recipe.id);
     const locked=recipeWritePending(recipe.id)||submittedRecipeDrafts.has(recipe.id)||!RecipeService.canRateRecipe(recipe);
     group.querySelectorAll("[data-rating]").forEach(button=>{
@@ -853,7 +921,9 @@ const App = (() => {
       button.tabIndex=rating===(current||1)?0:-1;
       button.disabled=locked;
     });
-    document.getElementById("recipe-rating-summary").textContent=recipeRatingLabel(recipe)||"Not rated";
+    const summary=document.getElementById("recipe-rating-summary");
+    summary.textContent=recipeRatingLabel(recipe)||"Not rated";
+    summary.title=recipeRatingSource(recipe);
     document.getElementById("recipe-rating-status").textContent=busy?"Saving rating…":current?`${current} out of 5 stars`:"You haven’t rated this recipe";
     const edit=document.getElementById("edit-detail");
     if(edit) edit.disabled=busy;
@@ -866,7 +936,7 @@ const App = (() => {
       const recipe=recipes.find(item=>item.id===id);
       if(!recipe||!RecipeService.canRateRecipe(recipe)) return;
       if(managedDrive()&&driveSessionExpired()) { toast(sessionExpiredMessage()); return; }
-      if(rating<1||rating>5||!Number.isInteger(rating)||rating===personalRecipeRating(recipe)) return;
+      if(rating<1||rating>5||!Number.isInteger(rating)||rating===selectedRecipeRating(recipe)) return;
       if(recipeWritePending(id)||submittedRecipeDrafts.has(id)) { toast("Finish saving the recipe before rating it."); return; }
       if(connectingDrive) { toast("Wait for Google Drive to finish connecting, then try again."); return; }
       if(refreshingApp) return;
@@ -1002,6 +1072,7 @@ const App = (() => {
           <span aria-hidden="true">←</span><span class="recipe-back-label">Recipes</span>
         </button>
         <div class="detail-actions">
+          ${saved?favouriteButton(r,favouriteRecipes()[id]===true):""}
           ${canPublish?`<button type="button" class="button button-primary" id="publish-recipe" ${recipeWritePending(id)?"disabled":""}>Publish recipe</button>`:""}
           ${(entryMode==="manual"||entryMode==="import")&&canAddRecipe()?`<a class="button button-ghost" id="add-another-recipe" href="#/add/${entryMode}">Add another recipe</a>`:""}
           <button class="button button-ghost" id="edit-detail" ${recipeWritePending(id)||!canModify?"hidden":""} ${pendingRatings.has(id)?"disabled":""}>${draft?.error?"Edit draft":"Edit"}</button>
@@ -1046,6 +1117,7 @@ const App = (() => {
     </main>`);
     bindShell(draft?.error?"draft":"recipe");
     bindRecipeRating(id);
+    bindFavouriteButtons();
     document.getElementById("publish-recipe")?.addEventListener("click",event=>void publishReviewedRecipe(saved,event.currentTarget));
     document.getElementById("recipe-upload")?.addEventListener("click",()=>void retryRecipeUpload(id));
     bindRecipeUnits(r,steps.instructions);
@@ -1278,7 +1350,7 @@ const App = (() => {
   function helpTopicContent(topic,{shortcuts=false}={}) {
     switch(topic) {
       case "home":
-        return helpCard("Finding recipes",`<p>Search by recipe name, cuisine, or category. Open <strong>Filters</strong> to narrow results by time, rating, or other details. Use <strong>Clear filters</strong> to remove the selected filters. Recipes appear alphabetically within each category. Choose <strong>Shortest cook time</strong> to change the order.</p>
+        return helpCard("Finding recipes",`<p>Search by recipe name, cuisine, or category. Open <strong>Filters</strong> to narrow results by time, rating, or other details. Use <strong>Clear filters</strong> to remove the selected filters. Choose a heart on a recipe to save it to your favourites. Turn on <strong>Favourites</strong> to see those recipes together, or change the sort order within each category.</p>
           <p>Switch between <strong>Grid view</strong> and <strong>List view</strong> next to the search box. Select a recipe to see its ingredients and steps.</p>
           ${canAddRecipe()?"<p>Choose <strong>Add Recipe</strong> to import a recipe or enter one manually.</p>":""}
           ${appInstall?.available()?'<button class="button button-ghost" type="button" data-install-entry aria-haspopup="dialog">Add to Home Screen</button>':""}`);
@@ -1563,6 +1635,32 @@ const App = (() => {
     updateCookbookSaveStatus("Cookbook settings saved.");
     if(pendingCookbookSave&&!pendingCookbookSave.error) void flushCookbookSave();
   }
+  function localFavouriteScope() {
+    const config=window.LECOOOKBOOOK_CONFIG;
+    const cookbook=config?.appsScriptUrl||config?.googleAuthBackendUrl||config?.googleDriveFolderId||"";
+    const subject=!managedDrive()&&driveConnected?RecipeService.getDriveAccountId():null;
+    return [cookbook,subject];
+  }
+  function favouriteRecipes() {
+    const saved=Inventory.accountFavouriteRecipes();
+    if(managedAuthorization||saved!==null) {
+      return {...saved,...sendingAccountPreferences?.favouriteRecipes,...pendingAccountPreferences?.favouriteRecipes};
+    }
+    return Inventory.deviceFavouriteRecipes(...localFavouriteScope());
+  }
+  function saveFavourite(recipeId,isFavourite) {
+    if(!canToggleFavourite()) return false;
+    if(managedAuthorization) {
+      queueAccountPreferences({favouriteRecipes:{[recipeId]:isFavourite}});
+    } else {
+      try { Inventory.saveDeviceFavourite(...localFavouriteScope(),recipeId,isFavourite); }
+      catch(error) {
+        toast("Could not save your favourite. "+localSaveErrorMessage(error));
+        return false;
+      }
+    }
+    return true;
+  }
   function preferenceSnapshot(settings) {
     return {
       theme:["system","light","dark"].includes(settings.theme)?settings.theme:"system",
@@ -1578,6 +1676,7 @@ const App = (() => {
   function mergePreferenceChanges(previous,changes) {
     const merged={...previous,...changes};
     if(changes?.cookingTextColors) merged.cookingTextColors={...previous?.cookingTextColors,...changes.cookingTextColors};
+    if(changes?.favouriteRecipes) merged.favouriteRecipes={...previous?.favouriteRecipes,...changes.favouriteRecipes};
     return merged;
   }
   function previewPreferences(settings,changes) {
@@ -1607,6 +1706,7 @@ const App = (() => {
     updateDriveButton();
     syncDraftWarning();
     const previousUnitSystem=RecipeUnits.defaultSystem();
+    let previousFavourites;
     try {
       const body={preferences:submission};
       if(!accountPreferencesStored) {
@@ -1617,7 +1717,9 @@ const App = (() => {
       }
       const result=await CookbookConnection.request("/api/preferences",{token:authorization.token,method:"PUT",body});
       if(managedAuthorization?.token!==authorization.token) return;
+      const favouritesBeforeSave=favouriteRecipes();
       useAccountPreferences(result,authorization);
+      previousFavourites=favouritesBeforeSave;
       accountPreferencesMessage="Preferences saved to your Google account.";
       if(previousUnitSystem!==RecipeUnits.defaultSystem()) {
         try { ShoppingList.resetUnitsToDefault(); }
@@ -1637,6 +1739,9 @@ const App = (() => {
       pendingAccountPreferences=mergePreferenceChanges(submission,pendingAccountPreferences);
       accountPreferencesFailed=true;
       accountPreferencesMessage=`Could not sync your preferences. ${error.message}`;
+      if(submission.favouriteRecipes&&location.hash!=="#/settings") {
+        toast("Could not sync your favourites. Open Settings to retry.");
+      }
     } finally {
       if(sendingAccountPreferences===submission) sendingAccountPreferences=null;
       updateAccountPreferencesStatus();
@@ -1644,6 +1749,12 @@ const App = (() => {
       syncDraftWarning();
     }
     if(pendingAccountPreferences&&!accountPreferencesFailed) void flushAccountPreferences();
+    if(previousFavourites) {
+      const nextFavourites=favouriteRecipes();
+      const changed=Object.keys({...previousFavourites,...nextFavourites}).some(id=>
+        (previousFavourites[id]===true)!==(nextFavourites[id]===true));
+      if(changed) refreshFavouriteView();
+    }
   }
   function queueAccountPreferences(changes) {
     pendingAccountPreferences=mergePreferenceChanges(pendingAccountPreferences,changes);

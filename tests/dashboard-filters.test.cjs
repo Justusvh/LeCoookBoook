@@ -28,13 +28,14 @@ function dashboard(recipes = samples(), config, {deviceOnlyIds = []} = {}) {
   const nodes = new Map(),storage = new Map();
   const deviceOnly=new Set(deviceOnlyIds);
   const instructions=[];
+  const favouriteButtons=[];
   let session=null;
   const canCreateRecipe=()=>["writer","admin"].includes(session?.actor.role);
   const node = () => {
     const listeners = new Map();
     return {
       innerHTML:"",dataset:{},open:false,addEventListener:(type,listener)=>listeners.set(type,listener),
-      fire(type) { return listeners.get(type)?.({target:this}); },
+      fire(type,event={}) { return listeners.get(type)?.({target:this,...event}); },
       showModal() { this.open=true; },
       classList:{toggle(){}},
       setAttribute(){},focus(){},querySelector(){return null;},querySelectorAll(){return [];}
@@ -42,7 +43,11 @@ function dashboard(recipes = samples(), config, {deviceOnlyIds = []} = {}) {
   };
   const document = {
     getElementById(id) { if(!nodes.has(id)) nodes.set(id,node()); return nodes.get(id); },
-    querySelectorAll:selector=>selector===".recipe-step-instruction"?instructions:[],
+    querySelectorAll:selector=>{
+      if(selector===".recipe-step-instruction") return instructions;
+      if(selector==="[data-favourite-recipe]") return favouriteButtons;
+      return [];
+    },
     querySelector:selector => [".navbar",".detail-header"].includes(selector)?{offsetHeight:64}:null,activeElement:null
   };
   const api = runInNewContext(`${dependencies}\n${instrumented}\nApp;`,{
@@ -66,6 +71,17 @@ function dashboard(recipes = samples(), config, {deviceOnlyIds = []} = {}) {
     },
     select(key,value,checked = true) { api.updateFilterSelection(key,String(value),checked); },
     click(id) { document.getElementById(id).fire("click"); },
+    toggleFavourite(id,{detail=false}={}) {
+      const button=node();
+      button.dataset.favouriteRecipe=id;
+      favouriteButtons.push(button);
+      if(detail) this.detail(id);
+      else this.render();
+      let stopped=false;
+      button.fire("click",{stopPropagation(){stopped=true;}});
+      favouriteButtons.pop();
+      assert.equal(stopped,true);
+    },
     render() { api.renderDashboard(); return document.getElementById("app").innerHTML; },
     help() { api.renderHelp(); return document.getElementById("app").innerHTML; },
     openHelp() { this.click("page-help"); return document.getElementById("help-dialog-content").innerHTML; },
@@ -219,16 +235,28 @@ test("category groups show card stripes by saved classification and keep the cat
   assert.deepEqual(plain(page.api.dietaryLabels("Vegan")),["Vegan","Vegetarian"]);
 });
 
-test("cards display the rounded score and review count and rating filters exclude unrated recipes",()=>{
-  const rated=recipe("rated",{rating:4.5,ratingCount:2});
-  const unrated=recipe("unrated");
-  delete unrated.rating;
-  const page=dashboard([rated,unrated]);
-  assert.match(page.api.card(rated,{}),/<span class="rating">★ 4\.5 \(2\)<\/span>/);
+test("cards, rating filters, and Highest rated use personal votes before averages",()=>{
+  const average=recipe("average",{rating:4.5,ratingCount:2});
+  const lowVote=recipe("low-vote",{rating:5,ratingCount:4,myRating:2});
+  const highVote=recipe("high-vote",{rating:3,ratingCount:3,myRating:5});
+  const tied=recipe("tied",{rating:4.5});
+  const unrated=recipe("unrated",{rating:undefined});
+  const starter=recipe("starter",{rating:5,category:"Starter"});
+  const page=dashboard([lowVote,tied,average,highVote,unrated,starter]);
+  assert.match(page.api.card(average,{}),/<span class="rating" title="Average rating">★ 4\.5 \(2\)<\/span>/);
+  assert.match(page.api.card(lowVote,{}),/<span class="rating" title="Your rating">★ 2<\/span>/);
   assert.doesNotMatch(page.api.card(unrated,{}),/class="rating"|★/);
-  assert.deepEqual(page.ids(),["rated","unrated"]);
+
+  page.render();
+  const sort=page.element("recipe-sort");
+  sort.value="rating-desc";
+  sort.fire("change");
+  const sorted=page.element("app").innerHTML;
+  assert.match(sorted,/<option value="rating-desc" selected>Highest rated<\/option>/);
+  assert.deepEqual(cardIds(sorted),["high-vote","average","tied","low-vote","unrated","starter"]);
+
   page.select("rating",4);
-  assert.deepEqual(page.ids(),["rated"]);
+  assert.deepEqual(cardIds(page.render()),["high-vote","average","tied","starter"]);
 });
 
 test("recipe cards and details show total time as hours and minutes",()=>{
@@ -720,6 +748,38 @@ test("the clear filters control resets all selections while retaining the search
     assert.deepEqual(plain(page.api.getFilter()[key]),[]);
   }
   assert.deepEqual(page.ids(),["vegan-dinner","vegan-sauce","vegetarian-dinner"]);
+});
+
+test("favourites can be toggled from cards and details, filtered with search, and sorted first",()=>{
+  const page=dashboard([
+    recipe("apple"),
+    recipe("bread",{category:"Bread"}),
+    recipe("carrot")
+  ]);
+  assert.match(page.render(),/id="favourites-only" aria-pressed="false"/);
+  page.click("favourites-only");
+  assert.match(page.render(),/Choose a heart on a recipe/);
+  page.click("favourites-only");
+
+  page.toggleFavourite("carrot");
+  assert.match(page.detail("carrot"),/data-favourite-recipe="carrot"[^>]*aria-pressed="true"/);
+  page.toggleFavourite("bread",{detail:true});
+  const sort=page.element("recipe-sort");
+  sort.value="favourites-first";
+  sort.fire("change");
+  assert.deepEqual(cardIds(page.render()).filter(id=>id!=="bread"),["carrot","apple"]);
+
+  page.click("favourites-only");
+  assert.deepEqual(page.ids(),["bread","carrot"]);
+  const search=page.element("search");
+  search.value="carrot";
+  search.fire("input");
+  assert.deepEqual(page.ids(),["carrot"]);
+  page.toggleFavourite("carrot");
+  assert.match(page.render(),/No recipes match your search and filters/);
+  page.click("clear-filters");
+  assert.deepEqual(page.ids(),["carrot"]);
+  assert.match(page.render(),/data-favourite-recipe="carrot"[^>]*aria-pressed="false"/);
 });
 
 test("custom categories are escaped and uncategorized recipes remain selectable",() => {

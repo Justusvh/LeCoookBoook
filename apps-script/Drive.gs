@@ -1034,7 +1034,9 @@ const AppsScriptDrive = (() => {
       permanentIngredients:names => Array.isArray(names) && names.length <= 100 && names.every(name =>
         text(name) && name.trim() && name.length <= 160 && !/[\x00-\x1f\x7f]/.test(name)),
       defaultUnitSystem:units => ["original", "metric", "imperial"].includes(units),
-      defaultServings:servings => servings === null || (Number.isSafeInteger(servings) && servings > 0)
+      defaultServings:servings => servings === null || (Number.isSafeInteger(servings) && servings > 0),
+      favouriteRecipes:favourites => object(favourites) && Object.entries(favourites).every(([id, selected]) =>
+        validId(id) && flag(selected))
     };
     return object(value) && Object.entries(value).every(([key, entry]) => has(validators, key) && validators[key](entry));
   }
@@ -1083,6 +1085,10 @@ const AppsScriptDrive = (() => {
         for (const mode of colorModes) {
           if (updated.cookingTextColors[mode] === null) delete updated.cookingTextColors[mode];
         }
+      }
+      if (has(updated, "favouriteRecipes")) {
+        const favourites = {...base?.favouriteRecipes, ...patch.favouriteRecipes};
+        updated.favouriteRecipes = Object.fromEntries(Object.entries(favourites).filter(([, selected]) => selected));
       }
       if (Utilities.newBlob(JSON.stringify(updated)).getBytes().length > maxPreferencesBytes) {
         throw failure(413, "preferencesTooLarge", "The account preferences are too large to save.");

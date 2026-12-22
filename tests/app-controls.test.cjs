@@ -42,7 +42,7 @@ function controls(options={}) {
   const styles=new Map();
   const document={
     getElementById:id=>elements.get(id)??null,activeElement:null,
-    querySelector:()=>null,
+    querySelector:()=>null,querySelectorAll:()=>[],
     baseURI:"https://cook.example/LeCoookBoook/",
     addEventListener(){},
     documentElement:{style:{setProperty:(name,value)=>styles.set(name,value),removeProperty:name=>styles.delete(name)}}
@@ -224,11 +224,11 @@ test("shared settings autosave serializes category reorders and preserves unrela
   assert.equal(ui.browserEvents.has("beforeunload"),false);
 });
 
-test("recipe rating displays the aggregate and selects the viewer's own vote",async()=>{
+test("recipe rating displays and selects the viewer's own vote",async()=>{
   const ui=controls();
   const html=ui.api.renderRecipeRating({...recipe("soup",4),rating:4.5,ratingCount:3});
   assert.match(html,/role="radiogroup" aria-label="Your rating"/);
-  assert.match(html,/id="recipe-rating-summary">★ 4\.5 \(3\)/);
+  assert.match(html,/id="recipe-rating-summary" title="Your rating">★ 4<\/span>/);
   assert.equal((html.match(/role="radio"/g)||[]).length,5);
   assert.equal((html.match(/data-filled="true"/g)||[]).length,4);
   assert.equal((html.match(/aria-checked="true"/g)||[]).length,1);
@@ -245,15 +245,18 @@ test("recipe rating displays the aggregate and selects the viewer's own vote",as
   assert.equal(ui.api.records()[0].author,"another-cook@example.com");
 });
 
-test("the first vote can equal the displayed average and updates the review count",async()=>{
+test("the first vote can equal the displayed average and replaces it in the summary",async()=>{
   const {myRating,...otherVotes}={...recipe(),ratingCount:2};
   const ui=controls({recipes:[otherVotes],rate:()=>({...otherVotes,ratingCount:3,myRating:3})});
   assert.deepEqual(ui.checked(),[]);
   assert.equal(ui.element("recipe-rating-summary").textContent,"★ 3 (2)");
+  assert.equal(ui.element("recipe-rating-summary").title,"Average rating");
   await ui.buttons[2].fire("click");
   assert.deepEqual(ui.writes,[{id:"soup",rating:3}]);
   assert.deepEqual(ui.checked(),[3]);
-  assert.equal(ui.element("recipe-rating-summary").textContent,"★ 3 (3)");
+  assert.equal(ui.element("recipe-rating-summary").textContent,"★ 3");
+  assert.equal(ui.element("recipe-rating-summary").title,"Your rating");
+  assert.equal(ui.api.records()[0].ratingCount,3);
 });
 
 test("stars remain interactive while rating saves and only the latest queued choice is written",async()=>{

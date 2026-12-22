@@ -30,13 +30,14 @@ function page({search="", hash="#/recipe/a%20b", appsScriptUrl="", sessionStorag
     scripts.push(source("driveOAuthCache.js"),source("recipeUnits.js"),source("forms.js"),source("app.js").replace("  function route() {",`  function route() {
     render({recipes,canAdd:canAddRecipe(),signInLabel:driveButtonLabel()});
   }
-  function browserRoute() {`).replace("return {init,toast};","return {init,toast,connectManaged,queueAccountPreferences};"));
+  function browserRoute() {`).replace("return {init,toast};","return {init,toast,connectManaged,queueAccountPreferences,favouriteRecipes,saveFavourite};"));
     browser.render = render;
     browser.setTimeout = ()=>0;
     browser.matchMedia = ()=>({matches:false});
     Object.assign(browser.document,{
       baseURI:location.href,
       getElementById:id=>id==="toast-region"?{appendChild(){}}:null,
+      querySelectorAll:()=>[],
       createElement:()=>({}),
       documentElement:{dataset:{},style:{setProperty(){},removeProperty(){}}}
     });
@@ -223,7 +224,7 @@ test("a session rejected on refresh leaves the live public cookbook open",async(
 });
 
 test("a signed-in refresh applies cached preferences before Google loads and then applies the latest preferences",async()=>{
-  const first=contributorStartup({ok:true,data:{preferences:{theme:"dark",backgroundFile:"easter.png",defaultServings:4}}});
+  const first=contributorStartup({ok:true,data:{preferences:{theme:"dark",backgroundFile:"easter.png",defaultServings:4,favouriteRecipes:{soup:true}}}});
   first.catalog.resolve(ok(publicCatalog()));
   first.session.resolve(ok({actor:first.actor}));
   first.list.resolve(ok({recipes:[soup],settings:{}}));
@@ -233,6 +234,7 @@ test("a signed-in refresh applies cached preferences before Google loads and the
   assert.equal(refreshed.document.documentElement.dataset.theme,"dark");
   assert.equal(refreshed.inventory.getSettings().backgroundFile,"easter.png");
   assert.equal(refreshed.inventory.getSettings().defaultServings,4);
+  assert.equal(refreshed.app.favouriteRecipes().soup,true);
   assert.equal(refreshed.recipes.canCreateRecipe(),false);
   assert.equal(refreshed.requests.includes("getPreferences"),false);
 
@@ -241,6 +243,7 @@ test("a signed-in refresh applies cached preferences before Google loads and the
   assert.equal(refreshed.document.documentElement.dataset.theme,"light");
   assert.equal(refreshed.inventory.getSettings().backgroundFile,undefined);
   assert.equal(refreshed.inventory.getSettings().defaultServings,undefined);
+  assert.equal(refreshed.app.favouriteRecipes().soup,undefined);
   refreshed.catalog.resolve(ok(publicCatalog()));
   refreshed.list.resolve(ok({recipes:[soup],settings:{}}));
   await refreshed.startup;
@@ -278,7 +281,7 @@ test("an Apps Script reader loads saved account preferences across browsers with
   const reader={sub:"reader-account",email:"reader@example.org",role:"reader"};
   const secondSessionToken="u".repeat(43);
   const otherAccountToken="v".repeat(43);
-  const preferences={theme:"dark",defaultUnitSystem:"metric",permanentIngredients:[]};
+  const preferences={theme:"dark",defaultUnitSystem:"metric",permanentIngredients:[],favouriteRecipes:{soup:true}};
   const storedPreferences=new Map([[token,preferences],[secondSessionToken,preferences],[otherAccountToken,{theme:"system"}]]);
   const otherActor={...reader,sub:"other-account",email:"other@example.org"};
   const requests=[];
@@ -305,6 +308,7 @@ test("an Apps Script reader loads saved account preferences across browsers with
   const deviceSettings={theme:"light",backgroundFile:"easter.png",recipeServingCounts:{soup:6}};
   deviceStorage.setItem(settingsKey,JSON.stringify(deviceSettings));
   const firstBrowser=signIn(deviceStorage,token);
+  firstBrowser.app.saveFavourite("toast",true);
   await firstBrowser.app.init();
   const signedIn=firstBrowser.inventory.getSettings();
   assert.equal(signedIn.theme,"dark");
@@ -313,6 +317,7 @@ test("an Apps Script reader loads saved account preferences across browsers with
   assert.equal(signedIn.backgroundFile,undefined);
   assert.equal(signedIn.recipeServingCounts.soup,6);
   assert.equal(firstBrowser.recipes.canCreateRecipe(),false);
+  assert.deepEqual(plain(firstBrowser.app.favouriteRecipes()),{soup:true});
   assert.deepEqual(JSON.parse(deviceStorage.getItem(settingsKey)),deviceSettings);
 
   const secondBrowser=signIn(storage(),secondSessionToken);
@@ -321,6 +326,7 @@ test("an Apps Script reader loads saved account preferences across browsers with
   assert.equal(onNewDevice.theme,"dark");
   assert.equal(onNewDevice.defaultUnitSystem,"metric");
   assert.equal(onNewDevice.recipeServingCounts,undefined);
+  assert.deepEqual(plain(secondBrowser.app.favouriteRecipes()),{soup:true});
   assert.equal(secondBrowser.localStorage.getItem(settingsKey),null);
 
   await firstBrowser.app.connectManaged();
@@ -328,6 +334,7 @@ test("an Apps Script reader loads saved account preferences across browsers with
   assert.equal(firstBrowser.inventory.getSettings().theme,"light");
   assert.equal(firstBrowser.inventory.getSettings().backgroundFile,"easter.png");
   assert.equal(firstBrowser.inventory.getSettings().defaultUnitSystem,undefined);
+  assert.deepEqual(plain(firstBrowser.app.favouriteRecipes()),{toast:true});
 
   const otherAccount=signIn(deviceStorage,otherAccountToken,otherActor);
   const otherStartup=otherAccount.app.init();
@@ -336,6 +343,7 @@ test("an Apps Script reader loads saved account preferences across browsers with
   await otherStartup;
   assert.equal(otherAccount.inventory.getSettings().theme,"system");
   assert.equal(otherAccount.inventory.getSettings().defaultUnitSystem,undefined);
+  assert.deepEqual(plain(otherAccount.app.favouriteRecipes()),{});
   assert.deepEqual(requests,[
     {action:"session",token,bootstrap:true},
     {action:"getPreferences",token},
@@ -369,30 +377,39 @@ test("preference autosave carries over browser defaults once and queues edits du
     saves.push(request);
     if(saves.length===1) return firstSave.promise;
     preferences={theme:"dark",permanentIngredients:["Salt","Paprika"],...request.preferences};
+    preferences.favouriteRecipes=Object.fromEntries(Object.entries(preferences.favouriteRecipes).filter(([,saved])=>saved));
     return ok({preferences});
   }};
   const {app,inventory}=page(setup);
+  app.saveFavourite("browser-only",true);
   await app.init();
   app.queueAccountPreferences({theme:"dark"});
   app.queueAccountPreferences({backgroundOpacity:50});
   app.queueAccountPreferences({defaultServings:3});
+  app.saveFavourite("soup",true);
+  app.saveFavourite("rice",true);
+  app.saveFavourite("soup",false);
   assert.equal(saves.length,1);
   assert.deepEqual(saves[0].preferences,{theme:"dark"});
   assert.deepEqual(saves[0].initialPreferences.permanentIngredients,["Salt","Paprika"]);
   assert.equal(Object.hasOwn(saves[0].initialPreferences,"recipeServingCounts"),false);
+  assert.equal(Object.hasOwn(saves[0].initialPreferences,"favouriteRecipes"),false);
+  assert.deepEqual(plain(app.favouriteRecipes()),{soup:false,rice:true});
 
   firstSave.resolve(response({ok:true,data:{preferences:{theme:"dark",permanentIngredients:["Salt","Paprika"]}}}));
   await nextTurn();
-  assert.deepEqual(saves[1],{action:"savePreferences",token,preferences:{backgroundOpacity:50,defaultServings:3}});
+  assert.deepEqual(saves[1],{action:"savePreferences",token,preferences:{backgroundOpacity:50,defaultServings:3,favouriteRecipes:{soup:false,rice:true}}});
   assert.equal(inventory.getSettings().theme,"dark");
   assert.equal(inventory.getSettings().defaultServings,3);
   assert.equal(inventory.getSettings().recipeServingCounts.soup,6);
   assert.deepEqual(JSON.parse(localStorage.getItem(settingsKey)),deviceSettings);
+  assert.deepEqual(plain(app.favouriteRecipes()),{rice:true});
 
   const refreshed=page(setup);
   const startup=refreshed.app.init();
   assert.equal(refreshed.document.documentElement.dataset.theme,"dark");
   assert.equal(refreshed.inventory.getSettings().defaultServings,3);
+  assert.deepEqual(plain(refreshed.app.favouriteRecipes()),{rice:true});
   await startup;
 });
 

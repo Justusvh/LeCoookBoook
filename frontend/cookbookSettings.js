@@ -5,7 +5,7 @@ const CookbookSettings = (() => {
   const DEFAULT_MEAT_TYPE_COLORS = {
     Poultry:"#B45309",Beef:"#B91C1C",Pork:"#BE185D",Fish:"#0369A1",Vegetarian:"#4D7C0F",Vegan:"#047857"
   };
-  const PERSONAL_KEYS = ["theme","defaultServings","defaultUnitSystem","recipeServingCounts","recipeUnitSystems","unitSystem","backgroundSaturation","backgroundOpacity","backgroundFile","cookingTextColors","permanentIngredients"];
+  const PERSONAL_KEYS = ["theme","defaultServings","defaultUnitSystem","recipeServingCounts","recipeUnitSystems","unitSystem","backgroundSaturation","backgroundOpacity","backgroundFile","cookingTextColors","permanentIngredients","favouriteRecipes"];
   let memory = null, memoryKey = null;
 
   const clone = value => JSON.parse(JSON.stringify(value));

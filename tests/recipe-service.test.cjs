@@ -335,6 +335,7 @@ function driveAuthorization({initialize=async()=>[recipe("shared")]}={}) {
     document:{
       baseURI:origin+pathname,
       getElementById:id=>({app,"drive-auth":driveButton,"toast-region":toastRegion})[id]??null,
+      querySelectorAll:()=>[],
       documentElement:{style:{setProperty(){}}},createElement:()=>({remove(){}})
     },
     Inventory:{getSettings:()=>({})},
