@@ -346,7 +346,7 @@ Recipe to convert:
             <textarea class="input import-json" id="import-recipe-json" spellcheck="false" aria-describedby="import-recipe-status" placeholder="Paste the AI’s JSON here"></textarea>
             <section class="section-builder">
               <h2>Photos <small class="photo-optional">(optional)</small></h2>
-              ${RecipePhotos.render("import-image-input")}
+              ${RecipePhotos.render("import-image-input", {camera: true})}
             </section>
             <div class="import-actions">
               <input id="import-recipe-file" type="file" accept=".json,application/json" aria-label="Choose a recipe JSON file">

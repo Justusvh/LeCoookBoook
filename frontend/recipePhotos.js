@@ -74,13 +74,24 @@ const RecipePhotos = (() => {
     loadArtwork();
   }
 
-  function render(fileId) {
+  function render(fileId, {camera = false} = {}) {
     const urlId = `${fileId}-url`;
+    const cameraTitleId = `${fileId}-camera-title`;
     return `<div class="recipe-photos" data-recipe-photos>
       <div class="photo-controls">
         <input id="${fileId}" type="file" accept="image/*" aria-label="Choose recipe photos" multiple>
+        ${camera ? '<button type="button" class="button button-ghost" data-open-photo-camera aria-haspopup="dialog" hidden>Camera</button>' : ""}
         <button type="button" class="button button-ghost" data-paste-photo>Paste image</button>
       </div>
+      ${camera ? `<dialog class="photo-camera-dialog" data-photo-camera aria-labelledby="${cameraTitleId}">
+        <h2 id="${cameraTitleId}">Camera</h2>
+        <p data-camera-opening role="status">Opening camera…</p>
+        <video muted playsinline hidden></video>
+        <div class="photo-controls">
+          <button type="button" class="button button-primary" data-capture-photo disabled>Take photo</button>
+          <button type="button" class="button button-ghost" data-close-photo-camera autofocus>Cancel</button>
+        </div>
+      </dialog>` : ""}
       <label class="photo-url-label" for="${urlId}">Image URL</label>
       <div class="photo-url-controls">
         <input id="${urlId}" class="input" type="text" inputmode="url" autocomplete="off" placeholder="https://…" data-photo-url>
@@ -123,34 +134,128 @@ const RecipePhotos = (() => {
     });
   }
 
+  async function encodePhoto(image, width, height) {
+    const canvas = document.createElement("canvas");
+    const context = canvas.getContext("2d");
+    const originalEdge = Math.max(width, height);
+    let edge = Math.min(originalEdge, maxPhotoEdge);
+    let type = "image/webp";
+    while (true) {
+      const scale = edge / originalEdge;
+      canvas.width = Math.max(1, Math.round(width * scale));
+      canvas.height = Math.max(1, Math.round(height * scale));
+      context.drawImage(image, 0, 0, canvas.width, canvas.height);
+      for (const quality of [.8, .65, .5]) {
+        let photo = await encode(canvas, type, quality);
+        if (type === "image/webp" && photo?.type === "image/png") {
+          if (photo.size > 0 && photo.size <= maxPhotoBytes) return await photoDataURL(photo);
+          type = "image/jpeg";
+          photo = await encode(canvas, type, quality);
+        }
+        if (photo?.type !== type || !photo.size) throw new Error("Could not prepare that photo.");
+        if (photo.size <= maxPhotoBytes) return await photoDataURL(photo);
+      }
+      if (edge <= minPhotoEdge) throw new Error("Could not make that photo small enough.");
+      edge = Math.max(minPhotoEdge, Math.floor(edge * .75));
+    }
+  }
+
   async function convertFile(file) {
     const objectURL = URL.createObjectURL(file);
     try {
       const image = await loadImage(objectURL);
-      const canvas = document.createElement("canvas");
-      const context = canvas.getContext("2d");
-      const originalEdge = Math.max(image.naturalWidth, image.naturalHeight);
-      let edge = Math.min(originalEdge, maxPhotoEdge);
-      let type = "image/webp";
-      while (true) {
-        const scale = edge / originalEdge;
-        canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
-        canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
-        context.drawImage(image, 0, 0, canvas.width, canvas.height);
-        for (const quality of [.8, .65, .5]) {
-          let photo = await encode(canvas, type, quality);
-          if (type === "image/webp" && photo?.type === "image/png") {
-            if (photo.size > 0 && photo.size <= maxPhotoBytes) return await photoDataURL(photo);
-            type = "image/jpeg";
-            photo = await encode(canvas, type, quality);
-          }
-          if (photo?.type !== type || !photo.size) throw new Error("Could not prepare that photo.");
-          if (photo.size <= maxPhotoBytes) return await photoDataURL(photo);
-        }
-        if (edge <= minPhotoEdge) throw new Error("Could not make that photo small enough.");
-        edge = Math.max(minPhotoEdge, Math.floor(edge * .75));
-      }
+      return await encodePhoto(image, image.naturalWidth, image.naturalHeight);
     } finally { URL.revokeObjectURL(objectURL); }
+  }
+
+  function stopCameraStream(stream) {
+    stream?.getTracks().forEach(track => track.stop());
+  }
+
+  function bindCamera(picker, dialog, addPhoto, show, onChange) {
+    const devices = navigator.mediaDevices;
+    if (!devices?.enumerateDevices || !devices.getUserMedia || !dialog.showModal) return;
+    const trigger = picker.querySelector("[data-open-photo-camera]");
+    const video = dialog.querySelector("video");
+    const opening = dialog.querySelector("[data-camera-opening]");
+    const capture = dialog.querySelector("[data-capture-photo]");
+    const cancel = dialog.querySelector("[data-close-photo-camera]");
+    let closeCamera;
+
+    void devices.enumerateDevices().then(available => {
+      trigger.hidden = !available.some(device => device.kind === "videoinput");
+    }).catch(() => {});
+
+    trigger.addEventListener("click", async () => {
+      if (closeCamera || picker.inert) return;
+      let stream;
+      const observer = new MutationObserver(() => {
+        if (!dialog.isConnected) close();
+      });
+      function close() {
+        closeCamera = null;
+        observer.disconnect();
+        window.removeEventListener("pagehide", close);
+        stopCameraStream(stream);
+        video.srcObject = null;
+        dialog.close();
+        if (dialog.isConnected) onChange();
+      }
+
+      capture.disabled = true;
+      video.hidden = true;
+      opening.hidden = false;
+      show("");
+      dialog.showModal();
+      closeCamera = close;
+      observer.observe(document.body, {childList: true, subtree: true});
+      window.addEventListener("pagehide", close);
+      onChange();
+      try {
+        stream = await devices.getUserMedia({video: {facingMode: {ideal: "environment"}}});
+        if (closeCamera !== close) {
+          stopCameraStream(stream);
+          return;
+        }
+        video.srcObject = stream;
+        video.hidden = false;
+        await video.play();
+        if (closeCamera !== close) return;
+        opening.hidden = true;
+        capture.disabled = false;
+      } catch (error) {
+        if (closeCamera !== close) return;
+        close();
+        if (error.name === "NotFoundError") trigger.hidden = true;
+        show(error.name === "NotAllowedError"
+          ? "Allow camera access in your browser and try again, or choose a photo file."
+          : "Could not open the camera. Try again or choose a photo file.");
+      }
+    });
+
+    cancel.addEventListener("click", () => closeCamera?.());
+    dialog.addEventListener("close", () => {
+      if (!dialog.open) closeCamera?.();
+    });
+    dialog.addEventListener("cancel", event => {
+      event.preventDefault();
+      closeCamera?.();
+    });
+    capture.addEventListener("click", () => {
+      if (!closeCamera || !video.videoWidth || !video.videoHeight) return;
+      try {
+        const frame = document.createElement("canvas");
+        const scale = Math.min(maxPhotoEdge / Math.max(video.videoWidth, video.videoHeight), 1);
+        frame.width = Math.max(1, Math.round(video.videoWidth * scale));
+        frame.height = Math.max(1, Math.round(video.videoHeight * scale));
+        frame.getContext("2d").drawImage(video, 0, 0, frame.width, frame.height);
+        closeCamera();
+        addPhoto(frame);
+      } catch {
+        closeCamera?.();
+        show("Could not take that photo. Try again or choose a photo file.");
+      }
+    });
   }
 
   function bind(form, recipe, onChange) {
@@ -161,6 +266,7 @@ const RecipePhotos = (() => {
     const addURL = picker.querySelector("[data-add-photo-url]");
     const previews = picker.querySelector("[data-photo-previews]");
     const status = picker.querySelector("[data-photo-status]");
+    const camera = picker.querySelector("[data-photo-camera]");
     const images = (recipe?.image_paths || []).filter(Boolean);
     let busy = false;
 
@@ -281,6 +387,10 @@ const RecipePhotos = (() => {
       if (!files.length) throw new Error("Copy an image first, then try Paste image again.");
       await appendFiles(files);
     }));
+    if (camera) bindCamera(picker, camera, frame => void process(async () => {
+      const image = await encodePhoto(frame, frame.width, frame.height);
+      if (!images.includes(image)) images.push(image);
+    }), show, onChange);
     url.addEventListener("input", onChange);
     url.addEventListener("keydown", event => {
       if (event.key === "Enter") {
@@ -293,7 +403,7 @@ const RecipePhotos = (() => {
 
     return {
       snapshot: () => [...images],
-      isBusy: () => busy,
+      isBusy: () => busy || Boolean(camera?.open),
       hasPendingURL: () => Boolean(url.value.trim()),
       addPendingURL
     };
