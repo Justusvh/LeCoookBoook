@@ -171,8 +171,8 @@ const RecipeService = (() => {
     if(existing&&Object.hasOwn(existing,"human")) recipe.human=existing.human;
     else delete recipe.human;
   }
-  async function save(recipe) {
-    if(managedMode()) return saveManaged(recipe);
+  async function save(recipe,{onConfirming}={}) {
+    if(managedMode()) return saveManaged(recipe,{onConfirming});
     const shared=Boolean(token);
     const existing=getCache().find(item=>item.id===recipe.id);
     const requestedHuman=Object.hasOwn(recipe,"human")?recipe.human:undefined;
@@ -1079,7 +1079,33 @@ const RecipeService = (() => {
     const result=await managedRequest(`${managedRecipePath(recipe.id)}/publish`,{method:"POST",body:{revision:recipe.pendingRevision}});
     return updateManagedRecipe(result,{photosChanged:true});
   }
-  async function saveManaged(recipe,{deviceVote}={}) {
+  async function scriptSaveContents(recipe) {
+    const {author,creatorSub,canModify,pending,pendingRevision,image_paths,ingredients=[],steps=[],...content}=recipeContent(recipe);
+    const paths=await Promise.all((image_paths||[]).filter(Boolean).map(async path=>{
+      const upload=/^data:image\/(png|jpeg|gif|webp|avif);base64,([A-Za-z0-9+/]+={0,2})$/i.exec(path);
+      if(!upload) return path;
+      // Apps Script derives each uploaded filename from the base64 data.
+      const [,type,data]=upload;
+      const digest=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(data));
+      const key=btoa(String.fromCharCode(...new Uint8Array(digest))).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/,"");
+      const extension=type.toLowerCase();
+      return `image-${key}.${extension==="jpeg"?"jpg":extension}`;
+    }));
+    return JSON.stringify({...content,ingredients,steps,image_paths:paths},(_key,value)=>{
+      if(!value||typeof value!=="object"||Array.isArray(value)) return value;
+      // Compare structure independently of field order and empty optional fields.
+      return Object.fromEntries(Object.keys(value).sort().filter(key=>value[key]!=null).map(key=>[key,value[key]]));
+    });
+  }
+  async function checkScriptSave(body) {
+    const {recipes}=await managedRequest("/api/cookbook",{timeout:20000});
+    const candidate=recipes.find(item=>item.id===body.id&&item.canModify===true);
+    if(!candidate||Boolean(candidate.pending)!==Boolean(body.pending)) return null;
+    const saved=CookbookSettings.normalizeRecipe(candidate);
+    const [submitted,current]=await Promise.all([scriptSaveContents(body),scriptSaveContents(saved)]);
+    return submitted===current?saved:null;
+  }
+  async function saveManaged(recipe,{deviceVote,onConfirming}={}) {
     const existing=getCache().find(item=>item.id===recipe.id);
     if(existing?!canModifyRecipe(existing):!canCreateRecipe()) throw recipePermissionError("save");
     const merged=mergeRecipe(existing,recipe);
@@ -1093,12 +1119,21 @@ const RecipeService = (() => {
     const creating=!managedRecipes.some(item=>item.id===recipe.id);
     const path=creating?"/api/recipes":managedRecipePath(recipe.id);
     const session=driveSession;
-    let updated;
-    try { updated=updateManagedRecipe(await managedRequest(path,{method:creating?"POST":"PUT",body:CookbookSettings.normalizeRecipe(recipeContent(merged))}),{photosChanged:true}); }
+    const body=CookbookSettings.normalizeRecipe(recipeContent(merged));
+    let saved;
+    try { saved=await managedRequest(path,{method:creating?"POST":"PUT",body}); }
     catch(error) {
-      if(session===driveSession&&error.savedRecipe) error.savedRecipe=updateManagedRecipe(error.savedRecipe,{photosChanged:true});
-      throw error;
+      if(session===driveSession&&appsScriptMode()&&["driveRequestTimeout","recipeSaveUnconfirmed","recipeAlreadyExists"].includes(error.reason)) {
+        // A suspended browser can lose the response after Drive saves the recipe.
+        onConfirming?.();
+        saved=await checkScriptSave(body).catch(()=>null);
+      }
+      if(!saved||session!==driveSession) {
+        if(session===driveSession&&error.savedRecipe) error.savedRecipe=updateManagedRecipe(error.savedRecipe,{photosChanged:true});
+        throw error;
+      }
     }
+    const updated=updateManagedRecipe(saved,{photosChanged:true});
     const localRecipes=managedLocalRecipes();
     if(localRecipes.some(item=>item.id===updated.id)) {
       try { localStorage.setItem(MANAGED_LOCAL_KEY,JSON.stringify(localRecipes.filter(item=>item.id!==updated.id))); }

@@ -212,6 +212,34 @@ test("timed-out saves explain that the result needs checking before retry",async
   assert.equal(location.hash,"#/recipe/spinach");
 });
 
+test("an ID conflict keeps the draft and prompts the contributor to check for an earlier save",async()=>{
+  const failure=Object.assign(new Error("A recipe with this ID already exists."),{status:409,reason:"recipeAlreadyExists"});
+  const {api,form,writes}=saveWorkflow({shared:true,save:async()=>{throw failure;}});
+  await assert.rejects(api.saveManualRecipe(draft,form),/ID already exists.*check whether your recipe was already saved/);
+  assert.equal(api.recovery(draft.id).recipe.title,draft.title);
+  assert.equal(api.recipes().length,0);
+  assert.equal(writes.length,1);
+});
+
+test("a recipe with a delayed public catalog refresh completes its manual or import save",async()=>{
+  const saved={...draft,image_paths:["saved-photo.webp"]};
+  const failure=Object.assign(new Error("Public catalog refresh failed"),{
+    status:503,reason:"catalogRefreshFailed",recipeSaved:true,savedRecipe:saved
+  });
+  for(const manual of [true,false]) {
+    const {api,form,location,messages,listeners,writes}=saveWorkflow({shared:true,save:async()=>{throw failure;}});
+    if(!manual) location.hash="#/add/import";
+    const result=manual?await api.saveManualRecipe(draft,form):await api.saveAndOpen(draft,"Recipe imported",form);
+    assert.equal(result,saved);
+    assert.equal(api.recipes()[0],saved);
+    assert.equal(location.hash,"#/recipe/spinach");
+    assert.equal(api.recovery(draft.id),undefined);
+    assert.equal(listeners.has("beforeunload"),false);
+    assert.equal(writes.length,1);
+    assert.deepEqual(messages,["Recipe saved to Google Drive. The public catalog may take longer to update."]);
+  }
+});
+
 test("partial Drive saves update memory and report the issue without another Drive load",async()=>{
   for(const [reason,message] of [["recipeCacheWriteFailed",/saved to Google Drive.*local copy.*site storage/],["folderMoveFailed",/recipe was saved.*previous folder.*Save again/]]) {
     const saved={...draft,rating:5};

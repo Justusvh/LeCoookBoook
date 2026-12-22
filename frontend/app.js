@@ -958,7 +958,7 @@ const App = (() => {
         <p>Your submitted draft is available here, including its photos.</p>
         <button type="button" class="button button-ghost" id="discard-recipe-draft">Discard draft</button>
       </section>`:""}
-      ${pendingRecipeSaves.has(id)?'<p class="recipe-save-status" id="recipe-save-pending" role="status">Saving recipe…</p>':""}
+      ${pendingRecipeSaves.has(id)?`<p class="recipe-save-status" id="recipe-save-pending" role="status">${pendingRecipeSaves.get(id).status}</p>`:""}
       ${pendingReview?'<p class="recipe-save-status" role="status">Pending review. Visitors will see this version after it is approved and published.</p>':""}
       <header class="card recipe-overview ${photo?"with-photo":""}">
         <div class="recipe-summary">
@@ -1954,10 +1954,10 @@ const App = (() => {
     app.replaceChildren();
     CookMode.open(r,leaveCooking,()=>openHelp("cooking"));
   }
-  async function persistRecipe(recipe) {
+  async function persistRecipe(recipe,options) {
     const names=cuisineOptions();
     const cuisine=Inventory.originName(recipe.origin,names)||"Unspecified";
-    return await RecipeService.save({...recipe,origin:cuisine});
+    return await RecipeService.save({...recipe,origin:cuisine},options);
   }
   function rememberSavedRecipe(saved) {
     if (recipes.some(item=>item.id===saved.id)) recipes=recipes.map(item=>item.id===saved.id?saved:item);
@@ -1978,11 +1978,12 @@ const App = (() => {
     const conflict=recipeConflict(recipe,editingId);
     const saveId=conflict?.id || recipe.id || Forms.recipeId(recipe.title);
     const name=recipeNameKey(recipe.title);
-    if(pendingRecipeSaves.has(saveId)||[...pendingRecipeSaves.values()].includes(name)) {
+    if(pendingRecipeSaves.has(saveId)||[...pendingRecipeSaves.values()].some(save=>save.name===name)) {
       throw new Error("This recipe is already saving. Wait for it to finish, then try again.");
     }
     if(!approveRecipeOverwrite(conflict,recipe.title)) return false;
     const shared=driveConnected;
+    const authorization=managedAuthorization;
     if(pendingRatings.has(saveId)) throw new Error("Wait for this recipe’s rating to finish saving, then try again.");
     const previousDraft=formRecipeDrafts.get(form);
     const recovery=manualRecipeDrafts.get(saveId);
@@ -1999,7 +2000,8 @@ const App = (() => {
     const showPreview=manual&&onStartingPage()&&isCurrent();
     const detailHash=`#/recipe/${encodeURIComponent(saveId)}`;
     const draft=manual?{recipe:submitted,editingId,error:""}:null;
-    pendingRecipeSaves.set(saveId,name);
+    const saving={name,status:"Saving recipe…"};
+    pendingRecipeSaves.set(saveId,saving);
     if(draft) {
       const previousId=previousDraft?.recipe.id;
       if(previousId&&manualRecipeDrafts.get(previousId)===previousDraft) manualRecipeDrafts.delete(previousId);
@@ -2012,34 +2014,49 @@ const App = (() => {
       watchDraft();
       location.hash=detailHash;
     } else syncDraftWarning();
-    let saved;
+    let saved,notice;
     try {
-      saved=await persistRecipe(submitted);
-      rememberSavedRecipe(saved);
-      if(draft) manualRecipeDrafts.delete(saveId);
+      saved=await persistRecipe(submitted,{onConfirming:()=>{
+        saving.status="Checking whether the recipe saved…";
+        const statusId=onStartingPage()?(manual?"recipe-save-status":"import-recipe-status")
+          : location.hash===detailHash?"recipe-save-pending":null;
+        const status=statusId&&document.getElementById(statusId);
+        if(status) status.textContent=saving.status;
+      }});
     } catch(error) {
-      let explanation;
-      if(error?.recipeSaved) {
-        if(error.savedRecipe) rememberSavedRecipe(error.savedRecipe);
-        explanation=driveErrorMessage(error);
+      const confirmedRecipe=managedAuthorization===authorization&&error?.savedRecipe?.id===saveId?error.savedRecipe:undefined;
+      if(error?.reason==="catalogRefreshFailed"&&confirmedRecipe) {
+        saved=confirmedRecipe;
+        notice="Recipe saved to Google Drive. The public catalog may take longer to update.";
       } else {
-        const details=shared ? driveErrorMessage(error) : localSaveErrorMessage(error);
-        const summary=error?.reason==="driveRequestTimeout" ? "Could not confirm the save." : "Could not save the recipe.";
-        explanation=`${summary} ${details}`;
+        let explanation;
+        if(error?.recipeSaved) {
+          if(confirmedRecipe) rememberSavedRecipe(confirmedRecipe);
+          explanation=driveErrorMessage(error);
+        } else {
+          const details=shared ? driveErrorMessage(error) : localSaveErrorMessage(error);
+          const unconfirmed=error?.reason==="driveRequestTimeout"||error?.reason==="recipeSaveUnconfirmed";
+          const summary=unconfirmed ? "Could not confirm the save." : "Could not save the recipe.";
+          explanation=`${summary} ${details}`;
+        }
+        if(draft) draft.error=explanation;
+        if(!onStartingPage()&&(!draft||location.hash!==detailHash)) {
+          toast(`“${recipe.title}” — ${explanation}${draft?" Open its draft from Home to retry.":""}`);
+        }
+        void reconcileContributorError(error);
+        throw new Error(explanation+(!error?.recipeSaved&&form.isConnected?" Your changes are still here.":""));
       }
-      if(draft) draft.error=explanation;
-      if(!onStartingPage()&&(!draft||location.hash!==detailHash)) {
-        toast(`“${recipe.title}” — ${explanation}${draft?" Open its draft from Home to retry.":""}`);
-      }
-      void reconcileContributorError(error);
-      throw new Error(explanation+(!error?.recipeSaved&&form.isConnected?" Your changes are still here.":""));
     } finally {
+      if(saved) {
+        rememberSavedRecipe(saved);
+        if(draft) manualRecipeDrafts.delete(saveId);
+      }
       pendingRecipeSaves.delete(saveId);
       syncDraftWarning();
       void flushCookbookSave();
       if(!saved) refreshRecipeSaveView(detailHash);
     }
-    toast(appsScriptDrive()&&saved.pending ? "Recipe submitted for review." : shared ? `${message} to Google Drive.` : `${message} on this device. ${managedDrive()?"Sign in with Google":"Connect Drive"} and save it again to share it.`);
+    toast(notice ?? (appsScriptDrive()&&saved.pending ? "Recipe submitted for review." : shared ? `${message} to Google Drive.` : `${message} on this device. ${managedDrive()?"Sign in with Google":"Connect Drive"} and save it again to share it.`));
     if (onStartingPage()&&isCurrent()) {
       watchDraft();
       location.hash=`#/recipe/${encodeURIComponent(saved.id)}`;
@@ -2058,6 +2075,8 @@ const App = (() => {
     return Number(error?.status??error?.result?.error?.code);
   }
   function driveErrorMessage(error) {
+    if(error?.reason==="recipeAlreadyExists") return "A recipe with this ID already exists. Open the cookbook in a new tab and check whether your recipe was already saved before trying again.";
+    if(error?.reason==="recipeSaveUnconfirmed") return "Open the cookbook in a new tab and check whether your recipe was already saved before trying again.";
     const status=driveErrorStatus(error);
     if(managedDrive()) {
       if(status===401&&managedAuthorization) { void expireManagedConnection(); return sessionExpiredMessage(); }

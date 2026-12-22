@@ -176,15 +176,35 @@ const CookbookConnection = (() => {
   }
 
   async function scriptRequest(action, fields, {binary=false,timeout=90000}={}) {
-    const signal = AbortSignal.timeout(timeout);
+    const recipeWrite = action === "create" || action === "update";
+    const controller = recipeWrite ? new AbortController() : null;
+    const signal = controller?.signal ?? AbortSignal.timeout(timeout);
+    const deadline = Date.now() + timeout;
+    const abortWhenOverdue = () => {
+      if (Date.now() >= deadline) controller.abort();
+    };
+    let timer;
+    if (recipeWrite) {
+      timer = setTimeout(() => controller.abort(), timeout);
+      // The active-time timeout can pause while the phone or browser tab is suspended.
+      window.addEventListener("pageshow", abortWhenOverdue);
+      document.addEventListener("visibilitychange", abortWhenOverdue);
+    }
     try {
       // A simple POST can follow the ContentService redirect without cookies or a preflight.
       const response = await fetch(scriptURL(), {
         method:"POST", headers:{"Content-Type":"text/plain;charset=UTF-8"},
         body:JSON.stringify({action,...fields}), credentials:"omit", redirect:"follow", cache:"no-store", signal
       });
-      if (!response.ok) throw responseError(response.status, {});
-      const result = await response.json().catch(() => { throw new Error("Apps Script did not return cookbook data. Check the deployment and try again."); });
+      if (!response.ok) {
+        const reason = recipeWrite && response.status >= 500 ? "recipeSaveUnconfirmed" : undefined;
+        throw responseError(response.status, {reason});
+      }
+      const result = await response.json().catch(() => {
+        const error = new Error("Apps Script did not return cookbook data. Check the deployment and try again.");
+        if (recipeWrite) error.reason = "recipeSaveUnconfirmed";
+        throw error;
+      });
       if (result?.ok !== true) throw responseError(result?.status || 500, result || {});
       if (!binary) return result.data;
       const {mimeType,base64} = result.data || {};
@@ -194,13 +214,23 @@ const CookbookConnection = (() => {
       return new Blob([Uint8Array.from(atob(base64), character => character.charCodeAt(0))], {type:mimeType});
     } catch (error) {
       if (signal.aborted) throw Object.assign(new Error(timeout < 90000 ? "The public cookbook took too long to respond." : "Apps Script took too long to respond. Check whether your change was saved before retrying."), {reason:"driveRequestTimeout"});
-      if (error instanceof TypeError) throw new Error("Could not reach Apps Script. Check your connection and try again.");
+      if (error instanceof TypeError) {
+        const unavailable = new Error("Could not reach Apps Script. Check your connection and try again.");
+        if (recipeWrite) unavailable.reason = "recipeSaveUnconfirmed";
+        throw unavailable;
+      }
       throw error;
+    } finally {
+      if (recipeWrite) {
+        clearTimeout(timer);
+        window.removeEventListener("pageshow", abortWhenOverdue);
+        document.removeEventListener("visibilitychange", abortWhenOverdue);
+      }
     }
   }
 
-  function routeScriptRequest(path, {token, method, body, binary}) {
-    const send = (action, fields) => scriptRequest(action, {token,...fields}, {binary});
+  function routeScriptRequest(path, {token, method, body, binary, timeout}) {
+    const send = (action, fields) => scriptRequest(action, {token,...fields}, {binary,timeout});
     if (path === "/auth/exchange") return scriptRequest("exchange", body);
     if (path === "/auth/logout") return send("logout");
     if (path === "/api/cookbook") return token ? send("list") : loadPublicCatalog();
@@ -220,11 +250,11 @@ const CookbookConnection = (() => {
     return method === "DELETE" ? send("remove", {id}) : send("update", {id,recipe:body});
   }
 
-  async function request(path, {token, method="GET", body, binary=false}={}) {
-    if (appsScriptMode()) return routeScriptRequest(path, {token,method,body,binary});
+  async function request(path, {token, method="GET", body, binary=false, timeout=90000}={}) {
+    if (appsScriptMode()) return routeScriptRequest(path, {token,method,body,binary,timeout});
     const url = endpoint(path);
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 90000);
+    const timer = setTimeout(() => controller.abort(), timeout);
     try {
       const response = await fetch(url, {
         method, credentials:"omit", cache:"no-store", redirect:"error", signal:controller.signal,
@@ -241,7 +271,7 @@ const CookbookConnection = (() => {
       if (controller.signal.aborted) throw Object.assign(new Error("The cookbook server took too long to respond. Check whether your change was saved before retrying."), {reason:"driveRequestTimeout"});
       if (error instanceof TypeError) throw new Error("Could not reach the cookbook server. Check your connection and try again.");
       throw error;
-    } finally { clearTimeout(timeout); }
+    } finally { clearTimeout(timer); }
   }
 
   function validSession(session) {

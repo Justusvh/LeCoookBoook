@@ -18,13 +18,13 @@ function storage() {
   return {getItem:key=>entries.get(key)??null,setItem:(key,value)=>entries.set(key,String(value)),removeItem:key=>entries.delete(key)};
 }
 
-function page({search="", hash="#/recipe/a%20b", appsScriptUrl="", sessionStorage=storage(), localStorage=storage(), caches, render, fetchImpl=async()=>{throw new Error("Unexpected request");}}={}) {
+function page({search="", hash="#/recipe/a%20b", appsScriptUrl="", sessionStorage=storage(), localStorage=storage(), caches, render, now=Date.now, fetchImpl=async()=>{throw new Error("Unexpected request");}}={}) {
   const navigations = [];
   const location = new URL(frontend+search+hash);
   location.assign = url => navigations.push(url);
-  const window = {LECOOOKBOOOK_CONFIG:{googleAuthBackendUrl:backend,appsScriptUrl},caches,isSecureContext:true,addEventListener(){},removeEventListener(){}};
+  const window = Object.assign(new EventTarget(),{LECOOOKBOOOK_CONFIG:{googleAuthBackendUrl:backend,appsScriptUrl},caches,isSecureContext:true});
   const scripts = ["inventory.js","cookbookSettings.js","cookbookConnection.js","recipeService.js"].map(source);
-  const browser = {};
+  const browser = {document:new EventTarget()};
   if(render) {
     scripts.push(source("driveOAuthCache.js"),source("recipeUnits.js"),source("forms.js"),source("app.js").replace("  function route() {",`  function route() {
     render({recipes,canAdd:canAddRecipe(),signInLabel:driveButtonLabel()});
@@ -33,16 +33,16 @@ function page({search="", hash="#/recipe/a%20b", appsScriptUrl="", sessionStorag
     browser.render = render;
     browser.setTimeout = ()=>0;
     browser.matchMedia = ()=>({matches:false});
-    browser.document = {
+    Object.assign(browser.document,{
       baseURI:location.href,
-      addEventListener(){},
       getElementById:id=>id==="toast-region"?{appendChild(){}}:null,
       createElement:()=>({}),
       documentElement:{dataset:{},style:{setProperty(){},removeProperty(){}}}
-    };
+    });
   }
   const context = runInNewContext(`${scripts.join("\n")}\n({connection:CookbookConnection,recipes:RecipeService,inventory:Inventory,app:typeof App==="undefined"?null:App})`,{
     window,location,history:{state:{},replaceState(_state,_title,url){ location.href=new URL(url,location).href; }},
+    Date:class extends Date { static now() { return now(); } },
     crypto:webcrypto,btoa,atob,Blob,Response,TextEncoder,URL,URLSearchParams,AbortController,AbortSignal,setTimeout,clearTimeout,sessionStorage,localStorage,fetch:fetchImpl,
     ...browser
   });
@@ -717,6 +717,71 @@ test("managed reader loads and forgets shared recipes, while device-only recipes
   await recipes.save({id:"local",title:"Edited locally"});
   assert.equal(recipes.getCache().find(recipe=>recipe.id==="local").title,"Edited locally");
   assert.equal(requests.length,1);
+});
+
+test("a recipe save interrupted by phone sleep checks Drive and confirms the saved snapshot",async()=>{
+  let time=Date.now(), saved, writeSignal;
+  const actions=[];
+  const photo="AQID";
+  const {recipes,document}=page({appsScriptUrl,now:()=>time,fetchImpl:async(_url,options)=>{
+    const request=JSON.parse(options.body);
+    actions.push(request.action);
+    if(request.action==="publicCatalog") return ok(publicCatalog([],[]));
+    assert.equal(request.token,token);
+    if(request.action==="list") return ok(publicCatalog(saved?[saved]:[],[]));
+    assert.equal(request.action,"create");
+    const {ingredients,steps,...content}=request.recipe;
+    saved={ingredients,steps,...content,canModify:true,rating:5,
+      image_paths:[`image-${createHash("sha256").update(photo).digest("base64url")}.jpg`]};
+    delete saved.pot_count;
+    writeSignal=options.signal;
+    return new Promise((_resolve,reject)=>{
+      writeSignal.addEventListener("abort",()=>reject(writeSignal.reason),{once:true});
+    });
+  }});
+  await recipes.initManaged({token,actor:{role:"writer"}});
+  actions.length=0;
+  const draft={id:"tagine",title:"Tagine",pot_count:null,ingredients:[{name:"Lamb",quantity:"500 g"}],
+    steps:[{action:"Brown the lamb"}],image_paths:[`data:image/jpeg;base64,${photo}`]};
+  let checks=0;
+  const saving=recipes.save(draft,{onConfirming:()=>checks++});
+  time+=60000;
+  document.dispatchEvent(new Event("visibilitychange"));
+  assert.equal(writeSignal.aborted,false);
+  time+=31000;
+  document.dispatchEvent(new Event("visibilitychange"));
+  assert.equal(writeSignal.aborted,true);
+  assert.deepEqual(plain(await saving),saved);
+  assert.deepEqual(plain(recipes.getCache()),[saved]);
+  assert.deepEqual(actions,["create","list"]);
+  assert.equal(checks,1);
+});
+
+test("an ID conflict checks the submitted version and preserves a real conflict without overwriting",async()=>{
+  for(const matches of [true,false]) {
+    let found;
+    const actions=[];
+    const {recipes}=page({appsScriptUrl,fetchImpl:async(_url,options)=>{
+      const request=JSON.parse(options.body);
+      actions.push(request.action);
+      if(request.action==="publicCatalog") return ok(publicCatalog([],[]));
+      if(request.action==="list") return ok(publicCatalog(found?[found]:[],[]));
+      assert.equal(request.action,"create");
+      found={...request.recipe,canModify:true};
+      if(!matches) found.steps=[{action:"Deep fry the lamb"}];
+      return response({ok:false,status:409,reason:"recipeAlreadyExists",message:"A recipe with this ID already exists."});
+    }});
+    await recipes.initManaged({token,actor:{role:"writer"}});
+    actions.length=0;
+    const saving=recipes.save({id:"tagine",title:"Tagine",ingredients:[],
+      steps:[{action:"Brown the lamb"}],image_paths:[]});
+    if(matches) assert.deepEqual(plain(await saving),found);
+    else {
+      await assert.rejects(saving,{status:409,reason:"recipeAlreadyExists"});
+      assert.equal(recipes.getCache().length,0);
+    }
+    assert.deepEqual(actions,["create","list"]);
+  }
 });
 
 test("managed save uses explicit create and update routes and preserves backend authorization errors",async()=>{
