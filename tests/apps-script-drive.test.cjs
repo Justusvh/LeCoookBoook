@@ -100,6 +100,7 @@ function fixture() {
     },
     CacheService:{getScriptCache:() => ({
       putAll(values) { for (const [key, value] of Object.entries(values)) cached.set(key, value); },
+      put:(key, value) => cached.set(key, value),
       get:key => cached.get(key) || null
     })},
     PropertiesService:{getScriptProperties:() => ({
@@ -402,6 +403,47 @@ test("contributors add public recipes and can change only recipes they created",
   denied(() => f.storage.remove(other, input.id, config), 403, "recipeOwnedByAnotherAuthor");
   assert.deepEqual(plain(f.storage.remove(renamedWriter, input.id, config)), {publishedChanged:true, recipe:null});
   assert.equal(f.storage.exportCatalog(config).recipes.length, 0);
+});
+
+test("new saves reuse verified recipe IDs and inspect current Drive files for duplicate IDs", () => {
+  const f = fixture();
+  const legacy = f.put("legacy-file", "cookbook", "legacy.json", {id:"old", title:"Legacy"});
+  const readBlob = legacy.getBlob.bind(legacy);
+  let reads = 0;
+  legacy.getBlob = () => { reads++; return readBlob(); };
+  f.storage.exportCatalog(config);
+  assert.equal(reads, 1);
+
+  assert.equal(f.storage.create(writer, {id:"salad", title:"Salad"}, config).id, "salad");
+  denied(() => f.storage.create(other, {id:"old", title:"Another"}, config), 409, "recipeAlreadyExists");
+  assert.equal(reads, 1);
+
+  legacy.setContent(JSON.stringify({id:"new", title:"Legacy"}));
+  denied(() => f.storage.create(writer, {id:"new", title:"New"}, config), 409, "recipeAlreadyExists");
+  assert.equal(reads, 2);
+  f.put("out-of-app-save", "cookbook", "new-file.json", {id:"fresh", title:"Fresh"});
+  denied(() => f.storage.create(writer, {id:"fresh", title:"Fresh"}, config), 409, "recipeAlreadyExists");
+  legacy.parent = "outside";
+  assert.equal(f.storage.create(writer, {id:"new", title:"New"}, config).id, "new");
+  assert.equal(reads, 2);
+});
+
+test("photo metadata from a new save matches a fresh public Drive scan", () => {
+  const f = fixture();
+  const input = {id:"salad", title:"Salad", image_paths:[dataPhoto, dataPhoto]};
+  let photoAssets;
+  const saved = f.storage.create(writer, input, config, (recipe, assets) => {
+    assert.deepEqual(plain(recipe.image_paths), [assets[0].name, assets[0].name]);
+    photoAssets = plain(assets);
+  });
+  const {key, name} = photoAssets[0];
+  assert.equal(photoAssets.length, 1);
+  const root = f.items.get("cookbook");
+  const getFiles = root.getFiles;
+  root.getFiles = () => { throw new Error("The indexed photo should not need a catalog scan"); };
+  assert.deepEqual(plain(f.storage.exportPhoto(config, saved.id, name, key)), {mimeType:"image/png", base64:png.toString("base64")});
+  root.getFiles = getFiles;
+  assert.deepEqual(plain(f.storage.exportCatalog(config).assets), photoAssets);
 });
 
 test("account ratings replace the voter's score and expose only a rounded average, count and the viewer's vote", () => {

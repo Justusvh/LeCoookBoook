@@ -1,5 +1,5 @@
 const assert = require("node:assert/strict");
-const {webcrypto} = require("node:crypto");
+const {createHash,webcrypto} = require("node:crypto");
 const {readFileSync} = require("node:fs");
 const {test} = require("node:test");
 const vm = require("node:vm");
@@ -153,7 +153,7 @@ function fakeDrive(timers={setTimeout,clearTimeout}) {
     const context = vm.createContext({
       window:{LECOOOKBOOOK_CONFIG:{googleDriveFolderId:rootId}},
       localStorage:{getItem:key=>storage.get(key)??null,setItem:(key,value)=>storage.set(key,value)},
-      fetch,Blob,URL:FixtureURL,URLSearchParams,crypto:webcrypto,console,Intl,AbortController,
+      fetch,Blob,URL:FixtureURL,URLSearchParams,crypto:webcrypto,console,Intl,AbortController,TextEncoder,btoa,atob,
       setTimeout:timers.setTimeout,clearTimeout:timers.clearTimeout
     });
     vm.runInContext(`${inventorySource}\n${cookbookSettingsSource}\n${source}\nglobalThis.testService = RecipeService;`,context,{filename:"recipeService.js"});
@@ -769,6 +769,54 @@ test("managed device-only upload checks contributor access and preserves the loc
   assert.deepEqual(uploads.map(item=>[item.id,item.image_paths[0]]),[[local.id,imageURL],[local.id,imageURL]]);
   assert.equal(service.isDeviceOnlyRecipe(local.id),false);
   assert.equal(JSON.parse(storage.get("lecoookboook.managed-local-recipes.v1")).some(item=>item.id===local.id),false);
+});
+
+test("an Apps Script save reuses confirmed upload bytes until the next catalog version", async () => {
+  const {service,context,objectURLs} = fakeDrive();
+  context.window.LECOOOKBOOOK_CONFIG.appsScriptUrl="https://script.google.com/macros/s/test/exec";
+  const bytes=Buffer.from([1,2,3]);
+  const base64=bytes.toString("base64");
+  const uploadedName=`image-${createHash("sha256").update(base64).digest("base64url")}.jpg`;
+  const draft=recipe("saved-photo",{image_paths:[`data:image/jpeg;base64,${base64}`,"data:image/webp;base64,BAUG"]});
+  const saved=recipe(draft.id,{canModify:true,image_paths:["existing.webp",uploadedName]});
+  const asset={recipeId:saved.id,name:uploadedName,key:"k".repeat(43),mimeType:"image/jpeg"};
+  let catalog={recipes:[],settings:{},assets:[]};
+  let reads=0;
+  context.CookbookConnection={
+    loadPublicCatalog:async()=>catalog,
+    async request(path,{method,body}) {
+      if(path==="/api/cookbook") return catalog;
+      assert.equal(path,"/api/recipes");
+      assert.equal(method,"POST");
+      assert.deepEqual(Array.from(body.image_paths),draft.image_paths);
+      return saved;
+    },
+    async loadPublicPhoto(photo) {
+      assert.equal(photo,asset);
+      reads++;
+      return new Blob(["changed in Drive"],{type:asset.mimeType});
+    }
+  };
+  await service.initManaged({token:"writer-session",actor:{role:"writer"}});
+  await service.save(draft);
+
+  const preview=service.imageSource(saved.id,uploadedName);
+  assert.match(preview,/^blob:/);
+  assert.deepEqual(Buffer.from(await (await fetch(preview)).arrayBuffer()),bytes);
+  assert.equal(await service.loadRecipeImage(saved.id,uploadedName),preview);
+  assert.equal(service.imageSource(saved.id,"existing.webp"),"");
+  assert.equal(reads,0);
+
+  catalog={...catalog,recipes:[saved],assets:[asset]};
+  await service.list();
+  assert.equal(service.imageSource(saved.id,uploadedName),"");
+  assert.ok(objectURLs.revoked.includes(preview));
+  const current=await service.loadRecipeImage(saved.id,uploadedName);
+  assert.notEqual(current,preview);
+  assert.equal(await (await fetch(current)).text(),"changed in Drive");
+  service.disconnectDrive();
+  assert.ok(objectURLs.revoked.includes(current));
+  assert.equal(service.imageSource(saved.id,uploadedName),"");
 });
 
 test("shared recipe JSON includes a stable author and only that author can modify or delete it", async () => {

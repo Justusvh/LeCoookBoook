@@ -43,7 +43,7 @@ Run this in Bash with `curl` and `jq`. The output is the public catalog's `data`
 
 `--data-binary` sends the anonymous POST. `--location` follows the Apps Script response redirect. The response contains published recipes, settings, and photo metadata. Reading drafts and editing recipes require an authorized cookbook session. Raw Drive files require separate Drive access.
 
-Apps Script caches the public catalog and updates it when a recipe changes through the app. A cold cache or a save that adds a new photo can trigger a fresh Drive scan. Edits made directly in Drive can take up to 15 minutes to appear. [Apps Script quotas](https://developers.google.com/apps-script/guides/services/quotas)
+Apps Script caches the public catalog and updates it when a recipe changes through the app, including newly uploaded photos. A cold cache can trigger a fresh Drive scan. Edits made directly in Drive can take up to 15 minutes to appear. [Apps Script quotas](https://developers.google.com/apps-script/guides/services/quotas)
 
 For measurement audits, compare each stored quantity with its Metric and Imperial rendering using `RecipeUnits.formatRecipeQuantity(quantity, system, 1, ingredient)`. Use the headless Node setup in the [unit tests](../tests/recipe-units.test.cjs) so the formatter has the ingredient catalogue available. Compare quantities in prep notes and steps with the ingredient list. Dry or unknown ingredients can retain cups in both modes when the catalogue has no weight reference.
 

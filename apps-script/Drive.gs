@@ -4,6 +4,7 @@ const AppsScriptDrive = (() => {
   const compactRecipePhotoBytes = 128 * 1024; // Matches the upload budget in frontend/recipePhotos.js.
   const settingsName = "cookbook-settings.json";
   const recordName = "contribution.json";
+  const recipeIdCacheSeconds = 15 * 60;
   const visitorFolderName = "visitor-analytics";
   const visitorIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
   const visitorShardName = /^visitors-([0-9a-f])\.json$/;
@@ -178,8 +179,8 @@ const AppsScriptDrive = (() => {
     return mime === "application/json" || (["text/plain", "application/octet-stream"].includes(mime) && /\.json$/i.test(file.getName()));
   }
 
-  function readJson(file) {
-    if (file.getSize() > maxDocument) return null;
+  function readJson(file, size = file.getSize()) {
+    if (size > maxDocument) return null;
     try { return JSON.parse(file.getBlob().getDataAsString("UTF-8")); }
     catch (error) {
       if (error instanceof SyntaxError) return null;
@@ -200,33 +201,84 @@ const AppsScriptDrive = (() => {
     return items[0] || null;
   }
 
-  function scan(root, privateFolderId) {
-    const records = new Map();
+  function* recipeFiles(root, privateFolderId) {
+    const rootId = root.getId();
     const seen = new Set();
-    function visit(folder) {
-      if (folder.getId() === privateFolderId) {
+    function* visit(folder) {
+      const id = folder.getId();
+      if (id === privateFolderId) {
         throw failure(503, "storageNotConfigured", "Move the private contributions folder outside the cookbook.");
       }
-      if (seen.has(folder.getId())) return;
-      seen.add(folder.getId());
+      if (seen.has(id)) return;
+      seen.add(id);
       const files = live(folder.getFiles()).filter(jsonFile);
       files.sort((a, b) => Number(b.getName() === "recipe.json") - Number(a.getName() === "recipe.json")
         || a.getName().localeCompare(b.getName()) || a.getId().localeCompare(b.getId()));
       for (const file of files) {
-        if (folder.getId() === root.getId() && file.getName() === settingsName) continue;
-        const recipe = readJson(file);
-        if (!isRecipe(recipe)) continue;
-        const locations = records.get(recipe.id) || [];
-        locations.push({recipe, folder, file});
-        records.set(recipe.id, locations);
+        if (id !== rootId || file.getName() !== settingsName) yield {folder, file};
       }
       const subfolders = live(folder.getFolders());
       subfolders.sort((a, b) => a.getName().localeCompare(b.getName()) || a.getId().localeCompare(b.getId()));
       for (const child of subfolders) {
-        if (folder.getId() !== root.getId() || child.getName() !== "backgrounds") visit(child);
+        if (id !== rootId || child.getName() !== "backgrounds") yield* visit(child);
       }
     }
-    visit(root);
+    yield* visit(root);
+  }
+
+  function cacheRecipeIds(root, entries) {
+    try { CacheService.getScriptCache().put(`cookbook-recipe-ids:${root.getId()}`, JSON.stringify(entries), recipeIdCacheSeconds); }
+    catch { /* Create can still inspect the current recipe documents. */ }
+  }
+
+  function readRecipeIds(root) {
+    try {
+      const entries = JSON.parse(CacheService.getScriptCache().get(`cookbook-recipe-ids:${root.getId()}`) || "null");
+      return object(entries) ? entries : {};
+    } catch { return {}; }
+  }
+
+  function inspectRecipeId(file, entries, cached) {
+    const fileId = file.getId();
+    const updated = file.getLastUpdated().getTime();
+    const size = file.getSize();
+    const prior = cached && has(cached, fileId) ? cached[fileId] : null;
+    if (Array.isArray(prior) && prior[0] === updated && prior[1] === size) {
+      entries[fileId] = prior;
+      return {id:prior[2]};
+    }
+    const recipe = readJson(file, size);
+    const id = isRecipe(recipe) ? recipe.id : null;
+    entries[fileId] = [updated, size, id];
+    return {id, recipe};
+  }
+
+  function countRecipeId(root, id, privateFolderId) {
+    const cached = readRecipeIds(root);
+    const entries = Object.create(null);
+    let matches = 0;
+    // Enumerate current files on every create. Reuse an ID only when its file still matches the cached metadata.
+    for (const {file} of recipeFiles(root, privateFolderId)) {
+      if (inspectRecipeId(file, entries, cached).id === id) matches++;
+    }
+    const fileIds = Object.keys(entries);
+    if (fileIds.length !== Object.keys(cached).length || fileIds.some(fileId => entries[fileId] !== cached[fileId])) {
+      cacheRecipeIds(root, entries);
+    }
+    return matches;
+  }
+
+  function scan(root, privateFolderId, rememberIds = false) {
+    const records = new Map();
+    const entries = rememberIds ? Object.create(null) : null;
+    for (const {folder, file} of recipeFiles(root, privateFolderId)) {
+      const recipe = entries ? inspectRecipeId(file, entries).recipe : readJson(file);
+      if (!isRecipe(recipe)) continue;
+      const locations = records.get(recipe.id) || [];
+      locations.push({recipe, folder, file});
+      records.set(recipe.id, locations);
+    }
+    if (entries) cacheRecipeIds(root, entries);
     return records;
   }
 
@@ -455,17 +507,24 @@ const AppsScriptDrive = (() => {
     return {paths, uploads};
   }
 
+  function namedImages(folder, name) {
+    if (!folder || !text(name) || !assetName.test(name)) return [];
+    return live(folder.getFilesByName(name)).filter(file => has(formats, file.getMimeType()) && file.getSize() <= maxPhoto);
+  }
+
   function namedImage(folder, name) {
-    if (!folder || !text(name) || !assetName.test(name)) return null;
-    const files = live(folder.getFilesByName(name)).filter(file => has(formats, file.getMimeType()) && file.getSize() <= maxPhoto);
+    const files = namedImages(folder, name);
     return files.length === 1 ? files[0] : null;
   }
 
   function writeNewImage(folder, name, create) {
-    if (namedImage(folder, name)) return;
+    const existing = namedImages(folder, name);
+    if (existing.length) return existing.length === 1 ? existing[0] : null;
     // Older recipes can share a folder and reference the same photo name.
-    withDriveWrite("photo", JSON.stringify([folder.getId(), name]), () => {
-      if (!namedImage(folder, name)) create();
+    return withDriveWrite("photo", JSON.stringify([folder.getId(), name]), () => {
+      const current = namedImages(folder, name);
+      if (current.length) return current.length === 1 ? current[0] : null;
+      return create();
     }, "Another save is uploading this photo. Wait a moment and try again.", sharedDriveWriteWait);
   }
 
@@ -500,12 +559,14 @@ const AppsScriptDrive = (() => {
     const {paths, uploads} = imagesFor(input.image_paths, original?.image_paths);
     recipe.image_paths = paths;
     const folder = pending ? entry.folder : location?.folder || updatedLocation(root, recipe);
+    const photos = new Map();
     for (const {name, bytes, mime} of uploads) {
-      writeNewImage(folder, name, () => folder.createFile(Utilities.newBlob(bytes, mime, name)));
+      if (!photos.has(name)) photos.set(name, writeNewImage(folder, name, () => folder.createFile(Utilities.newBlob(bytes, mime, name))));
     }
-    if (pending) return writePendingRecipe(actor, entry, recipe);
-    writeJson(folder, location?.file, `${slug(recipe.title)}.json`, recipe);
-    return visible(recipe, {actor, canModify:true});
+    if (pending) return {saved:writePendingRecipe(actor, entry, recipe)};
+    const file = writeJson(folder, location?.file, `${slug(recipe.title)}.json`, recipe);
+    const saved = visible(recipe, {actor, canModify:true});
+    return {saved, assets:savedPhotoAssets(recipe.id, file, folder, photos)};
   }
 
   function sharedFolder(parent, name, message, busyMessage = "Another save is setting up this recipe folder. Wait a moment and try again.") {
@@ -552,18 +613,26 @@ const AppsScriptDrive = (() => {
     if (!validId(id)) throw invalid("A recipe needs a valid ID.");
     return recipeWrite(id, () => {
       const {root, drafts} = targets(config);
-      const matches = scan(root).get(id) || [];
-      if (matches.length > 1) throw conflict("Resolve duplicate recipes before editing this ID.");
-      const location = matches[0];
       const prior = recordFor(drafts, id);
-      if (creating && (location || prior?.record?.pending)) throw failure(409, "recipeAlreadyExists", "A recipe with this ID already exists.");
+      let location;
+      if (creating) {
+        const matches = countRecipeId(root, id, config.draftsFolderId);
+        if (matches > 1) throw conflict("Resolve duplicate recipes before editing this ID.");
+        if (matches || prior?.record?.pending) throw failure(409, "recipeAlreadyExists", "A recipe with this ID already exists.");
+      } else {
+        const matches = scan(root).get(id) || [];
+        if (matches.length > 1) throw conflict("Resolve duplicate recipes before editing this ID.");
+        [location] = matches;
+      }
       if (!creating && !seesPending(actor, prior)) {
         if (!location) throw missing();
         if (!canModifyPublished(actor, location, prior)) throw creatorRequired();
       }
       rateLimit(actor);
-      return writeRecipeVersion(actor, id, input, root, location, prior);
-    }, afterWrite);
+      const {saved, assets} = writeRecipeVersion(actor, id, input, root, location, prior);
+      afterWrite?.(saved, assets);
+      return saved;
+    });
   }
 
   function publish(actor, id, config, revision, afterWrite) {
@@ -819,23 +888,41 @@ const AppsScriptDrive = (() => {
 
   function photoCacheKey(id, name, key) { return `export-${keyed(JSON.stringify([id, name, key]))}`; }
 
+  function indexRecipePhoto(id, file, folder, name, photo, index) {
+    const key = assetKey(photo);
+    index[photoCacheKey(id, name, key)] = JSON.stringify({fileId:photo.getId(), recipeFileId:file.getId(), folderId:folder.getId()});
+    return {key, recipeId:id, name, mimeType:photo.getMimeType()};
+  }
+
+  function cachePhotoIndex(index) {
+    try { CacheService.getScriptCache().putAll(index, 600); }
+    catch { /* Asset lookup can fall back to the cookbook scan. */ }
+  }
+
+  function savedPhotoAssets(id, file, folder, photos) {
+    if (!photos.size) return [];
+    try {
+      const index = {};
+      const assets = [...photos].filter(([, photo]) => photo).map(([name, photo]) => indexRecipePhoto(id, file, folder, name, photo, index));
+      cachePhotoIndex(index);
+      return assets;
+    } catch { return []; }
+  }
+
   function exportCatalog(config) {
     const root = cookbookFolder(config);
     const assets = [];
     const index = {};
-    const recipes = [...scan(root, config.draftsFolderId).values()].map(([{recipe, file, folder}]) => {
+    const recipes = [...scan(root, config.draftsFolderId, true).values()].map(([{recipe, file, folder}]) => {
       const publicCopy = visible(recipe);
       for (const name of new Set(publicCopy.image_paths.filter(path => assetName.test(path)))) {
         const photo = namedImage(folder, name);
         if (!photo) continue;
-        const key = assetKey(photo);
-        assets.push({key, recipeId:recipe.id, name, mimeType:photo.getMimeType()});
-        index[photoCacheKey(recipe.id, name, key)] = JSON.stringify({fileId:photo.getId(), recipeFileId:file.getId(), folderId:folder.getId()});
+        assets.push(indexRecipePhoto(recipe.id, file, folder, name, photo, index));
       }
       return publicCopy;
     });
-    try { CacheService.getScriptCache().putAll(index, 600); }
-    catch { /* Asset lookup can fall back to the cookbook scan. */ }
+    cachePhotoIndex(index);
     return {recipes, settings:readSettings(root).value, assets};
   }
 

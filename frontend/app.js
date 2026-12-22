@@ -4,7 +4,7 @@ const App = (() => {
   let recipes=[], layout="grid", recipeSort="title-asc", driveConnected=false, connectingDrive=false, filter={search:"",category:[],time:[],rating:[],cuisine:[],meat:[],pots:[]};
   let draftCheck=null, renderedHash=null, routeIndex=0, cookActionObserver=null;
   const pendingRatings=new Map();
-  const manualRecipeDrafts=new Map();
+  const submittedRecipeDrafts=new Map();
   const formRecipeDrafts=new WeakMap();
   const pendingRecipeSaves=new Map();
   const deviceUploadErrors=new Map();
@@ -168,12 +168,12 @@ const App = (() => {
     return pendingRecipeSaves.size>0||publishingOrDeletingRecipeId!==null;
   }
   function warnBeforeUnload(event) {
-    if (!pendingRecipeSaves.size&&!manualRecipeDrafts.size&&!draftCheck?.()&&!pendingAccountPreferences&&!sendingAccountPreferences&&!(pendingCookbookSave&&!pendingCookbookSave.error)) return;
+    if (!pendingRecipeSaves.size&&!submittedRecipeDrafts.size&&!draftCheck?.()&&!pendingAccountPreferences&&!sendingAccountPreferences&&!(pendingCookbookSave&&!pendingCookbookSave.error)) return;
     event.preventDefault();
     event.returnValue="";
   }
   function syncDraftWarning() {
-    if (pendingRecipeSaves.size||manualRecipeDrafts.size||draftCheck?.()||pendingAccountPreferences||sendingAccountPreferences||(pendingCookbookSave&&!pendingCookbookSave.error)) window.addEventListener("beforeunload",warnBeforeUnload);
+    if (pendingRecipeSaves.size||submittedRecipeDrafts.size||draftCheck?.()||pendingAccountPreferences||sendingAccountPreferences||(pendingCookbookSave&&!pendingCookbookSave.error)) window.addEventListener("beforeunload",warnBeforeUnload);
     else window.removeEventListener("beforeunload",warnBeforeUnload);
   }
   function watchDraft(check=null) {
@@ -335,14 +335,19 @@ const App = (() => {
 
     const hash=nextHash.slice(1);
     if(hash==="/add" || hash==="/add/import" || hash==="/add/manual") {
-      if(canAddRecipe()) renderAddRecipe(hash==="/add/manual");
-      else renderAddRecipeAccess();
+      if(canAddRecipe()) {
+        renderAddRecipe(hash==="/add/manual");
+        if(routeChanged&&!hasRouteIndex) {
+          window.scrollTo(0,0);
+          document.getElementById("add-recipe-heading").focus({preventScroll:true});
+        }
+      } else renderAddRecipeAccess();
     }
     else if(hash.startsWith("/recipe/")) {
       const parts=hash.split("/");
       const id=decodeURIComponent(parts[2]);
       const recipe=recipes.find(r=>r.id===id);
-      const draft=manualRecipeDrafts.get(id);
+      const draft=submittedRecipeDrafts.get(id);
       if(parts[3]==="edit" && (recipe||draft)) {
         if(recipeWritePending(id)) {
           toast("This recipe is still saving. You can reopen its editor when the save finishes.");
@@ -358,7 +363,10 @@ const App = (() => {
       }
       else {
         renderDetail(id);
-        if(routeChanged&&!hasRouteIndex&&(recipe||draft)) window.scrollTo(0,0);
+        if(routeChanged&&!hasRouteIndex&&(recipe||draft)) {
+          window.scrollTo(0,0);
+          if(draft||history.state?.recipeEntryMode) document.getElementById("recipe-detail-title").focus({preventScroll:true});
+        }
       }
     } else if(hash.startsWith("/cook/"))renderCook(decodeURIComponent(hash.split("/")[2]));
     else if(hash==="/shopping-list")renderShoppingList();
@@ -441,7 +449,7 @@ const App = (() => {
         ${canAdd?`<button class="button button-primary" id="add-recipe"><span aria-hidden="true">＋</span> Add Recipe</button>`:""}
       </header>
       ${renderManagedCatalogNotice()}
-      ${renderManualRecipeDrafts()}
+      ${renderSubmittedRecipeDrafts()}
       ${renderPendingReview()}
       <div class="recipe-search">
         <div class="search-toolbar">
@@ -832,7 +840,7 @@ const App = (() => {
     if(group?.dataset.recipeId!==recipe.id) return;
     const current=personalRecipeRating(recipe);
     const busy=pendingRatings.has(recipe.id);
-    const locked=recipeWritePending(recipe.id)||manualRecipeDrafts.has(recipe.id)||!RecipeService.canRateRecipe(recipe);
+    const locked=recipeWritePending(recipe.id)||submittedRecipeDrafts.has(recipe.id)||!RecipeService.canRateRecipe(recipe);
     group.querySelectorAll("[data-rating]").forEach(button=>{
       const rating=Number(button.dataset.rating);
       button.dataset.filled=String(rating<=current);
@@ -855,7 +863,7 @@ const App = (() => {
       if(!recipe||!RecipeService.canRateRecipe(recipe)) return;
       if(managedDrive()&&driveSessionExpired()) { toast(sessionExpiredMessage()); return; }
       if(rating<1||rating>5||!Number.isInteger(rating)||rating===personalRecipeRating(recipe)) return;
-      if(recipeWritePending(id)||manualRecipeDrafts.has(id)) { toast("Finish saving the recipe before rating it."); return; }
+      if(recipeWritePending(id)||submittedRecipeDrafts.has(id)) { toast("Finish saving the recipe before rating it."); return; }
       if(connectingDrive) { toast("Wait for Google Drive to finish connecting, then try again."); return; }
       if(refreshingApp) return;
       const busy=pendingRatings.has(id);
@@ -915,11 +923,11 @@ const App = (() => {
       });
     });
   }
-  function renderManualRecipeDrafts() {
-    if(!manualRecipeDrafts.size) return "";
+  function renderSubmittedRecipeDrafts() {
+    if(!submittedRecipeDrafts.size) return "";
     return `<section class="recipe-save-status recipe-save-drafts" aria-labelledby="recipe-save-drafts-heading">
       <h2 id="recipe-save-drafts-heading">Recipe drafts</h2>
-      <ul>${[...manualRecipeDrafts].map(([id,{recipe,error}])=>`<li><a href="#/recipe/${encodeURIComponent(id)}">${Forms.escapeDisplayText(recipe.title)}</a> <span>${error?"Save needs attention":"Saving…"}</span></li>`).join("")}</ul>
+      <ul>${[...submittedRecipeDrafts].map(([id,{recipe,error}])=>`<li><a href="#/recipe/${encodeURIComponent(id)}">${Forms.escapeDisplayText(recipe.title)}</a> <span>${error?"Save needs attention":"Saving…"}</span></li>`).join("")}</ul>
     </section>`;
   }
   function renderPendingReview() {
@@ -961,11 +969,13 @@ const App = (() => {
   }
   function renderDetail(id) {
     const saved=recipes.find(x=>x.id===id);
-    const draft=manualRecipeDrafts.get(id);
+    const draft=submittedRecipeDrafts.get(id);
     const r=draft?.recipe||saved;
     if(!r){renderMissingRecipe();return;}
     const canModify=saved?canModifyRecipe(saved):Boolean(draft&&canAddRecipe());
     const locked=Boolean(draft);
+    const saving=pendingRecipeSaves.get(id);
+    const entryMode=history.state?.recipeEntryMode;
     const author=managedAuthorization?.actor.role==="admin"&&canManageCookbook()&&typeof saved?.author==="string"?saved.author.trim():"";
     const pendingReview=appsScriptDrive()&&saved?.pending===true;
     const deviceOnly=Boolean(saved&&!saved.pending&&RecipeService.isDeviceOnlyRecipe(id));
@@ -984,6 +994,7 @@ const App = (() => {
         </button>
         <div class="detail-actions">
           ${canPublish?`<button type="button" class="button button-primary" id="publish-recipe" ${recipeWritePending(id)?"disabled":""}>Publish recipe</button>`:""}
+          ${(entryMode==="manual"||entryMode==="import")&&canAddRecipe()?`<a class="button button-ghost" id="add-another-recipe" href="#/add/${entryMode}">Add another recipe</a>`:""}
           <button class="button button-ghost" id="edit-detail" ${recipeWritePending(id)||!canModify?"hidden":""} ${pendingRatings.has(id)?"disabled":""}>${draft?.error?"Edit draft":"Edit"}</button>
         </div>
       </div>
@@ -992,13 +1003,13 @@ const App = (() => {
         <p>Your submitted draft is available here, including its photos.</p>
         <button type="button" class="button button-ghost" id="discard-recipe-draft">Discard draft</button>
       </section>`:""}
-      ${pendingRecipeSaves.has(id)?`<p class="recipe-save-status" id="recipe-save-pending" role="status">${pendingRecipeSaves.get(id).status}</p>`:""}
+      ${saving?`<div class="recipe-save-status recipe-save-pending" role="status"><span class="save-spinner" aria-hidden="true"></span><span id="recipe-save-pending">${saving.status}</span></div>`:""}
       ${pendingReview?'<p class="recipe-save-status" role="status">Pending review. Visitors will see this version after it is approved and published.</p>':""}
       <header class="card recipe-overview ${photo?"with-photo":""}">
         <div class="recipe-summary">
           ${photo?"":`<span class="recipe-mark" aria-hidden="true">${Forms.escapeDisplayText(r.imageEmoji||"🍽️")}</span>`}
           <div class="recipe-summary-text">
-            <h1>${Forms.escapeDisplayText(r.title)}</h1>
+            <h1 id="recipe-detail-title" tabindex="-1">${Forms.escapeDisplayText(r.title)}</h1>
             <div class="recipe-facts">
               <span class="tag">${Forms.escapeDisplayText(CookbookSettings.categoryName(r.category))}</span>
               ${length?`<span class="tag time-mention">${length}</span>`:""}
@@ -1042,7 +1053,7 @@ const App = (() => {
     document.getElementById("edit-detail").addEventListener("click",()=>location.hash=`#/recipe/${encodeURIComponent(id)}/edit`);
     document.getElementById("discard-recipe-draft")?.addEventListener("click",()=>{
       if(!confirm("Discard this recipe draft?")) return;
-      manualRecipeDrafts.delete(id);
+      submittedRecipeDrafts.delete(id);
       syncDraftWarning();
       if(saved) route();
       else location.hash="#/";
@@ -1110,7 +1121,7 @@ const App = (() => {
     const isDirty=Forms.bindEditor(recipe,{
       ...(draft?{savedRecipe}:{}),
       onCancel:()=>navigate(`#/recipe/${encodeURIComponent(recipe.id)}`),
-      onSave:(out,isCurrent,editingId)=>saveManualRecipe(out,form,{
+      onSave:(out,isCurrent,editingId)=>saveAndOpen(out,"Recipe saved",form,{
         isCurrent,editingId:draft?draft.editingId:editingId,recoveryId:draft?recipe.id:undefined
       }),
       onDraftStateChange:syncDraftWarning
@@ -1234,14 +1245,14 @@ const App = (() => {
 
     const manualDirty=Forms.bindEditor(null,{
       onCancel:()=>navigate("#/"),
-      onSave:(recipe,isCurrent,editingId)=>saveManualRecipe(recipe,manualForm,{
-        isCurrent:()=>isCurrent()&&!manualPanel.hidden&&!importDirty(),editingId
+      onSave:(recipe,isCurrent,editingId)=>saveAndOpen(recipe,"Recipe saved",manualForm,{
+        isCurrent:()=>isCurrent()&&!manualPanel.hidden&&!importDirty(),editingId,recipeEntryMode:"manual"
       }),
       onDraftStateChange:syncDraftWarning
     });
     const importDirty=RecipeImport.bind(
       (recipe,isCurrent,editingId)=>saveAndOpen(recipe,"Recipe imported",importForm,{
-        isCurrent:()=>isCurrent()&&!importPanel.hidden&&!manualDirty(),editingId
+        isCurrent:()=>isCurrent()&&!importPanel.hidden&&!manualDirty(),editingId,recipeEntryMode:"import"
       }),
       toast,syncDraftWarning,()=>recipes
     );
@@ -1287,7 +1298,7 @@ const App = (() => {
         return helpCard("Import a recipe with AI",`<ol>
           <li>Select <strong>Copy prompt</strong> and send it to your AI tool with the recipe link, text, or photos. If clipboard access is unavailable, copy the selected prompt and choose <strong>I’ve copied the prompt</strong>.</li>
           <li>Copy the complete JSON from the reply and choose <strong>Paste output</strong>. Use <strong>Paste manually or upload a file</strong> if needed, or <strong>I already have JSON</strong> to skip the prompt.</li>
-          <li>Check ingredient amounts, servings, and timing against the source. Add photos if you like, then select <strong>Import recipe</strong>. If there’s an error, correct the JSON and try again.</li>
+          <li>Check ingredient amounts, servings, and timing against the source. Add photos if you like, then select <strong>Import recipe</strong>. Correct any JSON errors and try again. The recipe opens while it saves.</li>
         </ol>${shortcuts?'<a class="button button-ghost" href="#/add">Open recipe import</a>':""}`);
       case "manual":
       case "editor":
@@ -2024,7 +2035,7 @@ const App = (() => {
     bindShell();
   }
   function renderCook(id) {
-    if(manualRecipeDrafts.has(id)) {
+    if(submittedRecipeDrafts.has(id)) {
       history.replaceState({recipeRouteIndex:routeIndex},"",`#/recipe/${encodeURIComponent(id)}`);
       route();
       return;
@@ -2059,12 +2070,15 @@ const App = (() => {
     renderDashboard();
   }
   function refreshRecipeSaveView(hash) {
-    if(renderedHash===hash&&location.hash===hash) route();
-    else refreshDashboardIfVisible();
+    if(renderedHash===hash&&location.hash===hash) {
+      const focusedId=document.activeElement?.id;
+      route();
+      if(focusedId) document.getElementById(focusedId)?.focus({preventScroll:true});
+    } else refreshDashboardIfVisible();
   }
   async function retryRecipeUpload(id) {
     if(signInBusy()||recipeWritePending(id)) return;
-    const draft=manualRecipeDrafts.get(id);
+    const draft=submittedRecipeDrafts.get(id);
     const recipe=draft?.recipe||recipes.find(item=>item.id===id);
     if(!recipe||(draft?!draft.uploadFailed:!RecipeService.isDeviceOnlyRecipe(id))) return;
     if(!canRetryRecipeUpload(id,draft)) {
@@ -2073,15 +2087,19 @@ const App = (() => {
     }
     try {
       await saveAndOpen(recipe,"Recipe uploaded",null,{
-        editingId:draft?draft.editingId:id,manual:Boolean(draft),recoveryId:draft?id:undefined,retryUpload:true
+        editingId:draft?draft.editingId:id,recoveryId:draft?id:undefined,retryUpload:true
       });
     } catch(error) { toast(error.message); }
   }
-  async function saveAndOpen(recipe,message,form,{isCurrent=()=>true,editingId,manual=false,recoveryId,retryUpload=false}={}) {
+  function openRecipeAfterSubmission(id,recipeEntryMode) {
+    location.hash=`#/recipe/${encodeURIComponent(id)}`;
+    if(recipeEntryMode) history.replaceState({recipeEntryMode},"",location.hash);
+  }
+  async function saveAndOpen(recipe,message,form,{isCurrent=()=>true,editingId,recoveryId,retryUpload=false,recipeEntryMode}={}) {
     if(connectingDrive) throw new Error("Wait for Google Drive to finish connecting, then save again.");
     if(driveSessionExpired()) throw new Error(sessionExpiredMessage());
     if(publishingOrDeletingRecipeId!==null||savingSettings) throw new Error("Wait for the current change to finish, then try again.");
-    const deviceUpload=retryUpload&&!manual;
+    const deviceUpload=retryUpload&&recoveryId===undefined;
     const conflict=retryUpload?null:recipeConflict(recipe,editingId);
     const saveId=conflict?.id || recipe.id || Forms.recipeId(recipe.title);
     const name=recipeNameKey(recipe.title);
@@ -2093,7 +2111,7 @@ const App = (() => {
     const authorization=managedAuthorization;
     if(pendingRatings.has(saveId)) throw new Error("Wait for this recipe’s rating to finish saving, then try again.");
     const previousDraft=formRecipeDrafts.get(form);
-    const recovery=manualRecipeDrafts.get(saveId);
+    const recovery=submittedRecipeDrafts.get(saveId);
     if(recovery&&recovery!==previousDraft&&recoveryId!==saveId) throw new Error("Open this recipe’s submitted draft from Home to finish its save first.");
     const startHash=location.hash;
     const onStartingPage=()=>form?.isConnected&&location.hash===startHash;
@@ -2104,30 +2122,30 @@ const App = (() => {
       if(current&&Object.hasOwn(current,field)) submitted[field]=current[field];
       else delete submitted[field];
     }
-    const showPreview=manual&&onStartingPage()&&isCurrent();
+    const showPreview=onStartingPage()&&isCurrent();
     const detailHash=`#/recipe/${encodeURIComponent(saveId)}`;
-    const draft=manual?{recipe:submitted,editingId,error:""}:null;
+    const draft=deviceUpload?null:{recipe:submitted,editingId,error:""};
     const saving={name,status:retryUpload?"Uploading recipe…":"Saving recipe…"};
     pendingRecipeSaves.set(saveId,saving);
     if(deviceUpload) deviceUploadErrors.delete(saveId);
     if(draft) {
       const previousId=previousDraft?.recipe.id;
-      if(previousId&&manualRecipeDrafts.get(previousId)===previousDraft) manualRecipeDrafts.delete(previousId);
-      if(recoveryId!==undefined) manualRecipeDrafts.delete(recoveryId);
-      manualRecipeDrafts.set(saveId,draft);
+      if(previousId&&submittedRecipeDrafts.get(previousId)===previousDraft) submittedRecipeDrafts.delete(previousId);
+      if(recoveryId!==undefined) submittedRecipeDrafts.delete(recoveryId);
+      submittedRecipeDrafts.set(saveId,draft);
       if(form) formRecipeDrafts.set(form,draft);
     }
     if(showPreview) {
       form.inert=true;
       watchDraft();
-      location.hash=detailHash;
+      openRecipeAfterSubmission(saveId,recipeEntryMode);
     } else syncDraftWarning();
     if(retryUpload) refreshRecipeSaveView(detailHash);
     let saved,notice;
     try {
       const options={onConfirming:()=>{
         saving.status="Checking whether the recipe saved…";
-        const statusId=onStartingPage()?(manual?"recipe-save-status":"import-recipe-status")
+        const statusId=onStartingPage()?(form.id==="import-recipe-form"?"import-recipe-status":"recipe-save-status")
           : location.hash===detailHash?"recipe-save-pending":null;
         const status=statusId&&document.getElementById(statusId);
         if(status) status.textContent=saving.status;
@@ -2166,7 +2184,7 @@ const App = (() => {
       if(saved) {
         rememberSavedRecipe(saved);
         deviceUploadErrors.delete(saveId);
-        if(draft) manualRecipeDrafts.delete(saveId);
+        if(draft) submittedRecipeDrafts.delete(saveId);
       }
       pendingRecipeSaves.delete(saveId);
       syncDraftWarning();
@@ -2176,12 +2194,9 @@ const App = (() => {
     toast(notice ?? (appsScriptDrive()&&saved.pending ? "Recipe submitted for review." : shared ? `${message} to Google Drive.` : `${message} on this device.`));
     if (onStartingPage()&&isCurrent()) {
       watchDraft();
-      location.hash=`#/recipe/${encodeURIComponent(saved.id)}`;
+      openRecipeAfterSubmission(saved.id,recipeEntryMode);
     } else refreshRecipeSaveView(detailHash);
     return saved;
-  }
-  function saveManualRecipe(recipe,form,options) {
-    return saveAndOpen(recipe,"Recipe saved",form,{...options,manual:true});
   }
   function localSaveErrorMessage(error) {
     if(error?.name==="QuotaExceededError") return "This browser is out of storage. Free up some space and try again.";
@@ -2450,8 +2465,8 @@ const App = (() => {
     if((driveConnected||appsScriptReader())&&!driveSessionExpired()) {
       if(!canLeaveDraft()) return;
       if(pendingAccountPreferences&&!confirm("Discard your unsynced preferences and sign out?")) return;
-      if(manualRecipeDrafts.size&&!confirm("Discard your unsaved recipe drafts and sign out?")) return;
-      manualRecipeDrafts.clear();
+      if(submittedRecipeDrafts.size&&!confirm("Discard your unsaved recipe drafts and sign out?")) return;
+      submittedRecipeDrafts.clear();
       const token=managedAuthorization.token;
       resetManagedConnection();
       watchDraft();
@@ -2462,7 +2477,7 @@ const App = (() => {
       return;
     }
     if(managedAuthorization&&!driveSessionExpired()) { await connectManagedOnLoad(null); return; }
-    if(!canLeaveDraft()||(manualRecipeDrafts.size&&!confirm("Signing in leaves this page and discards unsaved recipe drafts. Continue?"))) return;
+    if(!canLeaveDraft()||(submittedRecipeDrafts.size&&!confirm("Signing in leaves this page and discards unsaved recipe drafts. Continue?"))) return;
     connectingDrive=true;
     leavingForGoogle=true;
     updateDriveButton();

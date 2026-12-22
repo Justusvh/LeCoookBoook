@@ -334,6 +334,24 @@ test("a contributor save warms the catalog only while its underlying Drive scan 
   assert.equal(drive.exportCatalog.mock.callCount(),2);
 });
 
+test("a save can publish uploaded photos without rescanning a warm catalog", t => {
+  const {post,drive} = routes(t);
+  post({action:"publicCatalog"});
+  const recipe = {id:"new",title:"New recipe",image_paths:["new.jpg", "https://example.test/other.jpg"]};
+  const asset = {recipeId:recipe.id,name:"new.jpg",key:revision,mimeType:"image/jpeg"};
+  drive.create.mock.mockImplementation((_actor, saved, _config, afterWrite) => {
+    afterWrite(saved,[asset]);
+    return saved;
+  });
+  assert.deepEqual(post({action:"create",token,recipe}).data,recipe);
+  assert.deepEqual(post({action:"publicCatalog"}).data,{
+    assets:[asset], recipes:[{...recipe,canModify:false}], settings:{categories:["Soup"]}
+  });
+  assert.ok(post({action:"update",token,id:recipe.id,recipe:{...recipe,image_paths:[]}}).ok);
+  assert.deepEqual(post({action:"publicCatalog"}).data.assets,[]);
+  assert.equal(drive.exportCatalog.mock.callCount(),1);
+});
+
 test("saves with an unindexed photo or a concurrent revision refresh directly from Drive", t => {
   const {post,drive,fake} = routes(t);
   const catalog = {assets:[],recipes:[],settings:{categories:["Soup"]}};

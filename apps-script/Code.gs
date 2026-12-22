@@ -100,21 +100,25 @@ function cookbookPublicCatalogChanged_(config, applyChange, savedRecipe) {
   }
 }
 
-function cookbookWithPublicRecipe_(catalog, recipe) {
+function cookbookWithPublicRecipe_(catalog, recipe, savedAssets = []) {
   const {author, creatorSub, pending, pendingRevision, ratings, myRating, ...visible} = recipe;
-  const photos = new Set(catalog.assets.filter(asset => asset.recipeId === recipe.id).map(asset => asset.name));
+  const photos = new Map(catalog.assets.filter(asset => asset.recipeId === recipe.id).map(asset => [asset.name, asset]));
+  for (const asset of savedAssets) photos.set(asset.name, asset);
   if (visible.image_paths.some(name => !/^https?:\/\//i.test(name) && !photos.has(name))) return null;
   const image_paths = visible.image_paths.filter(name => /^https:\/\//i.test(name) || photos.has(name));
   const replacement = {...visible, image_paths, canModify:false};
   const recipes = catalog.recipes.some(item => item.id === recipe.id)
     ? catalog.recipes.map(item => item.id === recipe.id ? replacement : item)
     : [...catalog.recipes, replacement];
-  const assets = catalog.assets.filter(asset => asset.recipeId !== recipe.id || image_paths.includes(asset.name));
+  const assets = catalog.assets.filter(asset => asset.recipeId !== recipe.id);
+  for (const name of new Set(image_paths)) {
+    if (photos.has(name)) assets.push(photos.get(name));
+  }
   return {...catalog, recipes, assets};
 }
 
-function cookbookAfterRecipeSave_(config, recipe) {
-  if (!recipe.pending) cookbookPublicCatalogChanged_(config, catalog => cookbookWithPublicRecipe_(catalog, recipe), recipe);
+function cookbookAfterRecipeSave_(config, recipe, assets) {
+  if (!recipe.pending) cookbookPublicCatalogChanged_(config, catalog => cookbookWithPublicRecipe_(catalog, recipe, assets), recipe);
 }
 
 function cookbookReadCachedCatalog_(cache, key) {
@@ -191,7 +195,7 @@ function cookbookAction_(request, config) {
   }
   cookbookRequireContributor_(actor);
   const recipeActor = {...actor, authoritative:identity.authoritative};
-  const afterRecipeSave = saved => cookbookAfterRecipeSave_(config, saved);
+  const afterRecipeSave = (saved, assets) => cookbookAfterRecipeSave_(config, saved, assets);
   switch (action) {
     case "list": return AppsScriptDrive.list(recipeActor, config);
     case "create": return AppsScriptDrive.create(actor, recipe, config, afterRecipeSave);

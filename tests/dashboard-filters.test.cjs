@@ -46,7 +46,7 @@ function dashboard(recipes = samples(), config, {deviceOnlyIds = []} = {}) {
     querySelector:selector => [".navbar",".detail-header"].includes(selector)?{offsetHeight:64}:null,activeElement:null
   };
   const api = runInNewContext(`${dependencies}\n${instrumented}\nApp;`,{
-    document,window:{LECOOOKBOOOK_CONFIG:config,addEventListener(){}},location:{hash:"#/"},Intl,
+    document,window:{LECOOOKBOOOK_CONFIG:config,addEventListener(){}},location:{hash:"#/"},history:{state:null},Intl,
     localStorage:{getItem:key=>storage.get(key)??null,setItem:(key,value)=>storage.set(key,value)},
     RecipePhotos:{cover:()=>"",deferredCover:()=>"",bindArtwork(){}},
     RecipeService:{
