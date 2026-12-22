@@ -901,6 +901,43 @@ test("an interrupted recipe save confirms its Drive commit while another recipe 
   assert.equal(checks,1);
 });
 
+test("publication retry checks the original save receipt without resending the recipe",async()=>{
+  const draft={id:"tagine",title:"Tagine",ingredients:[],steps:[{action:"Brown the lamb"}],image_paths:[]};
+  for(const interrupted of [false,true]) {
+    let saveId,saved;
+    let confirmation="failed";
+    const calls=[];
+    const publicationFailure=()=>response({ok:false,status:503,reason:"catalogRefreshFailed",savedRecipe:saved});
+    const {recipes}=page({appsScriptUrl,fetchImpl:async(_url,options)=>{
+      const request=JSON.parse(options.body);
+      if(request.action==="publicCatalog"||request.action==="list") return ok(publicCatalog([],[]));
+      calls.push(request.action);
+      if(request.action==="confirmSave") {
+        assert.deepEqual(request,{action:"confirmSave",token,id:draft.id,saveId});
+        if(confirmation==="failed") return publicationFailure();
+        return ok(confirmation==="missing"?null:saved);
+      }
+      assert.equal(request.action,"create");
+      assert.equal(saveId,undefined,"Publication retry must not upload again.");
+      assert.match(request.saveId,recipeSaveIdPattern);
+      saveId=request.saveId;
+      saved={...request.recipe,canModify:true};
+      return interrupted?new Response("Connection lost before the recipe result arrived"):publicationFailure();
+    }});
+    await recipes.initManaged({token,actor:{role:"writer"}});
+    await assert.rejects(recipes.save(draft),error=>
+      error.reason==="catalogRefreshFailed"&&error.saveId===saveId&&error.savedRecipe.id===draft.id);
+    assert.deepEqual(plain(recipes.getCache()),[]);
+
+    confirmation="missing";
+    const retry={saveId,publicationRetry:true};
+    await assert.rejects(recipes.save(draft,retry),{reason:"publicationRecipeMissing",saveId});
+    confirmation="ready";
+    assert.equal((await recipes.save(draft,retry)).id,draft.id);
+    assert.deepEqual(calls,interrupted?["create","confirmSave","confirmSave","confirmSave"]:["create","confirmSave","confirmSave"]);
+  }
+});
+
 test("retrying an unconfirmed save checks the same operation before uploading again",async()=>{
   let saveId, saved, commitVisible=false;
   const requests=[];

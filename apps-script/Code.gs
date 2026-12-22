@@ -69,32 +69,52 @@ function cookbookRequest_(event) {
 }
 
 function cookbookCatalogKey_(config, revision = config.publicRevision) {
-  return `cookbook-public:v5:${config.driveFolderId}:${config.draftsFolderId}:${revision}`;
+  return `cookbook-public:v6:${config.driveFolderId}:${config.draftsFolderId}:${revision}`;
 }
 
-function cookbookPublicCatalogChanged_(config, applyChange, savedRecipe) {
-  try {
-    const revision = Utilities.getUuid();
-    try {
-      const cache = CacheService.getScriptCache();
-      const previous = cookbookReadCachedCatalog_(cache, cookbookCatalogKey_(config));
-      const next = previous && applyChange(previous.catalog);
-      if (next) cookbookCacheCatalog_(cache, cookbookCatalogKey_(config, revision), next, previous.scannedAt);
-    } catch { /* Readers can load the new revision from Drive if warming the cache fails. */ }
+function cookbookPublicRevision_(properties) {
+  return properties.getProperty(cookbookPublicRevisionProperty) || "initial";
+}
 
-    const lock = LockService.getScriptLock();
-    if (!lock.tryLock(25000)) throw new Error("The cookbook revision is busy.");
-    try {
-      const properties = PropertiesService.getScriptProperties();
-      const previousRevision = properties.getProperty(cookbookPublicRevisionProperty) || "initial";
-      // Only carry forward a catalog that includes every preceding acknowledged write.
-      properties.setProperty(cookbookPublicRevisionProperty, previousRevision === config.publicRevision ? revision : Utilities.getUuid());
-    } finally {
-      lock.releaseLock();
+function cookbookCatalogSlot_(revision) {
+  return /^([ab]):[A-Za-z0-9_-]+$/.exec(revision)?.[1];
+}
+
+function cookbookCommitCatalog_(config, properties, revision, catalog, retryVersion) {
+  const slot = cookbookCatalogSlot_(revision) === "a" ? "b" : "a";
+  const next = cookbookCatalogSnapshot_(catalog, `${slot}:${Utilities.getUuid()}`);
+  if (next.snapshotVersion === retryVersion) return;
+  AppsScriptDrive.writePublicSnapshot(config, slot, next);
+  // The pointer only changes after the other slot holds a complete public catalog.
+  properties.setProperty(cookbookPublicRevisionProperty, next.revision);
+  cookbookWarmCatalog_(config, next);
+}
+
+function cookbookWriteCatalogChange_(config, applyChange, rebuilt, retryPublication) {
+  return AppsScriptDrive.withPublicSnapshotWrite(config, () => {
+    const properties = PropertiesService.getScriptProperties();
+    const revision = cookbookPublicRevision_(properties);
+    const stored = cookbookReadPublishedCatalog_(config, revision);
+    let catalog = stored && applyChange(stored.catalog);
+    if (!catalog && rebuilt?.revision === revision) catalog = rebuilt.catalog;
+    if (!catalog) return false;
+    cookbookCommitCatalog_(config, properties, revision, catalog, retryPublication ? stored?.snapshotVersion : undefined);
+    return true;
+  });
+}
+
+function cookbookPublicCatalogChanged_(config, applyChange, savedRecipe, retryPublication) {
+  try {
+    if (cookbookWriteCatalogChange_(config, applyChange, null, retryPublication)) return;
+    // A missing snapshot or a legacy publish with new linked photos needs a repair scan.
+    // Scan outside the lock and only publish that result if its starting revision still matches.
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const current = cookbookConfig_();
+      const rebuilt = {revision:current.publicRevision, catalog:cookbookScanCatalog_(current)};
+      if (cookbookWriteCatalogChange_(current, applyChange, rebuilt, retryPublication)) return;
     }
+    throw new Error("The cookbook changed while repairing its catalog.");
   } catch {
-    try { CacheService.getScriptCache().remove(cookbookCatalogKey_(config)); }
-    catch { /* The old cache expires on its normal schedule. */ }
     throw Object.assign(cookbookAuthError_(503, "catalogRefreshFailed",
       "Your change was saved, but the public catalog could not refresh yet."), {savedRecipe});
   }
@@ -117,67 +137,104 @@ function cookbookWithPublicRecipe_(catalog, recipe, savedAssets = []) {
   return {...catalog, recipes, assets};
 }
 
-function cookbookAfterRecipeSave_(config, recipe, assets) {
-  if (!recipe.pending) cookbookPublicCatalogChanged_(config, catalog => cookbookWithPublicRecipe_(catalog, recipe, assets), recipe);
+function cookbookAfterRecipeSave_(config, recipe, assets, retryPublication) {
+  if (!recipe.pending) {
+    cookbookPublicCatalogChanged_(config, catalog => cookbookWithPublicRecipe_(catalog, recipe, assets), recipe, retryPublication);
+  }
 }
 
 function cookbookReadCachedCatalog_(cache, key, knownVersion) {
   try {
-    const {count, scannedAt, snapshotVersion} = JSON.parse(cache.get(key) || "{}");
+    const {count, snapshotVersion} = JSON.parse(cache.get(key) || "{}");
     if (!Number.isInteger(count) || count < 1 || count > cookbookCatalogMaxChunks ||
-        !/^[A-Za-z0-9_-]{43}$/.test(snapshotVersion) ||
-        !Number.isFinite(scannedAt) || Date.now() >= scannedAt + cookbookCatalogCacheSeconds * 1000) return null;
+        !/^[A-Za-z0-9_-]{43}$/.test(snapshotVersion)) return null;
     const keys = Array.from({length:count}, (_, index) => `${key}:${snapshotVersion}:${index}`);
     const chunks = cache.getAll(keys);
     if (keys.some(chunk => !chunks[chunk])) return null;
     if (knownVersion === snapshotVersion) return {unchanged:true, snapshotVersion};
     const bytes = Utilities.base64Decode(keys.map(chunk => chunks[chunk]).join(""));
     const blob = Utilities.ungzip(Utilities.newBlob(bytes, "application/gzip"));
-    return {catalog:JSON.parse(blob.getDataAsString("UTF-8")), scannedAt, snapshotVersion};
+    return {catalog:JSON.parse(blob.getDataAsString("UTF-8")), snapshotVersion};
   } catch {
     return null;
   }
 }
 
-function cookbookCacheCatalog_(cache, key, catalog, scannedAt) {
+function cookbookCatalogSnapshot_(catalog, revision) {
   const contents = JSON.stringify(catalog);
   const digest = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, contents, Utilities.Charset.UTF_8);
   const snapshotVersion = Utilities.base64EncodeWebSafe(digest).replace(/=+$/, "");
+  return {catalog, revision, snapshotVersion};
+}
+
+function cookbookWarmCatalog_(config, {catalog, revision, snapshotVersion}) {
   try {
-    const blob = Utilities.gzip(Utilities.newBlob(contents, "application/json"));
+    const key = cookbookCatalogKey_(config, revision);
+    const blob = Utilities.gzip(Utilities.newBlob(JSON.stringify(catalog), "application/json"));
     const packed = Utilities.base64Encode(blob.getBytes());
     const count = Math.ceil(packed.length / cookbookCatalogChunkSize);
-    if (count > cookbookCatalogMaxChunks) return snapshotVersion;
-    const entries = {[key]:JSON.stringify({count, scannedAt, snapshotVersion})};
+    if (count > cookbookCatalogMaxChunks) return;
+    const entries = {[key]:JSON.stringify({count, snapshotVersion})};
     for (let index = 0; index < count; index++) {
       const start = index * cookbookCatalogChunkSize;
       entries[`${key}:${snapshotVersion}:${index}`] = packed.slice(start, start + cookbookCatalogChunkSize);
     }
-    const secondsLeft = cookbookCatalogCacheSeconds - Math.ceil((Date.now() - scannedAt) / 1000);
-    if (secondsLeft > 0) cache.putAll(entries, secondsLeft);
-  } catch { /* Drive can still serve the current catalog if its cache is unavailable. */ }
-  return snapshotVersion;
+    CacheService.getScriptCache().putAll(entries, cookbookCatalogCacheSeconds);
+  } catch { /* The saved snapshot can still serve the current catalog. */ }
+}
+
+function cookbookScanCatalog_(config) {
+  const {recipes, settings, assets} = AppsScriptDrive.exportCatalog(config);
+  const photoNames = new Set(assets.map(photo => JSON.stringify([photo.recipeId, photo.name])));
+  return {settings, assets, recipes:recipes.map(recipe => ({
+    ...recipe,
+    image_paths:recipe.image_paths.filter(name => /^https:\/\//i.test(name) || photoNames.has(JSON.stringify([recipe.id, name])))
+  }))};
+}
+
+// Run in the editor before rollout or after a bulk edit in Drive.
+function refreshPublishedCatalog() {
+  const config = cookbookConfig_();
+  const catalog = cookbookScanCatalog_(config);
+  AppsScriptDrive.withPublicSnapshotWrite(config, () => {
+    const properties = PropertiesService.getScriptProperties();
+    const revision = cookbookPublicRevision_(properties);
+    if (revision !== config.publicRevision) {
+      throw new Error("The cookbook was published during the scan. Run refreshPublishedCatalog again.");
+    }
+    cookbookCommitCatalog_(config, properties, revision, catalog);
+  });
+}
+
+function cookbookReadPublishedCatalog_(config, revision, knownVersion) {
+  const slot = cookbookCatalogSlot_(revision);
+  if (!slot) return null;
+  try {
+    const cached = cookbookReadCachedCatalog_(CacheService.getScriptCache(), cookbookCatalogKey_(config, revision), knownVersion);
+    if (cached) return {...cached, revision};
+  } catch { /* The catalog is also available on Drive. */ }
+  const stored = AppsScriptDrive.readPublicSnapshot(config, slot);
+  if (stored?.revision !== revision) return null;
+  cookbookWarmCatalog_(config, stored);
+  return stored;
 }
 
 function cookbookPublicCatalog_(config, knownVersion) {
-  const key = cookbookCatalogKey_(config);
-  const cache = CacheService.getScriptCache();
-  let snapshot = cookbookReadCachedCatalog_(cache, key, knownVersion);
-  if (snapshot?.unchanged) return {...snapshot, catalogRevision:config.publicRevision};
-  if (!snapshot) {
-    const scannedAt = Date.now();
-    const {recipes, settings, assets} = AppsScriptDrive.exportCatalog(config);
-    const photoNames = new Set(assets.map(photo => JSON.stringify([photo.recipeId, photo.name])));
-    const catalog = {settings, assets, recipes:recipes.map(recipe => ({
-      ...recipe,
-      image_paths:recipe.image_paths.filter(name => /^https:\/\//i.test(name) || photoNames.has(JSON.stringify([recipe.id, name])))
-    }))};
-    snapshot = {catalog, snapshotVersion:cookbookCacheCatalog_(cache, key, catalog, scannedAt)};
+  let revision = config.publicRevision;
+  let snapshot;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    snapshot = cookbookReadPublishedCatalog_(config, revision, knownVersion);
+    if (snapshot) break;
+    // Two uploads may have repurposed the old slot after this request read the pointer.
+    const current = cookbookPublicRevision_(PropertiesService.getScriptProperties());
+    if (current === revision) break;
+    revision = current;
   }
+  if (!snapshot) throw cookbookAuthError_(503, "catalogUnavailable", "The published cookbook is temporarily unavailable.");
   const {catalog, snapshotVersion} = snapshot;
   if (knownVersion === undefined) return catalog;
-  if (knownVersion === snapshotVersion) return {unchanged:true, snapshotVersion, catalogRevision:config.publicRevision};
-  return {...catalog, snapshotVersion, catalogRevision:config.publicRevision};
+  if (knownVersion === snapshotVersion) return {unchanged:true, snapshotVersion, catalogRevision:revision};
+  return {...catalog, snapshotVersion, catalogRevision:revision};
 }
 
 function cookbookSessionBootstrap_(token, config) {
@@ -218,12 +275,12 @@ function cookbookAction_(request, config) {
   }
   cookbookRequireContributor_(actor);
   const recipeActor = {...actor, authoritative:identity.authoritative};
-  const afterRecipeSave = (saved, assets) => cookbookAfterRecipeSave_(config, saved, assets);
+  const afterRecipeSave = (saved, assets, retryPublication) => cookbookAfterRecipeSave_(config, saved, assets, retryPublication);
   switch (action) {
     case "list": return AppsScriptDrive.list(recipeActor, config);
     case "create": return AppsScriptDrive.create(actor, recipe, config, afterRecipeSave, saveId);
     case "update": return AppsScriptDrive.update(recipeActor, id, recipe, config, afterRecipeSave, saveId);
-    case "confirmSave": return AppsScriptDrive.confirmSave(recipeActor, id, saveId, config);
+    case "confirmSave": return AppsScriptDrive.confirmSave(recipeActor, id, saveId, config, afterRecipeSave);
     case "rate": return AppsScriptDrive.rate(recipeActor, id, request.rating, config, afterRecipeSave);
     case "remove": return AppsScriptDrive.remove(recipeActor, id, config, result => {
       if (result?.publishedChanged) cookbookPublicCatalogChanged_(config, catalog => ({

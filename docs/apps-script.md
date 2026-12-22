@@ -43,7 +43,9 @@ Run this in Bash with `curl` and `jq`. The output is the public catalog's `data`
 
 `--data-binary` sends the anonymous POST. `--location` follows the Apps Script response redirect. The response contains published recipes, settings, and photo metadata. Reading drafts and editing recipes require an authorized cookbook session. Raw Drive files require separate Drive access.
 
-Apps Script caches the public catalog and updates it when a recipe changes through the app, including newly uploaded photos. A cold cache can trigger a fresh Drive scan. Edits made directly in Drive can take up to 15 minutes to appear. [Apps Script quotas](https://developers.google.com/apps-script/guides/services/quotas)
+Apps Script keeps a compressed copy of the published catalog in the private contributions folder. If the short-lived cache is empty, the app reads the last published copy from that folder. Each publication writes to a staging file before switching which copy visitors read. Uploads for different recipes can proceed together, and their final catalog updates take turns so each update includes the recipes already published.
+
+Use the cookbook to add, edit, or remove recipes. Changes made directly in Drive appear after the owner [publishes a fresh catalog](#seed-or-republish-the-catalog) from the Apps Script editor.
 
 On refresh, the browser displays its saved public recipes and checks the catalog version before downloading a new copy. Photos missing from the browser cache load after that check. If Apps Script evicts a photo lookup, the web app reads its generated index in the private contributions folder and checks the linked recipe and photo in Drive.
 
@@ -85,7 +87,7 @@ node scripts/prepare-apps-script-release.cjs DEPLOYED_COMMIT RELEASE_COMMIT
 If the runtime matches, skip the Apps Script rollout. When it changes, the script prints a temporary directory containing the release's combined `Code.gs` and `appsscript.json`, with copies from the deployed commit in `baseline/`. Check the editor's source and manifest against the baseline and reconcile differences before applying the release. For a project with a single script file, use the combined `Code.gs`. If the project uses separate files, apply the changed files from the release commit. When the release changes the manifest, apply those changes to the deployment's manifest.
 
 1. Before updating an existing deployment, register its `COOKBOOK_FRONTEND_URL` under **Authorized redirect URIs** on the existing Google OAuth client. Confirm that the registered URI matches the script property exactly, including its trailing slash.
-2. Update the contributor Apps Script project and select **Deploy → Manage deployments → Edit → New version → Deploy** on its active web app. Include the release commit in the version description for the next rollout. Reuse the active `/exec` URL and keep the existing credentials and auth key to preserve saved sessions. [Manage Apps Script deployments](https://developers.google.com/apps-script/concepts/deployments)
+2. Save the updated contributor Apps Script source and manifest. For the first release with a saved catalog, [seed the catalog](#seed-or-republish-the-catalog) before publishing. Then select **Deploy → Manage deployments → Edit → New version → Deploy** on the active web app. Include the release commit in the version description, and reuse the active `/exec` URL, credentials, and auth key. [Manage Apps Script deployments](https://developers.google.com/apps-script/concepts/deployments)
 3. Before deploying Pages, verify the release's Apps Script `/exec` URL using the [public catalog request](#audit-published-recipes-without-the-ui). Verify that only shared recipes and their photos appear.
 4. In GitHub **Settings → Secrets and variables → Actions**, set the repository variable `COOKBOOK_CONTRIBUTOR_SCRIPT_URL` to that `/exec` URL. Set the optional `COOKBOOK_PRIVACY_POLICY_URL` to the published policy for contributor accounts. [Google OAuth branding](https://developers.google.com/identity/verification/authentication-verification)
 5. Release Pages promptly after the script checks pass. Merge the app changes to `main` or run **Deploy static content to Pages** in GitHub Actions. Reload any cookbook tabs opened before the Pages release before starting sign-in.
@@ -96,3 +98,9 @@ If the runtime matches, skip the Apps Script rollout. When it changes, the scrip
 10. On a test cookbook, note the count in **Settings → Unique visitors**. Open the cookbook signed out in a fresh browser profile and refresh the admin panel to verify the count increases by one. Reload the signed-out browser and refresh the panel again to verify the count stays the same. Update the Apps Script version with the same test Drive folders and verify the total is still available.
 
 After the live deployment works, the legacy read-only exporter and its export key are no longer needed by Pages. Retire that deployment once older clients have refreshed.
+
+## Seed or republish the catalog
+
+Run `refreshPublishedCatalog` in the Apps Script editor as the account that deploys the cookbook. Check **Executions** for a successful run. This reads the cookbook's public recipes and writes a compressed catalog in the private contributions folder. At the first rollout, verify the live catalog promptly after deployment. If the old release saved recipes between the seed and deployment, run the function again.
+
+Run the same function to publish any edits made directly in Drive or to repair the catalog. If an app upload publishes while the scan is running, rerun the function so it starts from the latest publication. In-app recipe saves publish as part of the save.

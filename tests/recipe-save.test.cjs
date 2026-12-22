@@ -360,23 +360,58 @@ test("an ID conflict keeps the draft and prompts the contributor to check for an
   assert.equal(writes.length,1);
 });
 
-test("a recipe with a delayed public catalog refresh completes its manual or import save",async()=>{
+test("a recipe saved to Drive keeps a pending publication and retries the original save",async()=>{
   const saved={...draft,image_paths:["saved-photo.webp"]};
+  const saveId="14256e4b-18d2-48f6-b620-409c48486f73";
   const failure=Object.assign(new Error("Public catalog refresh failed"),{
-    status:503,reason:"catalogRefreshFailed",recipeSaved:true,savedRecipe:saved
+    status:503,reason:"catalogRefreshFailed",recipeSaved:true,savedRecipe:saved,saveId
   });
   for(const manual of [true,false]) {
-    const {api,form,location,messages,listeners,writes}=saveWorkflow({shared:true,save:async()=>{throw failure;}});
+    const attempts=[];
+    const {api,form,location,messages,listeners,writes}=saveWorkflow({shared:true,save:async(_recipe,options)=>{
+      attempts.push([options.saveId,options.publicationRetry]);
+      if(attempts.length===1) throw failure;
+      return saved;
+    }});
     if(!manual) location.hash="#/add/import";
-    const result=manual?await api.saveAndOpen(draft,"Recipe saved",form):await api.saveAndOpen(draft,"Recipe imported",form);
-    assert.equal(result,saved);
-    assert.equal(api.recipes()[0],saved);
+    await assert.rejects(api.saveAndOpen(draft,manual?"Recipe saved":"Recipe imported",form),/saved to Google Drive.*Retry publication/);
     assert.equal(location.hash,"#/recipe/spinach");
+    assert.equal(api.recipes().length,0);
+    assert.equal(api.recovery(draft.id).attemptId,saveId);
+    assert.equal(api.recovery(draft.id).publicationPending,true);
+    assert.match(api.renderSubmittedRecipeDrafts(),/Publication pending/);
+    assert.match(api.renderRecipeSyncStatus(draft.id,false,api.recovery(draft.id)),/>Retry publication<\/button>/);
+    assert.equal(listeners.has("beforeunload"),true);
+    assert.deepEqual(messages,[]);
+
+    await api.retryRecipeUpload(draft.id);
+    assert.deepEqual(attempts,[[undefined,false],[saveId,true]]);
+    assert.equal(api.recipes()[0],saved);
     assert.equal(api.recovery(draft.id),undefined);
     assert.equal(listeners.has("beforeunload"),false);
-    assert.equal(writes.length,1);
-    assert.deepEqual(messages,["Recipe saved to Google Drive. The public catalog may take longer to update."]);
+    assert.equal(writes.length,2);
+    assert.deepEqual(messages,["Recipe published."]);
   }
+});
+
+test("a device upload whose publication failed keeps its retry action",async()=>{
+  const saveId="14256e4b-18d2-48f6-b620-409c48486f73";
+  const published={...draft,canModify:true};
+  const attempts=[];
+  const {api,location,messages}=saveWorkflow({shared:true,records:[draft],deviceCopy:draft,upload:async(_recipe,options)=>{
+    attempts.push([options.saveId,options.publicationRetry]);
+    if(attempts.length===1) throw Object.assign(new Error("Publication failed"),{
+      reason:"catalogRefreshFailed",recipeSaved:true,savedRecipe:published,saveId
+    });
+    return published;
+  }});
+  location.hash="#/recipe/spinach";
+  await api.retryRecipeUpload(draft.id);
+  assert.match(api.renderRecipeSyncStatus(draft.id,true),/Publication pending.*Retry publication/s);
+  await api.retryRecipeUpload(draft.id);
+  assert.deepEqual(attempts,[[undefined,false],[saveId,true]]);
+  assert.equal(api.recipes()[0],published);
+  assert.equal(messages.at(-1),"Recipe published.");
 });
 
 test("partial Drive saves update memory and report the issue without another Drive load",async()=>{

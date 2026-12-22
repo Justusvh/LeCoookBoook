@@ -1179,7 +1179,7 @@ const RecipeService = (() => {
     for(const delay of [1000,2000,0]) {
       assertDriveSession(session);
       try {
-        const saved=await managedRequest(path,{timeout:30000});
+        const saved=await managedRequest(path,{timeout:75000});
         if(saved===null||(saved?.id===id&&saved.canModify===true)) return saved;
         throw new Error("The cookbook returned an invalid save status.");
       } catch(error) {
@@ -1188,13 +1188,16 @@ const RecipeService = (() => {
       }
     }
   }
-  async function writeScriptRecipe(path,method,body,{saveId,onConfirming,onWriting}) {
+  async function writeScriptRecipe(path,method,body,{saveId,publicationRetry,onConfirming,onWriting}) {
     const session=driveSession;
     if(saveId) {
       try {
         const saved=await checkScriptSave(body.id,saveId,onConfirming);
         assertDriveSession(session);
         if(saved) return saved;
+        if(publicationRetry) {
+          throw Object.assign(new Error("Could not find the saved recipe. Check the shared cookbook before trying again."),{reason:"publicationRecipeMissing"});
+        }
       } catch(error) {
         throw Object.assign(error,{saveId});
       }
@@ -1206,18 +1209,26 @@ const RecipeService = (() => {
       if(saved?.id===body.id) return saved;
       throw Object.assign(new Error("The cookbook returned an invalid save result."),{reason:"recipeSaveUnconfirmed"});
     } catch(error) {
-      if(session!==driveSession||error.savedRecipe||![
+      if(session!==driveSession) throw error;
+      if(error.reason==="catalogRefreshFailed"&&error.savedRecipe?.id===body.id) throw Object.assign(error,{saveId});
+      if(error.savedRecipe||![
         "driveRequestTimeout","recipeSaveUnconfirmed","recipeAlreadyExists","cookbookUnavailable","busy"
       ].includes(error.reason)) throw error;
 
       // Drive may have committed the recipe before the browser lost the response.
-      const saved=await checkScriptSave(body.id,saveId,onConfirming).catch(()=>undefined);
+      let saved;
+      try { saved=await checkScriptSave(body.id,saveId,onConfirming); }
+      catch(confirmationError) {
+        if(confirmationError.reason==="catalogRefreshFailed"&&confirmationError.savedRecipe?.id===body.id) {
+          throw Object.assign(confirmationError,{saveId});
+        }
+      }
       if(saved) return saved;
       if(saved!==null||error.reason!=="recipeAlreadyExists") error.saveId=saveId;
       throw error;
     }
   }
-  async function saveManaged(recipe,{deviceVote,saveId,onConfirming,onWriting}={}) {
+  async function saveManaged(recipe,{deviceVote,saveId,publicationRetry,onConfirming,onWriting}={}) {
     const existing=getCache().find(item=>item.id===recipe.id);
     if(existing?!canModifyRecipe(existing):!canCreateRecipe()) throw recipePermissionError("save");
     const merged=mergeRecipe(existing,recipe);
@@ -1234,12 +1245,12 @@ const RecipeService = (() => {
     const body=CookbookSettings.normalizeRecipe(recipeContent(merged));
     const method=creating?"POST":"PUT";
     const script=appsScriptMode();
-    const write=script?writeScriptRecipe(path,method,body,{saveId,onConfirming,onWriting}):managedRequest(path,{method,body});
+    const write=script?writeScriptRecipe(path,method,body,{saveId,publicationRetry,onConfirming,onWriting}):managedRequest(path,{method,body});
     const photoUploads=script?scriptPhotoPaths(body.image_paths).catch(()=>null):null;
     let saved;
     try { saved=await write; }
     catch(error) {
-      if(error.savedRecipe&&session===driveSession) {
+      if(error.savedRecipe&&error.reason!=="catalogRefreshFailed"&&session===driveSession) {
         const photos=await photoUploads;
         if(session===driveSession) error.savedRecipe=updateManagedRecipe(error.savedRecipe,{photosChanged:true,photoUploads:photos});
       }

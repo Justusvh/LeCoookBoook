@@ -13,9 +13,11 @@ const AppsScriptDrive = (() => {
   // An Apps Script web app execution times out after six minutes.
   const driveWriteDuration = 10 * 60 * 1000;
   const sharedDriveWriteWait = 10000;
+  const publicCatalogWriteWait = 45000;
   const folderId = /^[a-zA-Z0-9_-]+$/;
   const assetName = /^[^/:\\\x00-\x1f\x7f]+\.(?:png|webp|jpe?g|gif|avif)$/i;
   const formats = Object.freeze({"image/png":"png", "image/jpeg":"jpg", "image/gif":"gif", "image/webp":"webp", "image/avif":"avif"});
+  const jsonTextTypes = new Set(["text/plain", "application/octet-stream"]);
   const recipeText = ["title", "category", "origin", "cuisine", "meat_type", "imageEmoji", "advance_prep_note"];
   const recipeNumbers = ["schema_version", "cook_time", "servings", "pot_count"];
   const recipeFlags = ["advance_prep", "cook_time_excludes_advance_wait", "spicy", "human"];
@@ -155,6 +157,12 @@ const AppsScriptDrive = (() => {
     return openFolder(id);
   }
 
+  function isPrivateDriveItem(item) {
+    const ownerEmail = item.getOwner()?.getEmail();
+    return Boolean(ownerEmail) && item.getSharingAccess() === DriveApp.Access.PRIVATE &&
+      !item.getViewers().length && item.getEditors().every(editor => editor.getEmail() === ownerEmail);
+  }
+
   function targets(config) {
     const id = config?.draftsFolderId;
     if (!folderId.test(id || "") || id === "root") {
@@ -165,9 +173,7 @@ const AppsScriptDrive = (() => {
     if (under(drafts, root.getId()) || under(root, drafts.getId())) {
       throw failure(503, "storageNotConfigured", "Use a separate private folder outside the cookbook for contributions.");
     }
-    const ownerEmail = drafts.getOwner()?.getEmail();
-    if (!ownerEmail || drafts.getSharingAccess() !== DriveApp.Access.PRIVATE ||
-        drafts.getViewers().length || drafts.getEditors().some(editor => editor.getEmail() !== ownerEmail)) {
+    if (!isPrivateDriveItem(drafts)) {
       throw failure(503, "draftsNotPrivate", "Remove sharing from the private contributions folder.");
     }
     return {root, drafts};
@@ -178,9 +184,8 @@ const AppsScriptDrive = (() => {
     return Utilities.base64EncodeWebSafe(bytes).replace(/=+$/, "");
   }
 
-  function jsonFile(file) {
-    const mime = file.getMimeType();
-    return mime === "application/json" || (["text/plain", "application/octet-stream"].includes(mime) && /\.json$/i.test(file.getName()));
+  function jsonFile(file, mimeType = file.getMimeType(), name) {
+    return mimeType === "application/json" || (jsonTextTypes.has(mimeType) && /\.json$/i.test(name ?? file.getName()));
   }
 
   function readJson(file, size = file.getSize()) {
@@ -205,29 +210,96 @@ const AppsScriptDrive = (() => {
     return items[0] || null;
   }
 
-  function* recipeFiles(root, privateFolderId) {
+  function publicSnapshotTarget(config, slot) {
+    if (slot !== "a" && slot !== "b") {
+      throw failure(503, "invalidCatalogSlot", "The public catalog snapshot slot is invalid.");
+    }
+    const {root, drafts} = targets(config);
+    const name = `published-catalog-${keyed(root.getId())}-${slot}.json`;
+    const file = unique(drafts.getFilesByName(name), "The cookbook has duplicate public catalog snapshots.");
+    if (file && !isPrivateDriveItem(file)) {
+      throw failure(503, "catalogSnapshotNotPrivate", "Remove sharing from the public catalog snapshot file.");
+    }
+    return {drafts, file, name};
+  }
+
+  function validPublicSnapshot(snapshot) {
+    if (!object(snapshot) || Object.keys(snapshot).length !== 3 || !validId(snapshot.revision) ||
+        !text(snapshot.snapshotVersion) || !/^[\w-]{43}$/.test(snapshot.snapshotVersion)) return false;
+    const {catalog} = snapshot;
+    return object(catalog) && Object.keys(catalog).length === 3 && object(catalog.settings) &&
+      Array.isArray(catalog.assets) && Array.isArray(catalog.recipes) &&
+      catalog.recipes.every(recipe => isRecipe(recipe) && recipe.canModify === false &&
+        Array.isArray(recipe.image_paths) &&
+        !["author", "creatorSub", "pending", "pendingRevision", "ratings", "myRating"].some(key => has(recipe, key))) &&
+      catalog.assets.every(asset => object(asset) && Object.keys(asset).length === 4 &&
+        validId(asset.recipeId) && text(asset.name) && assetName.test(asset.name) &&
+        text(asset.key) && /^[\w-]{43}$/.test(asset.key) && has(formats, asset.mimeType));
+  }
+
+  function readPublicSnapshot(config, slot) {
+    try {
+      const {file} = publicSnapshotTarget(config, slot);
+      const envelope = file && readJson(file);
+      if (!text(envelope?.payload) || !envelope.payload) return null;
+      const bytes = Utilities.base64Decode(envelope.payload);
+      const contents = Utilities.ungzip(Utilities.newBlob(bytes, "application/gzip")).getDataAsString("UTF-8");
+      const snapshot = JSON.parse(contents);
+      return validPublicSnapshot(snapshot) ? snapshot : null;
+    } catch { return null; }
+  }
+
+  function writePublicSnapshot(config, slot, snapshot) {
+    if (!validPublicSnapshot(snapshot)) {
+      throw failure(503, "invalidCatalogSnapshot", "The public catalog snapshot could not be cached.");
+    }
+    const {drafts, file, name} = publicSnapshotTarget(config, slot);
+    const compressed = Utilities.gzip(Utilities.newBlob(JSON.stringify(snapshot), "application/json"));
+    writeJson(drafts, file, name, {payload:Utilities.base64Encode(compressed.getBytes())});
+  }
+
+  function withPublicSnapshotWrite(config, operation) {
+    const id = JSON.stringify([config.driveFolderId, config.draftsFolderId]);
+    return withDriveWrite("public-catalog", id, operation, "The public catalog is being updated.", publicCatalogWriteWait);
+  }
+
+  function* recipeFiles(root, privateFolderId, {indexPhotos = false} = {}) {
     const rootId = root.getId();
     const seen = new Set();
-    function* visit(folder) {
-      const id = folder.getId();
+    function* visit(folder, id) {
       if (id === privateFolderId) {
         throw failure(503, "storageNotConfigured", "Move the private contributions folder outside the cookbook.");
       }
       if (seen.has(id)) return;
       seen.add(id);
-      const files = live(folder.getFiles()).filter(jsonFile);
-      files.sort((a, b) => Number(b.getName() === "recipe.json") - Number(a.getName() === "recipe.json")
-        || a.getName().localeCompare(b.getName()) || a.getId().localeCompare(b.getId()));
-      for (const file of files) {
-        if (id !== rootId || file.getName() !== settingsName) yield {folder, file};
+      const recipes = [];
+      const photoFiles = indexPhotos ? new Map() : null;
+      for (const file of live(folder.getFiles())) {
+        const mimeType = file.getMimeType();
+        if (mimeType === "application/json" || jsonTextTypes.has(mimeType)) {
+          const name = file.getName();
+          if (jsonFile(file, mimeType, name) && (id !== rootId || name !== settingsName)) recipes.push({file, name});
+        } else if (photoFiles && has(formats, mimeType)) {
+          const name = file.getName();
+          if (assetName.test(name)) {
+            const matches = photoFiles.get(name) ?? [];
+            matches.push({file, mimeType});
+            photoFiles.set(name, matches);
+          }
+        }
       }
-      const subfolders = live(folder.getFolders());
-      subfolders.sort((a, b) => a.getName().localeCompare(b.getName()) || a.getId().localeCompare(b.getId()));
+      recipes.sort((a, b) => Number(b.name === "recipe.json") - Number(a.name === "recipe.json")
+        || a.name.localeCompare(b.name) || a.file.getId().localeCompare(b.file.getId()));
+      for (const {file} of recipes) {
+        yield {folder, folderId:id, file, photoFiles};
+      }
+      const subfolders = live(folder.getFolders()).map(child => ({child, name:child.getName(), id:child.getId()}));
+      subfolders.sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
       for (const child of subfolders) {
-        if (id !== rootId || child.getName() !== "backgrounds") yield* visit(child);
+        if (id !== rootId || child.name !== "backgrounds") yield* visit(child.child, child.id);
       }
     }
-    yield* visit(root);
+    yield* visit(root, rootId);
   }
 
   function cacheRecipeIds(root, entries) {
@@ -273,14 +345,14 @@ const AppsScriptDrive = (() => {
     return matches;
   }
 
-  function scan(root, privateFolderId, rememberIds = false) {
+  function scan(root, privateFolderId, {rememberIds = false, indexPhotos = false} = {}) {
     const records = new Map();
     const entries = rememberIds ? Object.create(null) : null;
-    for (const {folder, file} of recipeFiles(root, privateFolderId)) {
+    for (const {folder, folderId, file, photoFiles} of recipeFiles(root, privateFolderId, {indexPhotos})) {
       const {recipe, fileId} = entries ? inspectRecipeId(file, entries) : {recipe:readJson(file)};
       if (!isRecipe(recipe)) continue;
       const locations = records.get(recipe.id) || [];
-      locations.push({recipe, folder, file, fileId});
+      locations.push({recipe, folder, folderId, file, fileId, photoFiles});
       records.set(recipe.id, locations);
     }
     if (entries) cacheRecipeIds(root, entries);
@@ -469,14 +541,17 @@ const AppsScriptDrive = (() => {
     catch { /* Confirmation can still locate the saved recipe in Drive. */ }
   }
 
-  function savedLocation(root, id) {
+  function savedLocation(root, id, privateFolderId) {
     try {
       const fileId = CacheService.getScriptCache().get(savedLocationKey(root, id));
       if (!fileId) return null;
       const file = DriveApp.getFileById(fileId);
-      if (!under(file, root.getId()) || !jsonFile(file)) return null;
+      if (file.isTrashed() || !jsonFile(file)) return null;
+      const rootId = root.getId();
+      const folder = all(file.getParents()).find(parent => publicPhotoFolder(parent, rootId, privateFolderId));
+      if (!folder) return null;
       const recipe = readJson(file);
-      return recipe?.id === id ? {file, recipe} : null;
+      return recipe?.id === id ? {file, folder, recipe} : null;
     } catch { return null; }
   }
 
@@ -484,22 +559,43 @@ const AppsScriptDrive = (() => {
     return location && {...location, recipe:location.recipe ?? readJson(location.file)};
   }
 
-  function confirmSave(actor, id, saveId, config) {
+  function publishConfirmedRecipe(saved, location, root, drafts, afterWrite) {
+    if (!saved || saved.pending || !afterWrite) return saved;
+    const names = new Set(saved.image_paths.filter(name => assetName.test(name)));
+    let assets = [];
+    if (names.size) {
+      try {
+        const photos = new Map([...names].map(name => [name, namedImage(location.folder, name)]));
+        assets = savedPhotoAssets(saved.id, location.file, location.folder, photos, root, drafts);
+      } catch { /* Publication can recover asset metadata from Drive. */ }
+    }
+    afterWrite(saved, assets, true);
+    return saved;
+  }
+
+  function confirmSave(actor, id, saveId, config, afterWrite) {
     requireWriter(actor);
     if (!validId(id) || !isUuidV4(saveId)) throw invalid("Use a valid recipe ID and save ID.");
-    const reservation = PropertiesService.getScriptProperties().getProperty(driveWriteKey("recipe", id));
-    const {root, drafts} = targets(config);
-    const entry = recordFor(drafts, id);
-    const pending = seesPending(actor, entry);
-    const location = pending ? null : savedLocation(root, id);
-    const confirmed = confirmedRecipe(actor, id, saveId, location, entry);
-    if (confirmed) return confirmed;
+    const check = () => {
+      const {root, drafts} = targets(config);
+      const entry = recordFor(drafts, id);
+      const pending = seesPending(actor, entry);
+      const location = pending ? null : savedLocation(root, id, config.draftsFolderId);
+      const confirmed = confirmedRecipe(actor, id, saveId, location, entry);
+      if (confirmed) return publishConfirmedRecipe(confirmed, location, root, drafts, afterWrite);
 
-    if (Number(reservation) > Date.now()) throw failure(503, "busy", "This recipe is still being saved.");
-    if (location || pending) return null;
-
-    const matches = recipeIdLocations(root, id, config.draftsFolderId);
-    return matches.length === 1 ? confirmedRecipe(actor, id, saveId, readLocation(matches[0]), entry) : null;
+      if (!afterWrite) {
+        const reservation = PropertiesService.getScriptProperties().getProperty(driveWriteKey("recipe", id));
+        if (Number(reservation) > Date.now()) throw failure(503, "busy", "This recipe is still being saved.");
+      }
+      if (location || pending) return null;
+      const matches = recipeIdLocations(root, id, config.draftsFolderId);
+      if (matches.length !== 1) return null;
+      const found = readLocation(matches[0]);
+      return publishConfirmedRecipe(confirmedRecipe(actor, id, saveId, found, entry), found, root, drafts, afterWrite);
+    };
+    // Publication needs the same reservation as a normal save, so it uses the current recipe.
+    return afterWrite ? recipeWrite(id, check) : check();
   }
 
   function list(actor, config) {
@@ -756,8 +852,9 @@ const AppsScriptDrive = (() => {
       if (matches.length > 1) throw conflict("Resolve duplicate recipes before editing this ID.");
       const [location] = matches;
       if (saveId) {
-        const confirmed = confirmedRecipe(actor, id, saveId, readLocation(location), prior);
-        if (confirmed) return confirmed;
+        const current = readLocation(location);
+        const confirmed = confirmedRecipe(actor, id, saveId, current, prior);
+        if (confirmed) return publishConfirmedRecipe(confirmed, current, root, drafts, afterWrite);
       }
       if (creating && (location || prior?.record?.pending)) {
         throw failure(409, "recipeAlreadyExists", "A recipe with this ID already exists.");
@@ -828,16 +925,31 @@ const AppsScriptDrive = (() => {
         }
         if (!entry.record.publishedFileId) entry.folder.setTrashed(true);
         else writeJson(entry.folder, entry.file, recordName, {id, owner:entry.record.owner, publishedFileId:entry.record.publishedFileId});
-        return {publishedChanged:false, recipe:current ? publishedView(actor, current, entry, matches.length === 1) : null};
+        const result = {publishedChanged:false, recipe:current ? publishedView(actor, current, entry, matches.length === 1) : null};
+        afterWrite?.(result);
+        return result;
       }
-      if (!matches.length) throw missing();
       if (matches.length > 1) throw conflict("Resolve duplicate recipes before deleting this ID.");
-      if (!canModifyPublished(actor, matches[0], entry)) throw creatorRequired();
-      rateLimit(actor);
-      matches[0].file.setTrashed(true);
+      const properties = PropertiesService.getScriptProperties();
+      const key = `cookbook-removal:${keyed(JSON.stringify([config.driveFolderId, config.draftsFolderId, id]))}`;
+      const [location] = matches;
+      if (location) {
+        if (!canModifyPublished(actor, location, entry)) throw creatorRequired();
+        rateLimit(actor);
+        properties.setProperty(key, actor.sub);
+        location.file.setTrashed(true);
+      } else {
+        const remover = properties.getProperty(key);
+        if (!remover || (actor.role !== "admin" && actor.sub !== remover)) throw missing();
+      }
+
       if (entry && !entry.record?.pending) entry.folder.setTrashed(true);
-      return {publishedChanged:true, recipe:null};
-    }, afterWrite);
+      const result = {publishedChanged:true, recipe:null};
+      afterWrite?.(result);
+      try { properties.deleteProperty(key); }
+      catch { /* Repeating this authorized removal is safe. */ }
+      return result;
+    });
   }
 
   function readPhoto(file) {
@@ -1031,8 +1143,8 @@ const AppsScriptDrive = (() => {
     return {uniqueVisitors};
   }
 
-  function assetKey(file) {
-    return keyed(`${file.getId()}:${file.getLastUpdated().getTime()}:${file.getSize()}`);
+  function assetKey(file, fileId = file.getId(), size = file.getSize()) {
+    return keyed(`${fileId}:${file.getLastUpdated().getTime()}:${size}`);
   }
 
   function photoCacheKey(id, name, key) { return `export-${keyed(JSON.stringify([id, name, key]))}`; }
@@ -1041,10 +1153,25 @@ const AppsScriptDrive = (() => {
     return {recipeFileId:file.getId(), folderId:folder.getId()};
   }
 
-  function indexRecipePhoto(id, location, name, photo, index) {
-    const key = assetKey(photo);
-    index[photoCacheKey(id, name, key)] = JSON.stringify({...location, fileId:photo.getId()});
-    return {key, recipeId:id, name, mimeType:photo.getMimeType()};
+  function indexRecipePhoto(id, location, name, photo, index, {mimeType = photo.getMimeType(), size, fileId = photo.getId()} = {}) {
+    const key = assetKey(photo, fileId, size);
+    index[photoCacheKey(id, name, key)] = JSON.stringify({...location, fileId});
+    return {key, recipeId:id, name, mimeType};
+  }
+
+  function catalogPhoto(photoFiles, name) {
+    let photo = null;
+    let matches = 0;
+    for (const candidate of photoFiles.get(name) ?? []) {
+      if (candidate.size === undefined) candidate.size = candidate.file.getSize();
+      if (candidate.size <= maxPhoto) {
+        matches++;
+        photo = candidate;
+      }
+    }
+    if (matches !== 1) return null;
+    if (photo.fileId === undefined) photo.fileId = photo.file.getId();
+    return photo;
   }
 
   function cachePhotoIndex(index) {
@@ -1111,26 +1238,35 @@ const AppsScriptDrive = (() => {
     const index = {};
     const locations = {};
     const scannedAt = Date.now();
-    const records = scan(root, config.draftsFolderId, true);
+    const records = scan(root, config.draftsFolderId, {rememberIds:true, indexPhotos:true});
+    const recipesReadAt = Date.now();
     cacheContributorMetadata(config, contributorMetadata(records), scannedAt);
-    const recipes = [...records.values()].map(([{recipe, file, folder}]) => {
+    const recipes = [...records.values()].map(([{recipe, fileId, folderId, photoFiles}]) => {
       const publicCopy = visible(recipe);
       let location;
       for (const name of new Set(publicCopy.image_paths.filter(path => assetName.test(path)))) {
-        const photo = namedImage(folder, name);
+        const photo = catalogPhoto(photoFiles, name);
         if (!photo) continue;
-        if (!location) location = recipePhotoLocation(file, folder);
-        assets.push(indexRecipePhoto(recipe.id, location, name, photo, index));
+        if (!location) location = {recipeFileId:fileId, folderId};
+        assets.push(indexRecipePhoto(recipe.id, location, name, photo.file, index, photo));
       }
       if (location) locations[keyed(recipe.id)] = location;
       return publicCopy;
     });
+    const photosIndexedAt = Date.now();
     cachePhotoIndex(index);
     if (config.draftsFolderId) {
       try { rememberPhotoLocations(root.getId(), targets(config).drafts, locations, scannedAt); }
       catch { /* The in-memory photo index can still serve photo requests until the next scan. */ }
     }
-    return {recipes, settings:readSettings(root).value, assets};
+    const settings = readSettings(root);
+    console.info("Cookbook catalog rebuild", {
+      recipes:recipes.length, photos:assets.length,
+      folderAndRecipeReadsMs:recipesReadAt - scannedAt,
+      projectionAndPhotoMetadataMs:photosIndexedAt - recipesReadAt,
+      indexWritesAndSettingsMs:Date.now() - photosIndexedAt
+    });
+    return {recipes, settings:settings.value, assets};
   }
 
   function findPhotoLocation(config, rootId, recipeId, cacheKey) {
@@ -1198,6 +1334,7 @@ const AppsScriptDrive = (() => {
     list, contributorOverlay, create:(actor, recipe, config, afterWrite, saveId) => save(actor, recipe?.id, recipe, config, true, afterWrite, saveId),
     update:(actor, id, recipe, config, afterWrite, saveId) => save(actor, id, recipe, config, false, afterWrite, saveId),
     confirmSave, rate, remove,
-    image, background, getSettings, settings, sessionDetails, getPreferences, savePreferences, recordVisitor, visitorStats, publish, exportCatalog, exportPhoto
+    image, background, getSettings, settings, sessionDetails, getPreferences, savePreferences, recordVisitor, visitorStats, publish, exportCatalog, exportPhoto,
+    readPublicSnapshot, writePublicSnapshot, withPublicSnapshotWrite
   };
 })();

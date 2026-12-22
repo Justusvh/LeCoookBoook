@@ -4,6 +4,7 @@ const {readFileSync} = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
 const vm = require("node:vm");
+const {gzipSync, gunzipSync} = require("node:zlib");
 
 const script = readFileSync(path.join(__dirname, "../apps-script/Drive.gs"), "utf8");
 const config = {driveFolderId:"cookbook", draftsFolderId:"drafts"};
@@ -95,6 +96,8 @@ function fixture() {
       base64Encode:bytes => Buffer.from(bytes).toString("base64"),
       base64EncodeWebSafe:bytes => Buffer.from(bytes).toString("base64url"),
       base64Decode:encoded => [...Buffer.from(encoded, "base64")],
+      gzip:value => blob(gzipSync(value.bytes), "application/gzip"),
+      ungzip:value => blob(gunzipSync(value.bytes), "application/json"),
       computeDigest:(algorithm, contents) => [...createHash(algorithm).update(contents, "utf8").digest()],
       sleep(milliseconds) {
         assert.equal(locked, false);
@@ -160,6 +163,116 @@ function legacyDraft(f, recipe, published = null) {
 }
 
 const driveWriteKey = (kind, id) => `cookbook-drive-write:${kind}:${createHash("sha256").update(id).digest("base64url")}`;
+
+function catalogSnapshot(title = "Soup") {
+  return {
+    revision:"initial",
+    snapshotVersion:"v".repeat(43),
+    catalog:{
+      recipes:[{id:"soup", title, canModify:false, image_paths:["soup.png"]}],
+      settings:{categories:["Dinner"]},
+      assets:[{recipeId:"soup", name:"soup.png", key:"p".repeat(43), mimeType:"image/png"}]
+    }
+  };
+}
+
+test("the two private snapshot slots are independent and survive cache eviction", () => {
+  const f = fixture();
+  const {storage} = f;
+  assert.equal(storage.readPublicSnapshot(config, "a"), null);
+  const first = catalogSnapshot();
+  storage.writePublicSnapshot(config, "a", first);
+  const [file] = [...f.items.values()].filter(item => item.parent === "drafts");
+  assert.match(file.name, /^published-catalog-[\w-]{43}-a\.json$/);
+  const {payload} = JSON.parse(file.getBlob().getDataAsString());
+  assert.deepEqual(JSON.parse(gunzipSync(Buffer.from(payload, "base64")).toString("utf8")), first);
+
+  f.cached.clear();
+  f.items.get("cookbook").getFiles = () => assert.fail("Should not scan recipe files");
+  assert.deepEqual(plain(storage.readPublicSnapshot(config, "a")), first);
+  assert.equal(storage.readPublicSnapshot(config, "b"), null);
+  const updated = {...catalogSnapshot("Updated soup"), revision:"updated"};
+  storage.writePublicSnapshot(config, "b", updated);
+  const stagedFile = [...f.items.values()].find(item => item.name.endsWith("-b.json"));
+  assert.equal(stagedFile.parent, "drafts");
+  assert.deepEqual(plain(storage.readPublicSnapshot(config, "a")), first);
+  assert.deepEqual(plain(storage.readPublicSnapshot(config, "b")), updated);
+
+  f.fail(item => item.id === stagedFile.id);
+  assert.throws(() => storage.writePublicSnapshot(config, "b", catalogSnapshot("Failed stage")), /Unsuccessful Drive write/);
+  f.fail(() => false);
+  assert.deepEqual(plain(storage.readPublicSnapshot(config, "a")), first);
+  assert.deepEqual(plain(storage.readPublicSnapshot(config, "b")), updated);
+
+  f.folder("another-cookbook", "root");
+  const anotherConfig = {...config, driveFolderId:"another-cookbook"};
+  assert.equal(storage.readPublicSnapshot(anotherConfig, "a"), null);
+  storage.writePublicSnapshot(anotherConfig, "a", updated);
+  assert.deepEqual(plain(storage.readPublicSnapshot(anotherConfig, "a")), updated);
+  assert.deepEqual(plain(storage.readPublicSnapshot(config, "a")), first);
+});
+
+test("the private snapshot can store a complete catalog larger than the uncompressed Drive document limit", () => {
+  const f = fixture();
+  const snapshot = catalogSnapshot();
+  const ingredients = Array.from({length:60}, () => ({name:"A long pantry ingredient name", quantity:"2 tsp"}));
+  snapshot.catalog.recipes = Array.from({length:900}, (_, index) => ({
+    id:`recipe-${index}`, title:`Test recipe ${index}`, image_paths:[], canModify:false, ingredients
+  }));
+  snapshot.catalog.assets = [];
+  assert.ok(Buffer.byteLength(JSON.stringify(snapshot)) > 2 * 1024 * 1024);
+  f.storage.writePublicSnapshot(config, "a", snapshot);
+  const [file] = [...f.items.values()].filter(item => item.parent === "drafts");
+  assert.ok(file.getSize() < 2 * 1024 * 1024);
+  assert.deepEqual(plain(f.storage.readPublicSnapshot(config, "a")), snapshot);
+});
+
+test("the public snapshot write lease waits for other writers while readers use the committed slot", () => {
+  const f = fixture();
+  const {storage} = f;
+  const first = catalogSnapshot();
+  storage.writePublicSnapshot(config, "a", first);
+  const key = driveWriteKey("public-catalog", JSON.stringify([config.driveFolderId, config.draftsFolderId]));
+  const started = f.now();
+  f.properties.set(key, String(started + 20000));
+  assert.deepEqual(plain(storage.readPublicSnapshot(config, "a")), first);
+  assert.equal(f.now(), started);
+  assert.equal(storage.withPublicSnapshotWrite(config, () => f.now()), started + 20000);
+  assert.equal(f.properties.has(key), false);
+
+  f.properties.set(key, String(f.now() + 60000));
+  denied(() => storage.withPublicSnapshotWrite(config, () => assert.fail("Should not stage while another writer holds the lease")),
+    503, "busy");
+  assert.equal(f.now(), started + 20000 + 45000);
+});
+
+test("invalid or shared catalog snapshot files are ignored without weakening private Drive checks", () => {
+  const f = fixture();
+  const {storage} = f;
+  const snapshot = catalogSnapshot();
+  const invalid = structuredClone(snapshot);
+  invalid.catalog.recipes[0].author = admin.email;
+  denied(() => storage.writePublicSnapshot(config, "a", invalid), 503, "invalidCatalogSnapshot");
+  denied(() => storage.writePublicSnapshot(config, "a", {...snapshot, scannedAt:f.now()}), 503, "invalidCatalogSnapshot");
+  denied(() => storage.writePublicSnapshot(config, "unrelated", snapshot), 503, "invalidCatalogSlot");
+  assert.equal(storage.readPublicSnapshot(config, "unrelated"), null);
+  storage.writePublicSnapshot(config, "a", snapshot);
+  const [file] = [...f.items.values()].filter(item => item.parent === "drafts");
+
+  file.setContent(JSON.stringify({payload:gzipSync(JSON.stringify(invalid)).toString("base64")}));
+  assert.equal(storage.readPublicSnapshot(config, "a"), null);
+  file.setContent(JSON.stringify({payload:"not-gzip"}));
+  assert.equal(storage.readPublicSnapshot(config, "a"), null);
+  storage.writePublicSnapshot(config, "a", snapshot);
+
+  file.viewers.push("viewer@example.test");
+  assert.equal(storage.readPublicSnapshot(config, "a"), null);
+  denied(() => storage.writePublicSnapshot(config, "a", snapshot), 503, "catalogSnapshotNotPrivate");
+  file.viewers.length = 0;
+  f.items.get("drafts").viewers.push("viewer@example.test");
+  assert.equal(storage.readPublicSnapshot(config, "a"), null);
+  denied(() => storage.writePublicSnapshot(config, "a", snapshot), 503, "draftsNotPrivate");
+});
 
 test("another recipe can save during a Drive write while the first recipe stays reserved through catalog publication", () => {
   const f = fixture();
@@ -253,6 +366,8 @@ test("a recipe committed to Drive can be confirmed while its response and public
     saved = plain(recipe);
     root.getFiles = () => { throw new Error("Confirming a committed recipe should use its cached file location"); };
     assert.deepEqual(plain(f.storage.confirmSave(writer, input.id, saveId, config)), saved);
+    denied(() => f.storage.confirmSave(writer, input.id, saveId, config, () => assert.fail("Cannot republish an in-flight save")),
+      503, "busy");
     root.getFiles = getFiles;
     throw new Error("The catalog response was lost");
   }, saveId), /The catalog response was lost/);
@@ -266,6 +381,14 @@ test("a recipe committed to Drive can be confirmed while its response and public
   assert.equal(f.storage.confirmSave(writer, "different-recipe", saveId, config), null);
   assert.equal(Object.hasOwn(f.storage.list(admin, config).recipes[0], "saveReceipts"), false);
   assert.equal(Object.hasOwn(f.storage.exportCatalog(config).recipes[0], "saveReceipts"), false);
+  root.getFiles = () => { throw new Error("Retrying publication should locate only the saved recipe and its photo"); };
+  assert.deepEqual(plain(f.storage.confirmSave(writer, input.id, saveId, config, (recipe, assets, replay) => {
+    assert.equal(replay, true);
+    assert.deepEqual(plain(recipe), saved);
+    assert.deepEqual(plain(assets).map(asset => [asset.recipeId, asset.name]), [[saved.id, saved.image_paths[0]]]);
+    denied(() => f.storage.update(writer, input.id, {...saved, title:"Edit from another request"}, config), 503, "busy");
+  })), saved);
+  root.getFiles = getFiles;
   f.cached.clear();
   assert.deepEqual(plain(f.storage.confirmSave(writer, input.id, saveId, config)), saved);
   const file = [...f.items.values()].find(item => item.name === "chopped-salad.json");
@@ -288,7 +411,12 @@ test("replaying a recorded recipe save returns the current recipe without overwr
   const file = [...f.items.values()].find(item => item.name === "chopped-salad.json");
   const writtenAt = file.getLastUpdated().getTime();
 
-  assert.deepEqual(plain(f.storage.create(writer, input, config, undefined, saveId)), plain(updated));
+  let published;
+  assert.deepEqual(plain(f.storage.create(writer, input, config, (recipe, _assets, replay) => {
+    assert.equal(replay,true);
+    published=plain(recipe);
+  }, saveId)), plain(updated));
+  assert.deepEqual(published,plain(updated));
   assert.deepEqual(plain(f.storage.update(writer, input.id, updatedInput, config, undefined, laterSaveId)), plain(updated));
   assert.equal(file.getLastUpdated().getTime(), writtenAt);
   const limit = [...f.properties].find(([key]) => /^contribution-limit-[\w-]{43}$/.test(key));
@@ -354,6 +482,42 @@ test("exports the existing flat and nested cookbook with only linked photos and 
   denied(() => f.storage.exportPhoto(config, recipeId, name, refreshed.key), 409, "photoChanged");
 });
 
+test("the public scan reuses the folder listing and indexes only linked usable photos", t => {
+  const f = fixture();
+  const folder = f.folder("recipe-folder", "cookbook");
+  const doc = f.put("primary-doc", folder.id, "recipe.json", {
+    id:"soup", title:"Soup", image_paths:["shared.png", "duplicate.png", "oversized.png"]
+  });
+  f.put("other-doc", folder.id, "second.json", JSON.stringify({
+    id:"salad", title:"Salad", image_paths:["shared.png"]
+  }), "text/plain");
+  const photo = f.put("real-photo", folder.id, "shared.png", png, "image/png");
+  const trashed = f.put("trashed-photo", folder.id, "shared.png", png, "image/png");
+  trashed.trashed = true;
+  f.put("duplicate-one", folder.id, "duplicate.png", png, "image/png");
+  f.put("duplicate-two", folder.id, "duplicate.png", png, "image/png");
+  const large = f.put("large-photo", folder.id, "oversized.png", png, "image/png");
+  large.getSize = () => 9 * 1024 * 1024;
+  f.put("unlinked-photo", folder.id, "unlinked.png", png, "image/png");
+  f.put("shared-name-text", folder.id, "shared.png", "unrelated", "text/plain");
+  f.put("settings", "cookbook", "cookbook-settings.json", {categories:["Dinner"]});
+  f.folder("backgrounds", "cookbook");
+  f.put("background", "backgrounds", "shared.png", png, "image/png");
+  const listing = t.mock.method(folder, "getFiles");
+  const name = t.mock.method(doc, "getName");
+  const size = t.mock.method(photo, "getSize");
+  const mimeType = t.mock.method(photo, "getMimeType");
+  const id = t.mock.method(photo, "getId");
+  folder.getFilesByName = () => assert.fail("The catalog should use its existing folder listing for photos");
+  photo.getBlob = () => assert.fail("The catalog should load photo metadata without the image bytes");
+
+  const catalog = plain(f.storage.exportCatalog(config));
+  assert.deepEqual(catalog.recipes.map(recipe => recipe.id), ["soup", "salad"]);
+  assert.deepEqual(catalog.assets.map(asset => [asset.recipeId, asset.name]), [["soup", "shared.png"], ["salad", "shared.png"]]);
+  assert.equal(catalog.assets[0].key, catalog.assets[1].key);
+  for (const method of [listing, name, size, mimeType, id]) assert.equal(method.mock.callCount(), 1);
+});
+
 test("an evicted public photo location is recovered without scanning the cookbook", () => {
   const f = fixture();
   const folder = f.folder("soup-folder", "cookbook");
@@ -401,19 +565,19 @@ test("an unchanged newer catalog scan protects the durable photo index from an o
   const current = f.put("current-recipe", currentFolder.id, "recipe.json", {id:"soup", title:"Soup", image_paths:["soup.png"]});
   const older = f.put("older-recipe", "outside", "recipe.json", {id:"soup", title:"Soup", image_paths:["soup.png"]});
   f.put("current-photo", currentFolder.id, "soup.png", png, "image/png");
-  f.put("older-photo", olderFolder.id, "soup.png", png, "image/png");
+  const oldPhoto = f.put("older-photo", olderFolder.id, "soup.png", png, "image/png");
   const currentAsset = f.storage.exportCatalog(config).assets[0];
 
   f.advanceTime(1000);
   current.parent = "outside";
   older.parent = olderFolder.id;
-  const readOlderPhoto = olderFolder.getFilesByName;
-  olderFolder.getFilesByName = function(name) {
+  const readOlderPhotoSize = oldPhoto.getSize;
+  oldPhoto.getSize = function() {
     older.parent = "outside";
     current.parent = currentFolder.id;
     f.advanceTime(1000);
     assert.deepEqual(plain(f.storage.exportCatalog(config).assets), [plain(currentAsset)]);
-    return readOlderPhoto.call(this, name);
+    return readOlderPhotoSize.call(this);
   };
   assert.notEqual(f.storage.exportCatalog(config).assets[0].key, currentAsset.key);
 
@@ -830,6 +994,23 @@ test("legacy published recipes require a verified creator or an admin and preser
   assert.equal(imported.canModify, true);
   assert.equal(Object.hasOwn(imported, "author"), false);
   assert.deepEqual(plain(f.storage.remove(admin, "imported", config)), {publishedChanged:true, recipe:null});
+});
+
+test("the owner can retry publishing a removal after the Drive file was already trashed", () => {
+  const f = fixture();
+  const recipe = {id:"to-remove",title:"Old recipe",image_paths:[]};
+  f.storage.create(writer, recipe, config);
+  assert.throws(() => f.storage.remove(writer, recipe.id, config, () => {
+    throw new Error("Could not publish removal");
+  }), /Could not publish removal/);
+  assert.equal(f.storage.exportCatalog(config).recipes.length, 0);
+  denied(() => f.storage.remove(other, recipe.id, config), 404, "recipeNotFound");
+
+  const published = [];
+  const result = {publishedChanged:true, recipe:null};
+  assert.deepEqual(plain(f.storage.remove(writer, recipe.id, config, removal => published.push(plain(removal)))), result);
+  assert.deepEqual(published, [result]);
+  denied(() => f.storage.remove(writer, recipe.id, config), 404, "recipeNotFound");
 });
 
 test("retries an approval after a metadata write failure without adding a duplicate", () => {

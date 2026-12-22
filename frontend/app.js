@@ -931,9 +931,9 @@ const App = (() => {
     if(!submittedRecipeDrafts.size) return "";
     return `<section class="recipe-save-status recipe-save-drafts" aria-labelledby="recipe-save-drafts-heading">
       <h2 id="recipe-save-drafts-heading">Recipe drafts</h2>
-      <ul>${[...submittedRecipeDrafts].map(([id,{recipe,error,attemptId}])=>{
+      <ul>${[...submittedRecipeDrafts].map(([id,{recipe,error,attemptId,publicationPending}])=>{
         const routeId=encodeURIComponent(id);
-        const status=attemptId?"Save not confirmed":error?"Save needs attention":pendingRecipeSaves.get(id)?.status||"Saving…";
+        const status=publicationPending?"Publication pending":attemptId?"Save not confirmed":error?"Save needs attention":pendingRecipeSaves.get(id)?.status||"Saving…";
         return `<li><a href="#/recipe/${routeId}">${Forms.escapeDisplayText(recipe.title)}</a> <span id="recipe-draft-status-${routeId}">${status}</span></li>`;
       }).join("")}</ul>
     </section>`;
@@ -957,14 +957,15 @@ const App = (() => {
     const ready=canRetryRecipeUpload(id,draft);
     const reader=managedAuthorization?.actor.role==="reader"&&!driveSessionExpired();
     const connect=!draft&&!reader&&!ready;
-    const {error,attemptId}=draft||deviceUploadErrors.get(id)||{};
-    const uploadLabel=ready?(attemptId?"Check upload":"Retry upload"):managedDrive()?"Sign in to upload":"Connect Drive to upload";
+    const {error,attemptId,publicationPending}=draft||deviceUploadErrors.get(id)||{};
+    const retryLabel=publicationPending?"Retry publication":attemptId?"Check upload":"Retry upload";
+    const uploadLabel=ready?retryLabel:managedDrive()?"Sign in to upload":"Connect Drive to upload";
     const disabled=signInBusy()||recipeWritePending(id);
     return `<section class="recipe-save-status recipe-sync-status" aria-labelledby="recipe-sync-heading">
       <div class="recipe-sync-description">
         <svg class="recipe-sync-icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3 3 18 18M20.5 16a4 4 0 0 0-2.5-7h-1a6 6 0 0 0-9.4-3.1M5.2 9a4 4 0 0 0 .8 8h11"/></svg>
         <div>
-          <h2 id="recipe-sync-heading">${attemptId?"Save not confirmed":deviceOnly?"Only on this device":"Changes not uploaded"}</h2>
+          <h2 id="recipe-sync-heading">${publicationPending?"Publication pending":attemptId?"Save not confirmed":deviceOnly?"Only on this device":"Changes not uploaded"}</h2>
           ${error?`<p role="alert">${Forms.escapeDisplayText(error)}</p>`:""}
           ${reader?"<p>Ask a cookbook admin for contributor access to upload this recipe.</p>":""}
         </div>
@@ -2122,6 +2123,7 @@ const App = (() => {
     const recovery=submittedRecipeDrafts.get(saveId);
     const previousAttempt=deviceUpload?deviceUploadErrors.get(saveId):recovery;
     const retryAttemptId=retryUpload?previousAttempt?.attemptId:undefined;
+    const publicationRetry=Boolean(retryAttemptId&&previousAttempt?.publicationPending);
     if(recovery&&recovery!==previousDraft&&recoveryId!==saveId) throw new Error("Open this recipe’s submitted draft from Home to finish its save first.");
     const startHash=location.hash;
     const onStartingPage=()=>form?.isConnected&&location.hash===startHash;
@@ -2135,7 +2137,8 @@ const App = (() => {
     const showPreview=onStartingPage()&&isCurrent();
     const detailHash=`#/recipe/${encodeURIComponent(saveId)}`;
     const draft=deviceUpload?null:{recipe:submitted,editingId,error:""};
-    const saving={name,status:retryAttemptId?"Checking whether the recipe saved…":retryUpload?"Uploading recipe…":"Saving recipe…"};
+    const confirmationStatus=publicationRetry?"Publishing recipe…":"Checking whether the recipe saved…";
+    const saving={name,status:retryAttemptId?confirmationStatus:retryUpload?"Uploading recipe…":"Saving recipe…"};
     pendingRecipeSaves.set(saveId,saving);
     if(deviceUpload) deviceUploadErrors.delete(saveId);
     if(draft) {
@@ -2151,7 +2154,7 @@ const App = (() => {
       openRecipeAfterSubmission(saveId,recipeEntryMode);
     } else syncDraftWarning();
     if(retryUpload) refreshRecipeSaveView(detailHash);
-    let saved,notice;
+    let saved;
     try {
       const setSaveStatus=message=>{
         saving.status=message;
@@ -2162,44 +2165,42 @@ const App = (() => {
       };
       const options={
         saveId:retryAttemptId,
-        onConfirming:()=>setSaveStatus("Checking whether the recipe saved…"),
+        publicationRetry,
+        onConfirming:()=>setSaveStatus(confirmationStatus),
         onWriting:()=>setSaveStatus("Uploading recipe…")
       };
       saved=await (deviceUpload?RecipeService.uploadDeviceOnlyRecipe(saveId,options):persistRecipe(submitted,options));
     } catch(error) {
       const confirmedRecipe=managedAuthorization===authorization&&error?.savedRecipe?.id===saveId?error.savedRecipe:undefined;
-      if(error?.reason==="catalogRefreshFailed"&&confirmedRecipe) {
-        saved=confirmedRecipe;
-        notice="Recipe saved to Google Drive. The public catalog may take longer to update.";
+      const attemptId=error?.saveId;
+      const publicationPending=Boolean(attemptId&&(publicationRetry||
+        (error?.reason==="catalogRefreshFailed"&&confirmedRecipe)));
+      let explanation;
+      if(publicationPending) {
+        explanation=error.reason==="publicationRecipeMissing"?error.message:
+          "Recipe saved to Google Drive. Choose Retry publication to share it.";
+      } else if(error?.recipeSaved) {
+        if(confirmedRecipe) rememberSavedRecipe(confirmedRecipe);
+        explanation=driveErrorMessage(error);
       } else {
-        const attemptId=error?.saveId;
-        let explanation;
-        if(error?.recipeSaved) {
-          if(confirmedRecipe) rememberSavedRecipe(confirmedRecipe);
-          explanation=driveErrorMessage(error);
-        } else {
-          const accessError=[401,403].includes(driveErrorStatus(error));
-          const details=attemptId&&!accessError?"Choose Check upload to try again."
-            : shared?driveErrorMessage(error):localSaveErrorMessage(error);
-          const unconfirmed=attemptId||error?.reason==="driveRequestTimeout"||error?.reason==="recipeSaveUnconfirmed";
-          const summary=unconfirmed ? "Could not confirm the save." : "Could not save the recipe.";
-          explanation=`${summary} ${details}`;
-        }
-        if(draft) {
-          draft.error=explanation;
-          draft.attemptId=attemptId;
-          draft.uploadFailed=shared&&!error?.recipeSaved;
-        }
-        if(deviceUpload&&!error?.recipeSaved) deviceUploadErrors.set(saveId,{error:explanation,attemptId});
-        const hasInlineError=draft||(deviceUpload&&!error?.recipeSaved);
-        if(!onStartingPage()&&(location.hash!==detailHash||!hasInlineError)) {
-          const recoveryHint=draft?(attemptId?" Open its draft from Home.":" Open its draft from Home to retry."):"";
-          toast(`“${recipe.title}” — ${explanation}${recoveryHint}`);
-        }
-        void reconcileContributorError(error);
-        if(retryUpload) return false;
-        throw new Error(explanation+(!error?.recipeSaved&&form?.isConnected?" Your changes are still here.":""));
+        const accessError=[401,403].includes(driveErrorStatus(error));
+        const details=attemptId&&!accessError?"Choose Check upload to try again."
+          : shared?driveErrorMessage(error):localSaveErrorMessage(error);
+        const unconfirmed=attemptId||error?.reason==="driveRequestTimeout"||error?.reason==="recipeSaveUnconfirmed";
+        const summary=unconfirmed ? "Could not confirm the save." : "Could not save the recipe.";
+        explanation=`${summary} ${details}`;
       }
+      const uploadFailed=shared&&(publicationPending||!error?.recipeSaved);
+      if(draft) Object.assign(draft,{error:explanation,attemptId,publicationPending,uploadFailed});
+      if(deviceUpload&&uploadFailed) deviceUploadErrors.set(saveId,{error:explanation,attemptId,publicationPending});
+      const hasInlineError=draft||(deviceUpload&&uploadFailed);
+      if(!onStartingPage()&&(location.hash!==detailHash||!hasInlineError)) {
+        const recoveryHint=draft?(attemptId?" Open its draft from Home.":" Open its draft from Home to retry."):"";
+        toast(`“${recipe.title}” — ${explanation}${recoveryHint}`);
+      }
+      void reconcileContributorError(error);
+      if(retryUpload) return false;
+      throw new Error(explanation+(!error?.recipeSaved&&form?.isConnected?" Your changes are still here.":""));
     } finally {
       if(saved) {
         rememberSavedRecipe(saved);
@@ -2211,7 +2212,8 @@ const App = (() => {
       void flushCookbookSave();
       if(!saved) refreshRecipeSaveView(detailHash);
     }
-    toast(notice ?? (appsScriptDrive()&&saved.pending ? "Recipe submitted for review." : shared ? `${message} to Google Drive.` : `${message} on this device.`));
+    toast(appsScriptDrive()&&saved.pending?"Recipe submitted for review.":publicationRetry?"Recipe published.":
+      shared?`${message} to Google Drive.`:`${message} on this device.`);
     if (onStartingPage()&&isCurrent()) {
       watchDraft();
       openRecipeAfterSubmission(saved.id,recipeEntryMode);
