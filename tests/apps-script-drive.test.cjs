@@ -25,6 +25,7 @@ function fixture() {
   let propertySweeps = 0;
   let locked = false;
   let failWrite = () => false;
+  let onSleep = () => {};
   const items = new Map();
   const cached = new Map();
   const properties = new Map();
@@ -90,7 +91,12 @@ function fixture() {
       base64Encode:bytes => Buffer.from(bytes).toString("base64"),
       base64EncodeWebSafe:bytes => Buffer.from(bytes).toString("base64url"),
       base64Decode:encoded => [...Buffer.from(encoded, "base64")],
-      computeDigest:(algorithm, contents) => [...createHash(algorithm).update(contents, "utf8").digest()]
+      computeDigest:(algorithm, contents) => [...createHash(algorithm).update(contents, "utf8").digest()],
+      sleep(milliseconds) {
+        assert.equal(locked, false);
+        now += milliseconds;
+        onSleep();
+      }
     },
     CacheService:{getScriptCache:() => ({
       putAll(values) { for (const [key, value] of Object.entries(values)) cached.set(key, value); },
@@ -98,6 +104,7 @@ function fixture() {
     })},
     PropertiesService:{getScriptProperties:() => ({
       getProperty:key => properties.get(key) || null,
+      getProperties:() => Object.fromEntries(properties),
       getKeys() { propertySweeps++; return [...properties.keys()]; },
       deleteProperty:key => properties.delete(key),
       setProperty:(key, value) => properties.set(key, value)
@@ -117,7 +124,9 @@ function fixture() {
     put:(id, parent, name, contents, type = "application/json") => add(id, name, parent,
       blob(type === "application/json" ? JSON.stringify(contents) : contents, type, name)),
     fail:predicate => { failWrite = predicate; },
+    onSleep:callback => { onSleep = callback; },
     properties, propertySweeps:() => propertySweeps,
+    now:() => now,
     advanceDay:() => { now += 86400000; return Math.floor(now / 86400000); }
   };
 }
@@ -138,6 +147,90 @@ function legacyDraft(f, recipe, published = null) {
   });
   return folder;
 }
+
+const driveWriteKey = (kind, id) => `cookbook-drive-write:${kind}:${createHash("sha256").update(id).digest("base64url")}`;
+
+test("another recipe can save during a Drive write while the first recipe stays reserved through catalog publication", () => {
+  const f = fixture();
+  const first = {id:"first", title:"First", creatorSub:writer.sub};
+  const second = {id:"second", title:"Second", creatorSub:writer.sub};
+  f.put("first-file", "cookbook", "first.json", first);
+  f.put("second-file", "cookbook", "second.json", second);
+  f.fail(file => {
+    if (file.id === "first-file") {
+      denied(() => f.storage.rate(writer, first.id, 4, config), 503, "busy");
+      const saved = f.storage.update(writer, second.id, {...second, title:"Second updated"}, config);
+      assert.equal(saved.title, "Second updated");
+    }
+    return false;
+  });
+  f.storage.update(writer, first.id, {...first, title:"First updated"}, config, () => {
+    denied(() => f.storage.remove(writer, first.id, config), 503, "busy");
+    assert.deepEqual(plain(f.storage.exportCatalog(config)).recipes.map(recipe => recipe.title).sort(), ["First updated", "Second updated"]);
+  });
+  const limit = [...f.properties].find(([key]) => /^contribution-limit-[\w-]{43}$/.test(key));
+  assert.equal(JSON.parse(limit[1]).hourly, 2);
+  assert.equal(f.storage.rate(writer, first.id, 4, config).myRating, 4);
+});
+
+test("a recipe can reuse a legacy folder photo uploaded by another save", () => {
+  const f = fixture();
+  const first = {id:"first", title:"First", creatorSub:writer.sub};
+  const second = {id:"second", title:"Second", creatorSub:writer.sub};
+  f.put("first-file", "cookbook", "first.json", first);
+  f.put("second-file", "cookbook", "second.json", second);
+  const name = `image-${createHash("sha256").update(png.toString("base64")).digest("base64url")}.png`;
+  const reserved = driveWriteKey("photo", JSON.stringify(["cookbook", name]));
+  f.properties.set(reserved, String(f.now() + 600000));
+  let waits = 0;
+  f.onSleep(() => {
+    assert.equal(++waits, 1);
+    f.put("shared-photo", "cookbook", name, png, "image/png");
+    f.properties.delete(reserved);
+  });
+  const saved = f.storage.update(writer, second.id, {...second, image_paths:[dataPhoto]}, config);
+  assert.equal(waits, 1);
+  assert.deepEqual(plain(saved.image_paths), [name]);
+  assert.deepEqual([...f.items.values()].filter(item => item.name === name).map(item => item.id), ["shared-photo"]);
+});
+
+test("new recipes wait for the same missing category folder while other categories can save", () => {
+  const f = fixture();
+  f.folder("recipe-index", "cookbook", "recipes");
+  const reserved = driveWriteKey("folder", JSON.stringify(["recipe-index", "dinner"]));
+  f.properties.set(reserved, String(f.now() + 600000));
+  let waits = 0;
+  f.onSleep(() => {
+    assert.equal(++waits, 1);
+    const saved = f.storage.create(writer, {id:"eggs", title:"Eggs", category:"Breakfast"}, config);
+    assert.equal(saved.id, "eggs");
+    f.folder("dinner-category", "recipe-index", "dinner");
+    f.properties.delete(reserved);
+  });
+  const saved = f.storage.create(writer, {id:"soup", title:"Soup", category:"Dinner"}, config);
+  assert.equal(saved.id, "soup");
+  assert.equal(waits, 1);
+  assert.deepEqual([...f.items.values()].filter(item => item.name === "dinner").map(item => item.id), ["dinner-category"]);
+  assert.deepEqual(plain(f.storage.exportCatalog(config)).recipes.map(recipe => recipe.id).sort(), ["eggs", "soup"]);
+});
+
+test("failed and expired recipe reservations allow a retry", () => {
+  const f = fixture();
+  const recipe = {id:"dinner", title:"Dinner", creatorSub:writer.sub};
+  f.put("dinner-file", "cookbook", "dinner.json", recipe);
+  const reserved = driveWriteKey("recipe", recipe.id);
+  const abandoned = driveWriteKey("recipe", "abandoned");
+  f.properties.set(reserved, String(f.now() + 600000));
+  f.properties.set(abandoned, String(f.now() + 600000));
+  denied(() => f.storage.update(writer, recipe.id, recipe, config), 503, "busy");
+  f.advanceDay();
+  f.fail(file => file.id === "dinner-file");
+  assert.throws(() => f.storage.update(writer, recipe.id, recipe, config), /Unsuccessful Drive write/);
+  assert.equal(f.properties.has(reserved), false);
+  assert.equal(f.properties.has(abandoned), false);
+  f.fail(() => false);
+  assert.equal(f.storage.update(writer, recipe.id, {...recipe, title:"Dinner updated"}, config).title, "Dinner updated");
+});
 
 test("exports the existing flat and nested cookbook with only linked photos and public recipe fields", () => {
   const f = fixture();

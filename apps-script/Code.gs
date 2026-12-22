@@ -74,22 +74,21 @@ function cookbookCatalogKey_(config, revision = config.publicRevision) {
 
 function cookbookPublicCatalogChanged_(config, applyChange, savedRecipe) {
   try {
+    const revision = Utilities.getUuid();
+    try {
+      const cache = CacheService.getScriptCache();
+      const previous = cookbookReadCachedCatalog_(cache, cookbookCatalogKey_(config));
+      const next = previous && applyChange(previous.catalog);
+      if (next) cookbookCacheCatalog_(cache, cookbookCatalogKey_(config, revision), next, previous.scannedAt);
+    } catch { /* Readers can load the new revision from Drive if warming the cache fails. */ }
+
     const lock = LockService.getScriptLock();
     if (!lock.tryLock(25000)) throw new Error("The cookbook revision is busy.");
     try {
       const properties = PropertiesService.getScriptProperties();
       const previousRevision = properties.getProperty(cookbookPublicRevisionProperty) || "initial";
-      const revision = Utilities.getUuid();
       // Only carry forward a catalog that includes every preceding acknowledged write.
-      if (previousRevision === config.publicRevision) {
-        try {
-          const cache = CacheService.getScriptCache();
-          const previous = cookbookReadCachedCatalog_(cache, cookbookCatalogKey_(config));
-          const next = previous && applyChange(previous.catalog);
-          if (next) cookbookCacheCatalog_(cache, cookbookCatalogKey_(config, revision), next, previous.scannedAt);
-        } catch { /* Readers can load the new revision from Drive if warming the cache fails. */ }
-      }
-      properties.setProperty(cookbookPublicRevisionProperty, revision);
+      properties.setProperty(cookbookPublicRevisionProperty, previousRevision === config.publicRevision ? revision : Utilities.getUuid());
     } finally {
       lock.releaseLock();
     }
@@ -116,7 +115,6 @@ function cookbookWithPublicRecipe_(catalog, recipe) {
 
 function cookbookAfterRecipeSave_(config, recipe) {
   if (!recipe.pending) cookbookPublicCatalogChanged_(config, catalog => cookbookWithPublicRecipe_(catalog, recipe), recipe);
-  return recipe;
 }
 
 function cookbookReadCachedCatalog_(cache, key) {
@@ -191,20 +189,19 @@ function cookbookAction_(request, config) {
   }
   cookbookRequireContributor_(actor);
   const recipeActor = {...actor, authoritative:identity.authoritative};
+  const afterRecipeSave = saved => cookbookAfterRecipeSave_(config, saved);
   switch (action) {
     case "list": return AppsScriptDrive.list(recipeActor, config);
-    case "create": return cookbookAfterRecipeSave_(config, AppsScriptDrive.create(actor, recipe, config));
-    case "update": return cookbookAfterRecipeSave_(config, AppsScriptDrive.update(recipeActor, id, recipe, config));
-    case "rate": return cookbookAfterRecipeSave_(config, AppsScriptDrive.rate(recipeActor, id, request.rating, config));
-    case "remove": {
-      const result = AppsScriptDrive.remove(recipeActor, id, config);
+    case "create": return AppsScriptDrive.create(actor, recipe, config, afterRecipeSave);
+    case "update": return AppsScriptDrive.update(recipeActor, id, recipe, config, afterRecipeSave);
+    case "rate": return AppsScriptDrive.rate(recipeActor, id, request.rating, config, afterRecipeSave);
+    case "remove": return AppsScriptDrive.remove(recipeActor, id, config, result => {
       if (result?.publishedChanged) cookbookPublicCatalogChanged_(config, catalog => ({
         ...catalog,
         recipes:catalog.recipes.filter(recipe => recipe.id !== id),
         assets:catalog.assets.filter(asset => asset.recipeId !== id)
       }));
-      return result;
-    }
+    });
     case "getSettings": return AppsScriptDrive.getSettings(actor, config);
     case "settings": {
       const settings = AppsScriptDrive.settings(actor, request.draft, request.baseline, config);
@@ -218,7 +215,7 @@ function cookbookAction_(request, config) {
       if (typeof request.revision !== "string" || !cookbookAuthOpaqueValue.test(request.revision)) {
         throw cookbookAuthError_(409, "reviewRequired", "Open and review the current draft before publishing.");
       }
-      return cookbookAfterRecipeSave_(config, AppsScriptDrive.publish(actor, id, config, request.revision));
+      return AppsScriptDrive.publish(actor, id, config, request.revision, afterRecipeSave);
     }
     default: throw cookbookAuthError_(400, "invalidAction", "This cookbook action is unavailable.");
   }

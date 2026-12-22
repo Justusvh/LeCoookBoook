@@ -19,6 +19,9 @@ const RecipeService = (() => {
   const viewerVotes = new Map();
   const backgroundImageURLs = new Map(), backgroundLoads = new Map();
   let driveSession = 0;
+  let recipeFolderAllocation = Promise.resolve();
+  const reservedRecipeFolders = new Map();
+  const recipePhotoUploads = new Map();
   let managedSession = null;
   let managedRecipes = [];
   let publicPhotoAssets = new Map();
@@ -338,6 +341,9 @@ const RecipeService = (() => {
   }
   function disconnectDrive() {
     driveSession++;
+    recipeFolderAllocation=Promise.resolve();
+    reservedRecipeFolders.clear();
+    recipePhotoUploads.clear();
     token=null;
     rootFolderId=null;
     currentAuthor=null;
@@ -514,7 +520,7 @@ const RecipeService = (() => {
   }
   function listFolders(parentId,name) {
     const nameFilter=name===undefined ? "" : ` and name='${queryValue(name)}'`;
-    return listFiles(`mimeType='${FOLDER_TYPE}' and '${queryValue(parentId)}' in parents and trashed=false${nameFilter}`,"id,name,appProperties");
+    return listFiles(`mimeType='${FOLDER_TYPE}' and '${queryValue(parentId)}' in parents and trashed=false${nameFilter}`,"id,name,appProperties",{cache:"no-store"});
   }
   async function findOrCreateFolder(name,parentId) {
     const session=driveSession;
@@ -556,9 +562,54 @@ const RecipeService = (() => {
     assertDriveSession(session);
     return createFolder(collision?`${name}-${suffix}`:name,recipesFolderId,{cookbookCategory:category});
   }
+  function allocateRecipeFolders(recipe,existing,locations,session) {
+    // Folder discovery and creation share the Drive hierarchy. Uploads can run independently.
+    const allocation=recipeFolderAllocation.then(async()=>{
+      assertDriveSession(session);
+      const recipesFolderId=await findOrCreateFolder("recipes",rootFolderId);
+      assertDriveSession(session);
+      const categoryFolderId=await categoryFolder(recipe,recipesFolderId,locations);
+      assertDriveSession(session);
+      if(existing) return {categoryFolderId,folderId:existing.folder.id};
+
+      const name=recipeStorageName(recipe);
+      let folderId;
+      for(const folder of await listFolders(categoryFolderId,name)) {
+        const reservedFor=reservedRecipeFolders.get(folder.id);
+        if(reservedFor!==undefined&&reservedFor!==recipe.id) continue;
+        const files=await recipeFolderFiles(folder.id);
+        if(files.some(file=>file.mimeType===FOLDER_TYPE)) continue;
+        if(!(await recipeFilesInFolder(folder.id,files)).length) { folderId=folder.id; break; }
+      }
+      assertDriveSession(session);
+      folderId=folderId||await createFolder(name,categoryFolderId);
+      assertDriveSession(session);
+      // A failed or timed-out upload leaves the folder available to retry this recipe.
+      reservedRecipeFolders.set(folderId,recipe.id);
+      return {categoryFolderId,folderId};
+    });
+    recipeFolderAllocation=allocation.catch(()=>{});
+    return allocation;
+  }
   async function findDriveFileId(name, folderId) {
-    const [file]=await listFiles(`name='${queryValue(name)}' and '${queryValue(folderId)}' in parents and trashed=false`,"id");
+    const [file]=await listFiles(`name='${queryValue(name)}' and '${queryValue(folderId)}' in parents and trashed=false`,"id",{cache:"no-store"});
     return file?.id;
+  }
+  function ensureDriveRecipePhoto(name,blob,folderId,session) {
+    assertDriveSession(session);
+    // Legacy folders can contain photos for more than one recipe.
+    const key=JSON.stringify([folderId,name]);
+    const pending=recipePhotoUploads.get(key);
+    if(pending) return pending;
+    const upload=(async()=>{
+      const fileId=await findDriveFileId(name,folderId);
+      assertDriveSession(session);
+      if(!fileId) await uploadDriveFile({name,mimeType:blob.type||"image/webp",parents:[folderId]},blob);
+    })().finally(()=>{
+      if(recipePhotoUploads.get(key)===upload) recipePhotoUploads.delete(key);
+    });
+    recipePhotoUploads.set(key,upload);
+    return upload;
   }
   async function recipeFilesInFolder(folderId,files) {
     files=files||await listFiles(`'${queryValue(folderId)}' in parents and trashed=false`,"id,name,mimeType");
@@ -804,19 +855,8 @@ const RecipeService = (() => {
     if(!changeHuman) preserveHumanMarker(merged,remote);
     recipe=CookbookSettings.normalizeRecipe(await withRecipeAuthor(merged,remote,changeHuman));
     assertDriveSession(session);
-    const recipesFolderId=await findOrCreateFolder("recipes",rootFolderId);
+    const {categoryFolderId,folderId}=await allocateRecipeFolders(recipe,existing,locations,session);
     assertDriveSession(session);
-    const categoryFolderId=await categoryFolder(recipe,recipesFolderId,locations);
-    assertDriveSession(session);
-    let folderId=existing?.folder.id;
-    if(!folderId) {
-      const name=recipeStorageName(recipe);
-      for(const folder of await listFolders(categoryFolderId,name)) {
-        if(!(await recipeFilesInFolder(folder.id)).length) { folderId=folder.id; break; }
-      }
-      assertDriveSession(session);
-      folderId=folderId||await createFolder(name,categoryFolderId);
-    }
     const driveRecipe={...recipeContent(recipe),image_paths:[...(recipe.image_paths||[])]};
     for(let i=0;i<(recipe.image_paths||[]).length;i++){
       const image=recipe.image_paths[i];
@@ -825,9 +865,7 @@ const RecipeService = (() => {
       const digest=await crypto.subtle.digest("SHA-256",await blob.arrayBuffer());
       const hash=Array.from(new Uint8Array(digest),byte=>byte.toString(16).padStart(2,"0")).join("");
       const filename=`image-${hash}.${photoExtensions[blob.type]||"webp"}`;
-      const imageFileId=await findDriveFileId(filename,folderId);
-      assertDriveSession(session);
-      if(!imageFileId) await uploadDriveFile({name:filename,mimeType:blob.type||"image/webp",parents:[folderId]},blob);
+      await ensureDriveRecipePhoto(filename,blob,folderId,session);
       driveRecipe.image_paths[i]=filename;
     }
     assertDriveSession(session);
@@ -846,6 +884,7 @@ const RecipeService = (() => {
     assertDriveSession(session);
     await uploadDriveFile({name:filename,mimeType:"application/json",parents:fileId?undefined:[folderId]},blob,fileId);
     assertDriveSession(session);
+    if(reservedRecipeFolders.get(folderId)===recipe.id) reservedRecipeFolders.delete(folderId);
     const saved=driveRecipeView(driveRecipe,existing?.votes||new Map());
     // The recipe and its photographs remain reachable at their old location
     // until the new JSON has been safely uploaded. Move the same folder last.

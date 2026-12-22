@@ -264,7 +264,10 @@ function mergeSettings(current, proposed, baseline) {
 
 export function createCatalog(store, {publicCookbook = false} = {}) {
   const root = store.rootFolderId;
-  let writing = Promise.resolve();
+  const writes = new Map();
+  const categoryWrite = Symbol();
+  const settingsWrite = Symbol();
+  const legacyCategories = new Map();
   let imageLocations = new Map();
 
   function requireCatalogReader(actor) {
@@ -276,9 +279,13 @@ export function createCatalog(store, {publicCookbook = false} = {}) {
     return publicCookbook && (actor === null || actor.role === 'reader');
   }
 
-  function write(operation) {
-    const result = writing.then(operation);
-    writing = result.catch(() => {});
+  function write(key, operation) {
+    const result = (writes.get(key) ?? Promise.resolve()).catch(() => {}).then(operation);
+    writes.set(key, result);
+    const clear = () => {
+      if (writes.get(key) === result) writes.delete(key);
+    };
+    void result.then(clear, clear);
     return result;
   }
 
@@ -346,22 +353,35 @@ export function createCatalog(store, {publicCookbook = false} = {}) {
   }
 
   async function categoryFolder(state, category, settings) {
-    const recipesFolder = state.rootFiles.filter(file => file.mimeType === folderMimeType && file.name === 'recipes').sort(nameOrder)[0]
+    // Another recipe may have allocated these folders since this save scanned Drive.
+    const recipesFolder = (await store.children(root)).filter(file => file.mimeType === folderMimeType && file.name === 'recipes').sort(nameOrder)[0]
       ?? await store.createFolder(root, 'recipes');
-    const children = state.contents.get(recipesFolder.id) ?? [];
+    const children = await store.children(recipesFolder.id);
+    const childIds = new Set(children.map(file => file.id));
+    for (const id of legacyCategories.keys()) {
+      if (!childIds.has(id)) legacyCategories.delete(id);
+    }
     const key = digest(category.normalize('NFKC').toLocaleLowerCase('en'));
     const short = slug(category);
     const alternate = `${short}-${key.slice(0,16)}`;
     for (const name of [short, alternate]) {
       const candidates = children.filter(file => file.mimeType === folderMimeType && file.name === name).sort(nameOrder);
       for (const child of candidates) {
+        if (child.appProperties?.[recipeFolderKey]) continue;
         const marked = child.appProperties?.[categoryKey];
         const nested = state.locations.filter(location => location.ancestors.includes(child.id));
         if (nested.some(location => location.folder.id === child.id)) continue;
-        if (marked === key || (!marked && nested.every(location => {
+        if (marked === key) return child;
+        const allocated = legacyCategories.get(child.id);
+        if (!nested.length && allocated && allocated !== key) continue;
+        if (!marked && state.contents.has(child.id) && nested.every(location => {
           try { return CookbookSettings.categoryName(location.recipe.category, settings) === category; }
           catch { return false; }
-        }))) return child;
+        })) {
+          // Other saves may still see an empty folder in their earlier Drive scan.
+          legacyCategories.set(child.id, key);
+          return child;
+        }
       }
       if (!candidates.length) return store.createFolder(recipesFolder.id, name, {[categoryKey]:key});
     }
@@ -370,7 +390,7 @@ export function createCatalog(store, {publicCookbook = false} = {}) {
 
   function dedicatedFolder(state, location, marker) {
     const {folder, file, recipe} = location;
-    if (folder.id === root || (folder.parents?.[0] === root && folder.name === 'recipes')) return false;
+    if (folder.id === root || folder.appProperties?.[categoryKey] || (folder.parents?.[0] === root && folder.name === 'recipes')) return false;
     const folderMark = folder.appProperties?.[recipeFolderKey];
     if (folderMark && folderMark !== marker) return false;
     const paths = Array.isArray(recipe.image_paths) ? recipe.image_paths : [];
@@ -381,7 +401,7 @@ export function createCatalog(store, {publicCookbook = false} = {}) {
   async function save(actor, id, input, create) {
     requireWriter(actor);
     if (!validId(id)) throw badRecipe('A recipe needs a valid ID.');
-    return write(async () => {
+    return write(`recipe:${id}`, async () => {
       const state = await scan();
       const matches = state.byId.get(id) ?? [];
       if (create && matches.length) throw new StorageError(409, 'recipeAlreadyExists', 'A recipe with this ID is already in the cookbook. Reload before retrying.');
@@ -395,7 +415,8 @@ export function createCatalog(store, {publicCookbook = false} = {}) {
       const name = slug(recipe.title);
       const marker = digest(id);
       const movable = existing && dedicatedFolder(state, existing, marker);
-      const category = !existing || movable ? await categoryFolder(state, recipe.category, settings) : null;
+      const category = !existing || movable
+        ? await write(categoryWrite, () => categoryFolder(state, recipe.category, settings)) : null;
       const folder = existing?.folder ?? state.contents.get(category.id)?.find(file =>
         file.mimeType === folderMimeType && file.appProperties?.[recipeFolderKey] === marker &&
         state.contents.get(file.id)?.every(child => isAsset(child) && child.appProperties?.[photoKey] === marker)
@@ -404,7 +425,14 @@ export function createCatalog(store, {publicCookbook = false} = {}) {
       const images = new Set((state.contents.get(folder.id) ?? []).filter(isAsset).map(file => file.name));
       for (const upload of uploads) {
         if (images.has(upload.name)) continue;
-        await store.writeFile({parentId:folder.id, ...upload, appProperties:{[photoKey]:marker}});
+        const uploadPhoto = () => store.writeFile({parentId:folder.id, ...upload, appProperties:{[photoKey]:marker}});
+        if (existing && !movable) {
+          // Legacy recipes can share a folder and reference the same photo.
+          await write(`photo:${folder.id}:${upload.name}`, async () => {
+            const files = await store.children(folder.id);
+            if (!files.some(file => isAsset(file) && file.name === upload.name)) await uploadPhoto();
+          });
+        } else await uploadPhoto();
         images.add(upload.name);
       }
       const fileOptions = existing ? {file:existing.file} : {appProperties:{[creatorKey]:actor.sub}};
@@ -427,7 +455,8 @@ export function createCatalog(store, {publicCookbook = false} = {}) {
   async function rate(actor, id, rating) {
     requireWriter(actor);
     if (!validRating(rating)) throw badRecipe('Choose a whole number from 1 to 5 stars.');
-    return write(async () => {
+    if (!validId(id)) throw notFound();
+    return write(`recipe:${id}`, async () => {
       const {byId} = await scan();
       const matches = byId.get(id);
       if (!matches) throw notFound();
@@ -448,7 +477,8 @@ export function createCatalog(store, {publicCookbook = false} = {}) {
 
   async function remove(actor, id) {
     requireWriter(actor);
-    return write(async () => {
+    if (!validId(id)) throw notFound();
+    return write(`recipe:${id}`, async () => {
       const state = await scan();
       const matches = state.byId.get(id);
       if (!matches) throw notFound();
@@ -504,7 +534,7 @@ export function createCatalog(store, {publicCookbook = false} = {}) {
     requireAdmin(actor);
     const proposed = normalizeSettings(draft, true);
     const before = normalizeSettings(baseline, true);
-    return write(async () => {
+    return write(settingsWrite, async () => {
       const {value, file} = await snapshotSettings();
       const updated = mergeSettings(value, proposed, before);
       if (JSON.stringify(value) !== JSON.stringify(updated)) {

@@ -4,6 +4,10 @@ const AppsScriptDrive = (() => {
   const compactRecipePhotoBytes = 128 * 1024; // Matches the upload budget in frontend/recipePhotos.js.
   const settingsName = "cookbook-settings.json";
   const recordName = "contribution.json";
+  const driveWritePrefix = "cookbook-drive-write:";
+  // An Apps Script web app execution times out after six minutes.
+  const driveWriteDuration = 10 * 60 * 1000;
+  const sharedDriveWriteWait = 10000;
   const folderId = /^[a-zA-Z0-9_-]+$/;
   const assetName = /^[^/:\\\x00-\x1f\x7f]+\.(?:png|webp|jpe?g|gif|avif)$/i;
   const formats = Object.freeze({"image/png":"png", "image/jpeg":"jpg", "image/gif":"gif", "image/webp":"webp", "image/avif":"avif"});
@@ -64,9 +68,51 @@ const AppsScriptDrive = (() => {
 
   function locked(operation) {
     const lock = LockService.getScriptLock();
-    if (!lock.tryLock(5000)) throw failure(503, "busy", "Another cookbook save is running. Please retry.");
+    if (!lock.tryLock(5000)) throw failure(503, "busy", "The cookbook is busy. Wait a moment and try again.");
     try { return operation(); }
     finally { lock.releaseLock(); }
+  }
+
+  function sweepDriveWrites(props, now) {
+    const sweepKey = "cookbook-drive-write-cleanup-day";
+    const day = String(Math.floor(now / 86400000));
+    if (props.getProperty(sweepKey) === day) return;
+    for (const [key, expiresAt] of Object.entries(props.getProperties())) {
+      if (key.startsWith(driveWritePrefix) && Number(expiresAt) <= now) props.deleteProperty(key);
+    }
+    props.setProperty(sweepKey, day);
+  }
+
+  function withDriveWrite(kind, id, operation, message, wait = 0) {
+    const key = `${driveWritePrefix}${kind}:${keyed(id)}`;
+    const props = PropertiesService.getScriptProperties();
+    const deadline = Date.now() + wait;
+    const reserve = () => locked(() => {
+      const now = Date.now();
+      sweepDriveWrites(props, now);
+      if (Number(props.getProperty(key)) > now) return false;
+      props.setProperty(key, String(now + driveWriteDuration));
+      return true;
+    });
+    while (!reserve()) {
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) throw failure(503, "busy", message);
+      Utilities.sleep(Math.min(500, remaining));
+    }
+    try { return operation(); }
+    finally {
+      // The reservation outlives this execution, so it cannot be reassigned before this cleanup.
+      try { props.deleteProperty(key); }
+      catch { /* The reservation expires if Properties Service is unavailable. */ }
+    }
+  }
+
+  function recipeWrite(id, operation, afterWrite) {
+    return withDriveWrite("recipe", id, () => {
+      const result = operation();
+      afterWrite?.(result);
+      return result;
+    }, "This recipe is already being changed. Wait a moment and try again.");
   }
 
   function all(iterator) {
@@ -345,17 +391,19 @@ const AppsScriptDrive = (() => {
 
   function rateLimit(actor) {
     if (actor.role !== "writer") return;
-    const props = PropertiesService.getScriptProperties();
-    const key = `contribution-limit-${keyed(actor.sub)}`;
-    const now = Date.now();
-    const hour = Math.floor(now / 3600000);
-    const day = Math.floor(now / 86400000);
-    sweepContributionLimits(props, day);
-    const saved = readContributionLimit(props, key) || {};
-    const hourly = saved.hour === hour ? saved.hourly : 0;
-    const daily = saved.day === day ? saved.daily : 0;
-    if (hourly >= 20 || daily >= 50) throw failure(429, "contributionRateLimited", "You have reached the contribution limit. Try again later.");
-    props.setProperty(key, JSON.stringify({hour, day, hourly:hourly + 1, daily:daily + 1}));
+    locked(() => {
+      const props = PropertiesService.getScriptProperties();
+      const key = `contribution-limit-${keyed(actor.sub)}`;
+      const now = Date.now();
+      const hour = Math.floor(now / 3600000);
+      const day = Math.floor(now / 86400000);
+      sweepContributionLimits(props, day);
+      const saved = readContributionLimit(props, key) || {};
+      const hourly = saved.hour === hour ? saved.hourly : 0;
+      const daily = saved.day === day ? saved.daily : 0;
+      if (hourly >= 20 || daily >= 50) throw failure(429, "contributionRateLimited", "You have reached the contribution limit. Try again later.");
+      props.setProperty(key, JSON.stringify({hour, day, hourly:hourly + 1, daily:daily + 1}));
+    });
   }
 
   function readContributionLimit(props, key) {
@@ -369,7 +417,6 @@ const AppsScriptDrive = (() => {
   function sweepContributionLimits(props, day) {
     const sweepKey = "contribution-limit-cleanup-day";
     if (props.getProperty(sweepKey) === String(day)) return;
-    // The writer mutation already holds the script lock for the sweep and counter update.
     for (const key of props.getKeys()) {
       if (!/^contribution-limit-[\w-]{43}$/.test(key)) continue;
       const {day:storedDay} = readContributionLimit(props, key) || {};
@@ -411,6 +458,14 @@ const AppsScriptDrive = (() => {
     return files.length === 1 ? files[0] : null;
   }
 
+  function writeNewImage(folder, name, create) {
+    if (namedImage(folder, name)) return;
+    // Older recipes can share a folder and reference the same photo name.
+    withDriveWrite("photo", JSON.stringify([folder.getId(), name]), () => {
+      if (!namedImage(folder, name)) create();
+    }, "Another save is uploading this photo. Wait a moment and try again.", sharedDriveWriteWait);
+  }
+
   function recipeForSave(actor, id, input, previous) {
     if (!isRecipe(input) || input.id !== id || !input.title.trim()) throw invalid("A recipe needs its original ID and a title.");
     const fields = recipeFields(input, true);
@@ -443,17 +498,23 @@ const AppsScriptDrive = (() => {
     recipe.image_paths = paths;
     const folder = pending ? entry.folder : location?.folder || updatedLocation(root, recipe);
     for (const {name, bytes, mime} of uploads) {
-      if (!namedImage(folder, name)) folder.createFile(Utilities.newBlob(bytes, mime, name));
+      writeNewImage(folder, name, () => folder.createFile(Utilities.newBlob(bytes, mime, name)));
     }
     if (pending) return writePendingRecipe(actor, entry, recipe);
     writeJson(folder, location?.file, `${slug(recipe.title)}.json`, recipe);
     return visible(recipe, {actor, canModify:true});
   }
 
+  function sharedFolder(parent, name, message) {
+    const found = () => unique(parent.getFoldersByName(name), message);
+    return found() || withDriveWrite("folder", JSON.stringify([parent.getId(), name]), () =>
+      found() || parent.createFolder(name), "Another save is setting up this recipe folder. Wait a moment and try again.", sharedDriveWriteWait);
+  }
+
   function updatedLocation(root, recipe) {
-    const recipes = unique(root.getFoldersByName("recipes"), "The cookbook has duplicate recipes folders.") || root.createFolder("recipes");
+    const recipes = sharedFolder(root, "recipes", "The cookbook has duplicate recipes folders.");
     const categoryName = slug(recipe.category);
-    const category = unique(recipes.getFoldersByName(categoryName), "The cookbook has duplicate category folders.") || recipes.createFolder(categoryName);
+    const category = sharedFolder(recipes, categoryName, "The cookbook has duplicate category folders.");
     // Use a recipe-specific folder so a retry can find uploads left behind by a failed save.
     const name = `recipe-${keyed(recipe.id).slice(0, 22)}`;
     return unique(category.getFoldersByName(name), "The cookbook has duplicate folders for this recipe.") || category.createFolder(name);
@@ -470,10 +531,12 @@ const AppsScriptDrive = (() => {
     }
     const folder = current?.folder || updatedLocation(root, recipe);
     for (const name of new Set(recipe.image_paths || [])) {
-      if (!assetName.test(name) || namedImage(folder, name)) continue;
-      const photo = namedImage(entry.folder, name);
-      if (photo) photo.makeCopy(name, folder);
-      else if (!current?.recipe.image_paths?.includes(name)) throw missingPhoto();
+      if (!assetName.test(name)) continue;
+      writeNewImage(folder, name, () => {
+        const photo = namedImage(entry.folder, name);
+        if (photo) photo.makeCopy(name, folder);
+        else if (!current?.recipe.image_paths?.includes(name)) throw missingPhoto();
+      });
     }
     const file = currentVersion === targetVersion ? current.file :
       writeJson(folder, current?.file, `${slug(recipe.title)}.json`, recipe);
@@ -481,10 +544,10 @@ const AppsScriptDrive = (() => {
     return visible(recipe, {actor, canModify:true});
   }
 
-  function save(actor, id, input, config, creating) {
+  function save(actor, id, input, config, creating, afterWrite) {
     requireWriter(actor);
     if (!validId(id)) throw invalid("A recipe needs a valid ID.");
-    return locked(() => {
+    return recipeWrite(id, () => {
       const {root, drafts} = targets(config);
       const matches = scan(root).get(id) || [];
       if (matches.length > 1) throw conflict("Resolve duplicate recipes before editing this ID.");
@@ -497,13 +560,13 @@ const AppsScriptDrive = (() => {
       }
       rateLimit(actor);
       return writeRecipeVersion(actor, id, input, root, location, prior);
-    });
+    }, afterWrite);
   }
 
-  function publish(actor, id, config, revision) {
+  function publish(actor, id, config, revision, afterWrite) {
     requireAdmin(actor);
     if (!validId(id)) throw missing();
-    return locked(() => {
+    return recipeWrite(id, () => {
       const {root, drafts} = targets(config);
       const entry = recordFor(drafts, id);
       const matches = scan(root).get(id) || [];
@@ -513,13 +576,13 @@ const AppsScriptDrive = (() => {
         throw conflict("This draft changed after you opened it. Reload and review it again.");
       }
       return publishEntry(actor, root, entry, matches[0]);
-    });
+    }, afterWrite);
   }
 
-  function rate(actor, id, rating, config) {
+  function rate(actor, id, rating, config, afterWrite) {
     requireWriter(actor);
     if (!validId(id) || !starScore(rating)) throw invalid("Choose a whole number from 1 to 5 stars.");
-    return locked(() => {
+    return recipeWrite(id, () => {
       const {root, drafts} = targets(config);
       const matches = scan(root).get(id) || [];
       if (matches.length > 1) throw conflict("Resolve duplicate recipes before rating this ID.");
@@ -535,13 +598,13 @@ const AppsScriptDrive = (() => {
       if (pending) return writePendingRecipe(actor, prior, recipe);
       writeJson(location.folder, location.file, location.file.getName(), recipe);
       return publishedView(actor, {...location, recipe}, prior);
-    });
+    }, afterWrite);
   }
 
-  function remove(actor, id, config) {
+  function remove(actor, id, config, afterWrite) {
     requireWriter(actor);
     if (!validId(id)) throw missing();
-    return locked(() => {
+    return recipeWrite(id, () => {
       const {root, drafts} = targets(config);
       const entry = recordFor(drafts, id);
       const matches = scan(root).get(id) || [];
@@ -564,7 +627,7 @@ const AppsScriptDrive = (() => {
       matches[0].file.setTrashed(true);
       if (entry && !entry.record?.pending) entry.folder.setTrashed(true);
       return {publishedChanged:true, recipe:null};
-    });
+    }, afterWrite);
   }
 
   function readPhoto(file) {
@@ -755,8 +818,8 @@ const AppsScriptDrive = (() => {
   }
 
   return {
-    list, create:(actor, recipe, config) => save(actor, recipe?.id, recipe, config, true),
-    update:(actor, id, recipe, config) => save(actor, id, recipe, config, false), rate, remove,
+    list, create:(actor, recipe, config, afterWrite) => save(actor, recipe?.id, recipe, config, true, afterWrite),
+    update:(actor, id, recipe, config, afterWrite) => save(actor, id, recipe, config, false, afterWrite), rate, remove,
     image, background, getSettings, settings, getPreferences, savePreferences, publish, exportCatalog, exportPhoto
   };
 })();

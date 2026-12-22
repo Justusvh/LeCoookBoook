@@ -452,6 +452,57 @@ test("connected saves send valid Drive multipart data and reload from the recipe
   service.disconnectDrive();
 });
 
+test("parallel Drive saves share new category folders and keep colliding recipe slugs separate",{timeout:5000},async t=>{
+  const {service,entries,faults,recordedRecipes}=fakeDrive();
+  await service.initDrive("fixture-token");
+  const first=recipe("soup-one",{title:"Fresh Soup",category:"Dinner"});
+  const second=recipe("soup-two",{title:"Fresh Soup!",category:"Dinner"});
+  const creatingRoot=deferred(),releaseRoot=deferred();
+  const uploadingFirst=deferred(),releaseFirst=deferred();
+  t.signal.addEventListener("abort",()=>{
+    releaseRoot.resolve();
+    releaseFirst.resolve();
+  },{once:true});
+  faults.beforeRequest=async(endpoint,options)=>{
+    if(endpoint.pathname==="/drive/v3/files"&&options.method==="POST"&&JSON.parse(options.body).name==="recipes") {
+      creatingRoot.resolve();
+      await releaseRoot.promise;
+    }
+    if(endpoint.pathname==="/upload/drive/v3/files") {
+      const {metadata,bytes}=unpackUpload(options.headers,Buffer.from(await options.body.arrayBuffer()));
+      if(metadata.mimeType==="application/json"&&JSON.parse(bytes).id===first.id) {
+        uploadingFirst.resolve();
+        await releaseFirst.promise;
+      }
+    }
+  };
+
+  const firstSave=service.save(first);
+  await creatingRoot.promise;
+  const secondSave=service.save(second);
+  // Let the second save discover the empty hierarchy before the first creates it.
+  await new Promise(resolve=>setImmediate(resolve));
+  releaseRoot.resolve();
+  await uploadingFirst.promise;
+  try {
+    assert.equal((await secondSave).id,second.id);
+    assert.deepEqual(Array.from(service.getCache(),item=>item.id).filter(id=>id===first.id||id===second.id),[second.id]);
+  } finally { releaseFirst.resolve(); }
+  assert.equal((await firstSave).id,first.id);
+
+  const folders=[...entries.values()].filter(entry=>entry.mimeType===folderType);
+  const roots=folders.filter(folder=>folder.name==="recipes");
+  const categories=folders.filter(folder=>folder.appProperties?.cookbookCategory==="Dinner");
+  assert.equal(roots.length,1);
+  assert.equal(categories.length,1);
+  assert.deepEqual(categories[0].parents,[roots[0].id]);
+  const recipeFolders=recordedRecipes().map(file=>entries.get(file.parents[0]));
+  assert.equal(new Set(recipeFolders.map(folder=>folder.id)).size,2);
+  assert.ok(recipeFolders.every(folder=>folder.name==="fresh-soup"&&folder.parents[0]===categories[0].id));
+  assert.deepEqual(Array.from(service.getCache(),item=>item.id).filter(id=>id===first.id||id===second.id).sort(),[first.id,second.id]);
+  assert.deepEqual(Array.from(await service.list(),item=>item.id).sort(),[first.id,second.id]);
+});
+
 test("sectioned recipe metadata survives local and Drive saves, reloads and category moves",async()=>{
   const {service,recordedRecipes,uploads}=fakeDrive();
   const original=recipe("overnight",{category:"Dinner",advance_prep:true,cook_time_excludes_advance_wait:true,advance_prep_note:"Rest overnight.",
@@ -1416,6 +1467,56 @@ test("saving or deleting a mixed legacy folder never moves or hides another reci
   const recipes=await service.list();
   assert.deepEqual(Array.from(recipes,item=>item.id),["child"]);
   assert.equal(recipes[0].rating,4);
+});
+
+test("parallel legacy recipe saves share an identical photo without moving their folder",{timeout:5000},async t=>{
+  const {service,entries,faults,uploads,context}=fakeDrive();
+  const folder=addFolder(entries,"shared-legacy","old-collection");
+  const first=addRecipe(entries,"first-json",folder.id,recipe("first",{author:"fixture@example.com"}));
+  const second=addRecipe(entries,"second-json",folder.id,recipe("second",{author:"fixture@example.com"}),"other.json");
+  await service.initDrive("fixture-token");
+  const image=Buffer.from([1,2,3,4]);
+  const image_paths=[`data:image/webp;base64,${image.toString("base64")}`];
+  const uploadingPhoto=deferred(),releasePhoto=deferred(),hashedSecondPhoto=deferred();
+  t.signal.addEventListener("abort",releasePhoto.resolve,{once:true});
+  let photoDigests=0;
+  context.crypto={
+    randomUUID:()=>webcrypto.randomUUID(),
+    subtle:{
+      async digest(algorithm,data) {
+        const digest=await webcrypto.subtle.digest(algorithm,data);
+        if(Buffer.from(data).equals(image)&&++photoDigests===2) hashedSecondPhoto.resolve();
+        return digest;
+      }
+    }
+  };
+  faults.beforeRequest=async(endpoint,options)=>{
+    if(endpoint.pathname==="/upload/drive/v3/files") {
+      const {metadata}=unpackUpload(options.headers,Buffer.from(await options.body.arrayBuffer()));
+      if(metadata.mimeType==="image/webp") {
+        uploadingPhoto.resolve();
+        await releasePhoto.promise;
+      }
+    }
+  };
+
+  const firstSave=service.save(recipe("first",{title:"First soup",category:"Dinner",image_paths}));
+  await uploadingPhoto.promise;
+  const secondSave=service.save(recipe("second",{title:"Second soup",category:"Breakfast",image_paths}));
+  await hashedSecondPhoto.promise;
+  await new Promise(resolve=>setImmediate(resolve));
+  releasePhoto.resolve();
+  const [firstSaved,secondSaved]=await Promise.all([firstSave,secondSave]);
+
+  assert.equal(firstSaved.image_paths[0],secondSaved.image_paths[0]);
+  assert.equal(uploads.filter(upload=>upload.name===firstSaved.image_paths[0]).length,1);
+  assert.deepEqual(folder.parents,[rootId]);
+  assert.equal(folder.name,"old-collection");
+  assert.deepEqual(first.parents,[folder.id]);
+  assert.deepEqual(second.parents,[folder.id]);
+  const reloaded=new Map(Array.from(await service.list(),item=>[item.id,item]));
+  assert.equal(reloaded.get("first").category,"Dinner");
+  assert.equal(reloaded.get("second").category,"Breakfast");
 });
 
 function deferred() {

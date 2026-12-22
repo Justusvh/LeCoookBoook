@@ -290,6 +290,57 @@ test('an ID collision through concurrent creates leaves a single authorized reci
   assert.deepEqual((await f.catalog.list(admin)).recipes.map(recipe => recipe.title), ['First']);
 });
 
+test('a different recipe can finish while a photo upload is pending', {timeout:3000}, async () => {
+  const f = fixture();
+  const uploadStarted = Promise.withResolvers();
+  const finishUpload = Promise.withResolvers();
+  f.inject(async request => {
+    if (request.method !== 'POST' || !request.upload) return;
+    f.inject(() => undefined);
+    uploadStarted.resolve();
+    await finishUpload.promise;
+  });
+  const photo = `data:image/png;base64,${png.toString('base64')}`;
+  const first = f.catalog.create(writer, {id:'first', title:'Tomato & Onion', category:'Dinner', image_paths:[photo]});
+  await uploadStarted.promise;
+  try {
+    const second = await f.catalog.create(other, {id:'second', title:'Tomato-Onion', category:'Dinner', image_paths:[photo]});
+    assert.deepEqual((await f.catalog.list(reader)).recipes.map(recipe => recipe.id), [second.id]);
+  } finally {
+    finishUpload.resolve();
+  }
+  await first;
+  const folders = [...f.files.values()].filter(file => file.mimeType === folderMimeType);
+  const recipesFolder = folders.find(file => file.name === 'recipes');
+  const dinner = folders.find(file => file.name === 'dinner');
+  assert.equal(folders.filter(file => file.name === 'recipes').length, 1);
+  assert.equal(folders.filter(file => file.name === 'dinner').length, 1);
+  assert.deepEqual(dinner.parents, [recipesFolder.id]);
+  assert.deepEqual(folders.filter(file => file.parents[0] === dinner.id).map(file => file.name), ['tomato-onion', 'tomato-onion']);
+  const saved = (await f.catalog.list(reader)).recipes;
+  assert.deepEqual(saved.map(recipe => recipe.id).sort(), ['first', 'second']);
+  for (const recipe of saved) {
+    assert.deepEqual(await f.catalog.recipeImage(reader, recipe.id, recipe.image_paths[0]), {mimeType:'image/png', bytes:png});
+  }
+});
+
+test('parallel saves keep custom categories with the same folder slug separate', async () => {
+  const f = fixture();
+  f.folder('recipes', 'cookbook-root');
+  f.folder('caf', 'recipes');
+  f.inject(request => request.id === 'caf' && request.method === 'PATCH' ? new Response(null, {status:403}) : undefined);
+  await Promise.all([
+    f.catalog.create(writer, {id:'coffee', title:'Coffee', category:'Café'}),
+    f.catalog.create(other, {id:'cake', title:'Cake', category:'Caf?'})
+  ]);
+  const coffee = [...f.files.values()].find(file => file.name === 'coffee');
+  const cake = [...f.files.values()].find(file => file.name === 'cake');
+  assert.notDeepEqual(coffee.parents, cake.parents);
+  const categories = [coffee, cake].map(file => f.files.get(file.parents[0]).name);
+  assert.ok(categories.includes('caf'));
+  assert.ok(categories.some(name => /^caf-[a-f0-9]{16}$/.test(name)));
+});
+
 test('malformed renderable fields never get saved by a writer or an admin', async () => {
   const f = fixture();
   const valid = {id:'soup', title:'Soup', cook_time:20, ingredients:[{name:'Tomato', quantity:2}],
@@ -345,6 +396,24 @@ test('deleting a recipe in a mixed legacy folder leaves its other recipes and fi
   assert.equal(second.trashed, false);
   assert.equal(f.files.get('misc').trashed, false);
   assert.deepEqual((await f.catalog.list(reader)).recipes.map(recipe => recipe.id), ['two']);
+});
+
+test('concurrent updates in a mixed legacy folder reuse the same photo file', async () => {
+  const f = fixture();
+  const mixed = f.folder('mixed', 'cookbook-root');
+  const one = {id:'one', title:'One'};
+  const two = {id:'two', title:'Two'};
+  f.recipe('one', mixed.id, one);
+  f.recipe('two', mixed.id, two);
+  const image_paths = [`data:image/png;base64,${png.toString('base64')}`];
+  const saved = await Promise.all([
+    f.catalog.update(admin, one.id, {...one, image_paths}),
+    f.catalog.update(admin, two.id, {...two, image_paths})
+  ]);
+  assert.equal([...f.files.values()].filter(file => file.mimeType === 'image/png').length, 1);
+  for (const recipe of saved) {
+    assert.deepEqual(await f.catalog.recipeImage(reader, recipe.id, recipe.image_paths[0]), {mimeType:'image/png', bytes:png});
+  }
 });
 
 test('a Drive item or subtree moved outside the root cannot be downloaded, modified or trashed', async () => {

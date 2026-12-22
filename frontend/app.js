@@ -6,7 +6,8 @@ const App = (() => {
   const pendingRatings=new Map();
   const manualRecipeDrafts=new Map();
   const formRecipeDrafts=new WeakMap();
-  let pendingRecipeChange=null;
+  const pendingRecipeSaves=new Map();
+  let publishingOrDeletingRecipeId=null;
   const DRIVE_OAUTH_STATE_KEY="lecoookboook.drive-oauth-state.v1";
   const DRIVE_OAUTH_RETURN_KEY="lecoookboook.drive-oauth-return.v1";
   const driveExpiredMessage="Your Google Drive session expired. Connect Drive again and retry.";
@@ -158,13 +159,19 @@ const App = (() => {
       });
     });
   }
+  function recipeWritePending(id) {
+    return pendingRecipeSaves.has(id)||publishingOrDeletingRecipeId===id;
+  }
+  function anyRecipeWritePending() {
+    return pendingRecipeSaves.size>0||publishingOrDeletingRecipeId!==null;
+  }
   function warnBeforeUnload(event) {
-    if (!manualRecipeDrafts.size&&!draftCheck?.()&&!pendingAccountPreferences&&!sendingAccountPreferences&&!(pendingCookbookSave&&!pendingCookbookSave.error)) return;
+    if (!pendingRecipeSaves.size&&!manualRecipeDrafts.size&&!draftCheck?.()&&!pendingAccountPreferences&&!sendingAccountPreferences&&!(pendingCookbookSave&&!pendingCookbookSave.error)) return;
     event.preventDefault();
     event.returnValue="";
   }
   function syncDraftWarning() {
-    if (manualRecipeDrafts.size||draftCheck?.()||pendingAccountPreferences||sendingAccountPreferences||(pendingCookbookSave&&!pendingCookbookSave.error)) window.addEventListener("beforeunload",warnBeforeUnload);
+    if (pendingRecipeSaves.size||manualRecipeDrafts.size||draftCheck?.()||pendingAccountPreferences||sendingAccountPreferences||(pendingCookbookSave&&!pendingCookbookSave.error)) window.addEventListener("beforeunload",warnBeforeUnload);
     else window.removeEventListener("beforeunload",warnBeforeUnload);
   }
   function watchDraft(check=null) {
@@ -333,7 +340,7 @@ const App = (() => {
       const recipe=recipes.find(r=>r.id===id);
       const draft=manualRecipeDrafts.get(id);
       if(parts[3]==="edit" && (recipe||draft)) {
-        if(pendingRecipeChange===id) {
+        if(recipeWritePending(id)) {
           toast("This recipe is still saving. You can reopen its editor when the save finishes.");
           renderedHash=`#/recipe/${encodeURIComponent(id)}`;
           history.replaceState(history.state,"",renderedHash);
@@ -783,7 +790,7 @@ const App = (() => {
     if(group?.dataset.recipeId!==recipe.id) return;
     const current=personalRecipeRating(recipe);
     const busy=pendingRatings.has(recipe.id);
-    const locked=manualRecipeDrafts.has(recipe.id)||!RecipeService.canRateRecipe(recipe);
+    const locked=recipeWritePending(recipe.id)||manualRecipeDrafts.has(recipe.id)||!RecipeService.canRateRecipe(recipe);
     group.querySelectorAll("[data-rating]").forEach(button=>{
       const rating=Number(button.dataset.rating);
       button.dataset.filled=String(rating<=current);
@@ -806,7 +813,7 @@ const App = (() => {
       if(!recipe||!RecipeService.canRateRecipe(recipe)) return;
       if(managedDrive()&&driveSessionExpired()) { toast(sessionExpiredMessage()); return; }
       if(rating<1||rating>5||!Number.isInteger(rating)||rating===personalRecipeRating(recipe)) return;
-      if(pendingRecipeChange===id||manualRecipeDrafts.has(id)) { toast("Finish saving the recipe before rating it."); return; }
+      if(recipeWritePending(id)||manualRecipeDrafts.has(id)) { toast("Finish saving the recipe before rating it."); return; }
       if(connectingDrive) { toast("Wait for Google Drive to finish connecting, then try again."); return; }
       if(refreshingApp) return;
       const busy=pendingRatings.has(id);
@@ -904,15 +911,16 @@ const App = (() => {
           <span aria-hidden="true">←</span><span class="recipe-back-label">Recipes</span>
         </button>
         <div class="detail-actions">
-          ${canPublish?`<button type="button" class="button button-primary" id="publish-recipe" ${pendingRecipeChange===id?"disabled":""}>Publish recipe</button>`:""}
-          <button class="button button-ghost" id="edit-detail" ${pendingRecipeChange===id||!canModify?"hidden":""} ${pendingRatings.has(id)?"disabled":""}>${draft?.error?"Edit draft":"Edit"}</button>
+          ${canPublish?`<button type="button" class="button button-primary" id="publish-recipe" ${recipeWritePending(id)?"disabled":""}>Publish recipe</button>`:""}
+          <button class="button button-ghost" id="edit-detail" ${recipeWritePending(id)||!canModify?"hidden":""} ${pendingRatings.has(id)?"disabled":""}>${draft?.error?"Edit draft":"Edit"}</button>
         </div>
       </div>
-      ${draft?draft.error?`<section class="recipe-save-status" data-state="error" aria-label="Recipe draft">
+      ${draft?.error?`<section class="recipe-save-status" data-state="error" aria-label="Recipe draft">
         <p role="alert">${Forms.escapeDisplayText(draft.error)}</p>
         <p>Your submitted draft is available here, including its photos.</p>
         <button type="button" class="button button-ghost" id="discard-recipe-draft">Discard draft</button>
-      </section>`:`<p class="recipe-save-status" id="recipe-save-pending" role="status">Saving recipe…</p>`:""}
+      </section>`:""}
+      ${pendingRecipeSaves.has(id)?'<p class="recipe-save-status" id="recipe-save-pending" role="status">Saving recipe…</p>':""}
       ${pendingReview?'<p class="recipe-save-status" role="status">Pending review. Visitors will see this version after it is approved and published.</p>':""}
       <header class="card recipe-overview ${photo?"with-photo":""}">
         <div class="recipe-summary">
@@ -925,7 +933,7 @@ const App = (() => {
               <span class="tag">${Forms.escapeDisplayText(cuisine)}</span>
               <span class="tag">${Forms.escapeHtml(r.meat_type)}</span>
               ${potCount===null?"":`<span class="tag">${potCount} ${potCount===1?"pot":"pots"}</span>`}
-              ${renderRecipeRating(r,locked||!RecipeService.canRateRecipe(r))}
+              ${renderRecipeRating(r,locked||recipeWritePending(id)||!RecipeService.canRateRecipe(r))}
             </div>
             ${author?`<p class="recipe-author">Created by ${Forms.escapeHtml(author)}</p>`:""}
             ${advancePrepNotice(r,system)}
@@ -981,10 +989,10 @@ const App = (() => {
     }
   }
   async function publishReviewedRecipe(recipe,button) {
-    if(pendingRecipeChange!==null||savingSettings||pendingRatings.has(recipe.id)) return;
+    if(anyRecipeWritePending()||savingSettings||pendingRatings.has(recipe.id)) return;
     if(driveSessionExpired()) { toast(sessionExpiredMessage()); return; }
     if(!confirm(`Publish “${Forms.displayText(recipe.title)}” to the public cookbook?`)) return;
-    pendingRecipeChange=recipe.id;
+    publishingOrDeletingRecipeId=recipe.id;
     button.disabled=true;
     try {
       const published=await RecipeService.publishRecipe(recipe);
@@ -998,7 +1006,7 @@ const App = (() => {
         catch { toast("Reload the cookbook to see the latest draft."); }
       }
     } finally {
-      pendingRecipeChange=null;
+      publishingOrDeletingRecipeId=null;
       void flushCookbookSave();
       if(button.isConnected) { button.disabled=false; route(); }
       else refreshDashboardIfVisible();
@@ -1049,7 +1057,7 @@ const App = (() => {
         return;
       }
       if(editor.inert || saveButton.disabled) return;
-      if(pendingRecipeChange!==null||savingSettings||pendingRatings.has(recipe.id)) {
+      if(anyRecipeWritePending()||savingSettings||pendingRatings.has(recipe.id)) {
         toast("Wait for the current save to finish, then delete the recipe.");
         return;
       }
@@ -1060,7 +1068,7 @@ const App = (() => {
       if(isDirty()) warnings.push("Your unsaved changes will also be lost.");
       if(!confirm(warnings.join("\n\n"))) return;
       const startHash=location.hash;
-      pendingRecipeChange=recipe.id;
+      publishingOrDeletingRecipeId=recipe.id;
       editor.inert=true;
       let restored;
       try { restored=await RecipeService.remove(recipe.id); }
@@ -1071,7 +1079,7 @@ const App = (() => {
         void reconcileContributorError(error);
         return;
       } finally {
-        pendingRecipeChange=null;
+        publishingOrDeletingRecipeId=null;
         void flushCookbookSave();
       }
       if(restored) rememberSavedRecipe(restored);
@@ -1425,7 +1433,7 @@ const App = (() => {
     const submission=pendingCookbookSave;
     if(!submission||submission.error||savingSettings) return;
     updateCookbookSaveStatus();
-    if(connectingDrive||pendingRecipeChange!==null) return;
+    if(connectingDrive||anyRecipeWritePending()) return;
     savingSettings=true;
     updateDriveButton();
     try {
@@ -1834,7 +1842,7 @@ const App = (() => {
     const status=document.getElementById("dev-refresh-status");
     button.addEventListener("click",async()=>{
       if(!canManageCookbook()||refreshingApp||button.disabled) return;
-      if(savingSettings||sendingAccountPreferences||pendingRecipeChange!==null||pendingRatings.size||connectingDrive) {
+      if(savingSettings||sendingAccountPreferences||anyRecipeWritePending()||pendingRatings.size||connectingDrive) {
         toast("Wait for the current save or Drive connection to finish, then refresh the app.");
         return;
       }
@@ -1927,18 +1935,22 @@ const App = (() => {
       search.setSelectionRange(focusedSearch.selectionStart,focusedSearch.selectionEnd,focusedSearch.selectionDirection);
     }
   }
-  function refreshManualSaveView(hash) {
+  function refreshRecipeSaveView(hash) {
     if(renderedHash===hash&&location.hash===hash) route();
     else refreshDashboardIfVisible();
   }
   async function saveAndOpen(recipe,message,form,{isCurrent=()=>true,editingId,manual=false,recoveryId}={}) {
     if(connectingDrive) throw new Error("Wait for Google Drive to finish connecting, then save again.");
     if(driveSessionExpired()) throw new Error(sessionExpiredMessage());
-    if(pendingRecipeChange!==null||savingSettings) throw new Error("Wait for the current save to finish, then try again.");
+    if(publishingOrDeletingRecipeId!==null||savingSettings) throw new Error("Wait for the current change to finish, then try again.");
     const conflict=recipeConflict(recipe,editingId);
+    const saveId=conflict?.id || recipe.id || Forms.recipeId(recipe.title);
+    const name=recipeNameKey(recipe.title);
+    if(pendingRecipeSaves.has(saveId)||[...pendingRecipeSaves.values()].includes(name)) {
+      throw new Error("This recipe is already saving. Wait for it to finish, then try again.");
+    }
     if(!approveRecipeOverwrite(conflict,recipe.title)) return false;
     const shared=driveConnected;
-    const saveId=conflict?.id || recipe.id || Forms.recipeId(recipe.title);
     if(pendingRatings.has(saveId)) throw new Error("Wait for this recipe’s rating to finish saving, then try again.");
     const previousDraft=formRecipeDrafts.get(form);
     const recovery=manualRecipeDrafts.get(saveId);
@@ -1955,22 +1967,25 @@ const App = (() => {
     const showPreview=manual&&onStartingPage()&&isCurrent();
     const detailHash=`#/recipe/${encodeURIComponent(saveId)}`;
     const draft=manual?{recipe:submitted,editingId,error:""}:null;
-    pendingRecipeChange=saveId;
+    pendingRecipeSaves.set(saveId,name);
     if(draft) {
       const previousId=previousDraft?.recipe.id;
       if(previousId&&manualRecipeDrafts.get(previousId)===previousDraft) manualRecipeDrafts.delete(previousId);
       if(recoveryId!==undefined) manualRecipeDrafts.delete(recoveryId);
       manualRecipeDrafts.set(saveId,draft);
       formRecipeDrafts.set(form,draft);
-      if(showPreview) {
-        form.inert=true;
-        watchDraft();
-        location.hash=detailHash;
-      } else syncDraftWarning();
     }
+    if(showPreview) {
+      form.inert=true;
+      watchDraft();
+      location.hash=detailHash;
+    } else syncDraftWarning();
     let saved;
-    try { saved=await persistRecipe(submitted); }
-    catch(error) {
+    try {
+      saved=await persistRecipe(submitted);
+      rememberSavedRecipe(saved);
+      if(draft) manualRecipeDrafts.delete(saveId);
+    } catch(error) {
       let explanation;
       if(error?.recipeSaved) {
         if(error.savedRecipe) rememberSavedRecipe(error.savedRecipe);
@@ -1987,21 +2002,16 @@ const App = (() => {
       void reconcileContributorError(error);
       throw new Error(explanation+(!error?.recipeSaved&&form.isConnected?" Your changes are still here.":""));
     } finally {
-      pendingRecipeChange=null;
-      void flushCookbookSave();
-      if(draft?.error) refreshManualSaveView(detailHash);
-    }
-    rememberSavedRecipe(saved);
-    if(draft) {
-      manualRecipeDrafts.delete(saveId);
+      pendingRecipeSaves.delete(saveId);
       syncDraftWarning();
+      void flushCookbookSave();
+      if(!saved) refreshRecipeSaveView(detailHash);
     }
     toast(appsScriptDrive()&&saved.pending ? "Recipe submitted for review." : shared ? `${message} to Google Drive.` : `${message} on this device. ${managedDrive()?"Sign in with Google":"Connect Drive"} and save it again to share it.`);
     if (onStartingPage()&&isCurrent()) {
       watchDraft();
       location.hash=`#/recipe/${encodeURIComponent(saved.id)}`;
-    } else if(draft) refreshManualSaveView(detailHash);
-    else refreshDashboardIfVisible();
+    } else refreshRecipeSaveView(detailHash);
     return saved;
   }
   function saveManualRecipe(recipe,form,options) {
@@ -2289,7 +2299,7 @@ const App = (() => {
   }
   function connectDrive() {
     if(connectingDrive||managedCatalogStatus==="loading") return;
-    if(pendingRatings.size||savingSettings||sendingAccountPreferences||pendingRecipeChange!==null) {
+    if(pendingRatings.size||savingSettings||sendingAccountPreferences||anyRecipeWritePending()) {
       toast("Wait for the current save to finish, then connect to Google Drive.");
       return;
     }

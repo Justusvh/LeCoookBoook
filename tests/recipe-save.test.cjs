@@ -70,15 +70,17 @@ test("manual save opens a submitted preview before announcing success or committ
 test("import stays in its form until the recipe is saved",async()=>{
   let complete;
   const pending=new Promise(resolve=>{complete=resolve;});
-  const {api,form,location,messages}=saveWorkflow({shared:true,save:()=>pending});
+  const {api,form,location,messages,listeners}=saveWorkflow({shared:true,save:()=>pending});
   location.hash="#/add/import";
   const saving=api.saveAndOpen(draft,"Recipe imported",form);
   assert.equal(location.hash,"#/add/import");
   assert.equal(api.recovery(draft.id),undefined);
+  assert.equal(listeners.has("beforeunload"),true);
   assert.deepEqual(messages,[]);
   complete(draft);
   assert.equal(await saving,draft);
   assert.equal(location.hash,"#/recipe/spinach");
+  assert.equal(listeners.has("beforeunload"),false);
   assert.deepEqual(messages,["Recipe imported to Google Drive."]);
 });
 
@@ -128,20 +130,56 @@ test("a failed save after navigation retains its submitted draft and points back
   assert.equal(listeners.has("beforeunload"),true);
 });
 
-test("a second submit waits for the current recipe write and can retry when it settles",async()=>{
-  let complete;
-  const pending=new Promise(resolve=>{complete=resolve;});
-  const {api,form,location,writes}=saveWorkflow({shared:true,save:()=>pending});
+test("a second recipe can finish saving before the first",async()=>{
+  const complete=new Map();
+  const {api,form,location,writes,listeners}=saveWorkflow({shared:true,save:recipe=>
+    new Promise(resolve=>complete.set(recipe.id,()=>resolve(recipe)))
+  });
   const first=api.saveManualRecipe(draft,form);
+  form.isConnected=false;
   location.hash="#/add/import";
   const other={...draft,id:"soup",title:"Soup"};
-  await assert.rejects(api.saveAndOpen(other,"Recipe imported",form),/Wait for the current save/);
-  assert.equal(writes.length,1);
-  complete(writes[0]);
+  const second=api.saveAndOpen(other,"Recipe imported",{isConnected:true});
+  assert.deepEqual(writes.map(item=>item.id),["spinach","soup"]);
+  complete.get("soup")();
+  assert.equal((await second).id,"soup");
+  assert.equal(location.hash,"#/recipe/soup");
+  assert.match(api.renderManualRecipeDrafts(),/\/recipe\/spinach.*Saving/);
+  assert.equal(api.recipes().length,1);
+  assert.equal(listeners.has("beforeunload"),true);
+  complete.get("spinach")();
   await first;
-  assert.equal(location.hash,"#/add/import");
-  await api.saveAndOpen(other,"Recipe imported",form);
+  assert.equal(location.hash,"#/recipe/soup");
+  assert.equal(api.renderManualRecipeDrafts(),"");
+  assert.equal(api.recipes().some(item=>item.id==="spinach"),true);
+  assert.equal(api.recipes().some(item=>item.id==="soup"),true);
+  assert.equal(listeners.has("beforeunload"),false);
+});
+
+test("the pending recipe keeps its own draft and blocks an overwrite while a different recipe saves",async()=>{
+  let rejectFirst;
+  const pending=new Promise((_resolve,reject)=>{rejectFirst=reject;});
+  const original={...draft,title:"Original Spinach"};
+  const {api,form,location,writes,listeners,confirmations}=saveWorkflow({shared:true,records:[original],save:recipe=>
+    recipe.id===draft.id ? pending : recipe
+  });
+  const first=api.saveManualRecipe(draft,form,{editingId:draft.id});
+  form.isConnected=false;
+  location.hash="#/add/manual";
+  const secondForm={isConnected:true};
+  const second=api.saveManualRecipe({...draft,id:"soup",title:"Soup"},secondForm);
+  assert.match(api.renderManualRecipeDrafts(),/\/recipe\/spinach.*Saving.*\/recipe\/soup.*Saving/);
+  await second;
+  await assert.rejects(api.saveAndOpen({...original,id:"original-spinach"},"Recipe imported",secondForm),/already saving/);
+  await assert.rejects(api.saveAndOpen({...draft,id:"duplicate"},"Recipe imported",secondForm),/already saving/);
   assert.equal(writes.length,2);
+  assert.equal(confirmations(),0);
+  rejectFirst(new Error("Temporary failure"));
+  await assert.rejects(first,/Temporary failure/);
+  assert.equal(location.hash,"#/recipe/soup");
+  assert.match(api.renderManualRecipeDrafts(),/\/recipe\/spinach.*Save needs attention/);
+  assert.equal(api.recovery("soup"),undefined);
+  assert.equal(listeners.has("beforeunload"),true);
 });
 
 test("a Drive save failure on the preview has an actionable message and keeps the existing recipe",async()=>{
