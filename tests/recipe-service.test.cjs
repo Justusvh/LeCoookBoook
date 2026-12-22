@@ -654,6 +654,123 @@ test("connecting retains old and newly saved device recipes until they are expli
   assert.deepEqual(Array.from(refreshed,item=>item.id),[prior.id,local.id]);
 });
 
+test("a device-only upload keeps its ID and photos and survives an interrupted direct Drive write", async () => {
+  const {service,entries,faults,recordedRecipes,storage} = fakeDrive();
+  const image = Buffer.from([0,255,1,2,3]);
+  const imageURL = `data:image/webp;base64,${image.toString("base64")}`;
+  const externalPhoto = "https://example.com/recipe.jpg";
+  const local = recipe("local-potato",{image_paths:[imageURL,externalPhoto]});
+  assert.equal(service.isDeviceOnlyRecipe("seed-chicken-curry"),false);
+  await service.save(local);
+  assert.equal(service.isDeviceOnlyRecipe(local.id),true);
+  assert.equal(service.canUploadDeviceOnlyRecipe(local.id),false);
+  await assert.rejects(service.uploadDeviceOnlyRecipe(local.id),{reason:"recipeUploadPermissionRequired"});
+
+  addFolder(entries,"shared-folder","shared");
+  addRecipe(entries,"shared-json","shared-folder",recipe("shared"));
+  await service.initDrive("fixture-token");
+  assert.equal(service.isDeviceOnlyRecipe("shared"),false);
+  assert.equal(service.canUploadDeviceOnlyRecipe(local.id),true);
+
+  faults.upload = recipeFileName(local);
+  await assert.rejects(service.uploadDeviceOnlyRecipe(local.id),{status:403});
+  assert.equal(service.isDeviceOnlyRecipe(local.id),true);
+  assert.deepEqual(Array.from(service.getCache().find(item=>item.id===local.id).image_paths),[imageURL,externalPhoto]);
+
+  faults.upload = null;
+  const shared = await service.uploadDeviceOnlyRecipe(local.id);
+  assert.equal(shared.id,local.id);
+  const [filename,link] = shared.image_paths;
+  assert.match(filename,/^image-.*\.webp$/);
+  assert.equal(link,externalPhoto);
+  const photo = [...entries.values()].find(entry=>entry.name===filename);
+  assert.ok(photo.bytes.equals(image));
+  const preview = service.imageSource(local.id,filename);
+  assert.match(preview,/^blob:/);
+  assert.ok(Buffer.from(await (await fetch(preview)).arrayBuffer()).equals(image));
+  const stored = recordedRecipes().map(entry=>JSON.parse(entry.bytes)).find(item=>item.id===local.id);
+  assert.deepEqual(stored.image_paths,[filename,externalPhoto]);
+  assert.deepEqual(JSON.parse(storage.get("lecoookboook.local-recipes.v1")).ids,[]);
+  assert.equal(service.isDeviceOnlyRecipe(local.id),false);
+});
+
+test("device-only upload cannot overwrite a direct Drive recipe added after connecting", async () => {
+  const {service,entries,storage} = fakeDrive();
+  const local = await service.save(recipe("same-id",{title:"Device copy"}));
+  await service.initDrive("fixture-token");
+  addFolder(entries,"shared-folder","shared");
+  const remote = addRecipe(entries,"shared-json","shared-folder",recipe(local.id,{title:"Shared copy"}));
+
+  await assert.rejects(service.uploadDeviceOnlyRecipe(local.id),{status:409,reason:"recipeAlreadyExists"});
+  assert.equal(JSON.parse(remote.bytes).title,"Shared copy");
+  assert.equal(JSON.parse(storage.get(cacheKey)).find(item=>item.id===local.id).title,"Device copy");
+  assert.equal(service.isDeviceOnlyRecipe(local.id),true);
+});
+
+test("an uploaded recipe stops showing as device-only when only the browser update fails", async () => {
+  const {service,context,recordedRecipes,storage} = fakeDrive();
+  const local = await service.save(recipe("local-potato"));
+  await service.initDrive("fixture-token");
+  context.localStorage.setItem=()=>{throw new Error("Storage blocked");};
+
+  await assert.rejects(service.uploadDeviceOnlyRecipe(local.id),{
+    reason:"recipeCacheWriteFailed",recipeSaved:true
+  });
+  assert.equal(JSON.parse(recordedRecipes()[0].bytes).id,local.id);
+  assert.equal(service.isDeviceOnlyRecipe(local.id),false);
+  assert.deepEqual(JSON.parse(storage.get("lecoookboook.local-recipes.v1")).ids,[local.id]);
+});
+
+test("managed device-only upload checks contributor access and preserves the local copy until sharing succeeds", async () => {
+  const {service,context,storage} = fakeDrive();
+  context.window.LECOOOKBOOOK_CONFIG.appsScriptUrl="https://script.google.com/macros/s/test/exec";
+  const imageURL="data:image/webp;base64,AQID";
+  const local=recipe("local-potato",{image_paths:[imageURL]});
+  const shared=recipe("shared");
+  const pending=recipe("pending",{pending:true});
+  storage.set(cacheKey,JSON.stringify([local,shared,pending,recipe("unmarked-cache")]));
+  storage.set("lecoookboook.local-recipes.v1",JSON.stringify({ids:[local.id,shared.id,pending.id],reconciled:true}));
+  const catalog={recipes:[shared,pending],settings:{},assets:[]};
+  const uploads=[];
+  let uploadError=new Error("Connection interrupted");
+  context.CookbookConnection={
+    loadPublicCatalog:async()=>catalog,
+    async request(path,{token,method,body}) {
+      assert.equal(token,"writer-session");
+      if(path==="/api/cookbook") return catalog;
+      assert.equal(path,"/api/recipes");
+      assert.equal(method,"POST");
+      uploads.push(body);
+      if(uploadError) throw uploadError;
+      return {...body,canModify:true,image_paths:["saved.webp"]};
+    }
+  };
+
+  assert.equal(service.isDeviceOnlyRecipe(local.id),true);
+  assert.equal(service.isDeviceOnlyRecipe("unmarked-cache"),false);
+  await assert.rejects(service.uploadDeviceOnlyRecipe(local.id),{reason:"recipeUploadPermissionRequired"});
+  await service.initManaged({token:"writer-session",actor:{role:"reader"}});
+  assert.equal(service.isDeviceOnlyRecipe(shared.id),false);
+  assert.equal(service.isDeviceOnlyRecipe(pending.id),false);
+  assert.equal(service.canUploadDeviceOnlyRecipe(local.id),false);
+  await assert.rejects(service.uploadDeviceOnlyRecipe(local.id),{reason:"recipeUploadPermissionRequired"});
+  assert.equal(uploads.length,0);
+
+  await service.initManaged({token:"writer-session",actor:{role:"writer"}});
+  assert.equal(service.canUploadDeviceOnlyRecipe(local.id),true);
+  await assert.rejects(service.uploadDeviceOnlyRecipe(local.id),uploadError);
+  assert.equal(service.isDeviceOnlyRecipe(local.id),true);
+  assert.deepEqual(Array.from(service.getCache().find(item=>item.id===local.id).image_paths),[imageURL]);
+
+  uploadError=null;
+  const saved=await service.uploadDeviceOnlyRecipe(local.id);
+  assert.equal(saved.id,local.id);
+  assert.deepEqual(Array.from(saved.image_paths),["saved.webp"]);
+  assert.deepEqual(uploads.map(item=>[item.id,item.image_paths[0]]),[[local.id,imageURL],[local.id,imageURL]]);
+  assert.equal(service.isDeviceOnlyRecipe(local.id),false);
+  assert.equal(JSON.parse(storage.get("lecoookboook.managed-local-recipes.v1")).some(item=>item.id===local.id),false);
+});
+
 test("shared recipe JSON includes a stable author and only that author can modify or delete it", async () => {
   const {service,recordedRecipes} = fakeDrive();
   await service.initDrive("fixture-token");

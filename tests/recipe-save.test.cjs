@@ -8,15 +8,16 @@ const source=readFileSync(join(__dirname,"..","frontend","app.js"),"utf8");
 const formsSource=readFileSync(join(__dirname,"..","frontend","forms.js"),"utf8");
 const draft={id:"spinach",title:"Creamed Spinach",origin:"Unspecified",ingredients:[],steps:[]};
 
-function saveWorkflow({shared=false,records=[],save=async recipe=>recipe,approve=true}={}) {
-  const messages=[],writes=[];
+function saveWorkflow({shared=false,records=[],save=async recipe=>recipe,approve=true,deviceCopy,upload=async recipe=>recipe}={}) {
+  const messages=[],writes=[],uploads=[];
+  let localRecipe=deviceCopy;
   const listeners=new Map();
   let reads=0,confirmations=0;
   const location={hash:"#/add"};
   const form={isConnected:true};
   // Exercise the real private save workflow without starting the app or Drive.
   const exposed=source.replace("return {init,toast};",`return {
-    saveManualRecipe,saveAndOpen,renderManualRecipeDrafts,
+    saveManualRecipe,saveAndOpen,renderManualRecipeDrafts,retryRecipeUpload,renderRecipeSyncStatus,
     configure(connected,cached) { driveConnected=connected; recipes=cached; },
     recipes:()=>recipes,
     recovery:id=>manualRecipeDrafts.get(id)
@@ -34,11 +35,20 @@ function saveWorkflow({shared=false,records=[],save=async recipe=>recipe,approve
     RecipeService:{
       async save(recipe) { writes.push(recipe); return await save(recipe); },
       async list() { reads++; return records; },
+      isDeviceOnlyRecipe:id=>localRecipe?.id===id,
+      canUploadDeviceOnlyRecipe:id=>localRecipe?.id===id,
+      async uploadDeviceOnlyRecipe(id) {
+        assert.equal(id,localRecipe?.id);
+        uploads.push(localRecipe);
+        const saved=await upload(localRecipe);
+        localRecipe=undefined;
+        return saved;
+      },
       canModifyRecipe:()=>true
     }
   });
   api.configure(shared,records);
-  return {api,form,location,messages,writes,listeners,reads:()=>reads,confirmations:()=>confirmations};
+  return {api,form,location,messages,writes,uploads,listeners,reads:()=>reads,confirmations:()=>confirmations};
 }
 
 test("manual save opens a submitted preview before announcing success or committing the recipe",async()=>{
@@ -110,6 +120,62 @@ test("the editor can retry a failed write with newer edits still in the form",as
   assert.equal(writes[1].title,changed.title);
   assert.equal(api.recipes()[0].title,changed.title);
   assert.equal(api.recovery(draft.id),undefined);
+});
+
+test("retrying a device-only recipe preserves its copy after failure and rejects repeated taps during an upload",async()=>{
+  const local={...draft,image_paths:["data:image/png;base64,photo"]};
+  const published={...local,image_paths:["saved-photo.webp"]};
+  const sameTitle={...draft,id:"a-different-recipe"};
+  let attempt=0, finish;
+  const {api,location,messages,writes,uploads,confirmations}=saveWorkflow({
+    shared:true,records:[local,sameTitle],deviceCopy:local,upload:async()=>{
+      if(++attempt===1) throw new Error("Temporary upload failure");
+      return new Promise(resolve=>{finish=resolve;});
+    }
+  });
+  location.hash="#/recipe/spinach";
+  await api.retryRecipeUpload(local.id);
+  assert.equal(api.recipes()[0],local);
+  assert.match(api.renderRecipeSyncStatus(local.id,true),/Temporary upload failure/);
+  const saving=api.retryRecipeUpload(local.id);
+  await api.retryRecipeUpload(local.id);
+  assert.deepEqual(uploads,[local,local]);
+  assert.deepEqual(writes,[]);
+  assert.equal(confirmations(),0);
+  finish(published);
+  await saving;
+  await api.retryRecipeUpload(local.id);
+  assert.equal(uploads.length,2);
+  assert.equal(api.recipes()[0],published);
+  assert.equal(api.recipes()[1],sameTitle);
+  assert.deepEqual(messages,["Recipe uploaded to Google Drive."]);
+});
+
+test("retrying a failed shared draft uploads its submitted changes and photos from the detail page",async()=>{
+  let attempt=0;
+  const original={...draft,title:"Original Spinach"};
+  const editedRecipe={...draft,id:"previous-spinach",title:"Previous Spinach"};
+  const submitted={...draft,image_paths:["data:image/png;base64,photo"]};
+  const published={...submitted,image_paths:["saved-photo.webp"]};
+  const {api,form,location,writes,uploads}=saveWorkflow({shared:true,records:[original,editedRecipe],save:async()=>{
+    if(++attempt<=2) throw new Error(`Temporary failure ${attempt}`);
+    return published;
+  }});
+  await assert.rejects(api.saveManualRecipe(submitted,form,{editingId:editedRecipe.id}),/Temporary failure 1/);
+  const firstDraft=api.recovery(draft.id);
+  assert.equal(firstDraft.uploadFailed,true);
+  assert.match(api.renderRecipeSyncStatus(draft.id,false,firstDraft),/Changes not uploaded/);
+  await api.retryRecipeUpload(draft.id);
+  assert.match(api.recovery(draft.id).error,/Temporary failure 2/);
+  assert.equal(api.recovery(draft.id).editingId,editedRecipe.id);
+  assert.equal(api.recipes()[0],original);
+  await api.retryRecipeUpload(draft.id);
+  assert.deepEqual(writes.map(item=>item.id),[draft.id,draft.id,draft.id]);
+  assert.deepEqual(writes.map(item=>item.image_paths),[submitted.image_paths,submitted.image_paths,submitted.image_paths]);
+  assert.deepEqual(uploads,[]);
+  assert.equal(api.recipes()[0],published);
+  assert.equal(api.recovery(draft.id),undefined);
+  assert.equal(location.hash,"#/recipe/spinach");
 });
 
 test("a failed save after navigation retains its submitted draft and points back to it",async()=>{

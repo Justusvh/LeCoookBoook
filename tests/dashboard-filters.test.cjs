@@ -24,8 +24,9 @@ function samples() {
     recipe("vegan-dinner",{origin:"France",meat_type:"Vegan"})
   ];
 }
-function dashboard(recipes = samples(), config) {
+function dashboard(recipes = samples(), config, {deviceOnlyIds = []} = {}) {
   const nodes = new Map(),storage = new Map();
+  const deviceOnly=new Set(deviceOnlyIds);
   const instructions=[];
   let session=null;
   const canCreateRecipe=()=>["writer","admin"].includes(session?.actor.role);
@@ -48,7 +49,12 @@ function dashboard(recipes = samples(), config) {
     document,window:{LECOOOKBOOOK_CONFIG:config,addEventListener(){}},location:{hash:"#/"},Intl,
     localStorage:{getItem:key=>storage.get(key)??null,setItem:(key,value)=>storage.set(key,value)},
     RecipePhotos:{cover:()=>"",deferredCover:()=>"",bindArtwork(){}},
-    RecipeService:{canModifyRecipe:recipe=>!config?.appsScriptUrl||(canCreateRecipe()&&recipe.canModify===true),canRateRecipe:canCreateRecipe,canCreateRecipe,canManageCookbook:()=>session?.actor.role==="admin"},
+    RecipeService:{
+      canModifyRecipe:recipe=>!config?.appsScriptUrl||(canCreateRecipe()&&recipe.canModify===true),
+      canRateRecipe:canCreateRecipe,canCreateRecipe,canManageCookbook:()=>session?.actor.role==="admin",
+      isDeviceOnlyRecipe:id=>deviceOnly.has(id),
+      canUploadDeviceOnlyRecipe:id=>deviceOnly.has(id)&&canCreateRecipe()
+    },
     ShoppingList:{hasRecipe:()=>false}
   });
   api.setRecipes(recipes);
@@ -146,6 +152,45 @@ test("recipe details show the creator only to admins and follow the recipe's edi
   page.signIn("admin",Date.now()-1);
   assert.doesNotMatch(page.detail(other.id),/Created by|cook&amp;co/);
   assert.match(page.detail(other.id),editHidden);
+});
+
+test("a device-only recipe offers sign-in or upload according to contributor access",()=>{
+  const local=recipe("local-sweet-potato");
+  const shared=recipe("shared-sweet-potato",{canModify:true});
+  const pending=recipe("pending-sweet-potato",{pending:true,canModify:true,pendingRevision:"test-revision"});
+  const page=dashboard([local,shared,pending],{appsScriptUrl:"https://script.example.com/exec"},{deviceOnlyIds:[local.id]});
+
+  const signedOut=page.detail(local.id);
+  assert.match(signedOut,/<section\b[^>]*aria-labelledby="recipe-sync-heading"/);
+  assert.match(signedOut,/<h2 id="recipe-sync-heading">Only on this device<\/h2>/);
+  assert.match(signedOut,/<svg\b[^>]*class="recipe-sync-icon"[^>]*aria-hidden="true"/);
+  assert.match(signedOut,/<button\b[^>]*data-recipe-upload-connect[^>]*>Sign in to upload<\/button>/);
+  assert.doesNotMatch(signedOut,/Retry upload/);
+
+  page.signIn("reader");
+  const reader=page.detail(local.id);
+  assert.match(reader,/Only on this device/);
+  assert.match(reader,/ask a cookbook admin.*contributor access/i);
+  assert.doesNotMatch(reader,/Sign in to upload|Retry upload/);
+
+  page.signIn("writer");
+  const contributor=page.detail(local.id);
+  assert.match(contributor,/Only on this device/);
+  assert.match(contributor,/<button\b[^>]*id="recipe-upload"(?![^>]*\bdisabled\b)[^>]*>Retry upload<\/button>/);
+  assert.doesNotMatch(contributor,/Sign in to upload/);
+  assert.doesNotMatch(page.detail(shared.id),/Only on this device|Retry upload/);
+  const awaitingReview=page.detail(pending.id);
+  assert.match(awaitingReview,/Pending review/);
+  assert.doesNotMatch(awaitingReview,/Only on this device|Retry upload/);
+});
+
+test("a device-only recipe can start a direct Drive connection from its detail",()=>{
+  const local=recipe("direct-local-sweet-potato");
+  const page=dashboard([local],{googleOAuthClientId:"direct-client"},{deviceOnlyIds:[local.id]});
+  const detail=page.detail(local.id);
+  assert.match(detail,/Only on this device/);
+  assert.match(detail,/<button\b[^>]*data-recipe-upload-connect[^>]*>Connect Drive to upload<\/button>/);
+  assert.doesNotMatch(detail,/Retry upload/);
 });
 
 test("category groups show card stripes by saved classification and keep the category in the section heading",() => {

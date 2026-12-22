@@ -17,6 +17,8 @@ const RecipeService = (() => {
   let settingsFileId = null, settingsBaseline = null;
   const imageURLs = new Map();
   const viewerVotes = new Map();
+  // A Drive write can succeed even when updating this browser's storage fails.
+  const confirmedDeviceUploads = new Set();
   const backgroundImageURLs = new Map(), backgroundLoads = new Map();
   let driveSession = 0;
   let recipeFolderAllocation = Promise.resolve();
@@ -171,8 +173,39 @@ const RecipeService = (() => {
     if(existing&&Object.hasOwn(existing,"human")) recipe.human=existing.human;
     else delete recipe.human;
   }
+  function deviceOnlyRecipe(id) {
+    let recipe;
+    if(managedMode()) {
+      if(!managedRecipes.some(item=>item.id===id)) recipe=managedLocalRecipes().find(item=>item.id===id);
+    } else if(!confirmedDeviceUploads.has(id)&&localRecipeState().ids.has(id)) {
+      recipe=readCache()?.find(item=>item.id===id);
+    }
+    return recipe?.pending===true?undefined:recipe;
+  }
+  function isDeviceOnlyRecipe(id) { return Boolean(deviceOnlyRecipe(id)); }
+  function canUploadDeviceCopy(recipe) {
+    if(managedMode()) {
+      return canCreateRecipe()&&(managedSession.expiresAt===undefined||managedSession.expiresAt>Date.now());
+    }
+    return Boolean(token&&rootFolderId&&currentAuthor&&(!recipe.author||recipe.author===currentAuthor));
+  }
+  function canUploadDeviceOnlyRecipe(id) {
+    const recipe=deviceOnlyRecipe(id);
+    return Boolean(recipe&&canUploadDeviceCopy(recipe));
+  }
+  async function uploadDeviceOnlyRecipe(id,{onConfirming}={}) {
+    const recipe=deviceOnlyRecipe(id);
+    if(!recipe) throw Object.assign(new Error("This recipe is no longer saved only on this device. Check the shared cookbook."),{status:409,reason:"recipeNotDeviceOnly"});
+    if(!canUploadDeviceCopy(recipe)) {
+      const message=managedMode()?"Sign in with contributor access to upload this recipe.":"Connect the recipe author's Google Drive account to upload this recipe.";
+      throw Object.assign(new Error(message),{status:403,reason:"recipeUploadPermissionRequired"});
+    }
+    return managedMode()?saveManaged(recipe,{onConfirming}):saveDirect(recipe,{deviceUpload:true});
+  }
   async function save(recipe,{onConfirming}={}) {
-    if(managedMode()) return saveManaged(recipe,{onConfirming});
+    return managedMode()?saveManaged(recipe,{onConfirming}):saveDirect(recipe);
+  }
+  async function saveDirect(recipe,{deviceUpload=false}={}) {
     const shared=Boolean(token);
     const existing=getCache().find(item=>item.id===recipe.id);
     const requestedHuman=Object.hasOwn(recipe,"human")?recipe.human:undefined;
@@ -181,7 +214,7 @@ const RecipeService = (() => {
     const merged=mergeRecipe(existing,recipe);
     if(!shared) preserveHumanMarker(merged,existing);
     const normalized=CookbookSettings.normalizeRecipe(shared?recipeContent(merged):withDeviceRating(merged,existing));
-    const saved=shared ? await saveToDrive(normalized,recipe,requestedHuman) : normalized;
+    const saved=shared ? await saveToDrive(normalized,recipe,requestedHuman,{deviceUpload}) : normalized;
     const recipes=getCache();
     const index=recipes.findIndex(r=>r.id===saved.id);
     if(index>=0) recipes[index]=saved; else recipes.unshift(saved);
@@ -194,8 +227,10 @@ const RecipeService = (() => {
       } else state.ids.add(saved.id);
       setCache(recipes,state);
       saveLocalRecipeState(state);
+      if(!shared) confirmedDeviceUploads.delete(saved.id);
     } catch(cause) {
       if(!shared) throw cause;
+      if(deviceUpload) confirmedDeviceUploads.add(saved.id);
       const error=new Error("The recipe was saved to Google Drive, but its browser copy could not be updated. Check browser storage and reload the cookbook.");
       error.recipeSaved=true;
       error.reason="recipeCacheWriteFailed";
@@ -313,6 +348,7 @@ const RecipeService = (() => {
     const state=localRecipeState();
     state.ids.delete(id);
     saveLocalRecipeState(state);
+    confirmedDeviceUploads.delete(id);
   }
 
   async function initDrive(accessToken) {
@@ -840,11 +876,14 @@ const RecipeService = (() => {
     if(latest?.id!==id||typeof latest.title!=="string") throw recipeNotFoundError();
     return latest;
   }
-  async function saveToDrive(recipe,changes,requestedHuman) {
+  async function saveToDrive(recipe,changes,requestedHuman,{deviceUpload}) {
     const session=driveSession;
     const locations=await recipeLocations();
     assertDriveSession(session);
     const existing=locations.find(location=>location.file.recipe.id===recipe.id);
+    if(deviceUpload&&existing) {
+      throw Object.assign(new Error("A recipe with this ID already exists."),{status:409,reason:"recipeAlreadyExists"});
+    }
     // Validate the actual shared document too, even when the browser cache has
     // stale author data or the caller omits its author field.
     const fileId=existing?.file.id;
@@ -858,6 +897,7 @@ const RecipeService = (() => {
     const {categoryFolderId,folderId}=await allocateRecipeFolders(recipe,existing,locations,session);
     assertDriveSession(session);
     const driveRecipe={...recipeContent(recipe),image_paths:[...(recipe.image_paths||[])]};
+    const uploadedPhotos=deviceUpload?new Map():null;
     for(let i=0;i<(recipe.image_paths||[]).length;i++){
       const image=recipe.image_paths[i];
       if(!image?.startsWith("data:image/")) continue;
@@ -866,6 +906,7 @@ const RecipeService = (() => {
       const hash=Array.from(new Uint8Array(digest),byte=>byte.toString(16).padStart(2,"0")).join("");
       const filename=`image-${hash}.${photoExtensions[blob.type]||"webp"}`;
       await ensureDriveRecipePhoto(filename,blob,folderId,session);
+      uploadedPhotos?.set(filename,blob);
       driveRecipe.image_paths[i]=filename;
     }
     assertDriveSession(session);
@@ -905,6 +946,15 @@ const RecipeService = (() => {
       }
     }
     assertDriveSession(session);
+    if(uploadedPhotos?.size) {
+      releaseRecipeImages(recipe.id);
+      const urls=new Map();
+      for(const [name,blob] of uploadedPhotos) {
+        try { urls.set(name,URL.createObjectURL(blob)); }
+        catch { /* The saved photo can be loaded from Drive on refresh. */ }
+      }
+      imageURLs.set(recipe.id,urls);
+    }
     return saved;
   }
   async function loadRecipeImages(recipe, folderId) {
@@ -1188,6 +1238,7 @@ const RecipeService = (() => {
   }
   return {
     list,save,rate,remove,publishRecipe,initDrive,initManaged,disconnectDrive,getCache,imageSource,canLoadRecipeImage,loadRecipeImage,
+    isDeviceOnlyRecipe,canUploadDeviceOnlyRecipe,uploadDeviceOnlyRecipe,
     isRecipeAuthor,canModifyRecipe,canCreateRecipe,canRateRecipe,canManageCookbook,getAuthor:()=>managedSession?.actor.email||currentAuthor,loadAppBackgroundImage,appBackgroundImageSource,
     getCookbookSettings,saveCookbookSettings
   };
