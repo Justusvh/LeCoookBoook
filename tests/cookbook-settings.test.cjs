@@ -7,12 +7,14 @@ const {runInNewContext} = require("node:vm");
 const inventorySource = readFileSync(join(__dirname,"..","frontend","inventory.js"),"utf8");
 const settingsSource = readFileSync(join(__dirname,"..","frontend","cookbookSettings.js"),"utf8");
 const personalKey = "lecoookboook.settings.v1";
+const firstCookbook = "https://family-a.example";
+const secondCookbook = "https://family-b.example";
 const plain = value => JSON.parse(JSON.stringify(value));
 
-function cookbook({storage = new Map(),folder = "family-a"} = {}) {
+function cookbook({storage = new Map(),backend = firstCookbook} = {}) {
   const control = {failWrite:false,failRead:false};
   const writes = [];
-  const window = {LECOOOKBOOOK_CONFIG:{googleDriveFolderId:folder}};
+  const window = {LECOOOKBOOOK_CONFIG:{neonBackendUrl:backend}};
   const localStorage = {
     getItem:key => { if(control.failRead) throw Error("Denied"); return storage.get(key) ?? null; },
     setItem:(key,value) => { if(control.failWrite) throw Error("Quota exceeded"); storage.set(key,value); writes.push(key); }
@@ -44,23 +46,22 @@ test("shared defaults use meat type colors and leave device preferences intact",
   assert.deepEqual(writes,[]);
 });
 
-test("browser favourites survive reloads and stay separate by cookbook and Drive account",() => {
+test("signed-out favourites survive reloads and stay separate by cookbook",() => {
   const {inventory,storage} = cookbook();
-  inventory.saveDeviceFavourite("family-a",null,"guest-recipe",true);
-  inventory.saveDeviceFavourite("family-a","account-a","__proto__",true);
-  inventory.saveDeviceFavourite("family-a","account-a","soup",true);
-  inventory.saveDeviceFavourite("family-a","account-a","soup",false);
-  inventory.saveDeviceFavourite("family-a","account-b","other-recipe",true);
+  inventory.saveDeviceFavourite(firstCookbook,null,"guest-recipe",true);
+  inventory.saveDeviceFavourite(firstCookbook,null,"__proto__",true);
+  inventory.saveDeviceFavourite(firstCookbook,null,"soup",true);
+  inventory.saveDeviceFavourite(firstCookbook,null,"soup",false);
+  inventory.saveDeviceFavourite(secondCookbook,null,"other-recipe",true);
 
   const refreshed = cookbook({storage}).inventory;
-  assert.deepEqual(plain(refreshed.deviceFavouriteRecipes("family-a",null)),{"guest-recipe":true});
-  assert.equal(plain(refreshed.deviceFavouriteRecipes("family-a","account-a")).__proto__,true);
-  assert.equal(refreshed.deviceFavouriteRecipes("family-a","account-a").soup,undefined);
-  assert.deepEqual(plain(refreshed.deviceFavouriteRecipes("family-a","account-b")),{"other-recipe":true});
-  assert.deepEqual(plain(refreshed.deviceFavouriteRecipes("family-b","account-a")),{});
+  assert.deepEqual(plain(refreshed.deviceFavouriteRecipes(firstCookbook,null)),{
+    "guest-recipe":true,["__proto__"]:true
+  });
+  assert.deepEqual(plain(refreshed.deviceFavouriteRecipes(secondCookbook,null)),{"other-recipe":true});
 });
 
-test("settings are cached independently by shared Drive folder and returned snapshots are isolated",() => {
+test("settings are cached independently by cookbook and returned snapshots are isolated",() => {
   const {settings,window,storage} = cookbook();
   const firstKey = settings.cacheKey();
   settings.set({...settings.get(),categories:["Lunch"]});
@@ -69,13 +70,13 @@ test("settings are cached independently by shared Drive folder and returned snap
   snapshot.meatTypeColors.Poultry = "#000000";
   assert.deepEqual(plain(settings.get().categories),["Lunch"]);
   assert.equal(settings.get().meatTypeColors.Poultry,"#B45309");
-  window.LECOOOKBOOOK_CONFIG.googleDriveFolderId = "family-b";
+  window.LECOOOKBOOOK_CONFIG.neonBackendUrl = secondCookbook;
   assert.notEqual(settings.cacheKey(),firstKey);
   assert.ok(settings.get().categories.includes("Dinner"));
   settings.set({...settings.get(),categories:["Supper"]});
-  window.LECOOOKBOOOK_CONFIG.googleDriveFolderId = "family-a";
+  window.LECOOOKBOOOK_CONFIG.neonBackendUrl = firstCookbook;
   assert.deepEqual(plain(settings.get().categories),["Lunch"]);
-  assert.deepEqual(plain(cookbook({storage,folder:"family-b"}).settings.get().categories),["Supper"]);
+  assert.deepEqual(plain(cookbook({storage,backend:secondCookbook}).settings.get().categories),["Supper"]);
 });
 
 test("normalization validates shared data, preserves unknown globals, and excludes personal fields",() => {

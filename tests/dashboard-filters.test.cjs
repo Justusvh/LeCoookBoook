@@ -200,15 +200,6 @@ test("a device-only recipe offers sign-in or upload according to contributor acc
   assert.doesNotMatch(awaitingReview,/Only on this device|Retry upload/);
 });
 
-test("a device-only recipe can start a direct Drive connection from its detail",()=>{
-  const local=recipe("direct-local-sweet-potato");
-  const page=dashboard([local],{googleOAuthClientId:"direct-client"},{deviceOnlyIds:[local.id]});
-  const detail=page.detail(local.id);
-  assert.match(detail,/Only on this device/);
-  assert.match(detail,/<button\b[^>]*data-recipe-upload-connect[^>]*>Connect Drive to upload<\/button>/);
-  assert.doesNotMatch(detail,/Retry upload/);
-});
-
 test("category groups show card stripes by saved classification and keep the category in the section heading",() => {
   const original = recipe("buffalo-sauce",{category:"Sauce",meat_type:"Vegan"});
   const before = plain(original);

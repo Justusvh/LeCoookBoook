@@ -7,8 +7,9 @@ const {runInNewContext} = require("node:vm");
 const source=readFileSync(join(__dirname,"..","frontend","app.js"),"utf8");
 const formsSource=readFileSync(join(__dirname,"..","frontend","forms.js"),"utf8");
 const draft={id:"spinach",title:"Creamed Spinach",origin:"Unspecified",ingredients:[],steps:[]};
+const neonConfig={neonBackendUrl:"https://cookbook-api.neon.example"};
 
-function saveWorkflow({shared=false,records=[],save=async recipe=>recipe,approve=true,deviceCopy,upload=async recipe=>recipe}={}) {
+function saveWorkflow({shared=false,records=[],save=async recipe=>recipe,approve=true,deviceCopy,upload=async recipe=>recipe,config}={}) {
   const messages=[],writes=[],uploads=[];
   let localRecipe=deviceCopy;
   const listeners=new Map();
@@ -30,7 +31,7 @@ function saveWorkflow({shared=false,records=[],save=async recipe=>recipe,approve
       getElementById:id=>id==="toast-region" ? {appendChild:node=>messages.push(node.textContent)} : {},
       createElement:()=>({remove(){}})
     },
-    window:{addEventListener:(type,fn)=>listeners.set(type,fn),removeEventListener:type=>listeners.delete(type)},
+    window:{LECOOOKBOOOK_CONFIG:config,addEventListener:(type,fn)=>listeners.set(type,fn),removeEventListener:type=>listeners.delete(type)},
     setTimeout:()=>0,
     Inventory:{originKey:value=>value.toLowerCase(),originName:value=>value,cuisineNames:()=>[]},
     RecipeService:{
@@ -348,14 +349,14 @@ test("the pending recipe keeps its own draft and blocks an overwrite while a dif
   assert.equal(listeners.has("beforeunload"),true);
 });
 
-test("a Drive save failure on the preview has an actionable message and keeps the existing recipe",async()=>{
-  const failure=Object.assign(new Error("Unauthorized"),{status:401});
+test("an expired session leaves the existing recipe intact and prompts the contributor to sign in",async()=>{
+  const failure=Object.assign(new Error("Sign in to the cookbook with Google to continue."),{status:401,reason:"sessionExpired"});
   const original={...draft,title:"Previous Recipe"};
-  const {api,form,location,messages}=saveWorkflow({shared:true,records:[original],save:async()=>{throw failure;}});
+  const {api,form,location,messages}=saveWorkflow({shared:true,config:neonConfig,records:[original],save:async()=>{throw failure;}});
   const saving=api.saveAndOpen(draft,"Recipe saved",form,{editingId:draft.id});
   form.isConnected=false;
-  await assert.rejects(saving,/Could not save the recipe.*session expired.*Connect Drive again/);
-  assert.match(api.recovery(draft.id).error,/Connect Drive again/);
+  await assert.rejects(saving,/Could not save the recipe.*Sign in to the cookbook/);
+  assert.match(api.recovery(draft.id).error,/Sign in to the cookbook/);
   assert.equal(location.hash,"#/recipe/spinach");
   assert.equal(api.recipes()[0],original);
   assert.deepEqual(messages,[]);
@@ -509,18 +510,20 @@ test("a device upload whose publication failed keeps its retry action",async()=>
   assert.equal(messages.at(-1),"Recipe published.");
 });
 
-test("partial Drive saves update memory and report the issue without another Drive load",async()=>{
-  for(const [reason,message] of [["recipeCacheWriteFailed",/saved to Google Drive.*local copy.*site storage/],["folderMoveFailed",/recipe was saved.*previous folder.*Save again/]]) {
-    const saved={...draft,rating:5};
-    const failure=Object.assign(new Error("Partial save"),{recipeSaved:true,reason,savedRecipe:saved});
-    const {api,form,location,messages,reads}=saveWorkflow({shared:true,records:[draft],save:async()=>{throw failure;}});
-    await assert.rejects(api.saveAndOpen(saved,"Recipe saved",form),message);
-    assert.equal(api.recipes()[0].rating,5);
-    assert.match(api.recovery(draft.id).error,message);
-    assert.equal(reads(),0);
-    assert.equal(location.hash,"#/recipe/spinach");
-    assert.deepEqual(messages,[]);
-  }
+test("a confirmed shared save updates the recipe when the device copy cannot be removed",async()=>{
+  const saved={...draft,title:"Creamed Spinach with Garlic"};
+  const failure=Object.assign(new Error("The recipe was saved, but its device-only copy could not be removed."),{
+    recipeSaved:true,reason:"recipeCacheWriteFailed",savedRecipe:saved
+  });
+  const {api,form,location,messages,reads}=saveWorkflow({
+    shared:true,config:neonConfig,records:[draft],save:async()=>{throw failure;}
+  });
+  await assert.rejects(api.saveAndOpen(saved,"Recipe saved",form),{message:failure.message});
+  assert.equal(api.recipes()[0],saved);
+  assert.equal(api.recovery(draft.id).error,failure.message);
+  assert.equal(reads(),0);
+  assert.equal(location.hash,"#/recipe/spinach");
+  assert.deepEqual(messages,[]);
 });
 
 test("declining a recipe overwrite cancels saving without an error or write",async()=>{

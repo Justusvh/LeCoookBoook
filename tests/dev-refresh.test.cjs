@@ -42,13 +42,15 @@ function fixture(options={}) {
   index.searchParams.delete("_dev_reload");
   const calls=[],navigations=[],storageCalls=[];
   const local=new Map([
-    ["lecoookboook.drive-oauth-token.v1",JSON.stringify({access_token:"saved-token",expires_at:9999999999999})],
+    ["lecoookboook.neon-session.v1",JSON.stringify({token:"t".repeat(43),expiresAt:9999999999999,
+      origin:"https://cookbook-api.neon.example",actor:{role:"admin",email:"cook@example.com"}})],
     ["lecoookboook.settings.v1",JSON.stringify({theme:"dark",defaultServings:4})],
     ["lecoookboook.recipes.v1",JSON.stringify([{id:"soup",ingredients:[{quantity:"1 tsp"}]}])],
     ["lecoookboook.shopping-list.v1",JSON.stringify({checked:["onion"]})],
     ["lecoookboook.cooking-history.v1",JSON.stringify(["soup"])]
   ]);
-  const session=new Map([["lecoookboook.drive-oauth-state.v1","oauth-state"],["unrelated-state","keep"]]);
+  const session=new Map([["lecoookboook.google-handoff.v1",JSON.stringify({verifier:"v".repeat(43),route:"#/settings",
+    target:"https://cookbook-api.neon.example"})],["unrelated-state","keep"]]);
   function storage(data) {
     return {
       getItem(key) {storageCalls.push(["get",key]);return data.get(key)??null;},

@@ -84,7 +84,7 @@ function controls(options={}) {
   const browserEvents=new Map();
   const api=runInNewContext(formsSource+"\n"+exposed+"\nApp;",{
     document,location,URL,Error,setTimeout:()=>0,window:{
-      LECOOOKBOOOK_CONFIG:options.appsScript?{appsScriptUrl:"https://script.example/exec"}:{},
+      LECOOOKBOOOK_CONFIG:options.config??(options.appsScript?{appsScriptUrl:"https://script.example/exec"}:{}),
       addEventListener(name,listener){browserEvents.set(name,listener);},
       removeEventListener(name){browserEvents.delete(name);}
     },
@@ -372,16 +372,6 @@ test("a rating write does not block or overwrite a different recipe's rating",as
   assert.equal(ui.api.records()[1].rating,4);
 });
 
-test("a partial Drive cache failure retains the shared rating and explains the browser-copy problem",async()=>{
-  const saved=recipe("soup",5);
-  const error=Object.assign(new Error("Cache full"),{recipeSaved:true,savedRecipe:saved,reason:"recipeCacheWriteFailed"});
-  const ui=controls({connected:true,rate:async()=>{throw error;}});
-  await ui.buttons[4].fire("click");
-  assert.equal(ui.api.records()[0].rating,5);
-  assert.equal(ui.filled(),5);
-  assert.match(ui.messages.at(-1),/Rating saved to Google Drive.*browser copy.*Reload/);
-});
-
 test("a changed Drive session keeps the reconnected collection and same-ID star display intact",async()=>{
   const operation=deferred(),first=recipe(),replacement={...recipe("soup",1),title:"Soup from another collection"};
   const ui=controls({connected:true,rate:()=>operation.promise});
@@ -519,12 +509,14 @@ test("Dev refresh waits for settings saves, rating writes and Drive connections"
 
 test("Developer settings and refresh require an active cookbook administrator",async()=>{
   for(const options of [{}, {connected:true}, {connected:true,admin:true}]) {
-    const ui=controls({hash:"#/settings",...options});
+    const ui=controls({hash:"#/settings",config:{neonBackendUrl:"https://cookbook-api.neon.example"},...options});
     const section=ui.node("dev-settings");
+    const authorization=options.connected?{actor:{role:options.admin?"admin":"writer"},expiresAt:Date.now()+60_000}:null;
+    ui.api.configure({managedAuthorization:authorization});
     ui.api.updateDriveButton();
     assert.equal(section.hidden,!options.admin);
     if(options.admin) {
-      ui.api.configure({authorization:{expires_at:0}});
+      ui.api.configure({managedAuthorization:{...authorization,expiresAt:0}});
       ui.api.updateDriveButton();
       assert.equal(section.hidden,true);
     }

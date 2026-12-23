@@ -77,10 +77,10 @@ test("preview changes only the staged config and excludes unlisted files from pu
   writeFileSync(join(source, configPath), original);
   const extras = ["frontend/AGENTS.md", "assets/secret.json", "assets/backgrounds/AGENTS.md", "vendor/AGENTS.md"];
   for (const file of extras) writeFileSync(join(source, file), "do not publish");
-  const output = stagePages({root:source, output:join(folder, "preview"), backendOrigin:"https://preview.example.com:8443/",
+  const output = stagePages({root:source, output:join(folder, "preview"), neonBackendURL:"https://preview.example.com:8443/",
     privacyPolicyURL:"https://preview.example.com/privacy.html?a=b"});
   const settings = config(output);
-  assert.equal(settings.googleAuthBackendUrl, "https://preview.example.com:8443");
+  assert.equal(settings.neonBackendUrl, "https://preview.example.com:8443");
   assert.equal(settings.privacyPolicyUrl, "https://preview.example.com/privacy.html?a=b");
   assert.equal(readFileSync(join(source, configPath), "utf8"), original);
   assert.doesNotMatch(readFileSync(join(output, configPath), "utf8"), /(?<!\r)\n/);
@@ -119,12 +119,12 @@ test("Pages fingerprints final script and stylesheet bytes independently", t => 
 
 test("loopback is supported and invalid configuration and reused outputs are rejected", t => {
   const folder = fixture(t);
-  const output = stagePages({output:join(folder, "local"), backendOrigin:"http://127.0.0.1:8080"});
-  assert.equal(config(output).googleAuthBackendUrl, "http://127.0.0.1:8080");
+  const output = stagePages({output:join(folder, "local"), neonBackendURL:"http://127.0.0.1:8080/cookbook/"});
+  assert.equal(config(output).neonBackendUrl, "http://127.0.0.1:8080/cookbook");
   assert.throws(() => stagePages({output}), {code:"EEXIST"});
-  for (const backendOrigin of ["http://api.example.com", "https://api.example.com/path", "https://api.example.com/#", "https://user:pass@api.example.com", "api.example.com"]) {
+  for (const neonBackendURL of ["http://api.example.com", "https://api.example.com/path?query=1", "https://api.example.com/#fragment", "https://user:pass@api.example.com", "api.example.com"]) {
     const invalid = join(folder, "invalid-backend");
-    assert.throws(() => stagePages({output:invalid, backendOrigin}), /backend origin/);
+    assert.throws(() => stagePages({output:invalid, neonBackendURL}), /Neon backend URL/);
     assert.equal(existsSync(invalid), false);
   }
   const invalid = join(folder, "invalid-privacy");
@@ -132,19 +132,17 @@ test("loopback is supported and invalid configuration and reused outputs are rej
   assert.equal(existsSync(invalid), false);
 });
 
-test("the Apps Script build configures the live endpoint without staging recipes or legacy Drive configuration", t => {
+test("the Apps Script rollback build configures its endpoint without staging recipes or direct Drive configuration", t => {
   const folder = fixture(t);
   const appsScriptURL = "https://script.google.com/macros/s/test-deployment/exec";
   const output = stagePages({output:join(folder, "site"), appsScriptURL});
   const settings = config(output);
   assert.equal(settings.appsScriptUrl, appsScriptURL);
-  assert.equal(Object.hasOwn(settings, "appsScriptCatalogMode"), false);
   assert.equal(existsSync(join(output, "public-cookbook")), false);
   for (const field of ["googleAuthBackendUrl", "googleDriveFolderId", "googleOAuthClientId", "googleOAuthRedirectUri"]) {
     assert.equal(settings[field], "");
   }
   assert.throws(() => stagePages({output:join(folder, "developer"), appsScriptURL:appsScriptURL.replace("/exec", "/dev")}), /ending in \/exec/);
-  assert.throws(() => stagePages({output:join(folder, "mixed"), appsScriptURL, backendOrigin:"https://api.example.com"}), /one cookbook service/);
 });
 
 test("the Neon preview uses only the configured Neon backend", t => {
