@@ -499,6 +499,24 @@ test("a transient catalog error retries publication without deleting the Drive r
   assert.deepEqual(after.assets,[]);
 });
 
+test("an unexpected removal failure reports an unconfirmed outcome without exposing private error details", t => {
+  const {post,drive,fake} = routes(t,"admin");
+  fake.console = {error:t.mock.fn()};
+  drive.remove.mock.mockImplementationOnce(() => {
+    const error = new Error("Private Drive exception details");
+    error.stack = `${error}\n    at private file details\n    at remove (Drive:950:12)\n    at doPost (Code.gs:320:18)`;
+    throw error;
+  });
+
+  assert.deepEqual(post({action:"remove",token,id:"published",pendingRevision:null}), {
+    ok:false,status:500,reason:"recipeRemovalUnconfirmed",
+    message:"The cookbook could not confirm the removal. Check the cookbook before trying again."
+  });
+  assert.equal(fake.console.error.mock.callCount(),1);
+  const [log] = fake.console.error.mock.calls[0].arguments;
+  assert.equal(log,"Unexpected cookbook removal failure.\nDrive:950:12\nCode.gs:320:18");
+});
+
 test("a save can publish uploaded photos without rescanning a warm catalog", t => {
   const {post,drive,refreshPublishedCatalog} = routes(t);
   refreshPublishedCatalog();

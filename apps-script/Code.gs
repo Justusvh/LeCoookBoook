@@ -313,14 +313,25 @@ function cookbookAction_(request, config) {
 }
 
 function doPost(event) {
+  let request;
   try {
-    const request = cookbookRequest_(event);
+    request = cookbookRequest_(event);
     const data = cookbookAction_(request, cookbookConfig_());
     return cookbookJson_({ok:true, data});
   } catch (error) {
     if (Number.isInteger(error?.status) && error.status >= 400 && error.status < 600 && typeof error.reason === "string") {
       return cookbookJson_({ok:false, status:error.status, reason:error.reason, message:error.message,
         ...(error.savedRecipe && {savedRecipe:error.savedRecipe})});
+    }
+    if (request?.action === "remove") {
+      // Keep project source locations and leave Drive's raw error details out of the log.
+      const locations = typeof error?.stack === "string" ? error.stack.split("\n").flatMap(line => {
+        const frame = /^\s+at (?:[\w.$]+ \()?((?:Auth|Members|Drive|Code)(?:\.gs)?:\d+(?::\d+)?)\)?$/.exec(line);
+        return frame ? [frame[1]] : [];
+      }) : [];
+      console.error(["Unexpected cookbook removal failure.", ...locations].join("\n"));
+      return cookbookJson_({ok:false, status:500, reason:"recipeRemovalUnconfirmed",
+        message:"The cookbook could not confirm the removal. Check the cookbook before trying again."});
     }
     return cookbookJson_({ok:false, status:500, reason:"cookbookUnavailable", message:"The cookbook could not complete this request. Try again or contact a cookbook admin."});
   }

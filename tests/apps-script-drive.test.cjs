@@ -1024,6 +1024,55 @@ test("the owner can retry publishing a removal after the Drive file was already 
   denied(() => f.storage.remove(writer, recipe.id, config), 404, "recipeNotFound");
 });
 
+test("a second admin can delete another account's recipe once Drive can trash the file", () => {
+  const f = fixture();
+  const secondAdmin = {role:"admin", sub:"second-admin-id", email:"second-admin@example.test"};
+  const recipe = {id:"target", title:"Published", creatorSub:writer.sub};
+  const published = f.put("target", "cookbook", "target.json", recipe);
+  const setTrashed = published.setTrashed;
+  published.setTrashed = () => { throw new Error("Access denied"); };
+  const changes = [];
+  const recordChange = removal => changes.push(plain(removal));
+
+  denied(() => f.storage.remove(other, recipe.id, config, recordChange, null), 403, "recipeOwnedByAnotherAuthor");
+  denied(() => f.storage.remove(reader, recipe.id, config, recordChange, null), 403, "readerOnly");
+  denied(() => f.storage.remove(secondAdmin, recipe.id, config, recordChange, null), 503, "driveTrashFailed");
+  assert.equal(published.isTrashed(), false);
+  assert.deepEqual(changes, []);
+  assert.equal(f.storage.exportCatalog(config).recipes[0].id, recipe.id);
+
+  published.setTrashed = setTrashed;
+  const result = {publishedChanged:true, recipe:null};
+  assert.deepEqual(plain(f.storage.remove(secondAdmin, recipe.id, config, recordChange, null)), result);
+  assert.deepEqual(changes, [result]);
+  assert.deepEqual(plain(f.storage.exportCatalog(config).recipes), []);
+});
+
+test("a failed cleanup of a legacy contribution does not block public recipe deletion", () => {
+  const f = fixture();
+  const published = f.put("target", "cookbook", "target.json", {id:"target", title:"Published", creatorSub:writer.sub});
+  const recordFolder = legacyDraft(f, {id:"target", title:"Draft"}, published);
+  const revision = f.storage.list(admin, config).recipes[0].pendingRevision;
+  f.storage.remove(admin, "target", config, undefined, revision);
+  const stages = [];
+  recordFolder.setTrashed = () => {
+    stages.push("cleanup");
+    throw new Error("Access denied");
+  };
+  const result = {publishedChanged:true, recipe:null};
+
+  const removed = f.storage.remove(admin, "target", config, removal => {
+    stages.push("publication");
+    assert.deepEqual(plain(removal), result);
+    assert.equal(published.isTrashed(), true);
+  }, null);
+
+  assert.deepEqual(plain(removed), result);
+  assert.deepEqual(stages, ["publication", "cleanup"]);
+  assert.equal(recordFolder.isTrashed(), false);
+  assert.deepEqual(plain(f.storage.exportCatalog(config).recipes), []);
+});
+
 test("deletion uses the warm recipe ID cache and still detects new duplicates", () => {
   const f = fixture();
   const source = f.put("target", "cookbook", "target.json", {id:"target", title:"Target", creatorSub:writer.sub});
@@ -1041,6 +1090,25 @@ test("deletion uses the warm recipe ID cache and still detects new duplicates", 
   assert.equal(source.isTrashed(), false);
   assert.deepEqual(plain(f.storage.remove(writer, "target", config, undefined, null)), {publishedChanged:true, recipe:null});
   assert.equal(source.isTrashed(), true);
+});
+
+test("deletion reads the current recipe ID when Drive does not return a file's modification time", () => {
+  const f = fixture();
+  const target = f.put("target", "cookbook", "target.json", {id:"target", title:"Target", creatorSub:writer.sub});
+  const otherRecipe = {id:"legacy", title:"Legacy"};
+  const legacy = f.put("legacy", "cookbook", "legacy.json", otherRecipe);
+  f.storage.contributorOverlay(writer, config);
+  legacy.getLastUpdated = () => { throw new Error("Modification time unavailable"); };
+  legacy.setContent(JSON.stringify({...otherRecipe, id:"target"}));
+
+  denied(() => f.storage.remove(admin, "target", config, undefined, null), 409, "recipeConflict");
+  assert.equal(target.isTrashed(), false);
+  assert.equal(legacy.isTrashed(), false);
+
+  legacy.setContent(JSON.stringify(otherRecipe));
+  assert.deepEqual(plain(f.storage.remove(admin, "target", config, undefined, null)), {publishedChanged:true, recipe:null});
+  assert.equal(target.isTrashed(), true);
+  assert.equal(legacy.isTrashed(), false);
 });
 
 test("retrying a draft withdrawal cannot delete the published recipe", () => {

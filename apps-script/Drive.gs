@@ -316,16 +316,19 @@ const AppsScriptDrive = (() => {
 
   function inspectRecipeId(file, entries, cached) {
     const fileId = file.getId();
-    const updated = file.getLastUpdated().getTime();
+    let updated;
+    try { updated = file.getLastUpdated().getTime(); }
+    catch { /* The contents can still identify a file whose timestamp is unavailable. */ }
+    const cacheable = Number.isFinite(updated);
     const size = file.getSize();
-    const prior = cached && has(cached, fileId) ? cached[fileId] : null;
+    const prior = cacheable && cached && has(cached, fileId) ? cached[fileId] : null;
     if (Array.isArray(prior) && prior[0] === updated && prior[1] === size) {
       entries[fileId] = prior;
       return {id:prior[2], fileId};
     }
     const recipe = readJson(file, size);
     const id = isRecipe(recipe) ? recipe.id : null;
-    entries[fileId] = [updated, size, id];
+    if (cacheable) entries[fileId] = [updated, size, id];
     return {id, recipe, fileId};
   }
 
@@ -908,6 +911,11 @@ const AppsScriptDrive = (() => {
     }, afterWrite);
   }
 
+  function trashForRemoval(item, message) {
+    try { item.setTrashed(true); }
+    catch { throw failure(503, "driveTrashFailed", message); }
+  }
+
   function remove(actor, id, config, afterWrite, pendingRevision) {
     requireWriter(actor);
     if (!validId(id)) throw missing();
@@ -933,8 +941,11 @@ const AppsScriptDrive = (() => {
         if (revision !== pending.base && revision === keyed(JSON.stringify(pending.recipe))) {
           throw conflict("This draft has already been written to the cookbook. Finish its approval before discarding it.");
         }
-        if (!entry.record.publishedFileId) entry.folder.setTrashed(true);
-        else writeJson(entry.folder, entry.file, recordName, {id, owner:entry.record.owner, publishedFileId:entry.record.publishedFileId});
+        if (!entry.record.publishedFileId) {
+          trashForRemoval(entry.folder, "Google Drive could not confirm that this draft was moved to Trash. Check that the account running the cookbook owns the draft folder, then try again.");
+        } else {
+          writeJson(entry.folder, entry.file, recordName, {id, owner:entry.record.owner, publishedFileId:entry.record.publishedFileId});
+        }
         const result = {publishedChanged:false, recipe:location ? publishedView(actor, location, entry, matches.length === 1) : null};
         afterWrite?.(result);
         return result;
@@ -945,15 +956,19 @@ const AppsScriptDrive = (() => {
         if (!canModifyPublished(actor, location, entry)) throw creatorRequired();
         rateLimit(actor);
         properties.setProperty(key, actor.sub);
-        location.file.setTrashed(true);
+        trashForRemoval(location.file, "Google Drive could not confirm that this recipe was moved to Trash. Check that the account running the cookbook owns the recipe file, then try again.");
       } else {
         const remover = properties.getProperty(key);
         if (!remover || (actor.role !== "admin" && actor.sub !== remover)) throw missing();
       }
 
-      if (entry && !entry.record?.pending) entry.folder.setTrashed(true);
       const result = {publishedChanged:true, recipe:null};
       afterWrite?.(result);
+      // An inactive legacy record cannot publish a recipe. Its cleanup must not block removal.
+      if (entry && !entry.record?.pending) {
+        try { entry.folder.setTrashed(true); }
+        catch { console.warn("Could not trash an inactive legacy contribution folder after deleting its recipe."); }
+      }
       try { properties.deleteProperty(key); }
       catch { /* Repeating this authorized removal is safe. */ }
       return result;
