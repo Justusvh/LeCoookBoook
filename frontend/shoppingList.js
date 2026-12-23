@@ -164,7 +164,7 @@ const ShoppingList = (() => {
     const items = displayItems(state);
     const unitSystem = shoppingSystem(state);
     return `<main class="main shopping-page" id="shopping-page">
-      <header class="shopping-heading"><h1 class="page-title-art"><img src="assets/shopping-list.png" alt="Shopping list"></h1></header>
+      <header class="shopping-heading"><h1 class="page-title-art"><img src="assets/shopping-list.webp" alt="Shopping list"></h1></header>
       ${readError ? `<p class="shopping-warning" role="status">Your saved list could not be read. Browser storage may be unavailable.</p>` : ""}
       <div class="shopping-layout">
         <section class="card shopping-recipes" aria-labelledby="shopping-recipes-heading">

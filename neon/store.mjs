@@ -5,6 +5,13 @@ import CookbookSettings from "../frontend/cookbookSettings.js";
 const maximumRecipeBytes = 512 * 1024;
 const maximumPreferencesBytes = 64 * 1024;
 const maximumBatchSize = 250;
+const maximumCatalogSnapshotBytes = 768 * 1024;
+const catalogDeltaRevisions = 250;
+const maximumRevision = 9223372036854775807n;
+const recipeVersionSql = "GREATEST(content_version, catalog_version)";
+const publicRecipeVersion = `${recipeVersionSql}::text`;
+const publicRecipeColumns = `id, content_version::text, ${publicRecipeVersion} AS catalog_version,
+  content, legacy_rating, legacy_rating_count, vote_sum, vote_count`;
 const maximumContributors = 100;
 const digest = value => createHash("sha256").update(value).digest("base64url");
 const json = JSON.stringify;
@@ -22,6 +29,8 @@ const uuid = value => typeof value === "string" && /^[\da-f]{8}-[\da-f]{4}-4[\da
 const emailAddress = value => text(value) && value.length <= 254 && /^[^@\s]+@[^@\s]+$/.test(value);
 const memberId = subject => digest("cookbook-contributor:" + subject);
 const defaultSettings = CookbookSettings.defaults();
+const preferencesLookup = `COALESCE((SELECT preferences FROM cookbook_preferences WHERE subject = $1),
+                                   (SELECT preferences FROM cookbook_legacy_preferences WHERE subject_digest = $2))`;
 
 function failure(status, reason, message) {
   return Object.assign(new Error(message), {status, reason});
@@ -50,12 +59,6 @@ function requireWriter(actor) {
   if (actor.role === "reader") {
     throw failure(403, "contributorRequired", "Ask a cookbook admin for contributor access.");
   }
-}
-
-async function lockWriter(client, actor) {
-  if (actor.role === "admin") return;
-  const {rows} = await client.query("SELECT subject FROM cookbook_contributors WHERE subject = $1 FOR SHARE", [actor.sub]);
-  if (!rows.length) throw failure(403, "contributorRequired", "Ask a cookbook admin for contributor access.");
 }
 
 function requireAdmin(actor, reason = "cookbookAdminRequired") {
@@ -200,10 +203,15 @@ function ratingFields(row) {
 }
 
 function viewRecipe(row, actor = null, myRating = undefined) {
+  const contentVersion = String(row.content_version);
+  // Ratings change the public representation while leaving the editor's baseline intact.
+  const publicVersion = row.catalog_version != null && BigInt(row.catalog_version) > BigInt(contentVersion)
+    ? String(row.catalog_version) : contentVersion;
   return {
     ...row.content,
     ...ratingFields(row),
-    contentVersion: String(row.content_version),
+    contentVersion,
+    version: publicVersion,
     canModify: mayModify(actor, row),
     ...(actor?.role === "admin" && row.author_email && {author: row.author_email}),
     ...(star(myRating) && {myRating})
@@ -279,23 +287,25 @@ async function advanceCatalog(client, settings) {
   return row.revision;
 }
 
-async function recipeRow(queryable, id, subject = null) {
-  const {rows: [row]} = await queryable.query(
-    `SELECT r.*, v.stars AS my_rating
-     FROM cookbook_recipes r LEFT JOIN cookbook_ratings v
-       ON v.recipe_id = r.id AND v.voter_sub = $2 WHERE r.id = $1`,
-    [id, subject]
+async function recipeWriteContext(queryable, actor, id, saveId = null) {
+  const {rows: [result]} = await queryable.query(
+    `SELECT r.*, vote.stars AS my_rating, member.subject AS contributor_subject,
+            receipt.recipe_id, receipt.recipe_generation, receipt.operation, receipt.request_digest
+     FROM (VALUES (1)) AS request(singleton)
+     LEFT JOIN LATERAL (
+       SELECT subject FROM cookbook_contributors WHERE $4 AND subject = $2 FOR SHARE
+     ) member ON true
+     LEFT JOIN cookbook_recipes r ON r.id = $1
+     LEFT JOIN cookbook_ratings vote ON vote.recipe_id = r.id AND vote.voter_sub = $2
+     LEFT JOIN cookbook_write_receipts receipt ON receipt.actor_sub = $2 AND receipt.save_id = $3`,
+    [id, actor.sub, saveId ?? null, actor.role !== "admin"]
   );
-  return row ?? null;
-}
-
-async function writeReceipt(queryable, actor, saveId) {
-  if (!saveId) return null;
-  const {rows: [row]} = await queryable.query(
-    "SELECT recipe_id, recipe_generation, operation, request_digest FROM cookbook_write_receipts WHERE actor_sub = $1 AND save_id = $2",
-    [actor.sub, saveId]
-  );
-  return row ?? null;
+  const {contributor_subject, recipe_id, recipe_generation, operation, request_digest, ...row} = result;
+  if (actor.role !== "admin" && contributor_subject === null) {
+    throw failure(403, "contributorRequired", "Ask a cookbook admin for contributor access.");
+  }
+  const receipt = recipe_id === null ? null : {recipe_id, recipe_generation, operation, request_digest};
+  return {row: row.id === null ? null : row, receipt};
 }
 
 function validateSaveId(saveId) {
@@ -309,10 +319,22 @@ function validateReceipt(receipt, id, operation, requestDigest) {
   }
 }
 
+function recipeRequestDigest(input, contentVersion) {
+  return digest(json([input, contentVersion]));
+}
+
+function receivedRecipe(actor, row, receipt) {
+  if (!row || row.creation_version !== receipt.recipe_generation) throw missingRecipe();
+  requireOwner(actor, row);
+  return viewRecipe(row, actor, row.my_rating);
+}
+
+const expiredReceipts = "DELETE FROM cookbook_write_receipts WHERE created_at < now() - interval '30 days'";
+
 async function saveReceipt(client, actor, row, operation, saveId, requestDigest) {
   if (!saveId) return;
   await client.query(
-    `WITH expired AS (DELETE FROM cookbook_write_receipts WHERE created_at < now() - interval '30 days')
+    `WITH expired AS (${expiredReceipts})
      INSERT INTO cookbook_write_receipts
        (actor_sub, save_id, recipe_id, recipe_generation, operation, request_digest) VALUES ($1, $2, $3, $4, $5, $6)`,
     [actor.sub, saveId, row.id, row.creation_version, operation, requestDigest]
@@ -356,18 +378,33 @@ function importRecipe(input, settings) {
 }
 
 export function createNeonStore(pool) {
-  async function manifest(knownRevision = null) {
+  async function manifest(knownRevision = null, {includeRecipes = false} = {}) {
     const {rows: [row]} = await pool.query(
-      `SELECT revision::text, settings,
-          CASE WHEN revision::text = $1 THEN NULL ELSE
-            (SELECT COALESCE(jsonb_agg(jsonb_build_object('id', id, 'version', content_version::text) ORDER BY id),
-                             '[]'::jsonb) FROM cookbook_recipes) END AS entries
-       FROM cookbook_catalog WHERE singleton`,
-      [version(knownRevision) ? knownRevision : null]
+      `WITH catalog AS (
+         SELECT revision::text, settings, (revision::text IS NOT DISTINCT FROM $1) AS unchanged
+         FROM cookbook_catalog WHERE singleton
+       )
+       SELECT revision, unchanged, CASE WHEN NOT unchanged THEN settings END AS settings,
+         CASE WHEN NOT unchanged THEN
+           (SELECT COALESCE(jsonb_agg(jsonb_build_object('id', id, 'version', ${publicRecipeVersion}) ORDER BY id),
+                            '[]'::jsonb) FROM cookbook_recipes) END AS entries,
+         CASE WHEN $2 AND NOT unchanged THEN (
+           WITH candidates AS MATERIALIZED (
+             SELECT ${publicRecipeColumns} FROM cookbook_recipes LIMIT ($3::integer + 1)
+           )
+           SELECT CASE WHEN (SELECT count(*) FROM candidates) <= $3 THEN
+             CASE WHEN (SELECT COALESCE(sum(octet_length(content::text)), 0) FROM candidates) <= $4::integer THEN
+               (SELECT COALESCE(jsonb_agg(to_jsonb(candidates) ORDER BY id), '[]'::jsonb) FROM candidates)
+             END
+           END
+         ) END AS recipes
+       FROM catalog`,
+      [version(knownRevision) ? knownRevision : null, includeRecipes, maximumBatchSize, maximumCatalogSnapshotBytes]
     );
     if (!row) throw failure(503, "catalogUnavailable", "The published cookbook is temporarily unavailable.");
-    if (row.entries === null) return {revision: row.revision, unchanged: true};
-    return {...row, settings: normalizeSettings(row.settings)};
+    if (row.unchanged) return {revision: row.revision, unchanged: true};
+    return {revision: row.revision, settings: normalizeSettings(row.settings), entries: row.entries,
+      ...(row.recipes !== null && {recipes: row.recipes.map(recipe => viewRecipe(recipe))})};
   }
 
   async function batch({revision, ids}) {
@@ -378,7 +415,7 @@ export function createNeonStore(pool) {
     const {rows: [row]} = await pool.query(
       `SELECT c.revision::text,
            (SELECT COALESCE(jsonb_agg(to_jsonb(r) ORDER BY r.id), '[]'::jsonb)
-            FROM (SELECT id, content_version::text, content, legacy_rating, legacy_rating_count, vote_sum, vote_count
+            FROM (SELECT ${publicRecipeColumns}
                   FROM cookbook_recipes WHERE c.revision::text = $1 AND id = ANY($2::text[])) r) AS recipes
        FROM cookbook_catalog c WHERE c.singleton`,
       [revision, requested]
@@ -389,64 +426,116 @@ export function createNeonStore(pool) {
     return {revision: row.revision, recipes: row.recipes.map(recipe => viewRecipe(recipe))};
   }
 
-  async function overlay(actor) {
+  async function changes(since) {
+    if (!version(since) || BigInt(since) > maximumRevision) {
+      throw failure(400, "invalidCatalogRevision", "Provide a published cookbook revision.");
+    }
+    const {rows: [row]} = await pool.query(
+      `SELECT c.revision::text,
+          CASE WHEN c.settings_version > $1 THEN c.settings END AS settings,
+          CASE WHEN c.revision > $1 AND $1 >= c.delta_floor AND c.revision - $1 <= $2::integer THEN (
+            WITH changed AS MATERIALIZED (
+              SELECT id, content_version::text, ${publicRecipeVersion} AS catalog_version,
+                     CASE WHEN content_version > $1 THEN content END AS content,
+                     legacy_rating, legacy_rating_count, vote_sum, vote_count
+              FROM cookbook_recipes WHERE ${recipeVersionSql} > $1 LIMIT ($3::integer + 1)
+            ), deleted AS MATERIALIZED (
+              SELECT id FROM cookbook_recipe_deletions d WHERE d.revision > $1 AND d.revision <= c.revision
+                AND NOT EXISTS (SELECT 1 FROM cookbook_recipes r WHERE r.id = d.id)
+              LIMIT ($3::integer + 1)
+            )
+            SELECT CASE WHEN (SELECT count(*) FROM changed) + (SELECT count(*) FROM deleted) <= $3
+                        AND (SELECT COALESCE(sum(octet_length(content::text)), 0) FROM changed) <= $4::integer THEN
+              jsonb_build_object(
+                'recipes', (SELECT COALESCE(jsonb_agg(to_jsonb(r) ORDER BY r.id), '[]'::jsonb)
+                            FROM changed r WHERE r.content IS NOT NULL),
+                'ratings', (SELECT COALESCE(jsonb_agg((to_jsonb(r) - 'content') ORDER BY r.id), '[]'::jsonb)
+                            FROM changed r WHERE r.content IS NULL),
+                'removed', (SELECT COALESCE(jsonb_agg(id ORDER BY id), '[]'::jsonb) FROM deleted)
+              ) END
+          ) END AS delta
+       FROM cookbook_catalog c WHERE c.singleton`,
+      [since, catalogDeltaRevisions, maximumBatchSize, maximumCatalogSnapshotBytes]
+    );
+    if (!row) throw failure(503, "catalogUnavailable", "The published cookbook is temporarily unavailable.");
+    const {revision, delta, settings} = row;
+    if (revision === since) return {revision, unchanged: true};
+    if (delta === null) return {revision, reset: true};
+    const result = {
+      revision,
+      recipes: delta.recipes.map(recipe => viewRecipe(recipe)),
+      ratings: delta.ratings.map(recipe => ({id:recipe.id, version:recipe.catalog_version,
+        contentVersion:recipe.content_version, ...ratingFields(recipe)})),
+      removed: delta.removed,
+      ...(settings && {settings: normalizeSettings(settings)})
+    };
+    return Buffer.byteLength(json(result)) <= maximumCatalogSnapshotBytes ? result : {revision, reset: true};
+  }
+
+  async function accountSnapshot(actor, {includePreferences = false} = {}) {
     requireActor(actor);
     const {rows: [row]} = await pool.query(
       `SELECT c.revision::text AS "catalogRevision",
-          CASE WHEN $2 = 'reader' THEN '[]'::jsonb ELSE
+          CASE WHEN $3 = 'reader' THEN '[]'::jsonb ELSE
             (SELECT COALESCE(jsonb_agg(id ORDER BY id), '[]'::jsonb)
              FROM cookbook_recipes
-             WHERE $2 = 'admin' OR creator_sub = $1 OR
-               ($3 AND creator_sub IS NULL AND legacy_author_fallback AND author_email = $4)) END AS "editableIds",
+             WHERE $3 = 'admin' OR creator_sub = $1 OR
+               ($4 AND creator_sub IS NULL AND legacy_author_fallback AND author_email = $5)) END AS "editableIds",
           (SELECT COALESCE(jsonb_object_agg(recipe_id, stars), '{}'::jsonb)
            FROM cookbook_ratings WHERE voter_sub = $1) AS ratings,
-          CASE WHEN $2 = 'admin' THEN
+          CASE WHEN $3 = 'admin' THEN
             (SELECT COALESCE(jsonb_object_agg(id, author_email), '{}'::jsonb)
-             FROM cookbook_recipes WHERE author_email IS NOT NULL) END AS authors
+             FROM cookbook_recipes WHERE author_email IS NOT NULL) END AS authors,
+          CASE WHEN $2::text IS NOT NULL THEN ${preferencesLookup} END AS preferences
        FROM cookbook_catalog c WHERE c.singleton`,
-      [actor.sub, actor.role, actor.authoritative === true, actor.email.toLowerCase()]
+      [actor.sub, includePreferences ? digest(actor.sub) : null, actor.role, actor.authoritative === true, actor.email.toLowerCase()]
     );
     if (!row) throw failure(503, "catalogUnavailable", "The published cookbook is temporarily unavailable.");
-    const {authors, ...result} = row;
-    return {...result, drafts: [], ...(authors && {authors})};
+    const {authors, preferences, ...result} = row;
+    return {overlay:{...result, drafts:[], ...(authors && {authors})}, ...(includePreferences && {preferences:{preferences}})};
   }
 
-  async function assertRecipeWritable(actor, id, {contentVersion, creating = false, saveId} = {}) {
+  const overlay = async actor => (await accountSnapshot(actor)).overlay;
+  const bootstrap = actor => accountSnapshot(actor, {includePreferences:true});
+
+  async function assertRecipeWritable(actor, id, {contentVersion, creating = false, saveId, requestInput} = {}) {
     requireWriter(actor);
-    if (!validId(id)) throw invalidRecipe("A recipe needs a valid ID.");
+    if (!validId(id) || requestInput?.id !== id || !text(requestInput.title) || !requestInput.title.trim()) {
+      throw invalidRecipe("A recipe needs its original ID and a title.");
+    }
     validateSaveId(saveId);
-    const row = await recipeRow(pool, id);
-    const receipt = await writeReceipt(pool, actor, saveId);
+    const {row, receipt} = await recipeWriteContext(pool, actor, id, saveId);
     if (receipt) {
-      validateReceipt(receipt, id, creating ? "create" : "update");
-      if (!row || row.creation_version !== receipt.recipe_generation) throw missingRecipe();
-      requireOwner(actor, row);
-      return;
-    }
-    if (creating) {
+      const requestDigest = receipt.request_digest.startsWith("upload:")
+        ? "upload:" + recipeRequestDigest(requestInput, contentVersion) : undefined;
+      validateReceipt(receipt, id, creating ? "create" : "update", requestDigest);
+      const recipe = receivedRecipe(actor, row, receipt);
+      if (requestDigest) return {recipe};
+    } else if (creating) {
       if (row) throw failure(409, "recipeAlreadyExists", "A recipe with this ID is already in the cookbook.");
-      return;
+    } else {
+      if (!row) throw missingRecipe();
+      requireOwner(actor, row);
+      expectVersion(row, contentVersion);
     }
-    if (!row) throw missingRecipe();
-    requireOwner(actor, row);
-    expectVersion(row, contentVersion);
+    return {requestDigest: saveId ? "upload:" + recipeRequestDigest(requestInput, contentVersion) : null};
   }
 
-  async function writeRecipe(actor, id, input, {contentVersion = input?.contentVersion, saveId} = {}, operation) {
+  async function writeRecipe(actor, id, input, {contentVersion = input?.contentVersion, saveId, requestDigest: uploadDigest} = {}, operation) {
     requireWriter(actor);
     if (!validId(id)) throw invalidRecipe("A recipe needs a valid ID.");
     validateSaveId(saveId);
-    const requestDigest = saveId ? digest(json([input, contentVersion])) : null;
+    const requestDigest = saveId ? uploadDigest ?? recipeRequestDigest(input, contentVersion) : null;
     return transaction(pool, async client => {
+      // Take the catalog lock before reading recipe and receipt state from a fresh statement snapshot.
       const {settings} = await catalogRow(client, true);
-      await lockWriter(client, actor);
-      const receipt = await writeReceipt(client, actor, saveId);
-      const row = await recipeRow(client, id, actor.sub);
+      const {row, receipt} = await recipeWriteContext(client, actor, id, saveId);
       if (receipt) {
-        validateReceipt(receipt, id, operation, requestDigest);
-        if (!row || row.creation_version !== receipt.recipe_generation) throw missingRecipe();
-        requireOwner(actor, row);
-        return {recipe: viewRecipe(row, actor, row.my_rating)};
+        // Earlier functions recorded a digest of the recipe after photo normalization.
+        const digestToCheck = uploadDigest && !receipt.request_digest.startsWith("upload:")
+          ? recipeRequestDigest(input, contentVersion) : requestDigest;
+        validateReceipt(receipt, id, operation, digestToCheck);
+        return {recipe: receivedRecipe(actor, row, receipt)};
       }
       if (operation === "create") {
         if (row) throw failure(409, "recipeAlreadyExists", "A recipe with this ID is already in the cookbook.");
@@ -460,18 +549,22 @@ export function createNeonStore(pool) {
         await saveReceipt(client, actor, row, operation, saveId, requestDigest);
         return {recipe: viewRecipe(row, actor, row.my_rating)};
       }
-      const revision = await advanceCatalog(client);
-      const {rows: [saved]} = row
-        ? await client.query(
-          "UPDATE cookbook_recipes SET content = $2, content_version = $3 WHERE id = $1 RETURNING *",
-          [id, json(content), revision]
-        )
-        : await client.query(
-          `INSERT INTO cookbook_recipes (id, content, creation_version, content_version, creator_sub, author_email)
-           VALUES ($1, $2, $3, $3, $4, $5) RETURNING *`,
-          [id, json(content), revision, actor.sub, actor.email]
-        );
-      await saveReceipt(client, actor, saved, operation, saveId, requestDigest);
+      const {rows: [saved]} = await client.query(
+        `WITH latest AS (
+           UPDATE cookbook_catalog SET revision = revision + 1 WHERE singleton RETURNING revision
+         ), saved AS (
+           INSERT INTO cookbook_recipes (id, content, creation_version, content_version, creator_sub, author_email)
+           SELECT $1, $2, revision, revision, $3, $4 FROM latest
+           ON CONFLICT (id) DO UPDATE SET content = EXCLUDED.content, content_version = EXCLUDED.content_version
+           RETURNING *
+         )${saveId ? `, expired AS (${expiredReceipts}), recorded AS (
+           INSERT INTO cookbook_write_receipts
+             (actor_sub, save_id, recipe_id, recipe_generation, operation, request_digest)
+           SELECT $3, $5, id, creation_version, $6, $7 FROM saved
+         )` : ""} SELECT * FROM saved`,
+        saveId ? [id, json(content), actor.sub, actor.email, saveId, operation, requestDigest]
+          : [id, json(content), actor.sub, actor.email]
+      );
       return {recipe: viewRecipe(saved, actor, row?.my_rating)};
     });
   }
@@ -483,9 +576,9 @@ export function createNeonStore(pool) {
     requireWriter(actor);
     if (!validId(id)) throw invalidRecipe("A recipe needs a valid ID.");
     validateSaveId(saveId);
-    const receipt = await writeReceipt(pool, actor, saveId);
+    if (!saveId) return {recipe: null};
+    const {row, receipt} = await recipeWriteContext(pool, actor, id, saveId);
     if (!receipt || receipt.recipe_id !== id || receipt.operation === "remove") return {recipe: null};
-    const row = await recipeRow(pool, id, actor.sub);
     return {recipe: row?.creation_version === receipt.recipe_generation && mayModify(actor, row)
       ? viewRecipe(row, actor, row.my_rating) : null};
   }
@@ -497,17 +590,26 @@ export function createNeonStore(pool) {
     const requestDigest = saveId ? digest(json([contentVersion])) : null;
     return transaction(pool, async client => {
       await catalogRow(client, true);
-      await lockWriter(client, actor);
-      const receipt = await writeReceipt(client, actor, saveId);
-      if (receipt) validateReceipt(receipt, id, "remove", requestDigest);
-      else {
-        const row = await recipeRow(client, id);
+      const {row, receipt} = await recipeWriteContext(client, actor, id, saveId);
+      if (receipt) {
+        validateReceipt(receipt, id, "remove", requestDigest);
+        if (row) return {recipe: viewRecipe(row, actor, row.my_rating), publishedChanged: false};
+      } else {
         if (!row) throw missingRecipe();
         requireOwner(actor, row);
         expectVersion(row, contentVersion);
-        await client.query("DELETE FROM cookbook_recipes WHERE id = $1", [id]);
-        await advanceCatalog(client);
-        await saveReceipt(client, actor, row, "remove", saveId, requestDigest);
+        await client.query(
+          `WITH removed AS (
+             DELETE FROM cookbook_recipes WHERE id = $1 RETURNING id, creation_version
+           ), latest AS (
+             UPDATE cookbook_catalog SET revision = revision + 1 FROM removed WHERE singleton
+           )${saveId ? `, expired AS (${expiredReceipts}), recorded AS (
+             INSERT INTO cookbook_write_receipts
+               (actor_sub, save_id, recipe_id, recipe_generation, operation, request_digest)
+             SELECT $2, $3, id, creation_version, 'remove', $4 FROM removed
+           )` : ""} SELECT 1`,
+          saveId ? [id, actor.sub, saveId, requestDigest] : [id]
+        );
       }
       return {recipe: null, publishedChanged: true};
     });
@@ -519,20 +621,19 @@ export function createNeonStore(pool) {
     if (!star(rating)) throw invalidRecipe("Choose a whole number from 1 to 5 stars.");
     return transaction(pool, async client => {
       await catalogRow(client, true);
-      await lockWriter(client, actor);
-      const row = await recipeRow(client, id, actor.sub);
+      const {row} = await recipeWriteContext(client, actor, id);
       if (!row) throw missingRecipe();
       if (row.my_rating === rating) return {recipe: viewRecipe(row, actor, rating)};
-      const revision = await advanceCatalog(client);
-      await client.query(
-        `INSERT INTO cookbook_ratings (recipe_id, voter_sub, stars) VALUES ($1, $2, $3)
-         ON CONFLICT (recipe_id, voter_sub) DO UPDATE SET stars = EXCLUDED.stars`,
-        [id, actor.sub, rating]
-      );
       const {rows: [saved]} = await client.query(
-        `UPDATE cookbook_recipes SET vote_count = vote_count + $2, vote_sum = vote_sum + $3, content_version = $4
-         WHERE id = $1 RETURNING *`,
-        [id, row.my_rating == null ? 1 : 0, rating - (row.my_rating ?? 0), revision]
+        `WITH latest AS (
+           UPDATE cookbook_catalog SET revision = revision + 1 WHERE singleton RETURNING revision
+         ), vote AS (
+           INSERT INTO cookbook_ratings (recipe_id, voter_sub, stars) VALUES ($1, $2, $3)
+           ON CONFLICT (recipe_id, voter_sub) DO UPDATE SET stars = EXCLUDED.stars RETURNING recipe_id
+         )
+         UPDATE cookbook_recipes SET vote_count = vote_count + $4, vote_sum = vote_sum + $5, catalog_version = latest.revision
+         FROM latest, vote WHERE id = vote.recipe_id RETURNING cookbook_recipes.*`,
+        [id, actor.sub, rating, row.my_rating == null ? 1 : 0, rating - (row.my_rating ?? 0)]
       );
       return {recipe: viewRecipe(saved, actor, rating)};
     });
@@ -548,10 +649,11 @@ export function createNeonStore(pool) {
     const before = normalizeSettings(baseline);
     return transaction(pool, async client => {
       const current = (await catalogRow(client, true)).settings;
+      if (isDeepStrictEqual(current, next)) return current;
       if (!isDeepStrictEqual(current, before)) {
         throw failure(409, "cookbookSettingsConflict", "The cookbook settings changed. Reload them before saving.");
       }
-      if (!isDeepStrictEqual(current, next)) await advanceCatalog(client, next);
+      await advanceCatalog(client, next);
       return next;
     });
   }
@@ -559,8 +661,7 @@ export function createNeonStore(pool) {
   async function getPreferences(actor) {
     requireActor(actor);
     const {rows: [row]} = await pool.query(
-      `SELECT COALESCE((SELECT preferences FROM cookbook_preferences WHERE subject = $1),
-                       (SELECT preferences FROM cookbook_legacy_preferences WHERE subject_digest = $2)) AS preferences`,
+      `SELECT ${preferencesLookup} AS preferences`,
       [actor.sub, digest(actor.sub)]
     );
     return {preferences: row.preferences};
@@ -571,16 +672,22 @@ export function createNeonStore(pool) {
     validatePreferences(patch);
     if (initial !== undefined) validatePreferences(initial);
     return transaction(pool, async client => {
-      await client.query("INSERT INTO cookbook_preferences (subject) VALUES ($1) ON CONFLICT DO NOTHING", [actor.sub]);
-      const {rows: [row]} = await client.query(
-        `SELECT COALESCE(account.preferences, legacy.preferences) AS preferences
+      const readPreferences = () => client.query(
+        `SELECT account.preferences AS stored_preferences, COALESCE(account.preferences, legacy.preferences) AS preferences
          FROM cookbook_preferences account
          LEFT JOIN cookbook_legacy_preferences legacy ON legacy.subject_digest = $2
          WHERE account.subject = $1 FOR UPDATE OF account`,
         [actor.sub, digest(actor.sub)]
       );
+      let {rows: [row]} = await readPreferences();
+      if (!row) {
+        await client.query("INSERT INTO cookbook_preferences (subject) VALUES ($1) ON CONFLICT DO NOTHING", [actor.sub]);
+        ({rows: [row]} = await readPreferences());
+      }
       const preferences = mergePreferences(row.preferences ?? initial ?? {}, patch);
-      await client.query("UPDATE cookbook_preferences SET preferences = $2 WHERE subject = $1", [actor.sub, json(preferences)]);
+      if (!isDeepStrictEqual(row.stored_preferences, preferences)) {
+        await client.query("UPDATE cookbook_preferences SET preferences = $2 WHERE subject = $1", [actor.sub, json(preferences)]);
+      }
       return {preferences};
     });
   }
@@ -814,7 +921,7 @@ export function createNeonStore(pool) {
   }
 
   return {
-    manifest, batch, overlay, getSettings, saveSettings, getPreferences, savePreferences,
+    manifest, batch, changes, overlay, bootstrap, getSettings, saveSettings, getPreferences, savePreferences,
     assertRecipeWritable, createRecipe, updateRecipe, removeRecipe, confirmSave, rateRecipe,
     putAuthRecord, getAuthRecord, getSessionIdentity, consumeAuthRecord, deleteAuthRecord, isContributor, listContributors, setContributor,
     recordVisitor, visitorStats, importCatalog

@@ -40,9 +40,12 @@ test("the Pages CLI includes local entry points and copies the production config
   const defaultBackground = stylesheet.match(/--app-bg-image:\s*url\("([^"]+)"\)/)?.[1];
   assert.ok(defaultBackground, "missing default background URL");
   assert.equal(new URL(defaultBackground, new URL("frontend/styles.css", pagesURL)).href,
-    new URL("assets/backgrounds/default.png", pagesURL).href);
-  for (const file of ["default.png", "christmas.png", "easter.png"]) {
-    assert.ok(existsSync(join(output, "assets", "backgrounds", file)), `missing background ${file}`);
+    new URL("assets/backgrounds/default.webp", pagesURL).href);
+  for (const name of ["default", "christmas", "easter"]) {
+    for (const suffix of [".webp", "-preview.webp"]) {
+      const file = name + suffix;
+      assert.ok(existsSync(join(output, "assets", "backgrounds", file)), `missing background ${file}`);
+    }
   }
   const manifestLink = html.match(/<link\b(?=[^>]*\brel="manifest")[^>]*\bhref="([^"]+)"/)?.[1];
   assert.ok(manifestLink, "missing manifest link");
@@ -82,6 +85,36 @@ test("preview changes only the staged config and excludes unlisted files from pu
   assert.equal(readFileSync(join(source, configPath), "utf8"), original);
   assert.doesNotMatch(readFileSync(join(output, configPath), "utf8"), /(?<!\r)\n/);
   for (const file of extras) assert.equal(existsSync(join(output, file)), false, `published ${file}`);
+});
+
+test("Pages fingerprints final script and stylesheet bytes independently", t => {
+  const folder = fixture(t);
+  const source = stagePages({output:join(folder, "source")});
+  const htmlPath = join(source, "index.html");
+  const html = readFileSync(htmlPath, "utf8").replace(/href="frontend\/styles\.css\?v=[^"]+"/,
+    'href="./frontend/styles.css?theme=dark&amp;v=old#palette"');
+  writeFileSync(htmlPath, `${html}\n<!-- <script src="frontend/app.js?v=comment"></script> -->`);
+
+  const stage = (name, neonBackendURL) => {
+    const output = stagePages({root:source, output:join(folder,name), neonBackendURL});
+    const page = readFileSync(join(output, "index.html"), "utf8");
+    return {page, assets:new Map([...page.matchAll(/(?:src|href)="(?:\.\/)?((?:frontend\/[^"?]+|version)\.(?:js|css))\?[^"#]*?v=([a-f0-9]{16})(?=["#])/g)]
+      .map(([,file,fingerprint]) => [file,fingerprint]))};
+  };
+
+  const first = stage("first", "https://first.example");
+  const second = stage("second", "https://second.example");
+  assert.notEqual(first.assets.get("frontend/config.js"), second.assets.get("frontend/config.js"));
+  assert.equal(first.assets.get("frontend/app.js"), second.assets.get("frontend/app.js"));
+  assert.match(first.page, /href="\.\/frontend\/styles\.css\?theme=dark&amp;v=[a-f0-9]{16}#palette"/);
+  assert.match(first.page, /<!-- <script src="frontend\/app\.js\?v=comment"><\/script> -->/);
+
+  const versionPath = join(source, "version.js");
+  writeFileSync(versionPath, `${readFileSync(versionPath, "utf8")}\n// Release version changed.\n`);
+  const third = stage("third", "https://second.example");
+  assert.notEqual(second.assets.get("version.js"), third.assets.get("version.js"));
+  assert.equal(second.assets.get("frontend/app.js"), third.assets.get("frontend/app.js"));
+  assert.equal(second.assets.get("frontend/styles.css"), third.assets.get("frontend/styles.css"));
 });
 
 test("loopback is supported and invalid configuration and reused outputs are rejected", t => {

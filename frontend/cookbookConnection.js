@@ -5,12 +5,19 @@ const CookbookConnection = (() => {
   const NEON_SESSION_KEY = "lecoookboook.neon-session.v1";
   const PUBLIC_CATALOG_KEY = "lecoookboook.live-public-catalog.v1";
   const NEON_CATALOG_KEY = "lecoookboook.neon-public-catalog.v1";
+  const NEON_VALIDATION_KEY = "lecoookboook.neon-public-validation.v1";
+  const NEON_CATALOG_FRESH_MS = 60_000;
   const NEON_BATCH_LIMIT = 250;
+  const NEON_RECENT_RECIPE_LIMIT = 32;
+  const neonRecipeReceipts = new Map();
   const VISITOR_KEY = "lecoookboook.visitor.v1";
   const VISITOR_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
   const TOKEN = /^[A-Za-z0-9_-]{43}$/;
   let visitRegistration;
   let publicCatalogLoad;
+  let neonCatalogCache = null;
+  let neonCatalogStorageValue;
+  let neonCatalogMutation = 0;
   const errors = {
     denied:"Google sign-in was cancelled or declined. Sign in again when ready.",
     invalid_state:"This sign-in attempt expired. Start again in the same browser tab.",
@@ -180,7 +187,12 @@ const CookbookConnection = (() => {
     return catalog;
   }
 
-  function loadPublicCatalog() {
+  function loadPublicCatalog({force=false} = {}) {
+    if (publicCatalogLoad) return publicCatalogLoad;
+    if (neonMode() && !force) {
+      const cached = cachedNeonCatalog();
+      if (freshNeonCatalog(cached)) return Promise.resolve(cached);
+    }
     const load = neonMode() ? revalidateNeonCatalog : revalidatePublicCatalog;
     publicCatalogLoad ??= load().finally(() => { publicCatalogLoad = null; });
     return publicCatalogLoad;
@@ -207,61 +219,223 @@ const CookbookConnection = (() => {
     const byId = new Map(recipes.map(recipe => [recipe.id,recipe]));
     if (recipes.length !== entries.length || recipes.length !== byId.size || recipes.some(recipe =>
       !versions.has(recipe.id) || typeof recipe.title !== "string" || !recipe.title.trim() || !validCatalogVersion(recipe.contentVersion) ||
-      (Object.hasOwn(recipe,"version") && recipe.version !== versions.get(recipe.id)) ||
+      (recipe.version === undefined ? recipe.contentVersion : recipe.version) !== versions.get(recipe.id) ||
       ["ratings","myRating","pendingRevision","saveReceipts"].some(field => Object.hasOwn(recipe,field)))) throw invalidPublicCatalog();
     return byId;
   }
 
   function cachedNeonCatalog() {
+    const origin = backend();
+    const current = neonCatalogCache?.origin === origin ? neonCatalogCache.catalog : null;
     try {
-      const saved = JSON.parse(localStorage.getItem(NEON_CATALOG_KEY));
-      if (saved?.origin !== backend()) return null;
+      const raw = localStorage.getItem(NEON_CATALOG_KEY);
+      if (current && raw === neonCatalogStorageValue) return current;
+      neonCatalogStorageValue = raw;
+      const saved = JSON.parse(raw);
+      if (saved?.origin !== origin) return current;
       const {revision,settings,entries} = validateNeonManifest(saved);
       neonRecipeMap(saved.recipes,entries);
-      return {recipes:saved.recipes,settings,entries,catalogRevision:revision,assets:[]};
-    } catch { return null; }
+      const needsManifest = saved.needsManifest === true;
+      const changesSupported = saved.changesSupported === true;
+      if (current && BigInt(current.catalogRevision) > BigInt(revision)) return current;
+      if (current?.catalogRevision === revision && (current.needsManifest ||
+        (!needsManifest && Boolean(current.changesSupported) === changesSupported))) return current;
+      const catalog = {recipes:saved.recipes,settings,entries,catalogRevision:revision,assets:[],needsManifest,changesSupported};
+      neonCatalogCache = {origin,catalog};
+      return catalog;
+    } catch { return current; }
   }
 
-  function storeNeonCatalog({recipes,settings,entries,catalogRevision}) {
-    try { localStorage.setItem(NEON_CATALOG_KEY, JSON.stringify({origin:backend(),revision:catalogRevision,settings,entries,recipes})); }
+  function storeNeonCatalog(catalog) {
+    const origin = backend();
+    const {recipes,settings,entries,catalogRevision,needsManifest,changesSupported} = catalog;
+    neonCatalogCache = {origin,catalog};
+    try {
+      const raw = JSON.stringify({origin,revision:catalogRevision,settings,entries,recipes,
+        ...(needsManifest && {needsManifest}),...(changesSupported && {changesSupported})});
+      localStorage.setItem(NEON_CATALOG_KEY, raw);
+      neonCatalogStorageValue = raw;
+    }
     catch { /* The full result is still usable in the active tab. */ }
   }
 
-  async function revalidateNeonCatalog() {
+  function cachedNeonCatalogAt(revision) {
+    if (!neonMode()) return null;
     const cached = cachedNeonCatalog();
-    const versions = new Map(cached?.entries.map(({id,version}) => [id,version]));
-    const recipes = new Map(cached?.recipes.map(recipe => [recipe.id,recipe]));
-    for (let attempt = 0; ; attempt++) {
-      const requestedRevision = attempt === 0 ? cached?.catalogRevision : undefined;
-      const query = requestedRevision ? `?${new URLSearchParams({revision:requestedRevision})}` : "";
-      const manifest = await request(`/api/catalog/manifest${query}`);
-      if (manifest?.unchanged === true) {
-        if (cached && manifest.revision === requestedRevision) {
-          return cachedNeonCatalog() || cached;
+    return cached && cached.catalogRevision === revision && !cached.needsManifest ? cached : null;
+  }
+
+  function readNeonValidation() {
+    try { return localStorage.getItem(NEON_VALIDATION_KEY); }
+    catch { return null; }
+  }
+
+  function freshNeonCatalog(catalog) {
+    if (!catalog || catalog.needsManifest) return false;
+    try {
+      const validation = JSON.parse(readNeonValidation());
+      if (validation?.origin !== backend() || validation.revision !== catalog.catalogRevision) return false;
+      if (!Number.isFinite(validation.checkedAt)) return false;
+      const age = Date.now() - validation.checkedAt;
+      return age >= 0 && age < NEON_CATALOG_FRESH_MS;
+    } catch { return false; }
+  }
+
+  function markNeonCatalogChecked(catalog, previousValidation) {
+    try {
+      // Another tab can invalidate this revision while the request is in flight.
+      if (readNeonValidation() !== previousValidation) return;
+      localStorage.setItem(NEON_VALIDATION_KEY, JSON.stringify({
+        origin:backend(),revision:catalog.catalogRevision,checkedAt:Date.now()
+      }));
+    } catch { /* The snapshot is still usable when browser storage is blocked. */ }
+  }
+
+  function confirmCachedNeonCatalog(overlay, previousValidation) {
+    const cached = cachedNeonCatalogAt(overlay?.catalogRevision);
+    if (cached) markNeonCatalogChecked(cached, previousValidation);
+  }
+
+  function invalidateNeonCatalog() {
+    if (!neonMode()) return;
+    neonCatalogMutation++;
+    try {
+      localStorage.setItem(NEON_VALIDATION_KEY, JSON.stringify({origin:backend(),invalidated:Math.random()}));
+    } catch { /* Other tabs may have to use their existing freshness window. */ }
+  }
+
+  function rememberNeonRecipe(result) {
+    if (!neonMode()) return;
+    const {author,creatorSub,myRating,ratings,saveReceipts,...receipt} = result;
+    const recipe = {...receipt,canModify:false};
+    const version = recipe.version === undefined ? recipe.contentVersion : recipe.version;
+    if (!validCatalogVersion(version) || recipe.pending) return;
+    try { neonRecipeMap([recipe],[{id:recipe.id,version}]); }
+    catch { return; }
+    invalidateNeonCatalog();
+    const previous = neonRecipeReceipts.get(recipe.id);
+    if (previous && BigInt(previous.version) > BigInt(version)) return;
+    neonRecipeReceipts.delete(recipe.id);
+    neonRecipeReceipts.set(recipe.id,{origin:backend(),version,recipe});
+    if (neonRecipeReceipts.size > NEON_RECENT_RECIPE_LIMIT) neonRecipeReceipts.delete(neonRecipeReceipts.keys().next().value);
+  }
+
+  function applyNeonCatalogChanges(cached, changes) {
+    const {revision,recipes,ratings,removed,settings=cached.settings} = changes;
+    if (changes.unchanged === true && revision === cached.catalogRevision) return cached;
+    if (!validCatalogVersion(revision) || BigInt(revision) <= BigInt(cached.catalogRevision) ||
+        !Array.isArray(recipes) || !Array.isArray(ratings) || !Array.isArray(removed)) throw invalidPublicCatalog();
+    if (settings !== cached.settings) CookbookSettings.normalize(settings, {strict:true});
+
+    const since = BigInt(cached.catalogRevision), through = BigInt(revision);
+    const changedVersion = version => validCatalogVersion(version) && BigInt(version) > since && BigInt(version) <= through;
+    const entries = recipes.map(recipe => ({id:recipe?.id,version:recipe?.version}));
+    if (!entries.every(({version}) => changedVersion(version))) throw invalidPublicCatalog();
+    const changesById = neonRecipeMap(recipes, entries);
+    const updated = new Map(cached.recipes.map(recipe => [recipe.id,recipe]));
+    for (const [id,recipe] of changesById) {
+      if (BigInt(recipe.contentVersion) > BigInt(recipe.version)) throw invalidPublicCatalog();
+      updated.set(id,recipe);
+    }
+    const seen = new Set(changesById.keys());
+    for (const patch of ratings) {
+      const {id,version,contentVersion,rating,ratingCount} = patch || {};
+      const previous = updated.get(id);
+      if (!previous || seen.has(id) || !changedVersion(version) || previous.contentVersion !== contentVersion ||
+          (rating !== undefined && (!Number.isFinite(rating) || rating < 0 || rating > 5)) ||
+          (ratingCount !== undefined && (!Number.isSafeInteger(ratingCount) || ratingCount < 1))) throw invalidPublicCatalog();
+      const {rating:oldRating,ratingCount:oldRatingCount,...content} = previous;
+      updated.set(id,{...content,version,...(rating !== undefined && {rating}),...(ratingCount !== undefined && {ratingCount})});
+      seen.add(id);
+    }
+    for (const id of removed) {
+      if (typeof id !== "string" || !id || seen.has(id)) throw invalidPublicCatalog();
+      updated.delete(id);
+      seen.add(id);
+    }
+    const updatedRecipes = [...updated.values()];
+    const updatedEntries = updatedRecipes.map(({id,version,contentVersion}) => ({id,version:version ?? contentVersion}));
+    return {...cached,settings,catalogRevision:revision,recipes:updatedRecipes,entries:updatedEntries};
+  }
+
+  async function loadNeonCatalogChanges(cached) {
+    let changes;
+    try { changes = await request(`/api/catalog/changes?since=${cached.catalogRevision}`, {timeout:30000}); }
+    catch (error) {
+      // Older Function revisions may route an unknown public request through sign-in.
+      if ([401,404,405].includes(error.status) || error.reason === "signInUnavailable") return null;
+      throw error;
+    }
+    if (!changes || !validCatalogVersion(changes.revision)) throw invalidPublicCatalog();
+    return changes.reset === true ? null : applyNeonCatalogChanges(cached, changes);
+  }
+
+  async function revalidateNeonCatalog() {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const cached = cachedNeonCatalog();
+      const mutation = neonCatalogMutation;
+      const validation = readNeonValidation();
+      const requestedRevision = attempt === 0 && !cached?.needsManifest ? cached?.catalogRevision : undefined;
+      let catalog = requestedRevision && cached.changesSupported ? await loadNeonCatalogChanges(cached) : null;
+      if (mutation !== neonCatalogMutation) continue;
+      if (!catalog) {
+        try { catalog = await loadNeonManifest(cached, requestedRevision); }
+        catch (error) {
+          if (error.reason === "catalogChanged" && attempt === 0) continue;
+          throw error;
         }
-        if (attempt === 0) continue;
-        throw invalidPublicCatalog();
       }
-      const {revision,settings,entries} = validateNeonManifest(manifest);
-      const missing = entries.filter(({id,version}) => versions.get(id) !== version);
-      const updates = new Map();
-      try {
-        for (let offset = 0; offset < missing.length; offset += NEON_BATCH_LIMIT) {
-          const wanted = missing.slice(offset,offset+NEON_BATCH_LIMIT);
-          const batch = await request("/api/catalog/batch", {method:"POST",body:{revision,ids:wanted.map(({id}) => id)}});
-          if (batch?.revision !== revision) throw invalidPublicCatalog();
-          for (const [id,recipe] of neonRecipeMap(batch.recipes, wanted)) updates.set(id,recipe);
-        }
-      } catch (error) {
-        if (error.reason === "catalogChanged" && attempt === 0) continue;
-        throw error;
-      }
-      const catalog = {settings,entries,catalogRevision:revision,assets:[],recipes:entries.map(({id}) => updates.get(id) || recipes.get(id))};
+      if (!catalog || mutation !== neonCatalogMutation) continue;
       const latest = cachedNeonCatalog();
-      if (latest && latest.catalogRevision !== cached?.catalogRevision && BigInt(latest.catalogRevision) > BigInt(revision)) return latest;
-      storeNeonCatalog(catalog);
+      if (latest && latest !== cached && BigInt(latest.catalogRevision) >= BigInt(catalog.catalogRevision)) {
+        if (!latest.needsManifest) return latest;
+        continue;
+      }
+      if (catalog !== cached) storeNeonCatalog(catalog);
+      markNeonCatalogChecked(catalog, validation);
+      for (const [id,receipt] of neonRecipeReceipts) {
+        if (BigInt(receipt.version) <= BigInt(catalog.catalogRevision)) neonRecipeReceipts.delete(id);
+      }
       return catalog;
     }
+    throw invalidPublicCatalog();
+  }
+
+  async function loadNeonManifest(cached, requestedRevision) {
+    const query = new URLSearchParams({changes:"1"});
+    if (requestedRevision) query.set("revision",requestedRevision);
+    else if (!cached) query.set("includeRecipes","1");
+    const manifest = await request(`/api/catalog/manifest?${query}`, {timeout:30000});
+    const changesSupported = manifest?.changesSupported === true;
+    if (manifest?.unchanged === true) {
+      if (!requestedRevision || manifest.revision !== requestedRevision) return null;
+      return Boolean(cached.changesSupported) === changesSupported ? cached : {...cached,changesSupported};
+    }
+    const {revision,settings,entries} = validateNeonManifest(manifest);
+    const updated = manifest.recipes === undefined ? await loadNeonRecipeBatch(manifest, cached) : neonRecipeMap(manifest.recipes,entries);
+    return {settings,entries,catalogRevision:revision,assets:[],changesSupported,recipes:entries.map(({id}) => updated.get(id))};
+  }
+
+  async function loadNeonRecipeBatch({revision,entries,batchContentType}, cached) {
+    const versions = new Map(cached?.entries.map(({id,version}) => [id,version]));
+    const updated = new Map(cached?.recipes.map(recipe => [recipe.id,recipe]));
+    const origin = backend();
+    const missing = entries.filter(({id,version}) => {
+      if (versions.get(id) === version) return false;
+      const receipt = neonRecipeReceipts.get(id);
+      if (receipt?.origin !== origin || receipt.version !== version) return true;
+      updated.set(id,receipt.recipe);
+      return false;
+    });
+    const contentType = batchContentType === "text/plain" ? "text/plain" : "application/json";
+    for (let offset = 0; offset < missing.length; offset += NEON_BATCH_LIMIT) {
+      const wanted = missing.slice(offset,offset+NEON_BATCH_LIMIT);
+      const batch = await request("/api/catalog/batch", {method:"POST",contentType,timeout:30000,
+        body:{revision,ids:wanted.map(({id}) => id)}});
+      if (batch?.revision !== revision) throw invalidPublicCatalog();
+      for (const [id,recipe] of neonRecipeMap(batch.recipes, wanted)) updated.set(id,recipe);
+    }
+    return updated;
   }
 
   async function confirmPublicRemoval(id) {
@@ -272,12 +446,16 @@ const CookbookConnection = (() => {
 
   function forgetPublicRecipe(id) {
     const catalog = cachedPublicCatalog();
-    if (!catalog?.recipes.some(recipe => recipe.id === id)) return;
     if (neonMode()) {
-      storeNeonCatalog({...catalog,recipes:catalog.recipes.filter(recipe => recipe.id !== id),
-        entries:catalog.entries.filter(entry => entry.id !== id)});
+      invalidateNeonCatalog();
+      neonRecipeReceipts.delete(id);
+      if (catalog?.recipes.some(recipe => recipe.id === id)) {
+        storeNeonCatalog({...catalog,recipes:catalog.recipes.filter(recipe => recipe.id !== id),
+          entries:catalog.entries.filter(entry => entry.id !== id),needsManifest:true});
+      }
       return;
     }
+    if (!catalog?.recipes.some(recipe => recipe.id === id)) return;
     cachePublicCatalog({settings:catalog.settings,
       recipes:catalog.recipes.filter(recipe => recipe.id !== id),
       assets:catalog.assets.filter(asset => asset.recipeId !== id)});
@@ -441,7 +619,7 @@ const CookbookConnection = (() => {
     return method === "DELETE" ? send("remove", {id,pendingRevision:body?.pendingRevision}) : send("update", {id,recipe:body,saveId});
   }
 
-  async function request(path, {token, method="GET", body, binary=false, timeout=90000, saveId}={}) {
+  async function request(path, {token, method="GET", body, binary=false, timeout=90000, saveId, contentType="application/json"}={}) {
     if (appsScriptMode()) return routeScriptRequest(path, {token,method,body,binary,timeout,saveId});
     const neonWrite = neonMode() && saveId;
     if (neonWrite) body = {...body,saveId};
@@ -451,7 +629,7 @@ const CookbookConnection = (() => {
     try {
       const response = await fetch(url, {
         method, credentials:"omit", cache:"no-store", redirect:"error", signal:controller.signal,
-        headers:{...(token?{Authorization:`Bearer ${token}`} : {}), ...(body?{"Content-Type":"application/json"} : {})},
+        headers:{...(token?{Authorization:`Bearer ${token}`} : {}), ...(body?{"Content-Type":contentType} : {})},
         ...(body?{body:JSON.stringify(body)} : {})
       });
       if (!response.ok) {
@@ -493,8 +671,10 @@ const CookbookConnection = (() => {
 
   async function exchange(handoff, {bootstrap=false} = {}) {
     const body = bootstrap ? {...handoff, bootstrap:true} : handoff;
+    const validation = bootstrap && neonMode() ? readNeonValidation() : null;
     const {preferences, overlay, ...session} = await request("/auth/exchange", {method:"POST", body});
     const authorization = rememberSession(session);
+    if (bootstrap && neonMode()) confirmCachedNeonCatalog(overlay, validation);
     return bootstrap ? {authorization, preferences, overlay} : authorization;
   }
 
@@ -512,14 +692,17 @@ const CookbookConnection = (() => {
   }
 
   async function restoreContributor(session) {
-    const {actor, preferences, overlay} = neonMode()
-      ? await request("/api/session", {token:session.token})
+    const neon = neonMode();
+    const validation = neon ? readNeonValidation() : null;
+    const {actor, preferences, overlay} = neon
+      ? await request("/api/session?bootstrap=1", {token:session.token})
       : await contributorRequest("session", session, {bootstrap:true});
     const updated = {...session, actor};
     if (!validSession(updated) || typeof actor.sub !== "string" || (session.actor.sub && actor.sub !== session.actor.sub)) {
       throw new Error("The cookbook did not return this Google account. Sign in again to continue.");
     }
     const authorization = load()?.token === session.token ? rememberSession(updated) : updated;
+    if (neon) confirmCachedNeonCatalog(overlay, validation);
     return {authorization, preferences, overlay};
   }
 
@@ -529,6 +712,6 @@ const CookbookConnection = (() => {
   }
 
   return {start, takeHandoff, load, clear, exchange, endpoint, request, logout, cachedPublicCatalog, loadPublicCatalog, loadPublicPhoto,
-    confirmPublicRemoval, forgetPublicRecipe,
+    cachedNeonCatalogAt, invalidateNeonCatalog, confirmPublicRemoval, forgetPublicRecipe, rememberNeonRecipe,
     recordVisit, loadVisitorStats, contributorRequest, restoreContributor};
 })();

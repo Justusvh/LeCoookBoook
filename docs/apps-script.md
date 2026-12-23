@@ -1,4 +1,6 @@
-# Connect the live cookbook with Apps Script
+# Drive fallback with Apps Script
+
+See the [Neon guide](neon.md) for the production cookbook. This guide applies to the preserved Apps Script deployment and an authorized rollback to Drive.
 
 GitHub Pages hosts the app. Apps Script serves public recipes and photos from the private Drive cookbook folder. Saving a recipe or approving a previously submitted draft updates what visitors see on their next refresh. Recipe updates take effect independently of Pages deployments.
 
@@ -18,18 +20,21 @@ Signed-in readers and contributors can sync **Your preferences** across devices.
 
 ## Audit published recipes without the UI
 
-Read the live catalog directly over HTTP for recipe audits and data checks. Get `appsScriptUrl` from the [deployed Pages configuration](https://justusvh.github.io/LeCoookBoook/frontend/config.js). The checked-in value is blank because Pages supplies it at build time.
+Read the Apps Script catalog directly over HTTP when checking the Drive fallback. During Neon production, set `COOKBOOK_APPS_SCRIPT_URL` to the preserved deployment's `/exec` URL. When Pages is serving Apps Script, the command can read `appsScriptUrl` from the [deployed Pages configuration](https://justusvh.github.io/LeCoookBoook/frontend/config.js).
 
 Run this in Bash with `curl` and `jq`. The output is the public catalog's `data` object.
 
 ```bash
 (
   set -euo pipefail
-  config=$(curl --fail --silent --show-error --location \
-    'https://justusvh.github.io/LeCoookBoook/frontend/config.js')
-  cookbook_url=$(sed -nE 's/^[[:space:]]*appsScriptUrl:[[:space:]]*"([^"]+)".*/\1/p' <<< "$config")
+  cookbook_url=${COOKBOOK_APPS_SCRIPT_URL:-}
+  if [[ -z "$cookbook_url" ]]; then
+    config=$(curl --fail --silent --show-error --location \
+      'https://justusvh.github.io/LeCoookBoook/frontend/config.js')
+    cookbook_url=$(sed -nE 's/^[[:space:]]*appsScriptUrl:[[:space:]]*"([^"]+)".*/\1/p' <<< "$config")
+  fi
   if [[ "$cookbook_url" != https://script.google.com/macros/s/*/exec ]]; then
-    echo 'The live Pages configuration has no Apps Script /exec URL.' >&2
+    echo 'Set COOKBOOK_APPS_SCRIPT_URL to the preserved Apps Script /exec URL.' >&2
     exit 1
   fi
   curl --fail --silent --show-error --location \

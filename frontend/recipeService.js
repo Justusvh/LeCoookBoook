@@ -26,6 +26,7 @@ const RecipeService = (() => {
   const recipePhotoUploads = new Map();
   let managedSession = null;
   let managedRecipes = [];
+  let neonAppliedCatalog = null, neonAppliedOverlay = null, neonCatalogMutation = 0;
   let publicPhotoAssets = new Map();
   const scriptPhotos = new Map();
   const neonRemovals = new Map();
@@ -110,7 +111,8 @@ const RecipeService = (() => {
       const local=managedLocalRecipes();
       const sharedIds=new Set(managedRecipes.map(recipe=>recipe.id));
       const recipes=[...local.filter(recipe=>!sharedIds.has(recipe.id)),...managedRecipes];
-      return recipes.map(recipe=>CookbookSettings.normalizeRecipe(publicRecipe(recipe)));
+      const settings=CookbookSettings.get();
+      return recipes.map(recipe=>CookbookSettings.normalizeRecipe(publicRecipe(recipe),settings));
     }
     const {ids}=localRecipeState();
     return (readCache()||seed).map(recipe=>{
@@ -377,6 +379,7 @@ const RecipeService = (() => {
         if(appsScriptMode()) result=await removeScriptRecipe(existing,pendingRevision);
         else if(neonMode()) result=await removeNeonRecipe(existing,{pendingRevision,contentVersion});
         else result=await managedRequest(managedRecipePath(id),{method:"DELETE"});
+        if(neonMode()) neonCatalogMutation++;
         managedRecipes=managedRecipes.filter(recipe=>recipe.id!==id);
         if(publicCatalogMode()&&result?.recipe) restored=updateManagedRecipe(result.recipe);
       }
@@ -438,6 +441,8 @@ const RecipeService = (() => {
     settingsBaseline=null;
     managedSession=null;
     managedRecipes=[];
+    neonAppliedCatalog=null;
+    neonAppliedOverlay=null;
     publicPhotoAssets.clear();
     for(const entry of scriptPhotos.values()) if(entry.source) URL.revokeObjectURL(entry.source);
     scriptPhotos.clear();
@@ -558,6 +563,10 @@ const RecipeService = (() => {
     if(managedMode()) {
       if(!canManageCookbook()) throw cookbookOwnerError("Only a cookbook administrator can change shared settings.");
       const settings=await managedRequest("/api/settings",{method:"PUT",body:{draft:CookbookSettings.normalize(draft,{strict:true}),baseline:settingsBaseline}});
+      if(neonMode()) {
+        neonCatalogMutation++;
+        CookbookConnection.invalidateNeonCatalog();
+      }
       applyManagedSettings(CookbookSettings.normalize(settings,{strict:true}));
       return getCookbookSettings();
     }
@@ -1119,7 +1128,7 @@ const RecipeService = (() => {
     return result;
   }
   function applyManagedSettings(settings,authorization=managedSession) {
-    CookbookSettings.set(settings,{persist:Boolean(authorization)});
+    CookbookSettings.set(settings,{persist:Boolean(authorization)&&!neonMode()});
     settingsBaseline=settings;
   }
   async function initManaged(authorization=null,{publicCatalog=null,overlay=null}={}) {
@@ -1134,6 +1143,7 @@ const RecipeService = (() => {
           applyManagedSettings(settings,null);
           setPublicPhotoAssets(cached.assets);
           managedRecipes=recipes;
+          if(neonMode()) neonAppliedCatalog=cached;
         } catch { /* A newer catalog will replace an unreadable browser copy. */ }
       }
     }
@@ -1149,7 +1159,10 @@ const RecipeService = (() => {
     return {recipes:[...recipes.values()],settings:snapshot.settings};
   }
   async function listManaged(authorization=managedSession,publicCatalog=null,overlay=null) {
-    if(neonMode()) return listNeon(authorization,publicCatalog);
+    if(neonMode()) {
+      await listNeon(authorization,publicCatalog,overlay);
+      return getCache();
+    }
     const session=driveSession;
     const photoCatalog=appsScriptMode()&&authorization
       ? (publicCatalog||CookbookConnection.loadPublicCatalog()).catch(()=>null) : null;
@@ -1183,29 +1196,41 @@ const RecipeService = (() => {
     storeManagedRecipeImages(albums,true);
     return getCache();
   }
-  async function listNeon(authorization,publicCatalog) {
-    const session=driveSession;
+  function validateNeonOverlay(overlay) {
+    if(typeof overlay?.catalogRevision!=="string"||!/^[1-9]\d{0,18}$/.test(overlay.catalogRevision)||
+        !Array.isArray(overlay.editableIds)||!Array.isArray(overlay.drafts)||!overlay.ratings||
+        typeof overlay.ratings!=="object"||Array.isArray(overlay.ratings)) {
+      throw new Error("The cookbook returned invalid account recipe details.");
+    }
+    return overlay;
+  }
+  async function listNeon(authorization=managedSession,publicCatalog=null,initialOverlay=null) {
+    const session=driveSession, mutation=neonCatalogMutation;
+    const loadOverlay=()=>managedRequest("/api/overlay",{timeout:30000},authorization).then(validateNeonOverlay);
     let [snapshot,overlay]=await Promise.all([
-      publicCatalog||CookbookConnection.loadPublicCatalog(),
-      authorization&&managedRequest("/api/overlay",{},authorization)
+      publicCatalog||CookbookConnection.cachedNeonCatalogAt(initialOverlay?.catalogRevision)||
+        CookbookConnection.loadPublicCatalog({force:Boolean(initialOverlay)}),
+      authorization&&(initialOverlay ? validateNeonOverlay(initialOverlay) : loadOverlay())
     ]);
-    if(authorization&&snapshot.catalogRevision!==overlay?.catalogRevision) {
-      [snapshot,overlay]=await Promise.all([
-        CookbookConnection.loadPublicCatalog(),
-        managedRequest("/api/overlay",{},authorization)
-      ]);
+    for(let retry=0; authorization&&overlay.catalogRevision!==snapshot.catalogRevision&&retry<2; retry++) {
+      assertDriveSession(session);
+      if(mutation!==neonCatalogMutation) return false;
+      if(BigInt(snapshot.catalogRevision)<BigInt(overlay.catalogRevision)) snapshot=await CookbookConnection.loadPublicCatalog({force:true});
+      else overlay=await loadOverlay();
     }
     assertDriveSession(session);
+    if(mutation!==neonCatalogMutation) return false;
+    if(authorization&&overlay.catalogRevision!==snapshot.catalogRevision) {
+      throw new Error("The shared cookbook changed while loading your account. Reload to try again.");
+    }
+    const overlayKey=authorization?JSON.stringify(overlay):null;
+    if(snapshot===neonAppliedCatalog&&overlayKey===neonAppliedOverlay&&managedSession===authorization) return false;
     let recipes=snapshot.recipes;
     if(authorization) {
-      if(overlay?.catalogRevision!==snapshot.catalogRevision||!Array.isArray(overlay.editableIds)||
-          !Array.isArray(overlay.drafts)||!overlay.ratings||typeof overlay.ratings!=="object"||Array.isArray(overlay.ratings)) {
-        throw new Error("The shared cookbook changed while loading your account. Reload to try again.");
-      }
       const editable=new Set(overlay.editableIds);
       const metadata=recipes.map(({id})=>({
         id,canModify:editable.has(id),
-        ...(Number.isInteger(overlay.ratings[id])&&{myRating:overlay.ratings[id]}),
+        ...(isVote(overlay.ratings[id])&&{myRating:overlay.ratings[id]}),
         ...(typeof overlay.authors?.[id]==="string"&&{author:overlay.authors[id]})
       }));
       recipes=applyContributorOverlay(snapshot,{recipes:metadata,drafts:overlay.drafts}).recipes;
@@ -1215,10 +1240,16 @@ const RecipeService = (() => {
     applyManagedSettings(settings,authorization);
     managedRecipes=loaded;
     managedSession=authorization;
-    return getCache();
+    neonAppliedCatalog=snapshot;
+    neonAppliedOverlay=overlayKey;
+    return true;
   }
   function updateManagedRecipe(recipe,{photosChanged=false,photoUploads=null}={}) {
     const updated=CookbookSettings.normalizeRecipe(publicRecipe(recipe));
+    if(neonMode()) {
+      neonCatalogMutation++;
+      CookbookConnection.rememberNeonRecipe(recipe);
+    }
     if(photosChanged) {
       for(const path of updated.image_paths||[]) publicPhotoAssets.delete(JSON.stringify([updated.id,path]));
     }
@@ -1297,11 +1328,12 @@ const RecipeService = (() => {
     } catch(error) {
       if(session!==driveSession) throw error;
       if(error.reason==="catalogRefreshFailed"&&error.savedRecipe?.id===body.id) throw Object.assign(error,{saveId});
+      if(neonMode()&&error.reason==="recipeAlreadyExists") throw error;
       if(error.savedRecipe||![
         "driveRequestTimeout","recipeSaveUnconfirmed","recipeAlreadyExists","cookbookUnavailable","busy"
       ].includes(error.reason)) throw error;
 
-      // Drive may have committed the recipe before the browser lost the response.
+      // The server may have committed the recipe before the browser lost the response.
       let saved;
       try { saved=await confirmManagedSave(body.id,saveId,onConfirming); }
       catch(confirmationError) {
@@ -1325,7 +1357,7 @@ const RecipeService = (() => {
       localStorage.setItem(MANAGED_LOCAL_KEY,JSON.stringify([updated,...managedLocalRecipes().filter(item=>item.id!==updated.id)]));
       return updated;
     }
-    const creating=!managedRecipes.some(item=>item.id===recipe.id)&&(!neonMode()||recipe.contentVersion===undefined);
+    const creating=neonMode()?recipe.contentVersion===undefined:!managedRecipes.some(item=>item.id===recipe.id);
     const path=creating?"/api/recipes":managedRecipePath(recipe.id);
     const session=driveSession;
     const body=CookbookSettings.normalizeRecipe(recipeContent(merged));

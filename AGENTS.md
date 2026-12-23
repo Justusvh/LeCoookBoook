@@ -1,5 +1,7 @@
 # Le CoookBoook
 
+`main` serves the production cookbook on Neon. Use the Neon worktree for active development and keep the Drive deployment and rollback branch available for recovery.
+
 ## Project documentation
 
 Use the [development guide](docs/development.md) for local preview, tests, deployment setup, and recipe behavior.
@@ -12,8 +14,9 @@ Use the [development guide](docs/development.md) for local preview, tests, deplo
 | --- | --- |
 | [frontend/](frontend/AGENTS.md) | Browser routes, recipe editor, shopping and cooking, styling, and public configuration |
 | [assets/](assets/AGENTS.md) | App icons, page artwork, and built-in backgrounds |
-| [apps-script/](apps-script/AGENTS.md) | Live cookbook catalog, Drive storage, and contributor sign-in |
-| [backend/](backend/AGENTS.md) | Managed Node server for Google sign-in and Drive |
+| [neon/](docs/neon.md) | Production API, Postgres schema and recipe storage, sign-in, and photo uploads |
+| [apps-script/](apps-script/AGENTS.md) | Drive fallback catalog, storage, and contributor sign-in |
+| [backend/](backend/AGENTS.md) | Previous managed Node server for Google sign-in and Drive |
 | [deploy/](deploy/AGENTS.md) | Managed backend service templates and smoke checks |
 | [scripts/](scripts/AGENTS.md) | Build stamping and Pages staging |
 | [.github/](.github/AGENTS.md) | GitHub Actions for tests and Pages releases |
@@ -25,9 +28,9 @@ Use the [development guide](docs/development.md) for local preview, tests, deplo
 
 Support only the current implementation and data formats. When replacing behavior, remove the superseded paths and their tests in the affected area. Breaking changes are allowed. Destructive changes to live data require separate authorization.
 
-## Google Apps Script
+## Production and fallback audits
 
-Use `$cookbook-apps-script` for cookbook deploy requests, live recipe audits, and work on the cookbook's Apps Script web app. For live recipe data checks, use the [public catalog API](docs/apps-script.md#audit-published-recipes-without-the-ui).
+Use the [Neon public catalog API](docs/neon.md#verify-the-live-neon-cookbook) for production recipe audits. Use `$cookbook-apps-script` when inspecting, changing, or deploying the Drive fallback.
 
 ## Finish a task
 
@@ -43,8 +46,8 @@ Use `$cookbook-apps-script` for cookbook deploy requests, live recipe audits, an
 
 ### Live deployment
 
-1. Establish the full release scope before pushing the Pages release. Fetch `origin/main` and any delivery branches with known finalised updates awaiting deployment. Include those updates through the normal delivery path. Compare the intended release with the version running on each active component to identify pending changes. Check for pending Apps Script or managed Node changes even when Pages already serves a commit containing them.
-2. Use the deployment guides from the release revision. If an active Apps Script web app needs an update, follow [the Apps Script guide](docs/apps-script.md) and release it at its existing `/exec` URL, before Pages when the frontend depends on the new script. For an active managed Node backend, follow [the backend rollout guide](docs/google-auth-drive.md#staging-and-production-rollout) and run `node deploy/smoke-check.mjs` with the production URLs and the configured public/private mode. Use the existing production setup and verify each changed component that serves the live app.
+1. Establish the full release scope before pushing the Pages release. Fetch `origin/main` and any delivery branches with known finalised updates awaiting deployment. Include those updates through the normal delivery path. Compare the intended release with the live Neon Function and Pages build, including any Function or schema changes that Pages already contains.
+2. Follow the [Neon rollout guide](docs/neon.md#production-rollout) from the release revision. Apply any required schema changes and release the Function before Pages when the frontend depends on those changes. If an authorized rollback changes the active backend, follow the corresponding [Apps Script](docs/apps-script.md) or [managed Node](docs/google-auth-drive.md#staging-and-production-rollout) guide.
 3. Track `Deploy static content to Pages` (`.github/workflows/static.yml`) for the release commit on `main`. Use the GitHub connector or Actions. For a commit already on `main`, reuse the successful release if it passes the live checks, or dispatch the workflow if a rebuild is needed.
 4. Wait for the deployment to succeed, load [the live cookbook](https://justusvh.github.io/LeCoookBoook/), and compare the full `commit` in a cache-busted `version.js` against the release SHA. If another deployment has superseded it, verify the live SHA contains all intended frontend updates. Smoke-test the affected live behavior and report the URL and verified SHA. If a necessary rollout or check remains blocked, report the specific blocker and keep the chat open.
 

@@ -161,7 +161,7 @@ test("cooking color settings apply separate overrides and reset to theme default
 test("the built-in background resolves from the page location on GitHub Pages",()=>{
   const {api,styles}=controls();
   api.applyBackgroundImage("", "easter.png");
-  assert.equal(styles.get("--app-bg-image"), 'url("https://cook.example/LeCoookBoook/assets/backgrounds/easter.png")');
+  assert.equal(styles.get("--app-bg-image"), 'url("https://cook.example/LeCoookBoook/assets/backgrounds/easter.webp")');
   api.applyBackgroundImage("blob:https://cook.example/drive-image", "easter.png");
   assert.equal(styles.get("--app-bg-image"), 'url("blob:https://cook.example/drive-image")');
 });

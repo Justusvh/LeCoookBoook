@@ -1,4 +1,5 @@
 const { copyFileSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } = require("node:fs");
+const { createHash } = require("node:crypto");
 const { dirname, join, resolve } = require("node:path");
 const { parseArgs } = require("node:util");
 
@@ -11,9 +12,10 @@ const publicFiles = [
   "frontend/driveOAuthCache.js", "frontend/emojiPicker.js", "frontend/forms.js", "frontend/inventory.js",
   "frontend/recipeImport.js", "frontend/recipePhotos.js", "frontend/recipeService.js", "frontend/recipeUnits.js",
   "frontend/shoppingList.js", "frontend/styles.css", "frontend/versionBadge.js",
-  "assets/recipes-title.png", "assets/settings.png", "assets/shopping-list.png",
+  "assets/recipes-title.webp", "assets/settings.webp", "assets/shopping-list.webp",
   "assets/app-icon-192.png", "assets/app-icon-512.png", "assets/app-icon-maskable-512.png", "assets/apple-touch-icon.png",
-  "assets/backgrounds/christmas.png", "assets/backgrounds/default.png", "assets/backgrounds/easter.png",
+  "assets/backgrounds/christmas.webp", "assets/backgrounds/default.webp", "assets/backgrounds/easter.webp",
+  "assets/backgrounds/christmas-preview.webp", "assets/backgrounds/default-preview.webp", "assets/backgrounds/easter-preview.webp",
   "vendor/README.md", "vendor/emoji-picker-element-1.30.0/LICENSE", "vendor/emoji-picker-element-1.30.0/database.js",
   "vendor/emoji-picker-element-1.30.0/picker.js", "vendor/emoji-picker-element-data-1.9.0/LICENSE",
   "vendor/emoji-picker-element-data-1.9.0/en.json"
@@ -38,6 +40,30 @@ function updateConfig(source, field, value) {
   const property = new RegExp(`^([\\t ]*${field}:[\\t ]*)"(?:[^"\\\\]|\\\\.)*"(?=[\\t ]*,?[\\t ]*\\r?$)`, "gm");
   if ([...source.matchAll(property)].length !== 1) throw new Error(`Expected one ${field} string in ${configFile}.`);
   return source.replace(property, (_, prefix) => prefix + JSON.stringify(value));
+}
+
+function fingerprintURL(value, fingerprints) {
+  const [, leading, path, query, fragment, trailing] = /^(\s*)([^?#]*?)(?:\?([^#]*?))?(#[^\s]*)?(\s*)$/s.exec(value) ?? [];
+  const fingerprint = path && fingerprints.get(path.replace(/^\.\//, ""));
+  if (!fingerprint) return value;
+  const separator = query?.includes("&amp;") ? "&amp;" : "&";
+  const parameters = query ? query.split(/&amp;|&/).filter(parameter => !/^v(?:=|$)/.test(parameter)) : [];
+  parameters.push(`v=${fingerprint}`);
+  return `${leading}${path}?${parameters.join(separator)}${fragment ?? ""}${trailing}`;
+}
+
+function fingerprintReferences(html, fingerprints) {
+  function attribute(tag, name) {
+    const pattern = new RegExp(`(\\s${name}\\s*=\\s*)(?:(["'])([\\s\\S]*?)\\2|([^\\s"'<>\x60]+))`, "i");
+    return tag.replace(pattern, (_, prefix, quote = "", quoted, unquoted) =>
+      `${prefix}${quote}${fingerprintURL(quoted ?? unquoted, fingerprints)}${quote}`);
+  }
+  // Change only opening resource tags, leaving comments and inline scripts intact.
+  const resources = /<!--[\s\S]*?-->|(<script\b(?:[^>"']|"[^"]*"|'[^']*')*>)([\s\S]*?<\/script\s*>)|<link\b(?:[^>"']|"[^"]*"|'[^']*')*>/gi;
+  return html.replace(resources, (match, script, contents) => {
+    if (match.startsWith("<!--")) return match;
+    return script ? attribute(script, "src") + contents : attribute(match, "href");
+  });
 }
 
 function stagePages({root = projectRoot, output, backendOrigin, appsScriptURL, neonBackendURL, previousAppsScriptURL, privacyPolicyURL} = {}) {
@@ -91,11 +117,16 @@ function stagePages({root = projectRoot, output, backendOrigin, appsScriptURL, n
     config = updateConfig(config, "privacyPolicyUrl", url.href);
   }
 
+  const fingerprints = new Map(files.filter(({file}) => /\.(?:m?js|css)$/.test(file)).map(({file, path}) => [
+    file, createHash("sha256").update(file === configFile ? config : readFileSync(path)).digest("hex").slice(0, 16)
+  ]));
+  const index = fingerprintReferences(readFileSync(join(source, "index.html"), "utf8"), fingerprints);
   mkdirSync(target);
   for (const {path, file} of files) {
     const destination = join(target, file);
     mkdirSync(dirname(destination), {recursive:true});
-    if (file === configFile && (backendOrigin !== undefined || appsScriptURL !== undefined || neonBackendURL !== undefined || privacyPolicyURL !== undefined)) {
+    if (file === "index.html") writeFileSync(destination, index, "utf8");
+    else if (file === configFile && (backendOrigin !== undefined || appsScriptURL !== undefined || neonBackendURL !== undefined || privacyPolicyURL !== undefined)) {
       writeFileSync(destination, config, "utf8");
     } else copyFileSync(path, destination);
   }

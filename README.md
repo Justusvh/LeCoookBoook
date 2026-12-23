@@ -22,4 +22,4 @@ Contributors can edit their own recipes. Cookbook admins can edit any recipe and
 
 ## Working on the project
 
-Use the [repository map](AGENTS.md#repository-map) to find code and the [development guide](docs/development.md) for local setup, tests, and deployment.
+GitHub Pages serves the frontend on `main`. Neon runs the public catalog, account API, and recipe storage. Start with the [repository map](AGENTS.md#repository-map), [development guide](docs/development.md), or [Neon rollout guide](docs/neon.md).

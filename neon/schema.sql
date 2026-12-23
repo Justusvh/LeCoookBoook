@@ -7,6 +7,27 @@ CREATE TABLE IF NOT EXISTS cookbook_catalog (
 INSERT INTO cookbook_catalog (revision, settings)
 VALUES (1, '{}') ON CONFLICT DO NOTHING;
 
+ALTER TABLE cookbook_catalog ADD COLUMN IF NOT EXISTS delta_floor bigint;
+ALTER TABLE cookbook_catalog ADD COLUMN IF NOT EXISTS settings_version bigint;
+UPDATE cookbook_catalog SET delta_floor = revision, settings_version = revision WHERE delta_floor IS NULL;
+ALTER TABLE cookbook_catalog ALTER COLUMN delta_floor SET DEFAULT 1;
+ALTER TABLE cookbook_catalog ALTER COLUMN settings_version SET DEFAULT 1;
+ALTER TABLE cookbook_catalog ALTER COLUMN delta_floor SET NOT NULL;
+ALTER TABLE cookbook_catalog ALTER COLUMN settings_version SET NOT NULL;
+
+CREATE OR REPLACE FUNCTION cookbook_version_settings() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF NEW.settings IS DISTINCT FROM OLD.settings THEN
+    NEW.settings_version := NEW.revision;
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS cookbook_version_settings ON cookbook_catalog;
+CREATE TRIGGER cookbook_version_settings BEFORE UPDATE OF settings ON cookbook_catalog
+FOR EACH ROW EXECUTE FUNCTION cookbook_version_settings();
+
 CREATE TABLE IF NOT EXISTS cookbook_recipes (
   id text PRIMARY KEY,
   creation_version bigint NOT NULL CHECK (creation_version > 0),
@@ -24,9 +45,38 @@ CREATE INDEX IF NOT EXISTS cookbook_recipes_by_creator
 ON cookbook_recipes (creator_sub, id) WHERE creator_sub IS NOT NULL;
 
 ALTER TABLE cookbook_recipes ADD COLUMN IF NOT EXISTS legacy_author_fallback boolean NOT NULL DEFAULT false;
+ALTER TABLE cookbook_recipes ADD COLUMN IF NOT EXISTS catalog_version bigint CHECK (catalog_version > 0);
+
+CREATE INDEX IF NOT EXISTS cookbook_recipes_by_version
+ON cookbook_recipes ((GREATEST(content_version, catalog_version)));
 
 CREATE INDEX IF NOT EXISTS cookbook_recipes_by_legacy_author
 ON cookbook_recipes (author_email, id) WHERE creator_sub IS NULL AND legacy_author_fallback;
+
+CREATE TABLE IF NOT EXISTS cookbook_recipe_deletions (
+  id text PRIMARY KEY,
+  revision bigint NOT NULL CHECK (revision > 0)
+);
+
+CREATE INDEX IF NOT EXISTS cookbook_recipe_deletions_by_version ON cookbook_recipe_deletions (revision);
+
+CREATE OR REPLACE FUNCTION cookbook_record_recipe_deletion() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+  deletion_revision bigint;
+BEGIN
+  -- Recipe writers lock the catalog and advance its revision after the deletion.
+  SELECT revision + 1 INTO STRICT deletion_revision FROM cookbook_catalog WHERE singleton;
+  INSERT INTO cookbook_recipe_deletions (id, revision) VALUES (OLD.id, deletion_revision)
+  ON CONFLICT (id) DO UPDATE SET revision = EXCLUDED.revision;
+  -- Keep more history than the API's 250-revision delta window.
+  DELETE FROM cookbook_recipe_deletions WHERE revision <= deletion_revision - 1000;
+  RETURN OLD;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS cookbook_record_recipe_deletion ON cookbook_recipes;
+CREATE TRIGGER cookbook_record_recipe_deletion BEFORE DELETE ON cookbook_recipes
+FOR EACH ROW EXECUTE FUNCTION cookbook_record_recipe_deletion();
 
 CREATE TABLE IF NOT EXISTS cookbook_ratings (
   recipe_id text NOT NULL REFERENCES cookbook_recipes (id) ON DELETE CASCADE,

@@ -18,7 +18,7 @@ function storage() {
   return {getItem:key=>entries.get(key)??null,setItem:(key,value)=>entries.set(key,String(value)),removeItem:key=>entries.delete(key)};
 }
 
-function page({search="", hash="#/recipe/a%20b", appsScriptUrl="", neonBackendUrl="", sessionStorage=storage(), localStorage=storage(), caches, render, now=Date.now,
+function page({search="", hash="#/recipe/a%20b", appsScriptUrl="", neonBackendUrl="", sessionStorage=storage(), localStorage=storage(), caches, render, now=Date.now, navigationType="navigate",
   recordVisitor=async()=>ok({recorded:true}), fetchImpl=async()=>{throw new Error("Unexpected request");}}={}) {
   const navigations = [];
   const location = new URL(frontend+search+hash);
@@ -44,6 +44,7 @@ function page({search="", hash="#/recipe/a%20b", appsScriptUrl="", neonBackendUr
   }
   const context = runInNewContext(`${scripts.join("\n")}\n({connection:CookbookConnection,recipes:RecipeService,inventory:Inventory,app:typeof App==="undefined"?null:App})`,{
     window,location,history:{state:{},replaceState(_state,_title,url){ location.href=new URL(url,location).href; }},
+    performance:{getEntriesByType:type=>type==="navigation"?[{type:navigationType}]:[]},
     Date:class extends Date { static now() { return now(); } },
     crypto:webcrypto,btoa,atob,Blob,Response,TextEncoder,URL,URLSearchParams,AbortController,AbortSignal,setTimeout,clearTimeout,sessionStorage,localStorage,
     fetch:(url,options)=>{
@@ -1147,7 +1148,7 @@ test("Neon hydrates changed recipes once, removes only published deletions, and 
 
   assert.deepEqual((await recipes.initManaged()).map(r=>r.id).join(","),"my-copy,soup,salad");
   assert.equal(connection.cachedPublicCatalog().recipes[0].coverThumbnail,neonSoup.coverThumbnail);
-  await recipes.initManaged();
+  await recipes.initManaged(null,{publicCatalog:connection.loadPublicCatalog({force:true})});
   assert.deepEqual(requests.splice(0),[
     ["/api/catalog/manifest",null,undefined],
     ["/api/catalog/batch",null,{revision:"1",ids:["soup","salad"]}],
@@ -1156,7 +1157,8 @@ test("Neon hydrates changed recipes once, removes only published deletions, and 
 
   revision="2";
   published=[{...neonSoup,title:"Updated soup",contentVersion:"2"}];
-  assert.deepEqual((await recipes.initManaged()).map(r=>r.title).join(","),"Device recipe,Updated soup");
+  const updated=await recipes.initManaged(null,{publicCatalog:connection.loadPublicCatalog({force:true})});
+  assert.deepEqual(updated.map(r=>r.title).join(","),"Device recipe,Updated soup");
   assert.deepEqual(requests,[
     ["/api/catalog/manifest","1",undefined],
     ["/api/catalog/batch",null,{revision:"2",ids:["soup"]}]
@@ -1180,20 +1182,236 @@ test("Neon refresh retries a publication race and keeps a complete snapshot when
     }
     return response({revision:body.revision,recipes:corrupt?[]:[{...neonSoup,contentVersion:revision}]});
   }});
-  await recipes.initManaged();
+  await recipes.initManaged(null,{publicCatalog:connection.loadPublicCatalog({force:true})});
 
   revision="2";
   race=true;
-  await recipes.initManaged();
+  await recipes.initManaged(null,{publicCatalog:connection.loadPublicCatalog({force:true})});
   assert.equal(connection.cachedPublicCatalog().catalogRevision,"3");
-  assert.deepEqual(requests.slice(-4),["/api/catalog/manifest?revision=1","/api/catalog/batch",
-    "/api/catalog/manifest","/api/catalog/batch"]);
+  assert.deepEqual(requests.slice(-4),["/api/catalog/manifest?changes=1&revision=1","/api/catalog/batch",
+    "/api/catalog/manifest?changes=1","/api/catalog/batch"]);
 
   revision="4";
   corrupt=true;
-  await assert.rejects(recipes.initManaged(), /invalid format/);
+  await assert.rejects(recipes.initManaged(null,{publicCatalog:connection.loadPublicCatalog({force:true})}), /invalid format/);
   assert.equal(connection.cachedPublicCatalog().catalogRevision,"3");
   assert.equal(recipes.getCache()[0].contentVersion,"3");
+});
+
+test("Neon loads a small catalog inline and keeps warm revision checks when storage is full",async()=>{
+  const localStorage=storage(), requests=[];
+  localStorage.setItem=()=>{throw new Error("Quota exceeded");};
+  const newer={...neonSoup,title:"A revised soup",contentVersion:"1",version:"2"};
+  const {connection}=page({neonBackendUrl,localStorage,fetchImpl:async(url,options)=>{
+    const {pathname,search,searchParams}=new URL(url);
+    requests.push(pathname+search);
+    if(searchParams.get("includeRecipes")==="1") {
+      return response({...showManifest("1",[neonSoup]),recipes:[neonSoup]});
+    }
+    if(searchParams.get("revision")==="1"&&requests.length===2) return response({revision:"1",unchanged:true});
+    if(searchParams.get("revision")==="1") {
+      return response({revision:"2",settings:{},entries:[{id:"soup",version:"2"}],batchContentType:"text/plain"});
+    }
+    assert.equal(pathname,"/api/catalog/batch");
+    assert.deepEqual(plain(options.headers),{"Content-Type":"text/plain"});
+    assert.deepEqual(JSON.parse(options.body),{revision:"2",ids:["soup"]});
+    return response({revision:"2",recipes:[newer]});
+  }});
+  const first=await connection.loadPublicCatalog();
+  assert.equal(await connection.loadPublicCatalog(),first);
+  assert.equal((await connection.loadPublicCatalog()).recipes[0].title,newer.title);
+  assert.deepEqual(requests,["/api/catalog/manifest?changes=1&includeRecipes=1","/api/catalog/manifest?changes=1&revision=1",
+    "/api/catalog/manifest?changes=1&revision=1","/api/catalog/batch"]);
+});
+
+test("Neon shares recent checks across tabs and applies a compact catalog delta on reload",async()=>{
+  const localStorage=storage(), requests=[];
+  const bread={id:"bread",title:"Fresh Bread",contentVersion:"3",version:"3",canModify:false};
+  const initial=[{...neonSoup,rating:3,ratingCount:1},neonSalad];
+  let time=100;
+  const open=()=>page({neonBackendUrl,localStorage,now:()=>time,fetchImpl:async url=>{
+    const {pathname,search}=new URL(url);
+    requests.push(pathname+search);
+    if(pathname==="/api/catalog/manifest") return response({...showManifest("1",initial),recipes:initial,changesSupported:true});
+    if(search==="?since=1") return response({revision:"5",recipes:[bread],removed:["salad"],
+      ratings:[{id:"soup",version:"4",contentVersion:"1",rating:4,ratingCount:2}],settings:{categories:["Bakes"]}});
+    assert.equal(search,"?since=5");
+    return response({revision:"5",unchanged:true});
+  }}).connection;
+
+  await open().loadPublicCatalog();
+  const secondTab=open();
+  assert.equal((await secondTab.loadPublicCatalog()).catalogRevision,"1");
+  assert.equal(requests.length,1);
+
+  const updated=await secondTab.loadPublicCatalog({force:true});
+  assert.deepEqual(plain(updated.recipes),[{...neonSoup,version:"4",rating:4,ratingCount:2},bread]);
+  assert.deepEqual(plain(updated.settings),{categories:["Bakes"]});
+  assert.deepEqual(plain(updated.entries),[{id:"soup",version:"4"},{id:"bread",version:"3"}]);
+  assert.equal(secondTab.cachedNeonCatalogAt("5"),updated);
+  assert.equal(secondTab.cachedNeonCatalogAt("1"),null);
+
+  time+=59_999;
+  assert.equal((await open().loadPublicCatalog()).catalogRevision,"5");
+  assert.equal(requests.length,2);
+  time++;
+  assert.equal((await open().loadPublicCatalog()).catalogRevision,"5");
+  secondTab.invalidateNeonCatalog();
+  assert.equal((await open().loadPublicCatalog()).catalogRevision,"5");
+  assert.deepEqual(requests,["/api/catalog/manifest?changes=1&includeRecipes=1","/api/catalog/changes?since=1",
+    "/api/catalog/changes?since=5","/api/catalog/changes?since=5"]);
+});
+
+test("Neon protects a complete cache from an invalid rating delta and handles an expired history cursor",async()=>{
+  const requests=[];
+  let reset=false;
+  const {connection}=page({neonBackendUrl,fetchImpl:async url=>{
+    const {pathname,search}=new URL(url);
+    requests.push(pathname+search);
+    if(pathname==="/api/catalog/changes") return response(reset ? {revision:"4",reset:true}
+      : {revision:"4",recipes:[],removed:[],ratings:[{id:"soup",version:"4",contentVersion:"3",rating:5}]});
+    const published=reset ? [{...neonSoup,title:"A different soup",contentVersion:"4"}] : [neonSoup];
+    return response({...showManifest(reset ? "4" : "1",published),recipes:published,changesSupported:true});
+  }});
+  const initial=await connection.loadPublicCatalog();
+  await assert.rejects(connection.loadPublicCatalog({force:true}),/invalid format/);
+  assert.equal(connection.cachedPublicCatalog(),initial);
+  reset=true;
+  assert.equal((await connection.loadPublicCatalog({force:true})).recipes[0].title,"A different soup");
+  assert.deepEqual(requests,["/api/catalog/manifest?changes=1&includeRecipes=1","/api/catalog/changes?since=1",
+    "/api/catalog/changes?since=1","/api/catalog/manifest?changes=1&revision=1"]);
+});
+
+test("Neon reuses a saved recipe at its exact public version without sharing account details",async()=>{
+  const requests=[];
+  let published=neonSoup, revision="1";
+  const {connection}=page({neonBackendUrl,fetchImpl:async(url,options)=>{
+    const {pathname}=new URL(url);
+    requests.push(pathname);
+    if(pathname==="/api/catalog/manifest") return response({revision,settings:{},
+      entries:[{id:published.id,version:published.version??published.contentVersion}]});
+    assert.deepEqual(JSON.parse(options.body),{revision,ids:["soup"]});
+    return response({revision,recipes:[published]});
+  }});
+  await connection.loadPublicCatalog();
+  published={...neonSoup,version:"2",rating:5};
+  revision="2";
+  connection.rememberNeonRecipe({...published,canModify:true,author:"author@example.org",myRating:5});
+  const publicRecipe=(await connection.loadPublicCatalog()).recipes[0];
+  assert.equal(publicRecipe.rating,5);
+  assert.equal(publicRecipe.canModify,false);
+  assert.equal(publicRecipe.author,undefined);
+  assert.equal(publicRecipe.myRating,undefined);
+
+  published={...neonSoup,version:"4",rating:4};
+  revision="4";
+  connection.rememberNeonRecipe({...published,version:"3",rating:3});
+  assert.equal((await connection.loadPublicCatalog()).recipes[0].rating,4);
+  assert.deepEqual(requests,["/api/catalog/manifest","/api/catalog/batch","/api/catalog/manifest",
+    "/api/catalog/manifest","/api/catalog/batch"]);
+});
+
+test("Neon rejects a batch with the wrong version even when the recipe ID matches",async()=>{
+  const {connection}=page({neonBackendUrl,fetchImpl:async url=>{
+    const {pathname}=new URL(url);
+    if(pathname==="/api/catalog/manifest") return response(showManifest("3",[{...neonSoup,contentVersion:"3"}]));
+    return response({revision:"3",recipes:[neonSoup]});
+  }});
+  await assert.rejects(connection.loadPublicCatalog(),/invalid format/);
+  assert.equal(connection.cachedPublicCatalog(),null);
+});
+
+test("a confirmed Neon deletion invalidates a concurrent manifest check",async()=>{
+  const requests=[];
+  const old=Promise.withResolvers();
+  const {connection}=page({neonBackendUrl,fetchImpl:async url=>{
+    const {search,searchParams}=new URL(url);
+    requests.push(search);
+    if(searchParams.get("includeRecipes")==="1") {
+      return response({...showManifest("1",[neonSoup,neonSalad]),recipes:[neonSoup,neonSalad]});
+    }
+    if(searchParams.get("revision")==="1") return old.promise;
+    return response(showManifest("2",[neonSalad]));
+  }});
+  await connection.loadPublicCatalog();
+  const loading=connection.loadPublicCatalog({force:true});
+  connection.forgetPublicRecipe("soup");
+  assert.deepEqual(plain(connection.cachedPublicCatalog().recipes),[neonSalad]);
+  old.resolve(response({revision:"1",unchanged:true}));
+  const catalog=await loading;
+  assert.equal(catalog.catalogRevision,"2");
+  assert.deepEqual(plain(catalog.recipes),[neonSalad]);
+  assert.deepEqual(requests,["?changes=1&includeRecipes=1","?changes=1&revision=1","?changes=1"]);
+});
+
+test("Neon only retries the catalog or overlay that is behind",async()=>{
+  const requests=[];
+  const {connection,recipes}=page({neonBackendUrl,fetchImpl:async url=>{
+    const {pathname}=new URL(url);
+    requests.push(pathname);
+    if(pathname==="/api/overlay") return response({catalogRevision:"2",editableIds:["soup"],drafts:[],ratings:{soup:5}});
+    return response({...showManifest("2",[neonSoup]),recipes:[neonSoup]});
+  }});
+  const authorization={token,actor:{role:"writer"}};
+  const staleOverlay={catalogRevision:"1",editableIds:[],drafts:[],ratings:{}};
+  await recipes.initManaged(authorization,{publicCatalog:connection.loadPublicCatalog(),overlay:staleOverlay});
+  assert.deepEqual(requests,["/api/catalog/manifest","/api/overlay"]);
+  assert.equal(recipes.getCache()[0].myRating,5);
+
+  const staleCatalog={catalogRevision:"1",recipes:[neonSoup],settings:{}};
+  await recipes.initManaged(authorization,{publicCatalog:Promise.resolve(staleCatalog)});
+  assert.deepEqual(requests.slice(2),["/api/overlay","/api/catalog/manifest"]);
+  assert.equal(recipes.getCache()[0].myRating,5);
+});
+
+test("a stale Neon refresh leaves a rating that finished during the refresh visible",async()=>{
+  const pendingOverlay=Promise.withResolvers();
+  const requests=[];
+  const overlay={catalogRevision:"1",editableIds:["soup"],drafts:[],ratings:{}};
+  const {recipes,connection}=page({neonBackendUrl,fetchImpl:async url=>{
+    const {pathname,searchParams}=new URL(url);
+    requests.push(pathname);
+    if(pathname==="/api/catalog/manifest") return response(searchParams.get("revision")==="1"
+      ? {revision:"1",unchanged:true}
+      : {...showManifest("1",[neonSoup]),recipes:[neonSoup]});
+    if(pathname==="/api/overlay") return pendingOverlay.promise;
+    assert.equal(pathname,"/api/recipes/soup/rating");
+    return response({...neonSoup,version:"2",canModify:true,rating:5,myRating:5});
+  }});
+  const authorization={token,actor:{role:"writer"}};
+  await recipes.initManaged(authorization,{overlay});
+  const refreshing=recipes.initManaged(authorization,{publicCatalog:connection.loadPublicCatalog({force:true})});
+  await recipes.rate("soup",5);
+  pendingOverlay.resolve(response(overlay));
+  await refreshing;
+  assert.equal(recipes.getCache()[0].myRating,5);
+  assert.equal(recipes.getCache()[0].contentVersion,"1");
+  assert.deepEqual(requests,["/api/catalog/manifest","/api/catalog/manifest","/api/overlay","/api/recipes/soup/rating"]);
+});
+
+test("an open Neon page keeps its snapshot until reload",async()=>{
+  const requests=[], views=[];
+  const localStorage=storage();
+  const options={hash:"#/",neonBackendUrl,localStorage,render:view=>views.push(plain(view)),fetchImpl:async url=>{
+    const {pathname,searchParams}=new URL(url);
+    if(pathname==="/api/visitors") return response({recorded:true});
+    requests.push([pathname,searchParams.get("revision")]);
+    if(searchParams.get("includeRecipes")==="1") return response({...showManifest("1",[neonSoup]),recipes:[neonSoup]});
+    if(pathname==="/api/catalog/manifest") return response(showManifest("2",[neonSalad]));
+    return response({revision:"2",recipes:[neonSalad]});
+  }};
+  const {app,document}=page(options);
+  await app.init();
+  document.visibilityState="hidden";
+  document.dispatchEvent(new Event("visibilitychange"));
+  document.visibilityState="visible";
+  document.dispatchEvent(new Event("visibilitychange"));
+  await nextTurn();
+  assert.equal(requests.length,1);
+  assert.deepEqual(views.at(-1).recipes.map(recipe=>recipe.id),["soup"]);
+  await page({...options,navigationType:"reload"}).app.init();
+  assert.deepEqual(views.at(-1).recipes.map(recipe=>recipe.id),["salad"]);
+  assert.deepEqual(requests,[["/api/catalog/manifest",null],["/api/catalog/manifest","1"],["/api/catalog/batch",null]]);
 });
 
 test("Neon restores a session separately and applies account permissions without caching private fields", async()=>{
@@ -1242,6 +1460,32 @@ test("Neon restores a session separately and applies account permissions without
   assert.equal(connection.cachedPublicCatalog().recipes.some(recipe=>recipe.canModify||recipe.myRating),false);
 });
 
+test("Neon session bootstrap validates a warm public catalog in the same request", async()=>{
+  const actor = {sub:"writer-account",email:"writer@example.org",role:"writer"};
+  const localStorage = storage();
+  localStorage.setItem("lecoookboook.neon-session.v1",JSON.stringify({
+    token,origin:neonBackendUrl,expiresAt:Date.now()+60000,actor
+  }));
+  localStorage.setItem("lecoookboook.neon-public-catalog.v1",JSON.stringify({
+    origin:neonBackendUrl,...showManifest("3",[neonSoup]),recipes:[neonSoup]
+  }));
+  const requests = [];
+  const {app,recipes,inventory} = page({neonBackendUrl,localStorage,render:()=>{},fetchImpl:async(url,options)=>{
+    const {pathname,search} = new URL(url);
+    if(pathname==="/api/visitors") return response({recorded:true});
+    requests.push(pathname+search);
+    assert.equal(options.headers.Authorization,`Bearer ${token}`);
+    if(pathname==="/api/session") return response({actor,preferences:{preferences:{defaultServings:6}},
+      overlay:{catalogRevision:"3",editableIds:["soup"],drafts:[],ratings:{soup:5}}});
+    throw new Error(`Unexpected request ${pathname}`);
+  }});
+  await app.init();
+  assert.deepEqual(requests,["/api/session?bootstrap=1"]);
+  assert.equal(inventory.getSettings().defaultServings,6);
+  assert.equal(recipes.getCache()[0].myRating,5);
+  assert.equal(recipes.canModifyRecipe({id:"soup"}),true);
+});
+
 test("Neon sends the editor's version on update and deletion", async()=>{
   const requests = [];
   const {recipes} = page({neonBackendUrl,fetchImpl:async(url,options)=>{
@@ -1269,6 +1513,22 @@ test("Neon sends the editor's version on update and deletion", async()=>{
   assert.equal(requests[0][1].coverThumbnail,undefined);
   assert.equal(requests[1][1].contentVersion,"2");
   assert.equal(requests[1][1].saveId,requests[2][1].saveId);
+});
+
+test("Neon does not turn a new recipe into an edit or check a definitive create conflict", async()=>{
+  const writes = [];
+  const {recipes} = page({neonBackendUrl,fetchImpl:async(url,options)=>{
+    const {pathname} = new URL(url);
+    if(pathname==="/api/catalog/manifest") return response(showManifest("3",[neonSoup]));
+    if(pathname==="/api/catalog/batch") return response({revision:"3",recipes:[neonSoup]});
+    if(pathname==="/api/overlay") return response({catalogRevision:"3",editableIds:["soup"],drafts:[],ratings:{}});
+    writes.push([pathname,options.method]);
+    return new Response(JSON.stringify({reason:"recipeAlreadyExists"}),{status:409});
+  }});
+  await recipes.initManaged({token,actor:{role:"writer"}});
+  await assert.rejects(recipes.save({id:"soup",title:"New soup"}),{status:409,reason:"recipeAlreadyExists"});
+  assert.deepEqual(writes,[["/api/recipes","POST"]]);
+  assert.equal(recipes.getCache()[0].title,neonSoup.title);
 });
 
 test("Neon sign-in persists across tabs without using the Apps Script session",async()=>{

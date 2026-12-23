@@ -10,46 +10,6 @@ function positiveInteger(value,name) {
   return number;
 }
 
-function stampURL(value,cacheKey) {
-  const [,leading,url,trailing]=/^(\s*)(.*?)(\s*)$/s.exec(value);
-  if(!url||url.startsWith("#")||url.startsWith("//")||/^[a-z][a-z\d+.-]*:/i.test(url)) return value;
-  const hashIndex=url.indexOf("#");
-  const fragment=hashIndex<0?"":url.slice(hashIndex);
-  const beforeHash=hashIndex<0?url:url.slice(0,hashIndex);
-  const queryIndex=beforeHash.indexOf("?");
-  const path=queryIndex<0?beforeHash:beforeHash.slice(0,queryIndex);
-  if(!/\.(?:m?js|css)$/i.test(path)) return value;
-  const query=queryIndex<0?"":beforeHash.slice(queryIndex+1);
-  const separator=query.includes("&amp;")?"&amp;":"&";
-  let replaced=false;
-  const parameters=[];
-  for(const parameter of query?query.split(/&amp;|&/):[]) {
-    if(/^v(?:=|$)/.test(parameter)) {
-      if(!replaced) parameters.push(`v=${cacheKey}`);
-      replaced=true;
-    } else parameters.push(parameter);
-  }
-  if(!replaced) parameters.push(`v=${cacheKey}`);
-  return `${leading}${path}?${parameters.join(separator)}${fragment}${trailing}`;
-}
-
-function stampReferences(html,cacheKey) {
-  function attribute(tag,name) {
-    const pattern=new RegExp(`(\\s${name}\\s*=\\s*)(?:(["'])([\\s\\S]*?)\\2|([^\\s"'<>\x60]+))`,"i");
-    return tag.replace(pattern,(match,prefix,quote,quoted,unquoted)=>{
-      const value=stampURL(quote?quoted:unquoted,cacheKey);
-      return `${prefix}${quote||""}${value}${quote||""}`;
-    });
-  }
-  // Keep comments and inline script contents intact, including HTML-looking
-  // strings. Only the opening resource tags have their local URLs changed.
-  const resources=/<!--[\s\S]*?-->|(<script\b(?:[^>"']|"[^"]*"|'[^']*')*>)([\s\S]*?<\/script\s*>)|<link\b(?:[^>"']|"[^"]*"|'[^']*')*>/gi;
-  return html.replace(resources,(match,script,contents)=>{
-    if(match.startsWith("<!--")) return match;
-    return script?attribute(script,"src")+contents:attribute(match,"href");
-  });
-}
-
 function stampBadge(html,version) {
   const visibleSpans=/<!--[\s\S]*?-->|<script\b(?:[^>"']|"[^"]*"|'[^']*')*>[\s\S]*?<\/script\s*>|(<span\b(?:[^>"']|"[^"]*"|'[^']*')*>)([^<]*)(<\/span\s*>)/gi;
   return html.replace(visibleSpans,(match,opening,text,closing)=>{
@@ -72,7 +32,6 @@ function stamp({root,runNumber,firstReleaseRunNumber,commit,builtAt,runAttempt=1
   if(timestamp.replace(".000Z","Z")!==builtAt.replace(".000Z","Z")) throw new TypeError("builtAt must be a valid UTC ISO timestamp.");
   if(typeof development!=="boolean") throw new TypeError("development must be a boolean.");
   const normalizedCommit=commit.toLowerCase();
-  const cacheKey=`${normalizedCommit.slice(0,12)}-${buildNumber}${attempt>1?`-${attempt}`:""}`;
   const projectRoot=resolve(root);
   const indexPath=join(projectRoot,"index.html");
   const versionPath=join(projectRoot,"version.js");
@@ -85,12 +44,12 @@ function stamp({root,runNumber,firstReleaseRunNumber,commit,builtAt,runAttempt=1
   // Validate inputs and read/transform the entire page before touching either
   // file, so an invalid CI environment cannot leave partially stamped assets.
   const original=readFileSync(indexPath,"utf8");
-  const rewritten=stampBadge(stampReferences(original,cacheKey),metadata.version);
+  const rewritten=stampBadge(original,metadata.version);
   const newline=original.includes("\r\n")?"\r\n":"\n";
   const versionSource=`window.LECOOOKBOOOK_VERSION = Object.freeze(${JSON.stringify(metadata,null,2)});\n`.replaceAll("\n",newline);
   writeFileSync(versionPath,versionSource,"utf8");
   writeFileSync(indexPath,rewritten,"utf8");
-  return {...metadata,cacheKey};
+  return metadata;
 }
 
 if(require.main===module) {

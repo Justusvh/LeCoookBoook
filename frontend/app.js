@@ -16,7 +16,11 @@ const App = (() => {
   const countries=["India","France","Italy","Japan","Mexico","Spain","Thailand","United States"];
   const timeOptions=["15","30","45","60"];
   const thresholdFilters=new Set(["time","rating","pots"]);
-  const backgrounds=[{file:"default.png",label:"Default"},{file:"christmas.png",label:"Christmas"},{file:"easter.png",label:"Easter"}];
+  const backgrounds=[
+    {file:"default.png",label:"Default",src:"assets/backgrounds/default.webp",preview:"assets/backgrounds/default-preview.webp"},
+    {file:"christmas.png",label:"Christmas",src:"assets/backgrounds/christmas.webp",preview:"assets/backgrounds/christmas-preview.webp"},
+    {file:"easter.png",label:"Easter",src:"assets/backgrounds/easter.webp",preview:"assets/backgrounds/easter-preview.webp"}
+  ];
   const cookingColorProperties={
     instructions:"--cook-instruction-color",
     ingredients:"--cook-ingredient-color",
@@ -68,7 +72,9 @@ const App = (() => {
       DriveOAuthCache.clear();
       managedCatalogStatus="loading";
       if(!publicCatalogMode()) route();
-      await connectManagedOnLoad(handoff,{cached});
+      const navigation=globalThis.performance?.getEntriesByType?.("navigation")?.[0];
+      const forceCatalog=navigation?.type==="reload"||/(?:[?&])_dev_reload(?:=|&|$)/.test(location.search);
+      await connectManagedOnLoad(handoff,{cached,forceCatalog});
       return;
     }
     loadDirectGoogleDriveClient();
@@ -124,7 +130,8 @@ const App = (() => {
   }
   function applyBackgroundImage(source,file=selectedBackgroundFile()) {
     displayedBackgroundFile=file;
-    const imageSource=source||new URL(`assets/backgrounds/${encodeURIComponent(file)}`,document.baseURI).href;
+    const background=backgrounds.find(option=>option.file===file)??backgrounds[0];
+    const imageSource=source||new URL(background.src,document.baseURI).href;
     document.documentElement.style.setProperty("--app-bg-image",`url("${imageSource}")`);
   }
   async function refreshBackgroundImage(settings=Inventory.getSettings()) {
@@ -460,7 +467,7 @@ const App = (() => {
     app.innerHTML=shell(`<main class="main dashboard-page">
       <header class="dashboard-head">
         <div class="dashboard-title">
-          <h1><img src="assets/recipes-title.png" alt="Recipes"></h1>
+          <h1><img src="assets/recipes-title.webp" alt="Recipes"></h1>
           ${recipeCount||!managedCatalogNotice()?`<p class="recipe-count">${recipeCount.toLocaleString()} ${recipeCount===1?"recipe":"recipes"} total</p>`:""}
         </div>
         ${canAdd?`<button class="button button-primary" id="add-recipe"><span aria-hidden="true">＋</span> Add Recipe</button>`:""}
@@ -1968,7 +1975,7 @@ const App = (() => {
     const cookbook=showCookbook?(pendingCookbookSave?.draft||RecipeService.getCookbookSettings()):null;
     const configuredFolder=window.LECOOOKBOOOK_CONFIG?.googleDriveFolderId||"";
     app.innerHTML=shell(`<main class="main settings-page">
-      <div class="settings-head"><h1 class="page-title-art"><img src="assets/settings.png" alt="Settings"></h1></div>
+      <div class="settings-head"><h1 class="page-title-art"><img src="assets/settings.webp" alt="Settings"></h1></div>
       <div class="settings-grid" id="settings-fields">
         <section class="card settings-card" aria-labelledby="personal-settings-heading">
           <h2 id="personal-settings-heading">Your preferences</h2>
@@ -1978,7 +1985,7 @@ const App = (() => {
               <div class="field"><label for="theme">Color mode</label><select id="theme" class="input">${[["system","System"],["light","Light"],["dark","Dark"]].map(([value,label])=>`<option value="${value}" ${settings.theme===value?"selected":""}>${label}</option>`).join("")}</select></div>
               <section class="background-settings" aria-labelledby="background-settings-heading">
                 <div class="settings-section-heading"><h3 id="background-settings-heading">Background</h3><button type="button" class="button button-ghost" id="reset-background" aria-label="Reset background">Reset</button></div>
-                <div class="background-picker" role="radiogroup" aria-labelledby="background-settings-heading">${backgrounds.map(({file,label})=>`<label class="background-option"><input type="radio" name="background-file" value="${file}" ${selectedBackgroundFile(settings)===file?"checked":""}><img src="assets/backgrounds/${file}" alt="" loading="lazy" width="240" height="104"><span>${label}</span><svg class="background-selected" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 4 4L19 6"/></svg></label>`).join("")}</div>
+                <div class="background-picker" role="radiogroup" aria-labelledby="background-settings-heading">${backgrounds.map(({file,label,preview})=>`<label class="background-option"><input type="radio" name="background-file" value="${file}" ${selectedBackgroundFile(settings)===file?"checked":""}><img src="${preview}" alt="" loading="lazy" width="360" height="156"><span>${label}</span><svg class="background-selected" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 4 4L19 6"/></svg></label>`).join("")}</div>
                 <div class="field"><div class="background-range-label"><label for="background-opacity">Visibility</label><output id="background-opacity-value" for="background-opacity">${background.opacity}%</output></div><input class="background-range" id="background-opacity" type="range" min="0" max="100" step="1" value="${background.opacity}" aria-valuetext="${background.opacity}% visibility"></div>
                 <div class="field"><div class="background-range-label"><label for="background-saturation">Saturation</label><output id="background-saturation-value" for="background-saturation">${background.saturation}%</output></div><input class="background-range" id="background-saturation" type="range" min="0" max="150" step="1" value="${background.saturation}" aria-valuetext="${background.saturation}% saturation"></div>
               </section>
@@ -2518,17 +2525,20 @@ const App = (() => {
       accountPreferencesMessage="Could not load preferences from your Google account. Reload the page to try again.";
     }
   }
-  async function connectManagedOnLoad(handoff,{cached=handoff?null:(managedAuthorization||CookbookConnection.load())}={}) {
+  async function connectManagedOnLoad(handoff,{cached=handoff?null:(managedAuthorization||CookbookConnection.load()),forceCatalog=false}={}) {
     if(handoff?.error) {
       toast(handoff.error);
-      return loadManagedGuest();
+      return loadManagedGuest(null,{forceCatalog});
     }
-    if(!handoff&&!cached) return loadManagedGuest();
+    if(!handoff&&!cached) return loadManagedGuest(null,{forceCatalog});
     if(cached?.expiresAt<=Date.now()) return expireManagedConnection(cached.token);
     neonSessionReady=false;
     connectingDrive=true;
     updateDriveButton();
-    const publicCatalog=publicCatalogMode()&&managedCatalogStatus==="loading"?CookbookConnection.loadPublicCatalog():null;
+    const loadingPublic=publicCatalogMode()&&managedCatalogStatus==="loading";
+    const cachedNeonCatalog=loadingPublic&&neonCookbook()&&cached&&CookbookConnection.cachedPublicCatalog();
+    const publicCatalog=loadingPublic&&(cachedNeonCatalog?Promise.resolve(cachedNeonCatalog):
+      CookbookConnection.loadPublicCatalog({force:forceCatalog}));
     const browsing=publicCatalog&&loadManagedGuest(publicCatalog);
     let guestFallback=false, writeUnavailable=false, reader=false, preferencesLoad;
     try {
@@ -2536,7 +2546,6 @@ const App = (() => {
       if(publicCatalogMode()) {
         managedAuthorization=cached;
         if(cached) bootstrap=await CookbookConnection.restoreContributor(cached);
-        else if(neonCookbook()) bootstrap={authorization:await CookbookConnection.exchange(handoff)};
         else bootstrap=await CookbookConnection.exchange(handoff,{bootstrap:true});
         if(cached&&managedAuthorization!==cached) return;
         authorization=bootstrap.authorization;
@@ -2553,7 +2562,9 @@ const App = (() => {
         if(!browsing) resetManagedCatalog();
       } else {
         recipes=await RecipeService.initManaged(authorization,{
-          publicCatalog:browsing&&browsing.then(()=>publicCatalog),
+          publicCatalog:browsing&&browsing.then(()=>cachedNeonCatalog
+            ? CookbookConnection.cachedNeonCatalogAt(bootstrap?.overlay?.catalogRevision)||CookbookConnection.loadPublicCatalog({force:true})
+            : publicCatalog),
           overlay:bootstrap?.overlay
         });
         driveConnected=true;
@@ -2587,6 +2598,9 @@ const App = (() => {
     }
     if(browsing) {
       if(guestFallback&&managedAuthorization) {
+        if(cachedNeonCatalog) return expireManagedConnection(managedAuthorization.token,{
+          publicCatalog:CookbookConnection.loadPublicCatalog({force:forceCatalog})
+        });
         if(driveConnected) return expireManagedConnection(managedAuthorization.token,{publicCatalog});
         expireManagedConnection(managedAuthorization.token,{keepPublished:true});
       }
@@ -2598,8 +2612,9 @@ const App = (() => {
     } else if(writeUnavailable||(reader&&!neonCookbook())) await loadManagedGuest();
     else refreshViewAfterDriveConnection();
   }
-  async function loadManagedGuest(publicCatalog=null) {
+  async function loadManagedGuest(publicCatalog=null,{forceCatalog=false}={}) {
     managedCatalogStatus="loading";
+    if(!publicCatalog&&forceCatalog&&neonCookbook()) publicCatalog=CookbookConnection.loadPublicCatalog({force:true});
     const loading=RecipeService.initManaged(null,{publicCatalog});
     if(publicCatalogMode()) recipes=RecipeService.getCache();
     updateDriveButton();
@@ -2648,7 +2663,10 @@ const App = (() => {
     CookbookConnection.clear(token);
     managedExpired=true;
     resetManagedConnection({keepPublished});
-    if(!keepPublished) return loadManagedGuest(publicCatalog);
+    if(!keepPublished) {
+      const cached=neonCookbook()&&!publicCatalog&&CookbookConnection.cachedPublicCatalog();
+      return loadManagedGuest(cached?Promise.resolve(cached):publicCatalog);
+    }
   }
   async function connectManaged() {
     if((driveConnected||publicCatalogReader())&&!driveSessionExpired()) {

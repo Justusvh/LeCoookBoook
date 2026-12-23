@@ -1,6 +1,7 @@
 import {createNeonAuth, publicActor} from "./auth.mjs";
 
 const maxJsonBytes = 65_536;
+const maxCatalogBatchBytes = 768 * 1024;
 const maxRecipeBytes = 24 * 1024 * 1024;
 const recipePath = /^\/api\/recipes\/([^/]+)(?:\/(rating|publish|save-status))?$/;
 const contributorPath = /^\/api\/contributors\/([^/]+)$/;
@@ -18,11 +19,13 @@ function applicationURL(value) {
   return url;
 }
 
-async function readJson(request, maxBytes = maxJsonBytes) {
-  if (request.headers.get("content-type")?.split(";")[0].trim().toLowerCase() !== "application/json") {
+async function readJson(request, maxBytes = maxJsonBytes, allowPlainText = false) {
+  const contentType = request.headers.get("content-type")?.split(";")[0].trim().toLowerCase();
+  if (contentType !== "application/json" && !(allowPlainText && contentType === "text/plain")) {
     throw error(415, "jsonRequired", "Send a JSON request.");
   }
-  const tooLarge = () => error(413, "bodyTooLarge", "This request is too large. Try smaller photos.");
+  const tooLarge = () => error(413, "bodyTooLarge", maxBytes === maxRecipeBytes
+    ? "This request is too large. Try smaller photos." : "This request is too large.");
   if (Number(request.headers.get("content-length")) > maxBytes) throw tooLarge();
   const chunks = [];
   let bytes = 0;
@@ -68,14 +71,28 @@ export function createNeonHandler({frontendURL, backendOrigin, googleClientId, g
     if (readOnly) throw error(503, "readOnlyPreview", "Changes are disabled on this cookbook preview.");
   }
 
+  async function bootstrapSession(actor) {
+    try { return await store.bootstrap(actor); }
+    catch {
+      // The session is already valid. Let the client retry the account reads separately.
+      logger.error("Neon cookbook account bootstrap failed.");
+      return {};
+    }
+  }
+
   async function prepareRecipe(actor, id, recipe, options) {
     const uploads = Array.isArray(recipe.image_paths) &&
       recipe.image_paths.some(path => typeof path === "string" && /^data:/i.test(path));
+    let requestDigest;
     if (uploads) {
+      const preflight = await store.assertRecipeWritable(actor, id, {...options, requestInput:recipe});
+      if (preflight.recipe) return {replay:preflight.recipe};
       if (!media) throw error(503, "photoStorageUnavailable", "Photo uploads are temporarily unavailable.");
-      await store.assertRecipeWritable(actor, id, options);
+      requestDigest = preflight.requestDigest;
     }
-    return media ? media.savePhotos(recipe, {actor, recipeId:id, saveId:options.saveId}) : recipe;
+    const prepared = media && recipe.image_paths !== undefined
+      ? await media.savePhotos(recipe, {actor, recipeId:id, saveId:options.saveId}) : recipe;
+    return {prepared, ...(requestDigest && {requestDigest})};
   }
 
   return async function handle(request) {
@@ -113,12 +130,16 @@ export function createNeonHandler({frontendURL, backendOrigin, googleClientId, g
       if (method === "OPTIONS") {
         headers.set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS");
         headers.set("Access-Control-Allow-Headers", "Authorization, Content-Type");
+        headers.set("Access-Control-Max-Age", "600");
         return send(204);
       }
 
       const authorization = request.headers.get("authorization");
       if (method === "POST" && pathname === "/auth/exchange") {
-        return send(200, await signIn().exchange(await readJson(request)));
+        const body = await readJson(request);
+        const {actor, ...session} = await signIn().exchange(body);
+        const bootstrap = body.bootstrap === true ? await bootstrapSession(actor) : {};
+        return send(200, {...session, actor:publicActor(actor), ...bootstrap});
       }
       if (method === "POST" && pathname === "/auth/logout") {
         await signIn().logout(authorization);
@@ -127,10 +148,18 @@ export function createNeonHandler({frontendURL, backendOrigin, googleClientId, g
       if (!pathname.startsWith("/api/")) throw notFound();
 
       if (method === "GET" && pathname === "/api/catalog/manifest") {
-        return send(200, await store.manifest(searchParams.get("revision") ?? undefined));
+        const catalog = await store.manifest(searchParams.get("revision") ?? undefined, {
+          includeRecipes:searchParams.get("includeRecipes") === "1"
+        });
+        return send(200, {...catalog,
+          ...(!catalog.unchanged && {batchContentType:"text/plain"}),
+          ...(searchParams.get("changes") === "1" && {changesSupported:true})});
+      }
+      if (method === "GET" && pathname === "/api/catalog/changes") {
+        return send(200, await store.changes(searchParams.get("since")));
       }
       if (method === "POST" && pathname === "/api/catalog/batch") {
-        return send(200, await store.batch(await readJson(request)));
+        return send(200, await store.batch(await readJson(request, maxCatalogBatchBytes, true)));
       }
       if (method === "GET" && pathname === "/api/settings") return send(200, await store.getSettings());
       if (method === "POST" && pathname === "/api/visitors") {
@@ -140,7 +169,10 @@ export function createNeonHandler({frontendURL, backendOrigin, googleClientId, g
       }
 
       const actor = await signIn().authenticate(authorization);
-      if (method === "GET" && pathname === "/api/session") return send(200, {actor:publicActor(actor)});
+      if (method === "GET" && pathname === "/api/session") {
+        const bootstrap = searchParams.get("bootstrap") === "1" ? await bootstrapSession(actor) : {};
+        return send(200, {actor:publicActor(actor), ...bootstrap});
+      }
       if (method === "GET" && pathname === "/api/overlay") return send(200, await store.overlay(actor));
       if (method === "GET" && pathname === "/api/preferences") return send(200, await store.getPreferences(actor));
       if (method === "PUT" && pathname === "/api/preferences") {
@@ -178,8 +210,9 @@ export function createNeonHandler({frontendURL, backendOrigin, googleClientId, g
         requireWritable();
         requireContributor(actor);
         const {saveId, ...recipe} = await readJson(request, maxRecipeBytes);
-        const prepared = await prepareRecipe(actor, recipe.id, recipe, {saveId, creating:true});
-        const result = await store.createRecipe(actor, prepared, {saveId});
+        const {prepared, replay, requestDigest} = await prepareRecipe(actor, recipe.id, recipe, {saveId, creating:true});
+        if (replay) return send(201, replay);
+        const result = await store.createRecipe(actor, prepared, {saveId, requestDigest});
         return send(201, result.recipe);
       }
       const recipe = recipePath.exec(pathname);
@@ -194,8 +227,9 @@ export function createNeonHandler({frontendURL, backendOrigin, googleClientId, g
       requireWritable();
       if (method === "PUT" && !action) {
         const {saveId, contentVersion, ...body} = await readJson(request, maxRecipeBytes);
-        const prepared = await prepareRecipe(actor, id, body, {saveId, contentVersion});
-        const result = await store.updateRecipe(actor, id, prepared, {saveId, contentVersion});
+        const {prepared, replay, requestDigest} = await prepareRecipe(actor, id, body, {saveId, contentVersion});
+        if (replay) return send(200, replay);
+        const result = await store.updateRecipe(actor, id, prepared, {saveId, contentVersion, requestDigest});
         return send(200, result.recipe);
       }
       if (method === "DELETE" && !action) {

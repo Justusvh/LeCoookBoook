@@ -4,7 +4,7 @@ For cooking with the app or sharing a recipe, start with the [cookbook README](.
 
 ## Local preview and tests
 
-Le CoookBoook is a static frontend. From the repository root, serve it over HTTP. For example, with Python 3 installed, run:
+Use the [Neon staging workflow](neon.md#stage-and-preview) to test recipes, accounts, preferences, and photos against a separate backend. For browser-only work with sample recipes, serve the repository over HTTP. For example, with Python 3 installed, run:
 
 ```sh
 python3 -m http.server 8000 --bind 127.0.0.1
@@ -19,7 +19,7 @@ npm ci
 node --test
 ```
 
-Drive tests use fake services. GitHub Actions also runs the tests on pushes and pull requests.
+GitHub Actions runs the tests on pushes and pull requests. Set `COOKBOOK_PGLITE_MODULE` to the path to a local `@electric-sql/pglite` module to include the Postgres integration tests.
 
 The bottom-left badge shows the release version, such as `v0.2.01`. Hover for build details or select the published badge to open its commit.
 
@@ -29,25 +29,25 @@ A connected cookbook administrator can use **Settings → Developer → Dev: Ref
 
 Set **Settings → Pages → Source** to **GitHub Actions** on the repository. The [Pages workflow](../.github/workflows/static.yml) deploys pushes to `main` to `https://<your-github-username>.github.io/<your-repo-name>/`. The [live cookbook](https://justusvh.github.io/LeCoookBoook/) is hosted on GitHub Pages.
 
-The workflow runs the Node.js tests, stamps the release version and build metadata, and stages the browser files with `node scripts/stage-pages.cjs _site`. The deployment counter starts at `v0.2.01`, and each new Pages run advances the patch number. A rerun adds its attempt, such as `v0.2.01-r2`. Failed or cancelled runs can leave gaps in the sequence. Each run and rerun also uses its own cache key for local scripts and styles. Reload an open tab to pick up a newer build.
+The workflow runs the Node.js tests, stamps the release version and build metadata, and stages the browser files with `node scripts/stage-pages.cjs _site`. The deployment counter starts at `v0.2.01`, and each new Pages run advances the patch number. A rerun adds its attempt, such as `v0.2.01-r2`. Failed or cancelled runs can leave gaps in the sequence. Each script and stylesheet URL has a cache key based on the staged file's contents. Reload an open tab to pick up a newer build.
 
 To start a new major or minor series, set its `major.minor.01` version in `version.js` and the fallback badge in `index.html`. Set `COOKBOOK_VERSION_START_RUN` in the Pages workflow to the first run number for that series.
 
-For changes that also affect the active storage connection, follow its rollout guide before releasing Pages. The repository instructions cover [live deployment verification](../AGENTS.md#live-deployment).
+For schema or Function changes, follow the [Neon rollout guide](neon.md#production-rollout) before releasing Pages. The repository instructions cover [live deployment verification](../AGENTS.md#live-deployment).
 
 ## Connect recipe storage
 
-### Public cookbook with Apps Script
+### Neon
 
-The public site reads recipes and photos from a private Drive folder through Apps Script. Anyone can browse, shop, and cook. Contributors sign in with Google to add recipes, edit or remove their own recipes, and rate any shared recipe. Successful saves appear for visitors on their next refresh. Administrators can edit all recipes and see their recorded creators. They also manage contributor access, shared categories, and meat type colors. See the [Apps Script setup and rollout guide](apps-script.md).
+The public site reads recipes from Neon and photos from Object Storage. Anyone can browse, shop, and cook. Contributors sign in with Google to add recipes, edit or remove their own recipes, and rate any shared recipe. Administrators can edit any recipe, see recorded creators, and manage contributor access and shared settings. [Neon setup and rollout](neon.md)
 
-### Server-managed Google sign-in and Drive
+### Drive fallback
 
-With `PUBLIC_COOKBOOK=true`, the managed Node backend serves recipes and photos to signed-out visitors while the source Drive folder stays private. Approved writers and admins can sign in and use **Add Recipe** to save to the shared cookbook. Writers can edit their own recipes. Admins can edit all recipes and see the recorded creator’s email on each recipe page.
+The preserved Apps Script deployment and rollback branch support recovery to Drive. The previous managed Node and direct Drive integrations have their own setup instructions. [Drive rollback](neon.md#drive-migration-and-rollback) · [Apps Script setup](apps-script.md) · [Managed Node and Drive setup](google-auth-drive.md)
 
-Configure separate visitor and storage Google projects, deploy and test the backend in staging, then set `googleAuthBackendUrl` in [frontend/config.js](../frontend/config.js) for cutover. The rollout covers the isolated preview build, Linux service configuration, HTTPS checks, and iPad Safari acceptance. [Google sign-in and Drive setup](google-auth-drive.md) · [Staging and production rollout](google-auth-drive.md#staging-and-production-rollout)
+<details>
 
-### Direct Google Drive setup
+<summary>Previous direct Google Drive setup</summary>
 
 The app offers **Connect Drive** when neither Apps Script nor the managed Node backend is configured. To set up direct Drive access:
 
@@ -64,6 +64,8 @@ The browser reuses the access token until it expires, usually after about an hou
 
 With an **External → Testing** audience, Drive consent expires after seven days. Publishing removes the testing limit. The full Drive scope can still trigger an unverified-app warning until Google verifies it. [Google Auth Platform audience settings](https://support.google.com/cloud/answer/15549945)
 
+</details>
+
 ## Recipe and preference behavior
 
 The in-app [Help](https://justusvh.github.io/LeCoookBoook/#/help) covers manual entry and AI-assisted import. The details below describe behavior to preserve when changing the app.
@@ -71,10 +73,10 @@ The in-app [Help](https://justusvh.github.io/LeCoookBoook/#/help) covers manual 
 ### Browsing and shared settings
 
 - Home shows recipe categories in section headings. The starting categories are Dinner, Breakfast, Starter, Dessert, Drink, Sauce, and Bread. Recipes without one appear under **Uncategorized**. Existing custom categories remain visible.
-- Use the heart on a recipe card or the **Favourite** button on its page to save it. On Home, **Favourites** shows only your saved recipes and works with search and other filters. **Favourites first** puts them at the top of each category while keeping the rest visible. Favourites sync privately for accounts signed in through Apps Script or the managed backend. Signed-out and direct Drive sessions save favourites in this browser.
+- Use the heart on a recipe card or the **Favourite** button on its page to save it. On Home, **Favourites** shows only your saved recipes and works with search and other filters. **Favourites first** puts them at the top of each category while keeping the rest visible. Favourites sync to your private cookbook account when signed in. Signed-out favourites stay in this browser.
 - Category, Cuisine, and Meat allow multiple selections. Recipes match any selected value within a group and every active group. Time and Pot count apply one **Up to** limit each, and Rating applies one **At or above** threshold. Pot count options come from saved recipes. Each menu shows options that match the search and other filters, plus selected options so users can clear them.
 - Selecting **Vegetarian** also selects **Vegan** initially. Either checkbox can then be changed independently. Cards and recipe details display the saved classification.
-- Each card stripe uses its saved meat type, with separate colors for Vegetarian and Vegan. Cookbook administrators and direct Drive folder owners manage the palette and categories under **Settings → Cookbook**, below **Your preferences**. The settings file is `cookbook-settings.json`. Connected saves check for conflicting remote changes before writing.
+- Each card stripe uses its saved meat type, with separate colors for Vegetarian and Vegan. Cookbook administrators manage the palette and categories under **Settings → Cookbook**, below **Your preferences**. Saves check for conflicting remote changes before writing.
 
 ### Editor, import, and saves
 
@@ -85,7 +87,7 @@ The in-app [Help](https://justusvh.github.io/LeCoookBoook/#/help) covers manual 
 - **Choose ingredients** shows section names and amounts to distinguish repeated ingredients. Links survive ingredient renames and reordering. A step can name a component in **Prepares (optional)** for later steps to select under **Prepared in earlier steps**. The recipe and cooking views show the source step. Shopping uses the original ingredient rows.
 - **Requires advance prep** adds a clock badge to Home and shows the timing note on the recipe and the opening cooking screen. Record passive advance waits in this note and set the step timer to any hands-on prep. Cards, details, and the Time filter use cooking time. For older recipes, the app can separate a clear advance wait from the saved total when the remaining time fits the recorded cooking steps. Turning the toggle off clears the note.
 - **Card emoji** uses the bundled picker and emoji data. **Use default** clears the custom emoji. **Spicy** adds a chilli to the card.
-- New recipes start unrated. Home and the recipe detail show your saved rating when you have one. Otherwise, they show the average rounded to the nearest half star, followed by the rating count in parentheses when available. The Rating filter and **Highest rated** sort use the score shown on each card. Highest rated sorts within each category. Each account can change its own score without increasing the count. Apps Script contributors can rate any shared recipe. Managed backend admins can rate all shared recipes and writers can rate their own. Direct Drive ratings require a connected Google account and Drive edit access. Device-only ratings stay in the browser. Arrow keys, Home, and End also select a rating. Failed saves restore the previous score.
+- New recipes start unrated. Home and the recipe detail show your saved rating when you have one. Otherwise, they show the average rounded to the nearest half star, followed by the rating count in parentheses when available. The Rating filter and **Highest rated** sort use the score shown on each card. Highest rated sorts within each category. Contributors and administrators can rate any shared recipe and change their score without increasing the count. Device-only ratings stay in the browser. Arrow keys, Home, and End also select a rating. Failed saves restore the previous score.
 - **Save Recipe** and **Import recipe** open the submitted recipe while it saves in the background. Choose **Add another recipe** to start a fresh entry using the same method. Home shows pending drafts and drafts that need attention. **Edit draft** recovers submitted changes and photos after a failed save. If a form has newer edits, it stays open so those edits can be saved separately.
 
 ### Measurements, shopping, and cooking
@@ -100,7 +102,7 @@ The in-app [Help](https://justusvh.github.io/LeCoookBoook/#/help) covers manual 
 
 ### Personal preferences and backgrounds
 
-- **Your preferences** syncs color mode, background appearance, cooking text colors, permanent ingredients, default units, and default servings for Google accounts signed in through Apps Script or the managed backend. The first preference edit while signed in also brings over the browser's preferences if the account has none yet. Signed-out and direct Drive sessions keep preferences in this browser.
+- **Your preferences** syncs color mode, background appearance, cooking text colors, permanent ingredients, default units, and default servings to your private cookbook account. The first preference edit while signed in also brings over the browser's preferences if the account has none yet. Signed-out preferences stay in this browser.
 - Cooking text colors save separately for light and dark modes. **Reset** restores the colors for the current mode. Permanent ingredients start with Salt and Pepper and highlight across recipes. Users can add a suggested ingredient or enter their own.
 - **Background** offers **Default**, **Christmas**, and **Easter**. Before a personal choice is saved, the app uses `appBackgroundFile` from [frontend/config.js](../frontend/config.js), currently `default.png`. Built-in images are in [assets/backgrounds](../assets/backgrounds/). In direct Drive mode, a matching filename in the shared Drive `backgrounds` folder takes precedence while connected.
 - Background visibility ranges from 0% to 100%, and saturation from 0% (grayscale) to 150%, with the original colors at 100%. Changes preview and save immediately. **Reset** restores the configured image with 100% visibility and theme-default saturation of 88% in light mode or 82% in dark mode. The settings apply to the page and cooking mode.

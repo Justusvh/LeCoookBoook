@@ -22,7 +22,7 @@ function googleToken(nonce, now) {
   return `${token}.${sign("RSA-SHA256", Buffer.from(token), privateKey).toString("base64url")}`;
 }
 
-function fixture(overrides = {}) {
+function fixture({bootstrapFailure, ...overrides} = {}) {
   let time = Date.now();
   const records = new Map(), contributors = new Set(), calls = [];
   const keyFor = (kind, key) => `${kind}:${key}`;
@@ -44,15 +44,20 @@ function fixture(overrides = {}) {
     },
     async deleteAuthRecord(kind, key) { records.delete(keyFor(kind, key)); },
     async isContributor(subject) { return contributors.has(subject); },
-    async manifest(knownRevision) {
+    async manifest(knownRevision, {includeRecipes}) {
       calls.push(["manifest"]);
       if (knownRevision === "7") return {revision:"7", unchanged:true};
-      return {revision:"7", settings:{}, entries:[{id:"soup",version:"2"}]};
+      return {revision:"7", settings:{}, entries:[{id:"soup",version:"2"}],
+        ...(includeRecipes && {recipes:[{id:"soup", version:"2", contentVersion:"2", canModify:false}]})};
     },
     async batch({revision, ids}) {
       calls.push(["batch", ids]);
       if (revision !== "7") throw Object.assign(new Error("Reload the catalog."), {status:409, reason:"catalogChanged"});
       return {revision, recipes:[{id:"soup", canModify:false, contentVersion:"2"}]};
+    },
+    async changes(since) {
+      calls.push(["changes", since]);
+      return {revision:"7", recipes:[], ratings:[], removed:["salad"]};
     },
     async overlay(actor) {
       calls.push(["overlay", actor.sub]);
@@ -62,9 +67,17 @@ function fixture(overrides = {}) {
       calls.push(["preferences", actor.sub]);
       return {preferences:{defaultServings:actor.sub === "google-user-42" ? 4 : 2}};
     },
+    async bootstrap(actor) {
+      if (bootstrapFailure) throw bootstrapFailure;
+      calls.push(["bootstrap", actor.sub]);
+      return {preferences:{preferences:{defaultServings:4}},
+        overlay:{catalogRevision:"7", editableIds:[], drafts:[], ratings:{}}};
+    },
     async assertRecipeWritable(actor, id, options) {
       calls.push(["check", actor.sub, id, options]);
       if (id !== "soup") throw Object.assign(new Error("Only the recipe author can edit it."), {status:403, reason:"notOwner"});
+      return options.saveId === "confirmed_photo_upload" ? {recipe:{id:"soup", contentVersion:"3"}}
+        : {requestDigest:"upload:fixture"};
     },
     async updateRecipe(actor, id, recipe, options) {
       calls.push(["update", actor.sub, id, recipe, options]);
@@ -91,7 +104,7 @@ function request(path, {method = "GET", body, token, origin = frontendOrigin, he
   const requestHeaders = new Headers(headers);
   if (origin) requestHeaders.set("Origin", origin);
   if (token) requestHeaders.set("Authorization", `Bearer ${token}`);
-  if (body !== undefined) requestHeaders.set("Content-Type", "application/json");
+  if (body !== undefined && !requestHeaders.has("Content-Type")) requestHeaders.set("Content-Type", "application/json");
   return new Request(new URL(path, backendOrigin), {
     method, headers:requestHeaders, body:body === undefined ? undefined : JSON.stringify(body)
   });
@@ -123,9 +136,17 @@ test("public catalog works without Google credentials and preserves revision con
   const manifest = await handler(request("/api/catalog/manifest"));
   assert.equal(manifest.status, 200);
   assert.equal(manifest.headers.get("access-control-allow-origin"), frontendOrigin);
-  assert.deepEqual(await manifest.json(), {revision:"7", settings:{}, entries:[{id:"soup",version:"2"}]});
+  assert.deepEqual(await manifest.json(), {
+    revision:"7", settings:{}, entries:[{id:"soup",version:"2"}], batchContentType:"text/plain"
+  });
+  const bootstrap = await handler(request("/api/catalog/manifest?includeRecipes=1"));
+  assert.deepEqual((await bootstrap.json()).recipes, [{id:"soup", version:"2", contentVersion:"2", canModify:false}]);
   const unchanged = await handler(request("/api/catalog/manifest?revision=7"));
   assert.deepEqual(await unchanged.json(), {revision:"7", unchanged:true});
+  const withChanges = await handler(request("/api/catalog/manifest?revision=7&changes=1"));
+  assert.deepEqual(await withChanges.json(), {revision:"7", unchanged:true, changesSupported:true});
+  const changes = await handler(request("/api/catalog/changes?since=6"));
+  assert.deepEqual(await changes.json(), {revision:"7", recipes:[], ratings:[], removed:["salad"]});
   const batch = await handler(request("/api/catalog/batch", {method:"POST", body:{revision:"7", ids:["soup"]}}));
   assert.deepEqual(await batch.json(), {revision:"7", recipes:[{id:"soup", canModify:false, contentVersion:"2"}]});
   const stale = await handler(request("/api/catalog/batch", {method:"POST", body:{revision:"6", ids:["soup"]}}));
@@ -137,6 +158,27 @@ test("public catalog works without Google credentials and preserves revision con
   const denied = await handler(request("/api/catalog/manifest", {origin:"https://different.example"}));
   assert.equal(denied.status, 403);
   assert.equal(denied.headers.get("access-control-allow-origin"), null);
+});
+
+test("public catalog batch accepts simple cross-origin requests with all valid ID lengths", async () => {
+  const {makeHandler, calls} = fixture();
+  const handler = makeHandler();
+  const headers = {"Content-Type":"text/plain; charset=UTF-8"};
+  const body = {revision:"7", ids:Array.from({length:250}, (_, index) => String(index).padStart(3, "0") + "食".repeat(509))};
+  const batch = await handler(request("/api/catalog/batch", {method:"POST", headers, body}));
+  assert.equal(batch.status, 200);
+  assert.deepEqual(calls, [["batch", body.ids]]);
+
+  const preflight = await handler(request("/api/catalog/batch", {method:"OPTIONS"}));
+  assert.equal(preflight.status, 204);
+  assert.equal(preflight.headers.get("access-control-max-age"), "600");
+
+  const auth = await handler(request("/auth/exchange", {method:"POST", headers, body:{}}));
+  assert.equal(auth.status, 415);
+  const oversized = await handler(request("/api/catalog/batch", {
+    method:"POST", headers:{...headers, "Content-Length":String(800_000)}, body:{}
+  }));
+  assert.equal(oversized.status, 413);
 });
 
 test("Google login is single-use across handlers and checks current roles without loading a catalog", async () => {
@@ -166,6 +208,38 @@ test("Google login is single-use across handlers and checks current roles withou
   const logout = await makeHandler()(request("/auth/logout", {method:"POST", token}));
   assert.equal(logout.status, 204);
   assert.equal((await makeHandler()(request("/api/session", {token}))).status, 401);
+});
+
+test("account bootstrap includes private settings and overlay only after authentication", async () => {
+  const {makeHandler, calls, contributors} = fixture();
+  const {code, verifier} = await handoff(makeHandler);
+  const handler = makeHandler();
+  const path = "/api/session?bootstrap=1";
+  assert.equal((await handler(request(path))).status, 401);
+  assert.deepEqual(calls.map(([name]) => name), ["google"]);
+
+  const exchange = await handler(request("/auth/exchange", {method:"POST", body:{code, verifier, bootstrap:true}}));
+  const {actor, token, overlay, preferences} = await exchange.json();
+  assert.deepEqual(actor, {sub:"google-user-42", email:"cook@gmail.com", role:"reader"});
+  assert.deepEqual(preferences, {preferences:{defaultServings:4}});
+  assert.equal(overlay.catalogRevision, "7");
+  contributors.add(actor.sub);
+
+  const restored = await handler(request(path, {token}));
+  assert.equal(restored.headers.get("cache-control"), "no-store");
+  assert.deepEqual(await restored.json(), {actor:{...actor, role:"writer"}, overlay, preferences});
+  assert.deepEqual(calls.map(([name]) => name), ["google", "bootstrap", "bootstrap"]);
+});
+
+test("a failed account bootstrap still returns the session from a one-time exchange", async () => {
+  const {makeHandler} = fixture({bootstrapFailure:new Error("Unavailable"), logger:{error(){}}});
+  const {code, verifier} = await handoff(makeHandler);
+  const response = await makeHandler()(request("/auth/exchange", {method:"POST", body:{code, verifier, bootstrap:true}}));
+  assert.equal(response.status, 200);
+  const {token, preferences, overlay} = await response.json();
+  assert.match(token, /^[\w-]{43}$/);
+  assert.equal(preferences, undefined);
+  assert.equal(overlay, undefined);
 });
 
 test("only contributors can send media writes, and ownership is checked before uploading", async () => {
@@ -198,5 +272,15 @@ test("only contributors can send media writes, and ownership is checked before u
   assert.deepEqual((await ok.json()).image_paths, ["https://photos.example/soup.webp"]);
   assert.deepEqual(steps, ["soup"]);
   assert.deepEqual(calls.at(-1).slice(0, 3), ["update", actor.sub, "soup"]);
-  assert.deepEqual(calls.at(-1).at(-1), {contentVersion:"2", saveId:body.saveId});
+  assert.deepEqual(calls.at(-1).at(-1), {contentVersion:"2", saveId:body.saveId, requestDigest:"upload:fixture"});
+
+  const replay = await makeHandler({media:null})(request("/api/recipes/soup", {method:"PUT", token,
+    body:{...body, saveId:"confirmed_photo_upload"}}));
+  assert.equal(replay.status, 200);
+  assert.deepEqual(await replay.json(), {id:"soup", contentVersion:"3"});
+  const textOnly = await makeHandler()(request("/api/recipes/soup", {method:"PUT", token,
+    body:{id:"soup", title:"Updated soup", contentVersion:"3"}}));
+  assert.equal(textOnly.status, 200);
+  assert.deepEqual(steps, ["soup"]);
+  assert.equal(Object.hasOwn(await textOnly.json(), "image_paths"), false);
 });

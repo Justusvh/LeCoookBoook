@@ -34,9 +34,9 @@ function metadata(root) {
   return context.window.LECOOOKBOOOK_VERSION;
 }
 
-test("successive deployments advance the release version and stamp every local resource consistently",t=>{
+test("successive deployments advance release metadata without changing asset URLs",t=>{
   const root=fixture(t);
-  const first=stampBuild(root,{runNumber:"109"});
+  stampBuild(root,{runNumber:"109"});
   const deployed=metadata(root);
   assert.equal(deployed.version,"0.2.01");
   assert.equal(deployed.commit,commit);
@@ -45,15 +45,11 @@ test("successive deployments advance the release version and stamp every local r
   assert.equal(deployed.builtAt,builtAt);
   assert.equal(deployed.development,false);
   assert.ok(Object.isFrozen(deployed));
-  assert.equal(readFileSync(join(root,"index.html"),"utf8"),html.replaceAll("?v=old",`?v=${first.cacheKey}`).replace("?v=dev",`?v=${first.cacheKey}`));
-  const next=stampBuild(root,{runNumber:110,commit:"abcdef1234567890abcdef1234567890abcdef12",builtAt:"2026-12-07T13:00:00Z"});
+  assert.equal(readFileSync(join(root,"index.html"),"utf8"),html);
+  stampBuild(root,{runNumber:110,commit:"abcdef1234567890abcdef1234567890abcdef12",builtAt:"2026-12-07T13:00:00Z"});
   assert.equal(metadata(root).version,"0.2.02");
   assert.equal(metadata(root).builtAt,"2026-12-07T13:00:00.000Z");
-  assert.notEqual(next.cacheKey,first.cacheKey);
-  const page=readFileSync(join(root,"index.html"),"utf8");
-  assert.equal(page.match(new RegExp(next.cacheKey,"g")).length,4);
-  assert.ok(!page.includes(first.cacheKey));
-  assert.deepEqual([...page.matchAll(/src="([^?"]+)/g)].map(match=>match[1]),["version.js","frontend/config.js","frontend/app.js"]);
+  assert.equal(readFileSync(join(root,"index.html"),"utf8"),html);
 });
 
 test("the source selects the release series and skipped runs advance its deployment number",t=>{
@@ -62,28 +58,6 @@ test("the source selects the release series and skipped runs advance its deploym
   assert.equal(metadata(root).version,"2.3.01");
   stampBuild(root,{firstReleaseRunNumber:80,runNumber:83});
   assert.equal(metadata(root).version,"2.3.04");
-});
-
-test("cache stamping preserves external resources, route hashes, query data, comments and inline scripts",t=>{
-  const content=`<link href="https://fonts.example/styles.css?v=external" rel="stylesheet">
-<script src="//cdn.example/app.js?v=external"></script>
-<script src="data:text/javascript,console.log(1)"></script>
-<script src="blob:fixture.js"></script>
-<link rel="stylesheet" href="./styles.css?theme=dark&amp;v=old#palette">
-<script async src='./module.mjs?mode=prod#entry'></script>
-<script src=/assets/app.js?v=old></script>
-<script src="#/recipe/app.js"></script>
-<a href="#/settings">Settings</a>
-<img src="photo.png?v=keep">
-<!-- <script src="comment.js?v=keep"></script> -->
-<script>window.template = '<script src="inline-string.js?v=keep">';</script>
-`;
-  const root=fixture(t,content);
-  const result=stampBuild(root);
-  const expected=content.replace("./styles.css?theme=dark&amp;v=old#palette",`./styles.css?theme=dark&amp;v=${result.cacheKey}#palette`)
-    .replace("./module.mjs?mode=prod#entry",`./module.mjs?mode=prod&v=${result.cacheKey}#entry`)
-    .replace("/assets/app.js?v=old",`/assets/app.js?v=${result.cacheKey}`);
-  assert.equal(readFileSync(join(root,"index.html"),"utf8"),expected);
 });
 
 test("stamping preserves existing CRLF newlines and a UTF-8 BOM",t=>{
@@ -97,14 +71,12 @@ test("stamping preserves existing CRLF newlines and a UTF-8 BOM",t=>{
   assert.ok(!/(?<!\r)\n/.test(readFileSync(join(root,"version.js"),"utf8")));
 });
 
-test("reruns add a version suffix and a distinct attempt cache key",t=>{
+test("reruns add a version suffix and update the attempt metadata",t=>{
   const root=fixture(t);
-  const first=stampBuild(root);
+  stampBuild(root);
   const second=stampBuild(root,{runAttempt:"2",commit:commit.toUpperCase()});
   assert.equal(second.version,"0.2.01-r2");
   assert.equal(second.commit,commit);
-  assert.notEqual(second.cacheKey,first.cacheKey);
-  assert.equal(second.cacheKey,`${first.cacheKey}-2`);
   assert.equal(metadata(root).runAttempt,2);
   const next=stampBuild(root,{runNumber:110});
   assert.equal(next.version,"0.2.02");

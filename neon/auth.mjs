@@ -67,7 +67,7 @@ export function createNeonAuth({store, googleClientId, googleClientSecret, front
     const signedInAt = now();
     const expiresAt = signedInAt + sessionLifetime;
     await store.putAuthRecord("session", keyFor(token), {identity:handoff.identity, signedInAt}, expiresAt);
-    return {token, expiresAt, actor:publicActor(actor)};
+    return {token, expiresAt, actor};
   }
 
   async function authenticate(header) {
