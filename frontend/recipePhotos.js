@@ -25,6 +25,10 @@ const RecipePhotos = (() => {
     return "";
   }
 
+  function thumbnail(recipe) {
+    return typeof recipe.coverThumbnail === "string" ? imageURL(recipe.coverThumbnail) || "" : "";
+  }
+
   function deferredCover(recipe) {
     for (const path of recipe.image_paths || []) {
       if (source(recipe.id,path)) return "";
@@ -409,5 +413,5 @@ const RecipePhotos = (() => {
     };
   }
 
-  return {render, bind, cover, deferredCover, bindArtwork};
+  return {render, bind, cover, thumbnail, deferredCover, bindArtwork};
 })();

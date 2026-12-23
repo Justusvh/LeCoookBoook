@@ -27,4 +27,5 @@ node_modules/
 # Local deployment bindings and Pages output
 .clasp.json
 .clasprc.json
+.neon
 /_site/

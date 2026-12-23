@@ -29,12 +29,14 @@ const App = (() => {
   let accountPreferencesMessage="", accountPreferencesFailed=false, accountPreferencesStored=false;
   let driveAuthorization=null, driveExpiryTimer=null;
   let managedAuthorization=null, managedExpired=false, managedCatalogStatus=null, managedWriteUnavailable=false;
-  let leavingForGoogle=false;
+  let leavingForGoogle=false, neonSessionReady=false;
   let displayedBackgroundFile="";
 
   function appsScriptDrive() { return Boolean(window.LECOOOKBOOOK_CONFIG?.appsScriptUrl); }
-  function managedDrive() { return appsScriptDrive()||Boolean(window.LECOOOKBOOOK_CONFIG?.googleAuthBackendUrl); }
-  function appsScriptReader() { return appsScriptDrive()&&managedAuthorization?.actor.role==="reader"; }
+  function neonCookbook() { return !appsScriptDrive()&&Boolean(window.LECOOOKBOOOK_CONFIG?.neonBackendUrl); }
+  function publicCatalogMode() { return appsScriptDrive()||neonCookbook(); }
+  function managedDrive() { return publicCatalogMode()||Boolean(window.LECOOOKBOOOK_CONFIG?.googleAuthBackendUrl); }
+  function publicCatalogReader() { return publicCatalogMode()&&managedAuthorization?.actor.role==="reader"; }
   function canAddRecipe() { return !managedDrive()||(driveConnected&&!driveSessionExpired()&&RecipeService.canCreateRecipe()); }
   function sessionExpiredMessage() { return managedDrive()?"Your cookbook session expired. Sign in again and retry.":driveExpiredMessage; }
   function editPermissionMessage() {
@@ -65,7 +67,7 @@ const App = (() => {
     if(managed) {
       DriveOAuthCache.clear();
       managedCatalogStatus="loading";
-      if(!appsScriptDrive()) route();
+      if(!publicCatalogMode()) route();
       await connectManagedOnLoad(handoff,{cached});
       return;
     }
@@ -192,11 +194,11 @@ const App = (() => {
     return driveAuthorization!==null&&!DriveOAuthCache.usable(driveAuthorization);
   }
   function canManageCookbook() { return driveConnected&&!driveSessionExpired()&&RecipeService.canManageCookbook(); }
-  function canManageContributors() { return appsScriptDrive()&&managedAuthorization?.actor.role==="admin"&&canManageCookbook(); }
+  function canManageContributors() { return publicCatalogMode()&&managedAuthorization?.actor.role==="admin"&&canManageCookbook(); }
   function driveButtonLabel() {
     if(managedDrive()) {
-      if(connectingDrive) return "Connecting…";
-      if(driveConnected||appsScriptReader()) return "Sign out";
+      if(connectingDrive) return neonSessionReady?"Signed in":"Connecting…";
+      if(driveConnected||publicCatalogReader()) return "Sign out";
       if(managedAuthorization&&!driveSessionExpired()) return "Retry cookbook";
       return managedExpired?"Sign in again":"Sign in with Google";
     }
@@ -206,8 +208,10 @@ const App = (() => {
   }
   function driveStatusText() {
     if(managedDrive()) {
-      if(appsScriptReader()) return `Signed in as ${managedAuthorization.actor.email}. Ask a cookbook admin for contributor access.`;
-      if(driveConnected) return `Signed in as ${managedAuthorization.actor.email} (${managedAuthorization.actor.role}).`;
+      if(publicCatalogReader()) return `Signed in as ${managedAuthorization.actor.email}. Ask a cookbook admin for contributor access.`;
+      if(driveConnected||(connectingDrive&&neonSessionReady)) {
+        return `Signed in as ${managedAuthorization.actor.email} (${managedAuthorization.actor.role}).`;
+      }
       if(managedWriteUnavailable) return "The public cookbook is available. Editing is temporarily unavailable.";
       if(managedAuthorization&&!connectingDrive) return "Google sign-in succeeded. The shared cookbook could not be loaded.";
       return managedCatalogNotice()||(appsScriptDrive()?"Anyone can browse recipes. Contributors can sign in to add recipes and edit their own.":"Anyone can browse recipes. Approved contributors can sign in to add recipes.");
@@ -218,7 +222,7 @@ const App = (() => {
   }
   function signInBusy() {
     return connectingDrive||savingSettings||Boolean(sendingAccountPreferences)||
-      (!appsScriptDrive()&&managedCatalogStatus==="loading");
+      (!publicCatalogMode()&&managedCatalogStatus==="loading");
   }
   function updateDriveButton() {
     for(const id of ["drive-auth","settings-drive-auth"]) {
@@ -355,7 +359,7 @@ const App = (() => {
           renderedHash=`#/recipe/${encodeURIComponent(id)}`;
           history.replaceState(history.state,"",renderedHash);
           renderDetail(id);
-        } else if(appsScriptDrive()&&connectingDrive&&!driveConnected) renderDetail(id);
+        } else if(publicCatalogMode()&&connectingDrive&&!driveConnected) renderDetail(id);
         else if(recipe?canModifyRecipe(recipe):canAddRecipe()) renderEditor(draft?.recipe||recipe,draft);
         else {
           toast(editPermissionMessage());
@@ -604,8 +608,9 @@ const App = (() => {
   }
   function recipeArtwork(recipe,fallbackClass,{lazy=false}={}) {
     const pending=appsScriptDrive()?RecipePhotos.deferredCover(recipe):"";
-    const source=pending?"":RecipePhotos.cover(recipe);
-    if(source) return `<img src="${Forms.escapeHtml(source)}" alt="${Forms.escapeDisplayText(recipe.title)}" referrerpolicy="no-referrer"${lazy?' loading="lazy"':""}>`;
+    const thumbnail=neonCookbook()&&lazy?RecipePhotos.thumbnail(recipe):"";
+    const source=pending?"":thumbnail||RecipePhotos.cover(recipe);
+    if(source) return `<img src="${Forms.escapeHtml(source)}" alt="${Forms.escapeDisplayText(recipe.title)}" referrerpolicy="no-referrer"${thumbnail?' width="384" height="288"':""}${lazy?' loading="lazy"':""}>`;
     const deferred=pending?` data-photo-path="${Forms.escapeHtml(pending)}" data-photo-recipe="${Forms.escapeHtml(recipe.id)}" data-photo-alt="${Forms.escapeDisplayText(recipe.title)}"${lazy?" data-lazy-photo":""}`:"";
     return `<span class="${fallbackClass}"${deferred}>${Forms.escapeDisplayText(recipe.imageEmoji||"🍽️")}</span>`;
   }
@@ -938,7 +943,7 @@ const App = (() => {
       if(managedDrive()&&driveSessionExpired()) { toast(sessionExpiredMessage()); return; }
       if(rating<1||rating>5||!Number.isInteger(rating)||rating===selectedRecipeRating(recipe)) return;
       if(recipeWritePending(id)||submittedRecipeDrafts.has(id)) { toast("Finish saving the recipe before rating it."); return; }
-      if(connectingDrive) { toast("Wait for Google Drive to finish connecting, then try again."); return; }
+      if(connectingDrive) { toast(neonCookbook()?"Wait for the cookbook connection, then try again.":"Wait for Google Drive to finish connecting, then try again."); return; }
       if(refreshingApp) return;
       const busy=pendingRatings.has(id);
       pendingRatings.set(id,rating);
@@ -1009,7 +1014,7 @@ const App = (() => {
     </section>`;
   }
   function renderPendingReview() {
-    if(!appsScriptDrive()||!driveConnected) return "";
+    if(!publicCatalogMode()||!driveConnected) return "";
     const pending=recipes.filter(recipe=>recipe.pending===true);
     if(!pending.length) return "";
     return `<section class="card recipe-save-status recipe-save-drafts" aria-labelledby="pending-review-heading">
@@ -1056,7 +1061,7 @@ const App = (() => {
     const saving=pendingRecipeSaves.get(id);
     const entryMode=history.state?.recipeEntryMode;
     const author=managedAuthorization?.actor.role==="admin"&&canManageCookbook()&&typeof saved?.author==="string"?saved.author.trim():"";
-    const pendingReview=appsScriptDrive()&&saved?.pending===true;
+    const pendingReview=publicCatalogMode()&&saved?.pending===true;
     const deviceOnly=Boolean(saved&&!saved.pending&&RecipeService.isDeviceOnlyRecipe(id));
     const showSyncStatus=draft?draft.uploadFailed:deviceOnly&&!saving;
     const canPublish=pendingReview&&!locked&&RecipeService.canManageCookbook()&&typeof saved.pendingRevision==="string";
@@ -1218,7 +1223,7 @@ const App = (() => {
     const header=editor.querySelector(".recipe-editor-header");
     const saveButton=header.querySelector("[data-save-recipe]");
     const status=editor.querySelector("#recipe-save-status");
-    const withdrawing=appsScriptDrive()&&recipe.pending===true;
+    const withdrawing=publicCatalogMode()&&recipe.pending===true;
     if(withdrawing) {
       button.setAttribute("aria-label","Withdraw draft");
       button.title="Withdraw draft";
@@ -1233,10 +1238,12 @@ const App = (() => {
         toast("Wait for the current save to finish, then delete the recipe.");
         return;
       }
-      if(connectingDrive) { toast("Wait for Google Drive to finish connecting, then try again."); return; }
+      if(connectingDrive) { toast(neonCookbook()?"Wait for the cookbook connection, then try again.":"Wait for Google Drive to finish connecting, then try again."); return; }
       if(driveSessionExpired()) { toast(sessionExpiredMessage()); return; }
       const warnings=[withdrawing?`Withdraw the draft for “${Forms.displayText(recipe.title)}”?`:`Are you sure you want to delete “${Forms.displayText(recipe.title)}”?`];
-      if(driveConnected&&!withdrawing) warnings.push("This removes the recipe from the shared Google Drive collection.");
+      if(driveConnected&&!withdrawing) warnings.push(neonCookbook()
+        ?"This removes the recipe from the shared cookbook."
+        :"This removes the recipe from the shared Google Drive collection.");
       if(isDirty()) warnings.push("Your unsaved changes will also be lost.");
       if(!confirm(warnings.join("\n\n"))) return;
       const startHash=location.hash;
@@ -1252,7 +1259,10 @@ const App = (() => {
       status.scrollIntoView?.({block:"nearest"});
       let restored;
       try {
-        restored=await RecipeService.remove(recipe.id,{pendingRevision:withdrawing?(recipe.pendingRevision??""):null});
+        restored=await RecipeService.remove(recipe.id,{
+          pendingRevision:withdrawing?(recipe.pendingRevision??""):null,
+          ...(neonCookbook()&&{contentVersion:recipe.contentVersion})
+        });
       } catch(error) {
         header.inert=form.inert=false;
         let message;
@@ -1299,7 +1309,7 @@ const App = (() => {
     return "Continue with Google";
   }
   function renderAddRecipeAccess() {
-    const reader=appsScriptReader()||(driveConnected&&managedAuthorization?.actor.role==="reader");
+    const reader=publicCatalogReader()||(driveConnected&&managedAuthorization?.actor.role==="reader");
     app.innerHTML=shell(`<main class="main recipe-editor-page add-recipe-page">
       <header class="recipe-editor-header"><h1>Add Recipe</h1></header>
       <section class="card recipe-save-status">
@@ -1666,7 +1676,7 @@ const App = (() => {
   }
   function localFavouriteScope() {
     const config=window.LECOOOKBOOOK_CONFIG;
-    const cookbook=config?.appsScriptUrl||config?.googleAuthBackendUrl||config?.googleDriveFolderId||"";
+    const cookbook=config?.appsScriptUrl||config?.neonBackendUrl||config?.googleAuthBackendUrl||config?.googleDriveFolderId||"";
     const subject=!managedDrive()&&driveConnected?RecipeService.getDriveAccountId():null;
     return [cookbook,subject];
   }
@@ -2165,9 +2175,9 @@ const App = (() => {
     });
   }
   function managedCatalogNotice() {
-    if(managedCatalogStatus==="loading") return appsScriptDrive()&&recipes.length?"Updating shared recipes…":"Loading shared recipes…";
+    if(managedCatalogStatus==="loading") return publicCatalogMode()&&recipes.length?"Updating shared recipes…":"Loading shared recipes…";
     if(managedCatalogStatus==="private") return "Sign in with Google to open the shared cookbook.";
-    if(managedCatalogStatus==="error") return appsScriptDrive()&&recipes.length?"Could not refresh shared recipes.":"Could not load shared recipes.";
+    if(managedCatalogStatus==="error") return publicCatalogMode()&&recipes.length?"Could not refresh shared recipes.":"Could not load shared recipes.";
     return "";
   }
   function renderManagedCatalogNotice() {
@@ -2177,7 +2187,7 @@ const App = (() => {
     </div>`:"";
   }
   function renderMissingRecipe() {
-    const notice=renderManagedCatalogNotice()||(appsScriptDrive()&&connectingDrive
+    const notice=renderManagedCatalogNotice()||(publicCatalogMode()&&connectingDrive
       ? '<div class="card recipe-save-status"><p role="status">Loading contributor recipes…</p></div>' : "");
     if(!notice) { renderDashboard(); return; }
     app.innerHTML=shell(`<main class="main">${notice}</main>`);
@@ -2194,7 +2204,7 @@ const App = (() => {
       history.replaceState({recipeRouteIndex:routeIndex},"","#/");
       route();
     };
-    if(!r){if(managedCatalogNotice()||(appsScriptDrive()&&connectingDrive)) renderMissingRecipe(); else goHome(); return;}
+    if(!r){if(managedCatalogNotice()||(publicCatalogMode()&&connectingDrive)) renderMissingRecipe(); else goHome(); return;}
     const leaveCooking=()=>{
       if(history.state?.fromRecipeDetail===id) history.back();
       else {
@@ -2245,7 +2255,7 @@ const App = (() => {
     if(recipeEntryMode) history.replaceState({recipeEntryMode},"",location.hash);
   }
   async function saveAndOpen(recipe,message,form,{isCurrent=()=>true,editingId,recoveryId,retryUpload=false,recipeEntryMode}={}) {
-    if(connectingDrive) throw new Error("Wait for Google Drive to finish connecting, then save again.");
+    if(connectingDrive) throw new Error(neonCookbook()?"Wait for the cookbook connection, then save again.":"Wait for Google Drive to finish connecting, then save again.");
     if(driveSessionExpired()) throw new Error(sessionExpiredMessage());
     if(publishingOrDeletingRecipeId!==null||savingSettings) throw new Error("Wait for the current change to finish, then try again.");
     const deviceUpload=retryUpload&&recoveryId===undefined;
@@ -2268,6 +2278,7 @@ const App = (() => {
     const startHash=location.hash;
     const onStartingPage=()=>form?.isConnected&&location.hash===startHash;
     const submitted={...recipe,id:saveId};
+    if(neonCookbook()&&conflict?.contentVersion!==undefined) submitted.contentVersion=conflict.contentVersion;
     const current=recipes.find(item=>item.id===saveId);
     if(current&&!deviceUpload&&!canModifyRecipe(current)) throw new Error(editPermissionMessage());
     for(const field of ["rating","ratingCount","myRating"]) {
@@ -2352,8 +2363,8 @@ const App = (() => {
       void flushCookbookSave();
       if(!saved) refreshRecipeSaveView(detailHash);
     }
-    toast(appsScriptDrive()&&saved.pending?"Recipe submitted for review.":publicationRetry?"Recipe published.":
-      shared?`${message} to Google Drive.`:`${message} on this device.`);
+    toast(publicCatalogMode()&&saved.pending?"Recipe submitted for review.":publicationRetry?"Recipe published.":
+      shared?`${message} to ${neonCookbook()?"the shared cookbook":"Google Drive"}.`:`${message} on this device.`);
     if (onStartingPage()&&isCurrent()) {
       watchDraft();
       openRecipeAfterSubmission(saved.id,recipeEntryMode);
@@ -2513,23 +2524,31 @@ const App = (() => {
     }
     if(!handoff&&!cached) return loadManagedGuest();
     if(cached?.expiresAt<=Date.now()) return expireManagedConnection(cached.token);
+    neonSessionReady=false;
     connectingDrive=true;
     updateDriveButton();
-    const publicCatalog=appsScriptDrive()&&managedCatalogStatus==="loading"?CookbookConnection.loadPublicCatalog():null;
+    const publicCatalog=publicCatalogMode()&&managedCatalogStatus==="loading"?CookbookConnection.loadPublicCatalog():null;
     const browsing=publicCatalog&&loadManagedGuest(publicCatalog);
     let guestFallback=false, writeUnavailable=false, reader=false, preferencesLoad;
     try {
       let authorization=cached, bootstrap;
-      if(appsScriptDrive()) {
+      if(publicCatalogMode()) {
         managedAuthorization=cached;
-        bootstrap=cached?await CookbookConnection.restoreContributor(cached):await CookbookConnection.exchange(handoff,{bootstrap:true});
+        if(cached) bootstrap=await CookbookConnection.restoreContributor(cached);
+        else if(neonCookbook()) bootstrap={authorization:await CookbookConnection.exchange(handoff)};
+        else bootstrap=await CookbookConnection.exchange(handoff,{bootstrap:true});
         if(cached&&managedAuthorization!==cached) return;
         authorization=bootstrap.authorization;
       } else if(!authorization) authorization=await CookbookConnection.exchange(handoff);
       managedAuthorization=authorization;
-      reader=appsScriptReader();
+      reader=publicCatalogReader();
+      if(neonCookbook()) {
+        neonSessionReady=true;
+        updateDriveButton();
+        if(handoff) toast("Signed in to the cookbook.");
+      }
       preferencesLoad=loadAccountPreferences(authorization,bootstrap?.preferences);
-      if(reader) {
+      if(reader&&!neonCookbook()) {
         if(!browsing) resetManagedCatalog();
       } else {
         recipes=await RecipeService.initManaged(authorization,{
@@ -2547,11 +2566,11 @@ const App = (() => {
       managedWriteUnavailable=false;
       clearTimeout(driveExpiryTimer);
       driveExpiryTimer=setTimeout(expireManagedConnection,Math.max(0,authorization.expiresAt-Date.now()));
-      if(handoff) toast("Signed in to the cookbook.");
+      if(handoff&&!neonCookbook()) toast("Signed in to the cookbook.");
     } catch(error) {
       if(error.reason==="driveSessionChanged") return;
       guestFallback=!managedAuthorization||driveErrorStatus(error)===401;
-      if(!guestFallback&&appsScriptDrive()) {
+      if(!guestFallback&&publicCatalogMode()) {
         writeUnavailable=true;
         managedWriteUnavailable=true;
         if(!browsing) resetManagedCatalog();
@@ -2575,13 +2594,13 @@ const App = (() => {
     } else if(guestFallback) {
       if(managedAuthorization) await expireManagedConnection();
       else await loadManagedGuest();
-    } else if(writeUnavailable||reader) await loadManagedGuest();
+    } else if(writeUnavailable||(reader&&!neonCookbook())) await loadManagedGuest();
     else refreshViewAfterDriveConnection();
   }
   async function loadManagedGuest(publicCatalog=null) {
     managedCatalogStatus="loading";
     const loading=RecipeService.initManaged(null,{publicCatalog});
-    if(appsScriptDrive()) recipes=RecipeService.getCache();
+    if(publicCatalogMode()) recipes=RecipeService.getCache();
     updateDriveButton();
     refreshViewAfterDriveConnection();
     try {
@@ -2591,12 +2610,12 @@ const App = (() => {
       if(error.reason==="driveSessionChanged") return;
       managedCatalogStatus=driveErrorStatus(error)===401?"private":"error";
     }
-    if(appsScriptDrive()) void CookbookConnection.recordVisit();
+    if(publicCatalogMode()) void CookbookConnection.recordVisit();
     updateDriveButton();
     refreshViewAfterDriveConnection();
   }
   async function reconcileContributorError(error,authorization=managedAuthorization) {
-    if(!appsScriptDrive()||!authorization||managedAuthorization?.token!==authorization.token) return;
+    if(!publicCatalogMode()||!authorization||managedAuthorization?.token!==authorization.token) return;
     if(driveErrorStatus(error)===401) await expireManagedConnection(authorization.token);
     else if(driveErrorStatus(error)===403&&["contributorRequired","cookbookAdminRequired","contributorRosterAdminRequired"].includes(error.reason)) {
       document.getElementById("contributor-settings")?.remove();
@@ -2613,6 +2632,7 @@ const App = (() => {
   function resetManagedConnection({keepPublished=false}={}) {
     clearTimeout(driveExpiryTimer);
     managedAuthorization=null;
+    neonSessionReady=false;
     pendingAccountPreferences=null;
     sendingAccountPreferences=null;
     accountPreferencesFailed=false;
@@ -2630,7 +2650,7 @@ const App = (() => {
     if(!keepPublished) return loadManagedGuest(publicCatalog);
   }
   async function connectManaged() {
-    if((driveConnected||appsScriptReader())&&!driveSessionExpired()) {
+    if((driveConnected||publicCatalogReader())&&!driveSessionExpired()) {
       if(!canLeaveDraft()) return;
       if(pendingAccountPreferences&&!confirm("Discard your unsynced preferences and sign out?")) return;
       if(submittedRecipeDrafts.size&&!confirm("Discard your unsaved recipe drafts and sign out?")) return;
@@ -2653,7 +2673,7 @@ const App = (() => {
     catch(error) { leavingForGoogle=false; connectingDrive=false; updateDriveButton(); toast(error.message); }
   }
   function connectDrive() {
-    if(connectingDrive||(!appsScriptDrive()&&managedCatalogStatus==="loading")) return;
+    if(connectingDrive||(!publicCatalogMode()&&managedCatalogStatus==="loading")) return;
     if(pendingRatings.size||savingSettings||sendingAccountPreferences||anyRecipeWritePending()) {
       toast("Wait for the current save to finish, then connect to Google Drive.");
       return;

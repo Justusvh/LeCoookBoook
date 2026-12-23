@@ -15,6 +15,7 @@ Open [the local cookbook](http://localhost:8000) or [the local shopping list](ht
 Run the regression tests with Node.js 22 or newer:
 
 ```sh
+npm ci
 node --test
 ```
 

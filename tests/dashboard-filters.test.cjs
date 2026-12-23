@@ -53,7 +53,7 @@ function dashboard(recipes = samples(), config, {deviceOnlyIds = []} = {}) {
   const api = runInNewContext(`${dependencies}\n${instrumented}\nApp;`,{
     document,window:{LECOOOKBOOOK_CONFIG:config,addEventListener(){}},location:{hash:"#/"},history:{state:null},Intl,
     localStorage:{getItem:key=>storage.get(key)??null,setItem:(key,value)=>storage.set(key,value)},
-    RecipePhotos:{cover:()=>"",deferredCover:()=>"",bindArtwork(){}},
+    RecipePhotos:{cover:recipe=>recipe.image_paths?.[0]||"",thumbnail:recipe=>recipe.coverThumbnail||"",deferredCover:()=>"",bindArtwork(){}},
     RecipeService:{
       canModifyRecipe:recipe=>!config?.appsScriptUrl||(canCreateRecipe()&&recipe.canModify===true),
       canRateRecipe:canCreateRecipe,canCreateRecipe,canManageCookbook:()=>session?.actor.role==="admin",
@@ -793,4 +793,15 @@ test("custom categories are escaped and uncategorized recipes remain selectable"
   page.select("category",category,false);
   page.select("category","Uncategorized");
   assert.deepEqual(page.ids(),["legacy"]);
+});
+
+test("Neon uses a lazy thumbnail on the dashboard and the full image on the recipe page",()=>{
+  const entry=recipe("soup",{coverThumbnail:"https://photos.example/cover.webp",image_paths:["https://photos.example/full.webp"]});
+  const page=dashboard([entry],{neonBackendUrl:"https://cookbook-api.neon.example"});
+  const home=page.render();
+  assert.match(home,/src="https:\/\/photos\.example\/cover\.webp"[^>]+width="384" height="288" loading="lazy"/);
+  assert.doesNotMatch(home,/full\.webp/);
+  const detail=page.detail("soup");
+  assert.match(detail,/src="https:\/\/photos\.example\/full\.webp"/);
+  assert.doesNotMatch(detail,/cover\.webp/);
 });

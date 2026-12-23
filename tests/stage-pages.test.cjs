@@ -113,3 +113,15 @@ test("the Apps Script build configures the live endpoint without staging recipes
   assert.throws(() => stagePages({output:join(folder, "developer"), appsScriptURL:appsScriptURL.replace("/exec", "/dev")}), /ending in \/exec/);
   assert.throws(() => stagePages({output:join(folder, "mixed"), appsScriptURL, backendOrigin:"https://api.example.com"}), /one cookbook service/);
 });
+
+test("the Neon preview uses only the configured Neon backend", t => {
+  const folder = fixture(t);
+  const output = stagePages({output:join(folder,"neon"),neonBackendURL:"https://preview.example.com/"});
+  const settings = config(output);
+  assert.equal(settings.neonBackendUrl,"https://preview.example.com");
+  for (const field of ["appsScriptUrl","googleAuthBackendUrl","googleDriveFolderId","googleOAuthClientId","googleOAuthRedirectUri"]) {
+    assert.equal(settings[field],"");
+  }
+  assert.throws(()=>stagePages({output:join(folder,"mixed"),neonBackendURL:"https://preview.example.com",
+    appsScriptURL:"https://script.google.com/macros/s/test-deployment/exec"}),/one cookbook service/);
+});

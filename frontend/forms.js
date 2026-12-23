@@ -740,6 +740,7 @@ function recipeId(value="") {
     validatePotCount();
     let editingId=recipe?.id;
     let id=editingId;
+    let contentVersion=recipe?.contentVersion;
     let saving=false;
     const photos=RecipePhotos.bind(form,recipe,()=>{
       saveButton.disabled=saving||photos.isBusy();
@@ -996,6 +997,7 @@ function recipeId(value="") {
         const out={
           ...draft,
           id,
+          ...(contentVersion!==undefined&&{contentVersion}),
           ingredients:draft.ingredients.filter(ingredient=>ingredient.name),
           steps:draft.steps.filter(step=>step.action),
           image_paths:photoPaths
@@ -1006,6 +1008,7 @@ function recipeId(value="") {
         if(saved===true||saved?.id) {
           id=saved.id||id;
           editingId=id;
+          contentVersion=saved.contentVersion??contentVersion;
           estimateCookTime=false;
           savedSpicy=draft.spicy;
           savedSeconds=draft.schema_version===4||out.steps.some(hasExactStepDuration);

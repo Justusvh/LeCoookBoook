@@ -32,9 +32,11 @@ function updateConfig(source, field, value) {
   return source.replace(property, (_, prefix) => prefix + JSON.stringify(value));
 }
 
-function stagePages({root = projectRoot, output, backendOrigin, appsScriptURL, privacyPolicyURL} = {}) {
+function stagePages({root = projectRoot, output, backendOrigin, appsScriptURL, neonBackendURL, privacyPolicyURL} = {}) {
   if (typeof output !== "string" || !output.trim()) throw new Error("Specify a new Pages output directory.");
-  if (backendOrigin !== undefined && appsScriptURL !== undefined) throw new Error("Choose one cookbook service for this build.");
+  if ([backendOrigin, appsScriptURL, neonBackendURL].filter(value => value !== undefined).length > 1) {
+    throw new Error("Choose one cookbook service for this build.");
+  }
   const target = resolve(output);
   const source = realpathSync(root);
   const files = publicFiles.map(file => {
@@ -50,6 +52,8 @@ function stagePages({root = projectRoot, output, backendOrigin, appsScriptURL, p
       throw new Error("The backend origin must be HTTPS or HTTP on localhost, with no path, query or fragment.");
     }
     config = updateConfig(config, "googleAuthBackendUrl", url.origin);
+    config = updateConfig(config, "appsScriptUrl", "");
+    config = updateConfig(config, "neonBackendUrl", "");
   }
   if (appsScriptURL !== undefined) {
     const url = parsePublicURL(appsScriptURL, "The Apps Script URL");
@@ -57,7 +61,18 @@ function stagePages({root = projectRoot, output, backendOrigin, appsScriptURL, p
       throw new Error("Use the public Apps Script web app URL ending in /exec.");
     }
     config = updateConfig(config, "appsScriptUrl", url.href);
-    for (const field of ["googleAuthBackendUrl", "googleDriveFolderId", "googleOAuthClientId", "googleOAuthRedirectUri"]) {
+    for (const field of ["googleAuthBackendUrl", "neonBackendUrl", "googleDriveFolderId", "googleOAuthClientId", "googleOAuthRedirectUri"]) {
+      config = updateConfig(config, field, "");
+    }
+  }
+  if (neonBackendURL !== undefined) {
+    const url = parsePublicURL(neonBackendURL, "The Neon backend URL");
+    const local = url.protocol === "http:" && ["localhost", "127.0.0.1"].includes(url.hostname);
+    if ((!local && url.protocol !== "https:") || url.search || url.hash) {
+      throw new Error("The Neon backend URL must be HTTPS or HTTP on localhost, with no query or fragment.");
+    }
+    config = updateConfig(config, "neonBackendUrl", url.origin + url.pathname.replace(/\/+$/, ""));
+    for (const field of ["appsScriptUrl", "googleAuthBackendUrl", "googleDriveFolderId", "googleOAuthClientId", "googleOAuthRedirectUri"]) {
       config = updateConfig(config, field, "");
     }
   }
@@ -71,7 +86,7 @@ function stagePages({root = projectRoot, output, backendOrigin, appsScriptURL, p
   for (const {path, file} of files) {
     const destination = join(target, file);
     mkdirSync(dirname(destination), {recursive:true});
-    if (file === configFile && (backendOrigin !== undefined || appsScriptURL !== undefined || privacyPolicyURL !== undefined)) {
+    if (file === configFile && (backendOrigin !== undefined || appsScriptURL !== undefined || neonBackendURL !== undefined || privacyPolicyURL !== undefined)) {
       writeFileSync(destination, config, "utf8");
     } else copyFileSync(path, destination);
   }
@@ -81,15 +96,15 @@ function stagePages({root = projectRoot, output, backendOrigin, appsScriptURL, p
 if (require.main === module) {
   try {
     const {values, positionals} = parseArgs({allowPositionals:true, options:{
-      "backend-origin":{type:"string"}, "apps-script-url":{type:"string"},
+      "backend-origin":{type:"string"}, "apps-script-url":{type:"string"}, "neon-backend-url":{type:"string"},
       "privacy-policy-url":{type:"string"}, help:{type:"boolean"}
     }});
     if (values.help) {
-      console.log("Usage: node scripts/stage-pages.cjs <new-output-directory> [--backend-origin <origin> | --apps-script-url <url> [--read-only]] [--privacy-policy-url <url>]");
+      console.log("Usage: node scripts/stage-pages.cjs <new-output-directory> [--backend-origin <origin> | --apps-script-url <url> | --neon-backend-url <url>] [--privacy-policy-url <url>]");
     } else {
       if (positionals.length !== 1) throw new Error("Specify one new Pages output directory. Use --help for usage.");
       const output = stagePages({output:positionals[0], backendOrigin:values["backend-origin"],
-        appsScriptURL:values["apps-script-url"], privacyPolicyURL:values["privacy-policy-url"]});
+        appsScriptURL:values["apps-script-url"], neonBackendURL:values["neon-backend-url"], privacyPolicyURL:values["privacy-policy-url"]});
       console.log(`Staged Pages files in ${output}`);
     }
   } catch (error) {
