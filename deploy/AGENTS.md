@@ -1,8 +1,13 @@
-# Managed backend deployment
+# Managed Drive deployment files
 
-- [lecoookboook@.service](lecoookboook@.service) runs the backend under systemd and supplies its persistent state directory.
-- [Caddyfile.example](Caddyfile.example) shows preview site hosting and reverse proxy settings for the API.
-- [backend.env.example](backend.env.example) and [backend.secrets.example](backend.secrets.example) list the two host-side configuration files. Keep real secret values on the backend host.
-- [smoke-check.mjs](smoke-check.mjs) verifies backend health, public or private catalog access, write protection, CORS, and the Google sign-in redirect.
+These templates and checks support [backend/server.mjs](../backend/server.mjs), the previous managed Node server for Google Drive. The production Neon Function has its own [rollout guide](../docs/neon.md#production-rollout).
 
-Start with the [staging and production rollout](../docs/google-auth-drive.md#staging-and-production-rollout) for setup and smoke-check commands. The server entry point is [backend/server.mjs](../backend/server.mjs). GitHub Pages automation lives under [workflows](../.github/workflows/AGENTS.md).
+| File | Responsibility |
+| --- | --- |
+| [lecoookboook@.service](lecoookboook@.service) | Runs a staging or production server under systemd and provides its persistent preferences directory |
+| [Caddyfile.example](Caddyfile.example) | Serves the preview build and proxies HTTPS requests to the Node API |
+| [backend.env.example](backend.env.example) | Host-side settings for URLs, storage folder, role allowlists, and catalog visibility |
+| [backend.secrets.example](backend.secrets.example) | Host-side template for client secrets and the Drive refresh token |
+| [smoke-check.mjs](smoke-check.mjs) | Checks health, public or private catalog access, anonymous write rejection, CORS, and the Google sign-in redirect |
+
+Use the [staging and production rollout](../docs/google-auth-drive.md#staging-and-production-rollout) for setup and smoke-check commands. Store actual credentials on the backend host. The [GitHub Pages workflow](../.github/workflows/static.yml) deploys browser files separately.

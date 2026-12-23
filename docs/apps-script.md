@@ -2,7 +2,7 @@
 
 See the [Neon guide](neon.md) for the production cookbook. This guide applies to the preserved Apps Script deployment and an authorized rollback to Drive.
 
-GitHub Pages hosts the app. Apps Script serves public recipes and photos from the private Drive cookbook folder. Saving a recipe or approving a previously submitted draft updates what visitors see on their next refresh. Recipe updates take effect independently of Pages deployments.
+When Pages is configured for Drive, Apps Script serves public recipes and photos from the private Drive cookbook folder. In a writable Drive deployment, publishing a recipe or approving a previously submitted draft updates what visitors see on their next refresh. Recipe updates take effect independently of Pages deployments.
 
 Google sign-in lets approved contributors add recipes, edit or remove recipes they created, and rate any shared recipe. Admins can edit or remove any recipe and see its recorded creator’s email on the recipe page. Google returns users to the cookbook automatically, and the cookbook restores the page where they started. A cookbook session lasts seven days in the same browser.
 
@@ -20,7 +20,7 @@ Signed-in readers and contributors can sync **Your preferences** across devices.
 
 ## Audit published recipes without the UI
 
-Read the Apps Script catalog directly over HTTP when checking the Drive fallback. During Neon production, set `COOKBOOK_APPS_SCRIPT_URL` to the preserved deployment's `/exec` URL. When Pages is serving Apps Script, the command can read `appsScriptUrl` from the [deployed Pages configuration](https://justusvh.github.io/LeCoookBoook/frontend/config.js).
+Read the Apps Script catalog directly over HTTP when checking the Drive fallback. Set `COOKBOOK_APPS_SCRIPT_URL` to the intended deployment's `/exec` URL. Without that override, the command reads `appsScriptUrl` when Drive serves Pages or `previousAppsScript` when Pages records the preserved endpoint for signed-out favourites. [Deployed Pages configuration](https://justusvh.github.io/LeCoookBoook/frontend/config.js)
 
 Run this in Bash with `curl` and `jq`. The output is the public catalog's `data` object.
 
@@ -32,6 +32,9 @@ Run this in Bash with `curl` and `jq`. The output is the public catalog's `data`
     config=$(curl --fail --silent --show-error --location \
       'https://justusvh.github.io/LeCoookBoook/frontend/config.js')
     cookbook_url=$(sed -nE 's/^[[:space:]]*appsScriptUrl:[[:space:]]*"([^"]+)".*/\1/p' <<< "$config")
+    if [[ -z "$cookbook_url" ]]; then
+      cookbook_url=$(sed -nE 's/^[[:space:]]*previousAppsScript:[[:space:]]*"([^"]+)".*/\1/p' <<< "$config")
+    fi
   fi
   if [[ "$cookbook_url" != https://script.google.com/macros/s/*/exec ]]; then
     echo 'Set COOKBOOK_APPS_SCRIPT_URL to the preserved Apps Script /exec URL.' >&2
@@ -78,10 +81,11 @@ node -e 'console.log(require("node:crypto").randomBytes(32).toString("base64url"
 | `COOKBOOK_AUTH_KEY` | The generated auth key. Reuse it for future versions so existing sessions remain valid. |
 | `COOKBOOK_DRIVE_FOLDER_ID`, `COOKBOOK_DRAFTS_FOLDER_ID` | The IDs of the cookbook folder and the separate private drafts folder. |
 | `COOKBOOK_ADMIN_EMAILS`, `COOKBOOK_ADMIN_SUBJECTS` | Comma-separated bootstrap administrator Google addresses or account IDs. |
+| `COOKBOOK_CUTOVER_READ_ONLY` | Set to `true` to pause recipe and account changes during cutover and while Neon serves production. The anonymous `probe` action returns `writesPaused: true` while the guard is active. |
 
 ## Deploy or upgrade
 
-Find the active endpoint by reading `appsScriptUrl` in the configuration script loaded by the deployed Pages homepage. Builds from this layout load `frontend/config.js`, and the Pages workflow can set the value through `COOKBOOK_CONTRIBUTOR_SCRIPT_URL`.
+Identify the exact Apps Script deployment as described in the [public catalog audit](#audit-published-recipes-without-the-ui). In the Apps Script editor, confirm the matching `/exec` URL and deployed version under **Deploy → Manage deployments**. Use the version's source or recorded commit as the baseline.
 
 Use the commit that matches the active Apps Script version as the deployed revision. From the repository root, compare it with the release commit using the [release preparation script](../scripts/prepare-apps-script-release.cjs). Omit `RELEASE_COMMIT` to use `HEAD`.
 
@@ -93,16 +97,24 @@ If the runtime matches, skip the Apps Script rollout. When it changes, the scrip
 
 1. Before updating an existing deployment, register its `COOKBOOK_FRONTEND_URL` under **Authorized redirect URIs** on the existing Google OAuth client. Confirm that the registered URI matches the script property exactly, including its trailing slash.
 2. Save the updated contributor Apps Script source and manifest. For the first release with a saved catalog, [seed the catalog](#seed-or-republish-the-catalog) before publishing. Then select **Deploy → Manage deployments → Edit → New version → Deploy** on the active web app. Include the release commit in the version description, and reuse the active `/exec` URL, credentials, and auth key. [Manage Apps Script deployments](https://developers.google.com/apps-script/concepts/deployments)
-3. Before deploying Pages, verify the release's Apps Script `/exec` URL using the [public catalog request](#audit-published-recipes-without-the-ui). Verify that only shared recipes and their photos appear.
-4. In GitHub **Settings → Secrets and variables → Actions**, set the repository variable `COOKBOOK_CONTRIBUTOR_SCRIPT_URL` to that `/exec` URL. Set the optional `COOKBOOK_PRIVACY_POLICY_URL` to the published policy for contributor accounts. [Google OAuth branding](https://developers.google.com/identity/verification/authentication-verification)
-5. Release Pages promptly after the script checks pass. Merge the app changes to `main` or run **Deploy static content to Pages** in GitHub Actions. Reload any cookbook tabs opened before the Pages release before starting sign-in.
-6. Open the Pages URL in a private browser window to verify anonymous browsing, photos, and cooking steps. On a test cookbook, try sign-in from Home, a recipe, and Settings. Each time, verify that the original page reopens in the same tab. Reload and verify the session is still active. In a separate signed-out window, decline Google sign-in and verify that the cookbook reopens the original page and explains that sign-in was cancelled.
-7. On a test cookbook, sign in with a reader account. Refresh the administrator’s **Signed-in readers** list, locate that account by its full email address, and choose **Add as contributor**. Verify that the reader can add and edit their own recipes after reloading. Refresh the private window after each recipe save. Check that only administrators can view the list, grant access, or remove contributors. Use an administrator account to save shared categories and a recipe card color from the **Cookbook** section below **Your preferences**. Reload the private window to verify the updated category and card color appear for signed-out visitors.
-8. Use two contributor accounts on a test cookbook. Have one add a disposable recipe, reload it, and edit it. Check that the other account can read and rate the recipe and that the edit route and API reject an attempt to edit or delete it. Sign in as a cookbook administrator using a different account from the Apps Script deployer. Verify that this administrator sees **Created by**, can edit the recipe, and leaves the original contributor’s access intact. Check that the creator email is absent from contributor and public responses. Delete the disposable recipe as this administrator, then reload the signed-in and signed-out views and confirm the recipe is gone from both.
-9. To verify preference sync, sign in from a browser with device preferences and change a preference. Sign in with the same account from a second browser and confirm the preferences load.
-10. On a test cookbook, note the count in **Settings → Unique visitors**. Open the cookbook signed out in a fresh browser profile and refresh the admin panel to verify the count increases by one. Reload the signed-out browser and refresh the panel again to verify the count stays the same. Update the Apps Script version with the same test Drive folders and verify the total is still available.
+3. Verify the release's `/exec` URL using the [public catalog request](#audit-published-recipes-without-the-ui). Check that the response contains only shared recipes and their photos. If the deployment is being preserved for rollback, also check that `probe` reports `writesPaused: true`.
 
-After the live deployment works, the legacy read-only exporter and its export key are no longer needed by Pages. Retire that deployment once older clients have refreshed.
+## Switch Pages back to Drive
+
+Follow the [Neon rollback procedure](neon.md#drive-migration-and-rollback) to account for writes made since the original cutover. Use a release that stages Pages with `--apps-script-url`, such as the preserved Drive rollout workflow. The current [production Pages workflow](../.github/workflows/static.yml) defaults to Neon and uses `COOKBOOK_CONTRIBUTOR_SCRIPT_URL` only for `previousAppsScript`.
+
+1. In GitHub **Settings → Secrets and variables → Actions**, set `COOKBOOK_CONTRIBUTOR_SCRIPT_URL` to the verified Drive `/exec` URL. Set `COOKBOOK_PRIVACY_POLICY_URL` if a published policy is configured. [Google OAuth branding](https://developers.google.com/identity/verification/authentication-verification)
+2. Deploy the approved rollback revision on `main` and check its Pages run and full commit in `version.js`. Verify that the deployed configuration sets `appsScriptUrl` to the intended endpoint and has no configured `neonBackendUrl`. Reload existing tabs before signing in. Check anonymous browsing, photos, and cooking steps from a private window.
+3. Resume Drive edits after the reconciled data is ready and Pages is serving Drive. Use the [staging checks](#check-a-test-cookbook) on a separate deployment for writes and role changes.
+
+## Check a test cookbook
+
+Stage a browser preview with `node scripts/stage-pages.cjs <new-output-directory> --apps-script-url <exec-url>` and serve it at the homepage configured for the test deployment. Use isolated Drive folders for write tests.
+
+- Sign in from Home, a recipe, and Settings. Check that the original page reopens in the same tab and that the session survives a reload. Decline sign-in in a signed-out window and check that the original route reopens with a cancellation message.
+- Sign in as a reader, then have an admin grant access from **Signed-in readers**. Reload and check that the contributor can add and edit their own recipe. Check that contributor management and full roster addresses are available to admins. Verify that shared category and card color changes appear in a signed-out window.
+- Use two contributors and a separate admin to check edit ownership, ratings, and deletion of a disposable recipe. Look for **Created by** in the admin view and confirm the creator’s email is absent from contributor and public responses. Refresh signed-in and signed-out views after each publication.
+- Change a preference while signed in and verify it appears in a second browser with the same account. Visit once from a fresh signed-out profile and verify the admin visitor count increases once. Confirm the count survives a test Apps Script version update using the same Drive folders.
 
 ## Seed or republish the catalog
 

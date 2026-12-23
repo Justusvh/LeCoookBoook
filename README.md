@@ -8,18 +8,20 @@ A shared cookbook for the dishes you want to make again. Find something for dinn
 
 You can browse recipes, plan your shopping, and cook along without signing in.
 
-- **Find a recipe.** Search on **Home** or use **Filters** to narrow the recipes by category, cuisine, or cooking time. Open a recipe to adjust the servings and see the ingredient amounts update.
-- **Make a shopping list.** Select **Add to shopping list** on a recipe. Ingredients from multiple recipes go into one checklist. Check off items as you shop, or copy or print the list.
+- **Find a recipe.** Search on **Home** or use **Filters** to narrow the recipes by category, cuisine, cooking time, or rating. Tap the heart to save a recipe to **Favourites**.
+- **Plan portions and shop.** Adjust the servings on a recipe, then select **Add to shopping list** to use those amounts. The list combines ingredients from multiple recipes into one checklist you can copy or print.
 - **Cook step by step.** Select **Start coooking** to see what to prep, then follow the instructions with the ingredients and timers for each step.
 
-In **Settings → Your preferences**, choose your default servings, units, and appearance. Sign in with Google to sync your preferences across devices. Your shopping list and cooking history are saved in your browser.
+In **Settings → Your preferences**, choose your default servings, units, and appearance. Sign in with Google to sync your preferences and favourites across devices. Your shopping list and cooking history stay in your browser.
+
+On iPhone, iPad, or Android, choose **Install app** when it appears to get instructions for adding the cookbook to your home screen. [In-app Help](https://justusvh.github.io/LeCoookBoook/#/help)
 
 ## Share a recipe
 
-Sign in with Google and ask a cookbook admin to add you from **Settings → Contributors → Signed-in readers**. Reload the cookbook once the admin grants access, then choose **Add Recipe** on **Home** to enter a recipe by hand or import one. [Step-by-step guides in Help](https://justusvh.github.io/LeCoookBoook/#/help)
+Sign in with Google and ask a cookbook admin for contributor access. The admin can find your account under **Settings → Contributors → Signed-in readers** and choose **Add as contributor**. Reload after they grant access, then choose **Add Recipe** on **Home** to enter a recipe by hand or use the guided JSON import.
 
-Contributors can edit their own recipes. Cookbook admins can edit any recipe and see the creator’s account on the recipe page when it was recorded.
+Contributors can edit or remove recipes they created and rate shared recipes. Cookbook admins can edit any recipe, manage contributor access, and update shared categories and recipe card colours.
 
 ## Working on the project
 
-GitHub Pages serves the frontend on `main`. Neon runs the public catalog, account API, and recipe storage. Start with the [repository map](AGENTS.md#repository-map), [development guide](docs/development.md), or [Neon rollout guide](docs/neon.md).
+The browser app is served by GitHub Pages. Neon runs the public catalog, Google sign-in API, and recipe storage. [Local setup and tests](docs/development.md) · [Repository map](AGENTS.md#repository-map) · [Neon rollout guide](docs/neon.md)

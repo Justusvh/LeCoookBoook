@@ -1,28 +1,32 @@
 # Le CoookBoook
 
-`main` serves the production cookbook on Neon. Use the Neon worktree for active development and keep the Drive deployment and rollback branch available for recovery.
+`main` is the production branch. GitHub Pages serves the browser app and the Neon Function serves the catalog, accounts, and shared writes. Keep the Drive deployment and rollback branch available for recovery.
 
 ## Project documentation
 
-Use the [development guide](docs/development.md) for local preview, tests, deployment setup, and recipe behavior.
+Start with the [README](README.md) for using the cookbook, the [development guide](docs/development.md) for local preview and tests, or the [documentation index](docs/AGENTS.md) for rollout and recovery guides.
 
 ## Repository map
 
-[index.html](index.html) loads the browser app. [manifest.webmanifest](manifest.webmanifest) defines its home-screen install settings. [version.js](version.js) holds build metadata at the public URL used for release verification.
+[index.html](index.html) loads the browser app in script order. [manifest.webmanifest](manifest.webmanifest) defines its home-screen install settings. [version.js](version.js) is the local build metadata template and the published release verification file. [neon.ts](neon.ts) declares the cookbook Function and photo bucket. [package.json](package.json) and [package-lock.json](package-lock.json) pin the backend and test dependencies.
+
+Read the `AGENTS.md` in the folder you are working in and any nested guides along the way.
 
 | Folder | Start here for |
 | --- | --- |
 | [frontend/](frontend/AGENTS.md) | Browser routes, recipe editor, shopping and cooking, styling, and public configuration |
 | [assets/](assets/AGENTS.md) | App icons, page artwork, and built-in backgrounds |
-| [neon/](docs/neon.md) | Production API, Postgres schema and recipe storage, sign-in, and photo uploads |
+| [neon/](neon/AGENTS.md) | Production API, Postgres schema and recipe storage, sign-in, photos, and Drive migration tools |
 | [apps-script/](apps-script/AGENTS.md) | Drive fallback catalog, storage, and contributor sign-in |
 | [backend/](backend/AGENTS.md) | Previous managed Node server for Google sign-in and Drive |
-| [deploy/](deploy/AGENTS.md) | Managed backend service templates and smoke checks |
-| [scripts/](scripts/AGENTS.md) | Build stamping and Pages staging |
+| [deploy/](deploy/AGENTS.md) | Service templates and smoke checks for the previous managed Node backend |
+| [scripts/](scripts/AGENTS.md) | Pages staging, release stamping, and Apps Script release preparation |
 | [.github/](.github/AGENTS.md) | GitHub Actions for tests and Pages releases |
 | [tests/](tests/AGENTS.md) | Browser logic, storage contracts, and build regression tests |
 | [docs/](docs/AGENTS.md) | Development, setup, and rollout guides |
 | [vendor/](vendor/AGENTS.md) | Bundled emoji picker and data |
+
+Git ignores the generated `_site/` build, installed `node_modules/`, and local environment and deployment files. The [staging script](scripts/stage-pages.cjs) lists exactly what Pages publishes.
 
 ## Early development
 
@@ -30,7 +34,7 @@ Support only the current implementation and data formats. When replacing behavio
 
 ## Production and fallback audits
 
-Use the [Neon public catalog API](docs/neon.md#verify-the-live-neon-cookbook) for production recipe audits. Use `$cookbook-apps-script` when inspecting, changing, or deploying the Drive fallback.
+Use the [Neon public catalog API](docs/neon.md#verify-the-live-neon-cookbook) for production recipe audits. Use the [Drive fallback guide](docs/apps-script.md) and `$cookbook-apps-script` when inspecting, changing, or deploying the preserved Apps Script service. The [rollback procedure](docs/neon.md#drive-migration-and-rollback) covers reconciling data when switching back to Drive.
 
 ## Finish a task
 

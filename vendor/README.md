@@ -4,12 +4,12 @@ These pinned upstream files support the recipe emoji picker without a build step
 
 | Package | Local files | License | Source |
 | --- | --- | --- | --- |
-| emoji-picker-element 1.30.0 | `emoji-picker-element-1.30.0/picker.js`, `database.js` | Apache-2.0; see its `LICENSE` | [Repository and API](https://github.com/nolanlawson/emoji-picker-element), [pinned npm archive](https://registry.npmjs.org/emoji-picker-element/-/emoji-picker-element-1.30.0.tgz) |
-| emoji-picker-element-data 1.9.0 | `emoji-picker-element-data-1.9.0/en.json` | Apache-2.0; see its `LICENSE` | [Repository](https://github.com/nolanlawson/emoji-picker-element-data), [pinned npm archive](https://registry.npmjs.org/emoji-picker-element-data/-/emoji-picker-element-data-1.9.0.tgz) |
+| emoji-picker-element 1.30.0 | [picker.js](emoji-picker-element-1.30.0/picker.js), [database.js](emoji-picker-element-1.30.0/database.js) | [Apache-2.0](emoji-picker-element-1.30.0/LICENSE) | [Repository and API](https://github.com/nolanlawson/emoji-picker-element), [pinned npm archive](https://registry.npmjs.org/emoji-picker-element/-/emoji-picker-element-1.30.0.tgz) |
+| emoji-picker-element-data 1.9.0 | [en.json](emoji-picker-element-data-1.9.0/en.json) | [Apache-2.0](emoji-picker-element-data-1.9.0/LICENSE) | [Repository](https://github.com/nolanlawson/emoji-picker-element-data), [pinned npm archive](https://registry.npmjs.org/emoji-picker-element-data/-/emoji-picker-element-data-1.9.0.tgz) |
 
-Archives were verified against npm registry SHA-512 integrity values before extraction. `picker.js` imports only the adjacent `database.js`; neither requires another runtime module. The app supplies the local JSON URL explicitly rather than using the upstream CDN default.
+Archives were verified against npm registry SHA-512 integrity values before extraction. `picker.js` imports the adjacent `database.js` as its sole module dependency. The app supplies the local JSON URL when it opens the picker. Git checkout settings preserve the bytes of both packages.
 
-The picker uses native emoji rendering and IndexedDB. Available glyphs depend on the browser and operating system; unsupported emoji are filtered by upstream platform detection. The English dataset includes search terms, categories, skin tones, and joined sequences.
+The picker uses native emoji rendering and IndexedDB. Its platform detection filters glyphs based on browser and operating system support. The English dataset includes search terms, categories, skin tones, and joined sequences.
 
 | File | Bytes | SHA-256 |
 | --- | ---: | --- |
