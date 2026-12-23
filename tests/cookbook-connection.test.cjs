@@ -18,12 +18,12 @@ function storage() {
   return {getItem:key=>entries.get(key)??null,setItem:(key,value)=>entries.set(key,String(value)),removeItem:key=>entries.delete(key)};
 }
 
-function page({search="", hash="#/recipe/a%20b", appsScriptUrl="", sessionStorage=storage(), localStorage=storage(), caches, render, now=Date.now,
+function page({search="", hash="#/recipe/a%20b", appsScriptUrl="", neonBackendUrl="", sessionStorage=storage(), localStorage=storage(), caches, render, now=Date.now,
   recordVisitor=async()=>ok({recorded:true}), fetchImpl=async()=>{throw new Error("Unexpected request");}}={}) {
   const navigations = [];
   const location = new URL(frontend+search+hash);
   location.assign = url => navigations.push(url);
-  const window = Object.assign(new EventTarget(),{LECOOOKBOOOK_CONFIG:{googleAuthBackendUrl:backend,appsScriptUrl},caches,isSecureContext:true});
+  const window = Object.assign(new EventTarget(),{LECOOOKBOOOK_CONFIG:{googleAuthBackendUrl:backend,appsScriptUrl,neonBackendUrl},caches,isSecureContext:true});
   const scripts = ["inventory.js","cookbookSettings.js","cookbookConnection.js","recipeService.js"].map(source);
   const browser = {document:new EventTarget()};
   if(render) {
@@ -1116,4 +1116,189 @@ test("managed save uses explicit create and update routes and preserves backend 
   assert.equal(recipes.canModifyRecipe(created),true);
   await assert.rejects(recipes.save({...created,title:"Edited"}),{status:403,reason:"recipeOwnedByAnotherAuthor"});
   assert.deepEqual(requests,[["/api/cookbook","GET"],["/api/recipes","POST"],["/api/recipes/new%20recipe","PUT"]]);
+});
+
+const neonBackendUrl = "https://cookbook-api.neon.example";
+const neonSoup = {...soup,contentVersion:"1",image_paths:["https://photos.example/soup.webp"],
+  coverThumbnail:"https://photos.example/soup-cover.webp"};
+const neonSalad = {id:"salad",title:"Salad",canModify:false,contentVersion:"1"};
+const showManifest = (revision,recipes) => ({revision,settings:{},entries:recipes.map(
+  ({id,contentVersion:version})=>({id,version}))});
+
+test("Neon hydrates changed recipes once, removes only published deletions, and skips unchanged batches", async()=>{
+  const requests = [];
+  const localStorage = storage();
+  localStorage.setItem("lecoookboook.managed-local-recipes.v1",JSON.stringify([{id:"my-copy",title:"Device recipe"}]));
+  let published = [neonSoup,neonSalad], revision = "1";
+  const {recipes,connection} = page({neonBackendUrl,localStorage,fetchImpl:async(url,options)=>{
+    const {pathname,searchParams} = new URL(url);
+    const cached = searchParams.get("revision");
+    const body = options.body && JSON.parse(options.body);
+    requests.push([pathname,cached,body]);
+    assert.equal(new URL(url).origin,neonBackendUrl);
+    assert.deepEqual(plain(options.headers),{...body&&{"Content-Type":"application/json"}});
+    if(pathname==="/api/catalog/manifest") {
+      return response(cached===revision?{revision,unchanged:true}:showManifest(revision,published));
+    }
+    assert.equal(pathname,"/api/catalog/batch");
+    assert.equal(body.revision,revision);
+    return response({revision,recipes:published.filter(recipe=>body.ids.includes(recipe.id))});
+  }});
+
+  assert.deepEqual((await recipes.initManaged()).map(r=>r.id).join(","),"my-copy,soup,salad");
+  assert.equal(connection.cachedPublicCatalog().recipes[0].coverThumbnail,neonSoup.coverThumbnail);
+  await recipes.initManaged();
+  assert.deepEqual(requests.splice(0),[
+    ["/api/catalog/manifest",null,undefined],
+    ["/api/catalog/batch",null,{revision:"1",ids:["soup","salad"]}],
+    ["/api/catalog/manifest","1",undefined]
+  ]);
+
+  revision="2";
+  published=[{...neonSoup,title:"Updated soup",contentVersion:"2"}];
+  assert.deepEqual((await recipes.initManaged()).map(r=>r.title).join(","),"Device recipe,Updated soup");
+  assert.deepEqual(requests,[
+    ["/api/catalog/manifest","1",undefined],
+    ["/api/catalog/batch",null,{revision:"2",ids:["soup"]}]
+  ]);
+});
+
+test("Neon refresh retries a publication race and keeps a complete snapshot when a batch is invalid", async()=>{
+  const requests = [];
+  let revision = "1", race = false, corrupt = false;
+  const {connection,recipes} = page({neonBackendUrl,fetchImpl:async(url,options)=>{
+    const {pathname,search} = new URL(url);
+    requests.push(pathname+search);
+    if(pathname==="/api/catalog/manifest") {
+      return response(showManifest(revision,[{...neonSoup,contentVersion:revision}]));
+    }
+    const body = JSON.parse(options.body);
+    if(race) {
+      race=false;
+      revision="3";
+      return new Response(JSON.stringify({reason:"catalogChanged"}),{status:409});
+    }
+    return response({revision:body.revision,recipes:corrupt?[]:[{...neonSoup,contentVersion:revision}]});
+  }});
+  await recipes.initManaged();
+
+  revision="2";
+  race=true;
+  await recipes.initManaged();
+  assert.equal(connection.cachedPublicCatalog().catalogRevision,"3");
+  assert.deepEqual(requests.slice(-4),["/api/catalog/manifest?revision=1","/api/catalog/batch",
+    "/api/catalog/manifest","/api/catalog/batch"]);
+
+  revision="4";
+  corrupt=true;
+  await assert.rejects(recipes.initManaged(), /invalid format/);
+  assert.equal(connection.cachedPublicCatalog().catalogRevision,"3");
+  assert.equal(recipes.getCache()[0].contentVersion,"3");
+});
+
+test("Neon restores a session separately and applies account permissions without caching private fields", async()=>{
+  const actor = {sub:"writer-account",email:"writer@example.org",role:"writer"};
+  const localStorage = storage();
+  localStorage.setItem("lecoookboook.neon-session.v1",JSON.stringify({
+    token,origin:neonBackendUrl,expiresAt:Date.now()+60000,actor
+  }));
+  const requests = [];
+  const overlay = Promise.withResolvers();
+  const {app,connection,document,recipes} = page({neonBackendUrl,localStorage,render:()=>{},fetchImpl:async(url,options)=>{
+    const {pathname} = new URL(url);
+    requests.push(pathname);
+    if(pathname.startsWith("/api/catalog/")||pathname==="/api/visitors") assert.equal(options.headers.Authorization,undefined);
+    else assert.equal(options.headers.Authorization,`Bearer ${token}`);
+    if(pathname==="/api/session") return response({actor});
+    if(pathname==="/api/preferences") return response({preferences:null});
+    if(pathname==="/api/visitors") return response({recorded:true});
+    if(pathname==="/api/catalog/manifest") return response(showManifest("3",[neonSoup,neonSalad]));
+    if(pathname==="/api/catalog/batch") return response({revision:"3",recipes:[neonSoup,neonSalad]});
+    if(pathname==="/api/overlay") return overlay.promise;
+    throw new Error(`Unexpected request ${pathname}`);
+  }});
+  const signInButton = {};
+  const status = {};
+  const defaultElement = document.getElementById;
+  document.getElementById = id => id === "drive-auth" ? signInButton : id === "drive-status" ? status : defaultElement(id);
+  const startup = app.init();
+  await nextTurn();
+  assert.equal(signInButton.textContent, "Signed in");
+  assert.equal(signInButton.disabled, true);
+  assert.equal(status.textContent, "Signed in as writer@example.org (writer).");
+  assert.equal(recipes.canModifyRecipe({id:"soup"}), false);
+  overlay.resolve(response({catalogRevision:"3",editableIds:["soup"],drafts:[],ratings:{salad:4}}));
+  await startup;
+
+  assert.equal(requests.filter(path=>path==="/api/catalog/manifest").length,1);
+  assert.equal(requests.filter(path=>path==="/api/catalog/batch").length,1);
+  assert.ok(requests.includes("/api/overlay"));
+  assert.equal(recipes.canModifyRecipe({id:"soup"}),true);
+  assert.equal(recipes.canModifyRecipe({id:"salad"}),false);
+  assert.equal(signInButton.textContent, "Sign out");
+  assert.equal(signInButton.disabled, false);
+  assert.equal(recipes.canRateRecipe({id:"salad"}),true);
+  assert.equal(recipes.getCache().find(recipe=>recipe.id==="salad").myRating,4);
+  assert.equal(connection.cachedPublicCatalog().recipes.some(recipe=>recipe.canModify||recipe.myRating),false);
+});
+
+test("Neon sends the editor's version on update and deletion", async()=>{
+  const requests = [];
+  const {recipes} = page({neonBackendUrl,fetchImpl:async(url,options)=>{
+    const {pathname} = new URL(url);
+    const body = options.body && JSON.parse(options.body);
+    if(pathname==="/api/catalog/manifest") return response(showManifest("3",[{...neonSoup,contentVersion:"3"}]));
+    if(pathname==="/api/catalog/batch") return response({revision:"3",recipes:[{...neonSoup,contentVersion:"3"}]});
+    if(pathname==="/api/overlay") return response({catalogRevision:"3",editableIds:["soup"],drafts:[],ratings:{}});
+    assert.equal(pathname,"/api/recipes/soup");
+    requests.push([options.method,body]);
+    if(options.method==="PUT") {
+      return new Response(JSON.stringify({reason:"recipeConflict",message:"This recipe changed."}),{status:409});
+    }
+    if(requests.length===2) return new Response("Connection lost before the removal receipt arrived");
+    return response({publishedChanged:true,recipe:null});
+  }});
+  await recipes.initManaged({token,actor:{role:"writer"}});
+  await assert.rejects(recipes.save({...neonSoup,title:"Unsynced edit"}),{status:409,reason:"recipeConflict"});
+  assert.equal(recipes.getCache()[0].title,neonSoup.title);
+  await assert.rejects(recipes.remove("soup",{contentVersion:"2",pendingRevision:null}),{reason:"recipeRemovalUnconfirmed"});
+  assert.equal(recipes.getCache()[0].title,neonSoup.title);
+  await recipes.remove("soup",{contentVersion:"2",pendingRevision:null});
+  assert.equal(requests[0][1].contentVersion,"1");
+  assert.match(requests[0][1].saveId,recipeSaveIdPattern);
+  assert.equal(requests[0][1].coverThumbnail,undefined);
+  assert.equal(requests[1][1].contentVersion,"2");
+  assert.equal(requests[1][1].saveId,requests[2][1].saveId);
+});
+
+test("Neon sign-in persists across tabs without using the Apps Script session",async()=>{
+  const localStorage=storage();
+  const actor={sub:"google-user",email:"writer@example.org",role:"writer"};
+  const scriptToken="s".repeat(43);
+  const expiresAt=Date.now()+60_000;
+  localStorage.setItem("lecoookboook.apps-script-session.v1",JSON.stringify({token:scriptToken,expiresAt,actor,origin:appsScriptUrl}));
+  const connected=page({neonBackendUrl,localStorage,fetchImpl:async(url,options)=>{
+    assert.equal(url,`${neonBackendUrl}/auth/exchange`);
+    assert.equal(options.method,"POST");
+    return response({token,expiresAt,actor});
+  }});
+  await connected.connection.exchange({code,verifier:token});
+
+  const newTab=page({neonBackendUrl,localStorage});
+  assert.equal(newTab.connection.load().token,token);
+  assert.equal(page({neonBackendUrl:"https://another-project.example",localStorage}).connection.load(),null);
+  const appsScript=page({appsScriptUrl,localStorage});
+  assert.equal(appsScript.connection.load().token,scriptToken);
+  newTab.connection.clear(token);
+  assert.equal(newTab.connection.load(),null);
+  assert.equal(appsScript.connection.load().token,scriptToken);
+});
+
+test("an expired remembered Neon session is cleared on open",()=>{
+  const localStorage=storage();
+  localStorage.setItem("lecoookboook.neon-session.v1",JSON.stringify({
+    token,expiresAt:10,origin:neonBackendUrl,actor:{sub:"google-user",email:"reader@example.org",role:"reader"}
+  }));
+  assert.equal(page({neonBackendUrl,localStorage,now:()=>11}).connection.load(),null);
+  assert.equal(localStorage.getItem("lecoookboook.neon-session.v1"),null);
 });

@@ -12,7 +12,8 @@ const CookbookSettings = (() => {
   const object = value => value !== null && typeof value === "object" && !Array.isArray(value);
   const nameKey = value => value.normalize("NFKC").toLocaleLowerCase("en");
   function cacheKey() {
-    const folder = typeof window !== "undefined" ? window.LECOOOKBOOOK_CONFIG?.googleDriveFolderId : "";
+    const config = typeof window !== "undefined" ? window.LECOOOKBOOOK_CONFIG : null;
+    const folder = (!config?.appsScriptUrl && config?.neonBackendUrl) || config?.googleDriveFolderId;
     return `${CACHE_KEY}.${encodeURIComponent(typeof folder === "string" && folder.trim() ? folder.trim() : "local")}`;
   }
   function cleanCategory(value) {

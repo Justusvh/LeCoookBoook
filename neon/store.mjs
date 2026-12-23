@@ -1,0 +1,822 @@
+import {createHash} from "node:crypto";
+import {isDeepStrictEqual} from "node:util";
+import CookbookSettings from "../frontend/cookbookSettings.js";
+
+const maximumRecipeBytes = 512 * 1024;
+const maximumPreferencesBytes = 64 * 1024;
+const maximumBatchSize = 250;
+const maximumContributors = 100;
+const digest = value => createHash("sha256").update(value).digest("base64url");
+const json = JSON.stringify;
+const object = value => Boolean(value && typeof value === "object" && !Array.isArray(value));
+const text = value => typeof value === "string" && value.isWellFormed() && !value.includes("\0");
+const textList = value => Array.isArray(value) && value.every(text);
+const flag = value => typeof value === "boolean";
+const numeric = value => Number.isFinite(value) || (text(value) && value.trim() !== "" && Number.isFinite(Number(value)));
+const star = value => Number.isInteger(value) && value >= 1 && value <= 5;
+const validId = value => text(value) && value.length <= 512 && Boolean(value.trim()) && !/[\x00-\x1f\x7f]/.test(value);
+const subjectId = value => validId(value) && value.length <= 255;
+const version = value => typeof value === "string" && /^[1-9]\d{0,18}$/.test(value);
+const token = value => typeof value === "string" && /^[\w-]{20,128}$/.test(value);
+const uuid = value => typeof value === "string" && /^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/i.test(value);
+const emailAddress = value => text(value) && value.length <= 254 && /^[^@\s]+@[^@\s]+$/.test(value);
+const memberId = subject => digest("cookbook-contributor:" + subject);
+const defaultSettings = CookbookSettings.defaults();
+
+function failure(status, reason, message) {
+  return Object.assign(new Error(message), {status, reason});
+}
+
+function invalidRecipe(message) {
+  return failure(400, "invalidRecipe", message);
+}
+
+function missingRecipe() {
+  return failure(404, "recipeNotFound", "This recipe is no longer in the shared cookbook.");
+}
+
+function staleRecipe() {
+  return failure(409, "recipeConflict", "The shared recipe changed. Reload it before saving or removing it.");
+}
+
+function requireActor(actor) {
+  if (!subjectId(actor?.sub) || !emailAddress(actor.email) || !["reader", "writer", "admin"].includes(actor.role)) {
+    throw failure(401, "sessionRequired", "Sign in to the shared cookbook.");
+  }
+}
+
+function requireWriter(actor) {
+  requireActor(actor);
+  if (actor.role === "reader") {
+    throw failure(403, "contributorRequired", "Ask a cookbook admin for contributor access.");
+  }
+}
+
+async function lockWriter(client, actor) {
+  if (actor.role === "admin") return;
+  const {rows} = await client.query("SELECT subject FROM cookbook_contributors WHERE subject = $1 FOR SHARE", [actor.sub]);
+  if (!rows.length) throw failure(403, "contributorRequired", "Ask a cookbook admin for contributor access.");
+}
+
+function requireAdmin(actor, reason = "cookbookAdminRequired") {
+  requireActor(actor);
+  if (actor.role !== "admin") throw failure(403, reason, "Only a cookbook admin can make this change.");
+}
+
+function mayModify(actor, row) {
+  if (actor?.role === "admin") return true;
+  if (actor?.role !== "writer") return false;
+  if (row.creator_sub !== null) return row.creator_sub === actor.sub;
+  return row.legacy_author_fallback === true && actor.authoritative === true &&
+    row.author_email === actor.email.toLowerCase();
+}
+
+function requireOwner(actor, row) {
+  if (!mayModify(actor, row)) {
+    throw failure(403, "recipeOwnedByAnotherAuthor", "Only the recipe's verified creator or a cookbook admin can change it.");
+  }
+}
+
+function expectVersion(row, expected) {
+  if (!version(expected) || String(row.content_version) !== expected) throw staleRecipe();
+}
+
+function normalizeSettings(input) {
+  try {
+    const {schema_version, categories, meatTypeColors} = CookbookSettings.normalize(input);
+    return {schema_version, categories, meatTypeColors};
+  } catch (error) {
+    throw failure(400, "invalidCookbookSettings", error.message);
+  }
+}
+
+function pickFields(input, fields, valid) {
+  const result = {};
+  for (const field of fields) {
+    if (input[field] == null) continue;
+    if (!valid(input[field])) throw invalidRecipe("Check the value for " + field + ".");
+    result[field] = input[field];
+  }
+  return result;
+}
+
+function mapRows(input, transform) {
+  if (!Array.isArray(input) || !input.every(object)) throw invalidRecipe("Use a list of ingredient or step rows.");
+  return input.map(transform);
+}
+
+function ingredientFields(ingredient) {
+  const row = pickFields(ingredient, ["id", "name", "prep", "section"], text);
+  if (!row.name?.trim()) throw invalidRecipe("Give each ingredient a name.");
+  const tags = ingredient.tags ?? ingredient.ingredient?.tags;
+  return {
+    ...row,
+    ...pickFields(ingredient, ["quantity"], value => text(value) || numeric(value)),
+    ...pickFields({tags}, ["tags"], value => text(value) || textList(value))
+  };
+}
+
+function stepFields(step, prepared, importing) {
+  const row = {
+    ...pickFields(step, ["action", "stage", "heat", "section"], text),
+    ...pickFields(step, ["duration", "duration_seconds"], numeric),
+    ...pickFields(step, ["ingredient_ids", "prepared_ids"], textList)
+  };
+  if (!importing && row.prepared_ids?.some(id => !prepared.has(id))) {
+    throw invalidRecipe("A step can only use prepared components from earlier steps.");
+  }
+  if (step.produces != null) {
+    const {id, name} = step.produces;
+    if (!object(step.produces) || !validId(id) || !text(name) || !name.trim()) {
+      throw invalidRecipe("A prepared component needs an ID and a name.");
+    }
+    if (!importing && prepared.has(id)) throw invalidRecipe("Each prepared component needs a unique ID.");
+    prepared.add(id);
+    row.produces = {id, name};
+  }
+  return row;
+}
+
+function imageURL(value) {
+  if (!text(value)) return false;
+  try {
+    const url = new URL(value);
+    return ["http:", "https:"].includes(url.protocol) && !url.username && !url.password;
+  } catch {
+    return false;
+  }
+}
+
+function recipeContent(id, input, settings, {previous = {}, importing = false, mayMarkHuman = true} = {}) {
+  if (!object(input) || input.id !== id || !validId(id) || !text(input.title) || !input.title.trim()) {
+    throw invalidRecipe("A recipe needs its original ID and a title.");
+  }
+  const fields = {
+    ...pickFields(input, ["category", "cuisine", "origin", "meat_type", "imageEmoji", "advance_prep_note"], text),
+    ...pickFields(input, ["schema_version", "cook_time", "servings", "pot_count"], numeric),
+    ...pickFields(input, ["advance_prep", "cook_time_excludes_advance_wait", "spicy", "human"], flag),
+    id,
+    title: input.title.trim()
+  };
+  if (!mayMarkHuman && Object.hasOwn(fields, "human") && fields.human !== (previous.human === true)) {
+    throw failure(403, "humanMarkerOwnerRequired", "Only a cookbook admin can change the Human marker.");
+  }
+  const prepared = new Set();
+  const content = {
+    ...previous,
+    ...fields,
+    ingredients: input.ingredients === undefined ? previous.ingredients ?? [] : mapRows(input.ingredients, ingredientFields),
+    steps: input.steps === undefined ? previous.steps ?? [] : mapRows(input.steps, step => stepFields(step, prepared, importing)),
+    image_paths: input.image_paths === undefined ? previous.image_paths ?? [] : input.image_paths
+  };
+  if (!Array.isArray(content.image_paths) || !content.image_paths.every(imageURL)) {
+    throw invalidRecipe("Use uploaded photos or valid image URLs.");
+  }
+  if (input.coverThumbnail === null || input.coverThumbnail === "") delete content.coverThumbnail;
+  else if (input.coverThumbnail !== undefined) {
+    if (!imageURL(input.coverThumbnail)) throw invalidRecipe("Use a valid cover image URL.");
+    content.coverThumbnail = input.coverThumbnail;
+  } else if (previous.image_paths?.[0] !== content.image_paths[0]) delete content.coverThumbnail;
+  if (!content.advance_prep || !content.advance_prep_note?.trim()) delete content.advance_prep_note;
+  if (content.advance_prep !== true) delete content.cook_time_excludes_advance_wait;
+  let normalized;
+  try { normalized = CookbookSettings.normalizeRecipe(content, settings); }
+  catch (error) { throw invalidRecipe(error.message); }
+  if (Buffer.byteLength(json(normalized)) > maximumRecipeBytes) {
+    throw failure(413, "recipeTooLarge", "This recipe is too large to save.");
+  }
+  return normalized;
+}
+
+function ratingFields(row) {
+  const votes = Number(row.vote_count);
+  const legacyCount = Number(row.legacy_rating_count);
+  const count = votes + legacyCount;
+  if (count) {
+    const total = Number(row.vote_sum) + Number(row.legacy_rating) * legacyCount;
+    return {rating: Math.round(total * 2 / count) / 2, ratingCount: count};
+  }
+  return row.legacy_rating === null ? {} : {rating: Number(row.legacy_rating)};
+}
+
+function viewRecipe(row, actor = null, myRating = undefined) {
+  return {
+    ...row.content,
+    ...ratingFields(row),
+    contentVersion: String(row.content_version),
+    canModify: mayModify(actor, row),
+    ...(actor?.role === "admin" && row.author_email && {author: row.author_email}),
+    ...(star(myRating) && {myRating})
+  };
+}
+
+const percent = (value, limit) => value === null || (Number.isInteger(value) && value >= 0 && value <= limit);
+const preferenceFields = {
+  theme: value => ["system", "light", "dark"].includes(value),
+  backgroundFile: value => [null, "", "default.png", "easter.png", "christmas.png"].includes(value),
+  backgroundOpacity: value => percent(value, 100),
+  backgroundSaturation: value => percent(value, 150),
+  cookingTextColors: value => object(value) && Object.entries(value).every(([mode, colors]) =>
+    ["light", "dark"].includes(mode) && (colors === null || (object(colors) && Object.entries(colors).every(([role, color]) =>
+      ["instructions", "ingredients", "temperature", "time"].includes(role) && text(color) && /^#[\da-f]{6}$/i.test(color))))),
+  permanentIngredients: value => Array.isArray(value) && value.length <= 100 && value.every(name =>
+    validId(name) && name.length <= 160),
+  defaultUnitSystem: value => ["original", "metric", "imperial"].includes(value),
+  defaultServings: value => value === null || (Number.isSafeInteger(value) && value > 0),
+  favouriteRecipes: value => object(value) && Object.entries(value).every(([id, selected]) => validId(id) && flag(selected))
+};
+
+function validatePreferences(input) {
+  if (!object(input) || !Object.entries(input).every(([key, value]) => Object.hasOwn(preferenceFields, key) && preferenceFields[key](value))) {
+    throw failure(400, "invalidPreferences", "The account preferences have invalid values.");
+  }
+}
+
+function mergePreferences(current, patch) {
+  const preferences = {...current, ...patch};
+  if (Object.hasOwn(preferences, "cookingTextColors")) {
+    const colors = {...current?.cookingTextColors, ...patch.cookingTextColors};
+    preferences.cookingTextColors = Object.fromEntries(Object.entries(colors).filter(([, color]) => color !== null));
+  }
+  if (Object.hasOwn(preferences, "favouriteRecipes")) {
+    const favourites = {...current?.favouriteRecipes, ...patch.favouriteRecipes};
+    preferences.favouriteRecipes = Object.fromEntries(Object.entries(favourites).filter(([, selected]) => selected));
+  }
+  if (Buffer.byteLength(json(preferences)) > maximumPreferencesBytes) {
+    throw failure(413, "preferencesTooLarge", "The account preferences are too large to save.");
+  }
+  return preferences;
+}
+
+async function transaction(pool, operation) {
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const value = await operation(client);
+    await client.query("COMMIT");
+    return value;
+  } catch (error) {
+    await client.query("ROLLBACK").catch(() => {});
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+async function catalogRow(queryable, lock = false) {
+  const {rows: [row]} = await queryable.query(lock
+    ? "SELECT revision::text, settings FROM cookbook_catalog WHERE singleton FOR UPDATE"
+    : "SELECT revision::text, settings FROM cookbook_catalog WHERE singleton");
+  if (!row) throw failure(503, "catalogUnavailable", "The published cookbook is temporarily unavailable.");
+  return {...row, settings: normalizeSettings(row.settings)};
+}
+
+async function advanceCatalog(client, settings) {
+  const {rows: [row]} = settings === undefined
+    ? await client.query("UPDATE cookbook_catalog SET revision = revision + 1 WHERE singleton RETURNING revision::text")
+    : await client.query("UPDATE cookbook_catalog SET revision = revision + 1, settings = $1 WHERE singleton RETURNING revision::text",
+      [json(settings)]);
+  return row.revision;
+}
+
+async function recipeRow(queryable, id, subject = null) {
+  const {rows: [row]} = await queryable.query(
+    `SELECT r.*, v.stars AS my_rating
+     FROM cookbook_recipes r LEFT JOIN cookbook_ratings v
+       ON v.recipe_id = r.id AND v.voter_sub = $2 WHERE r.id = $1`,
+    [id, subject]
+  );
+  return row ?? null;
+}
+
+async function writeReceipt(queryable, actor, saveId) {
+  if (!saveId) return null;
+  const {rows: [row]} = await queryable.query(
+    "SELECT recipe_id, recipe_generation, operation, request_digest FROM cookbook_write_receipts WHERE actor_sub = $1 AND save_id = $2",
+    [actor.sub, saveId]
+  );
+  return row ?? null;
+}
+
+function validateSaveId(saveId) {
+  if (saveId != null && !token(saveId)) throw failure(400, "invalidSaveId", "The recipe request ID is invalid.");
+}
+
+function validateReceipt(receipt, id, operation, requestDigest) {
+  if (receipt.recipe_id !== id || receipt.operation !== operation ||
+      (requestDigest !== undefined && receipt.request_digest !== requestDigest)) {
+    throw failure(409, "saveIdConflict", "This request ID already belongs to a different recipe change.");
+  }
+}
+
+async function saveReceipt(client, actor, row, operation, saveId, requestDigest) {
+  if (!saveId) return;
+  await client.query(
+    `WITH expired AS (DELETE FROM cookbook_write_receipts WHERE created_at < now() - interval '30 days')
+     INSERT INTO cookbook_write_receipts
+       (actor_sub, save_id, recipe_id, recipe_generation, operation, request_digest) VALUES ($1, $2, $3, $4, $5, $6)`,
+    [actor.sub, saveId, row.id, row.creation_version, operation, requestDigest]
+  );
+}
+
+function configuredAdmin(identity, {adminSubjects = [], adminEmails = []} = {}) {
+  return adminSubjects.includes(identity.sub) ||
+    (identity.authoritative === true && adminEmails.some(email => email.toLowerCase() === identity.email.toLowerCase()));
+}
+
+async function activeReaders(queryable) {
+  const {rows} = await queryable.query(
+    `SELECT DISTINCT ON (value->'identity'->>'sub') value
+     FROM cookbook_auth_records
+     WHERE kind = 'session' AND expires_at > now() AND value->'identity' ? 'sub'
+     ORDER BY value->'identity'->>'sub', (value->>'signedInAt')::bigint DESC`
+  );
+  return rows.map(({value}) => value).filter(({identity}) => subjectId(identity?.sub) && emailAddress(identity.email));
+}
+
+function importRecipe(input, settings) {
+  if (!object(input)) throw invalidRecipe("Each imported recipe needs an ID and title.");
+  const recipe = recipeContent(input.id, input, settings, {importing: true});
+  const votes = Object.entries(object(input.ratings) ? input.ratings : {}).filter(([sub, stars]) => subjectId(sub) && star(stars));
+  const score = numeric(input.rating) && Number(input.rating) >= 0 && Number(input.rating) <= 5 ? Number(input.rating) : null;
+  const rawAuthor = text(input.author) ? input.author.trim().toLowerCase() : null;
+  const author = emailAddress(rawAuthor) ? rawAuthor : null;
+  return {
+    recipe,
+    creator: subjectId(input.creatorSub) ? input.creatorSub : null,
+    author,
+    legacyAuthorFallback: author !== null && !Object.hasOwn(input, "creatorSub") && input.allowLegacyAuthor !== false,
+    ownerSpecified: Object.hasOwn(input, "creatorSub") || Object.hasOwn(input, "author") || Object.hasOwn(input, "allowLegacyAuthor"),
+    votesSpecified: object(input.ratings),
+    votes,
+    legacyRating: votes.length ? null : score,
+    legacyCount: votes.length || score === null || !Number.isInteger(input.ratingCount) || input.ratingCount < 1 ||
+      input.ratingCount > 2147483647 ? 0 : input.ratingCount
+  };
+}
+
+export function createNeonStore(pool) {
+  async function manifest(knownRevision = null) {
+    const {rows: [row]} = await pool.query(
+      `SELECT revision::text, settings,
+          CASE WHEN revision::text = $1 THEN NULL ELSE
+            (SELECT COALESCE(jsonb_agg(jsonb_build_object('id', id, 'version', content_version::text) ORDER BY id),
+                             '[]'::jsonb) FROM cookbook_recipes) END AS entries
+       FROM cookbook_catalog WHERE singleton`,
+      [version(knownRevision) ? knownRevision : null]
+    );
+    if (!row) throw failure(503, "catalogUnavailable", "The published cookbook is temporarily unavailable.");
+    if (row.entries === null) return {revision: row.revision, unchanged: true};
+    return {...row, settings: normalizeSettings(row.settings)};
+  }
+
+  async function batch({revision, ids}) {
+    if (!version(revision) || !Array.isArray(ids) || ids.length > maximumBatchSize || !ids.every(validId)) {
+      throw failure(400, "invalidCatalogBatch", "Request up to 250 recipe IDs from a published cookbook manifest.");
+    }
+    const requested = [...new Set(ids)];
+    const {rows: [row]} = await pool.query(
+      `SELECT c.revision::text,
+           (SELECT COALESCE(jsonb_agg(to_jsonb(r) ORDER BY r.id), '[]'::jsonb)
+            FROM (SELECT id, content_version::text, content, legacy_rating, legacy_rating_count, vote_sum, vote_count
+                  FROM cookbook_recipes WHERE c.revision::text = $1 AND id = ANY($2::text[])) r) AS recipes
+       FROM cookbook_catalog c WHERE c.singleton`,
+      [revision, requested]
+    );
+    if (!row || row.revision !== revision || row.recipes.length !== requested.length) {
+      throw failure(409, "catalogChanged", "The published cookbook changed. Load its manifest again.");
+    }
+    return {revision: row.revision, recipes: row.recipes.map(recipe => viewRecipe(recipe))};
+  }
+
+  async function overlay(actor) {
+    requireActor(actor);
+    const {rows: [row]} = await pool.query(
+      `SELECT c.revision::text AS "catalogRevision",
+          CASE WHEN $2 = 'reader' THEN '[]'::jsonb ELSE
+            (SELECT COALESCE(jsonb_agg(id ORDER BY id), '[]'::jsonb)
+             FROM cookbook_recipes
+             WHERE $2 = 'admin' OR creator_sub = $1 OR
+               ($3 AND creator_sub IS NULL AND legacy_author_fallback AND author_email = $4)) END AS "editableIds",
+          (SELECT COALESCE(jsonb_object_agg(recipe_id, stars), '{}'::jsonb)
+           FROM cookbook_ratings WHERE voter_sub = $1) AS ratings,
+          CASE WHEN $2 = 'admin' THEN
+            (SELECT COALESCE(jsonb_object_agg(id, author_email), '{}'::jsonb)
+             FROM cookbook_recipes WHERE author_email IS NOT NULL) END AS authors
+       FROM cookbook_catalog c WHERE c.singleton`,
+      [actor.sub, actor.role, actor.authoritative === true, actor.email.toLowerCase()]
+    );
+    if (!row) throw failure(503, "catalogUnavailable", "The published cookbook is temporarily unavailable.");
+    const {authors, ...result} = row;
+    return {...result, drafts: [], ...(authors && {authors})};
+  }
+
+  async function assertRecipeWritable(actor, id, {contentVersion, creating = false, saveId} = {}) {
+    requireWriter(actor);
+    if (!validId(id)) throw invalidRecipe("A recipe needs a valid ID.");
+    validateSaveId(saveId);
+    const row = await recipeRow(pool, id);
+    const receipt = await writeReceipt(pool, actor, saveId);
+    if (receipt) {
+      validateReceipt(receipt, id, creating ? "create" : "update");
+      if (!row || row.creation_version !== receipt.recipe_generation) throw missingRecipe();
+      requireOwner(actor, row);
+      return;
+    }
+    if (creating) {
+      if (row) throw failure(409, "recipeAlreadyExists", "A recipe with this ID is already in the cookbook.");
+      return;
+    }
+    if (!row) throw missingRecipe();
+    requireOwner(actor, row);
+    expectVersion(row, contentVersion);
+  }
+
+  async function writeRecipe(actor, id, input, {contentVersion = input?.contentVersion, saveId} = {}, operation) {
+    requireWriter(actor);
+    if (!validId(id)) throw invalidRecipe("A recipe needs a valid ID.");
+    validateSaveId(saveId);
+    const requestDigest = saveId ? digest(json([input, contentVersion])) : null;
+    return transaction(pool, async client => {
+      const {settings} = await catalogRow(client, true);
+      await lockWriter(client, actor);
+      const receipt = await writeReceipt(client, actor, saveId);
+      const row = await recipeRow(client, id, actor.sub);
+      if (receipt) {
+        validateReceipt(receipt, id, operation, requestDigest);
+        if (!row || row.creation_version !== receipt.recipe_generation) throw missingRecipe();
+        requireOwner(actor, row);
+        return {recipe: viewRecipe(row, actor, row.my_rating)};
+      }
+      if (operation === "create") {
+        if (row) throw failure(409, "recipeAlreadyExists", "A recipe with this ID is already in the cookbook.");
+      } else {
+        if (!row) throw missingRecipe();
+        requireOwner(actor, row);
+        expectVersion(row, contentVersion);
+      }
+      const content = recipeContent(id, input, settings, {previous: row?.content, mayMarkHuman: actor.role === "admin"});
+      if (row && isDeepStrictEqual(row.content, content)) {
+        await saveReceipt(client, actor, row, operation, saveId, requestDigest);
+        return {recipe: viewRecipe(row, actor, row.my_rating)};
+      }
+      const revision = await advanceCatalog(client);
+      const {rows: [saved]} = row
+        ? await client.query(
+          "UPDATE cookbook_recipes SET content = $2, content_version = $3 WHERE id = $1 RETURNING *",
+          [id, json(content), revision]
+        )
+        : await client.query(
+          `INSERT INTO cookbook_recipes (id, content, creation_version, content_version, creator_sub, author_email)
+           VALUES ($1, $2, $3, $3, $4, $5) RETURNING *`,
+          [id, json(content), revision, actor.sub, actor.email]
+        );
+      await saveReceipt(client, actor, saved, operation, saveId, requestDigest);
+      return {recipe: viewRecipe(saved, actor, row?.my_rating)};
+    });
+  }
+
+  const createRecipe = (actor, input, options) => writeRecipe(actor, input?.id, input, options, "create");
+  const updateRecipe = (actor, id, input, options) => writeRecipe(actor, id, input, options, "update");
+
+  async function confirmSave(actor, id, saveId) {
+    requireWriter(actor);
+    if (!validId(id)) throw invalidRecipe("A recipe needs a valid ID.");
+    validateSaveId(saveId);
+    const receipt = await writeReceipt(pool, actor, saveId);
+    if (!receipt || receipt.recipe_id !== id || receipt.operation === "remove") return {recipe: null};
+    const row = await recipeRow(pool, id, actor.sub);
+    return {recipe: row?.creation_version === receipt.recipe_generation && mayModify(actor, row)
+      ? viewRecipe(row, actor, row.my_rating) : null};
+  }
+
+  async function removeRecipe(actor, id, {contentVersion, saveId} = {}) {
+    requireWriter(actor);
+    if (!validId(id)) throw invalidRecipe("A recipe needs a valid ID.");
+    validateSaveId(saveId);
+    const requestDigest = saveId ? digest(json([contentVersion])) : null;
+    return transaction(pool, async client => {
+      await catalogRow(client, true);
+      await lockWriter(client, actor);
+      const receipt = await writeReceipt(client, actor, saveId);
+      if (receipt) validateReceipt(receipt, id, "remove", requestDigest);
+      else {
+        const row = await recipeRow(client, id);
+        if (!row) throw missingRecipe();
+        requireOwner(actor, row);
+        expectVersion(row, contentVersion);
+        await client.query("DELETE FROM cookbook_recipes WHERE id = $1", [id]);
+        await advanceCatalog(client);
+        await saveReceipt(client, actor, row, "remove", saveId, requestDigest);
+      }
+      return {recipe: null, publishedChanged: true};
+    });
+  }
+
+  async function rateRecipe(actor, id, rating) {
+    requireWriter(actor);
+    if (!validId(id)) throw invalidRecipe("A recipe needs a valid ID.");
+    if (!star(rating)) throw invalidRecipe("Choose a whole number from 1 to 5 stars.");
+    return transaction(pool, async client => {
+      await catalogRow(client, true);
+      await lockWriter(client, actor);
+      const row = await recipeRow(client, id, actor.sub);
+      if (!row) throw missingRecipe();
+      if (row.my_rating === rating) return {recipe: viewRecipe(row, actor, rating)};
+      const revision = await advanceCatalog(client);
+      await client.query(
+        `INSERT INTO cookbook_ratings (recipe_id, voter_sub, stars) VALUES ($1, $2, $3)
+         ON CONFLICT (recipe_id, voter_sub) DO UPDATE SET stars = EXCLUDED.stars`,
+        [id, actor.sub, rating]
+      );
+      const {rows: [saved]} = await client.query(
+        `UPDATE cookbook_recipes SET vote_count = vote_count + $2, vote_sum = vote_sum + $3, content_version = $4
+         WHERE id = $1 RETURNING *`,
+        [id, row.my_rating == null ? 1 : 0, rating - (row.my_rating ?? 0), revision]
+      );
+      return {recipe: viewRecipe(saved, actor, rating)};
+    });
+  }
+
+  async function getSettings() {
+    return (await catalogRow(pool)).settings;
+  }
+
+  async function saveSettings(actor, {draft, baseline}) {
+    requireAdmin(actor);
+    const next = normalizeSettings(draft);
+    const before = normalizeSettings(baseline);
+    return transaction(pool, async client => {
+      const current = (await catalogRow(client, true)).settings;
+      if (!isDeepStrictEqual(current, before)) {
+        throw failure(409, "cookbookSettingsConflict", "The cookbook settings changed. Reload them before saving.");
+      }
+      if (!isDeepStrictEqual(current, next)) await advanceCatalog(client, next);
+      return next;
+    });
+  }
+
+  async function getPreferences(actor) {
+    requireActor(actor);
+    const {rows: [row]} = await pool.query(
+      `SELECT COALESCE((SELECT preferences FROM cookbook_preferences WHERE subject = $1),
+                       (SELECT preferences FROM cookbook_legacy_preferences WHERE subject_digest = $2)) AS preferences`,
+      [actor.sub, digest(actor.sub)]
+    );
+    return {preferences: row.preferences};
+  }
+
+  async function savePreferences(actor, {patch, initial}) {
+    requireActor(actor);
+    validatePreferences(patch);
+    if (initial !== undefined) validatePreferences(initial);
+    return transaction(pool, async client => {
+      await client.query("INSERT INTO cookbook_preferences (subject) VALUES ($1) ON CONFLICT DO NOTHING", [actor.sub]);
+      const {rows: [row]} = await client.query(
+        `SELECT COALESCE(account.preferences, legacy.preferences) AS preferences
+         FROM cookbook_preferences account
+         LEFT JOIN cookbook_legacy_preferences legacy ON legacy.subject_digest = $2
+         WHERE account.subject = $1 FOR UPDATE OF account`,
+        [actor.sub, digest(actor.sub)]
+      );
+      const preferences = mergePreferences(row.preferences ?? initial ?? {}, patch);
+      await client.query("UPDATE cookbook_preferences SET preferences = $2 WHERE subject = $1", [actor.sub, json(preferences)]);
+      return {preferences};
+    });
+  }
+
+  async function putAuthRecord(kind, key, value, expiresAt) {
+    await pool.query(
+      `WITH expired AS (DELETE FROM cookbook_auth_records WHERE expires_at <= now())
+       INSERT INTO cookbook_auth_records (kind, token_digest, value, expires_at) VALUES ($1, $2, $3, $4)`,
+      [kind, digest(key), json(value), new Date(expiresAt)]
+    );
+  }
+
+  async function getAuthRecord(kind, key) {
+    const {rows: [row]} = await pool.query(
+      "SELECT value FROM cookbook_auth_records WHERE kind = $1 AND token_digest = $2 AND expires_at > now()",
+      [kind, digest(key)]
+    );
+    return row?.value ?? null;
+  }
+
+  async function getSessionIdentity(key) {
+    const {rows: [row]} = await pool.query(
+      `SELECT records.value->'identity' AS identity, (member.subject IS NOT NULL) AS "isContributor"
+       FROM cookbook_auth_records records
+       LEFT JOIN cookbook_contributors member ON member.subject = records.value->'identity'->>'sub'
+       WHERE records.kind = 'session' AND records.token_digest = $1 AND records.expires_at > now()`,
+      [digest(key)]
+    );
+    return row ?? null;
+  }
+
+  async function consumeAuthRecord(kind, key) {
+    const {rows: [row]} = await pool.query(
+      "DELETE FROM cookbook_auth_records WHERE kind = $1 AND token_digest = $2 AND expires_at > now() RETURNING value",
+      [kind, digest(key)]
+    );
+    return row?.value ?? null;
+  }
+
+  async function deleteAuthRecord(kind, key) {
+    await pool.query("DELETE FROM cookbook_auth_records WHERE kind = $1 AND token_digest = $2", [kind, digest(key)]);
+  }
+
+  async function isContributor(subject) {
+    const {rowCount} = await pool.query("SELECT 1 FROM cookbook_contributors WHERE subject = $1", [subject]);
+    return rowCount > 0;
+  }
+
+  async function listContributors(actor, admins = {}) {
+    requireAdmin(actor, "contributorRosterAdminRequired");
+    const [{rows: members}, readers] = await Promise.all([
+      pool.query("SELECT subject, email, authoritative, joined_at FROM cookbook_contributors"),
+      activeReaders(pool)
+    ]);
+    const adminEmails = new Set([actor.email, ...(admins.adminEmails ?? [])]);
+    const contributors = members.map(({subject, email, authoritative, joined_at}) => {
+      const role = configuredAdmin({sub: subject, email, authoritative}, admins) || subject === actor.sub ? "admin" : "writer";
+      if (role === "admin") adminEmails.delete(email);
+      return {id: memberId(subject), email, joinedAt: new Date(joined_at).getTime(), role};
+    });
+    for (const email of adminEmails) contributors.push({email, role: "admin"});
+    contributors.sort((left, right) => left.email.localeCompare(right.email));
+    const memberSubjects = new Set(members.map(({subject}) => subject));
+    const signedInReaders = readers
+      .filter(({identity}) => identity.sub !== actor.sub && !memberSubjects.has(identity.sub) && !configuredAdmin(identity, admins))
+      .map(({identity, signedInAt}) => ({id: memberId(identity.sub), email: identity.email, signedInAt}))
+      .sort((left, right) => right.signedInAt - left.signedInAt || left.email.localeCompare(right.email));
+    return {contributors, signedInReaders};
+  }
+
+  async function setContributor(actor, id, enabled, admins = {}) {
+    requireAdmin(actor);
+    const missing = () => enabled
+      ? failure(404, "signedInReaderMissing", "This signed-in reader is no longer available. Refresh the list.")
+      : failure(404, "contributorMissing", "This contributor is no longer available.");
+    if (!token(id)) throw missing();
+    return transaction(pool, async client => {
+      await client.query("LOCK TABLE cookbook_contributors IN SHARE ROW EXCLUSIVE MODE");
+      const {rows: members} = await client.query("SELECT subject, email, authoritative FROM cookbook_contributors");
+      const member = members.find(({subject}) => memberId(subject) === id);
+      if (!enabled) {
+        if (!member) throw missing();
+        if (member.subject === actor.sub || configuredAdmin({...member, sub: member.subject}, admins)) {
+          throw failure(403, "configuredCookbookAdmin", "Manage configured cookbook admins in the backend.");
+        }
+        await client.query("DELETE FROM cookbook_contributors WHERE subject = $1", [member.subject]);
+        return {removed: true};
+      }
+      if (member) return {added: true};
+      const candidate = (await activeReaders(client)).find(({identity}) => memberId(identity.sub) === id)?.identity;
+      if (!candidate || candidate.sub === actor.sub || configuredAdmin(candidate, admins)) throw missing();
+      if (members.some(({email}) => email.toLowerCase() === candidate.email.toLowerCase())) {
+        throw failure(409, "contributorExists", "This email already belongs to a contributor.");
+      }
+      if (members.length >= maximumContributors) throw failure(409, "contributorCapacity", "The cookbook is at its contributor limit.");
+      await client.query("INSERT INTO cookbook_contributors (subject, email, authoritative) VALUES ($1, $2, $3)",
+        [candidate.sub, candidate.email, candidate.authoritative === true]);
+      return {added: true};
+    });
+  }
+
+  async function recordVisitor(id) {
+    if (!uuid(id)) {
+      throw failure(400, "invalidVisitor", "The visitor identifier is invalid.");
+    }
+    await pool.query("INSERT INTO cookbook_visitors (id) VALUES ($1) ON CONFLICT DO NOTHING", [id]);
+    return {recorded: true};
+  }
+
+  async function visitorStats(actor) {
+    requireAdmin(actor);
+    const {rows: [row]} = await pool.query("SELECT count(*)::text AS count FROM cookbook_visitors");
+    return {uniqueVisitors: Number(row.count)};
+  }
+
+  async function importCatalog({recipes, settings, contributors = [], preferences = [],
+    legacyPreferences = [], visitors = [], pendingDrafts = []}, {replace = false, dryRun = false} = {}) {
+    if (![recipes, contributors, preferences, legacyPreferences, visitors, pendingDrafts].every(Array.isArray)) {
+      throw failure(400, "invalidImport", "The import contains an invalid data list.");
+    }
+    if (pendingDrafts.length) {
+      throw failure(409, "pendingDraftImportRequired", "Resolve unpublished drafts on the source cookbook before switching storage.");
+    }
+    const importedSettings = settings === undefined ? defaultSettings : normalizeSettings(settings);
+    const entries = recipes.map(recipe => importRecipe(recipe, importedSettings));
+    const ids = entries.map(({recipe}) => recipe.id);
+    if (new Set(ids).size !== ids.length) throw failure(400, "duplicateRecipeId", "The import has duplicate recipe IDs.");
+    for (const contributor of contributors) {
+      if (!subjectId(contributor?.sub) || !emailAddress(contributor.email)) {
+        throw failure(400, "invalidImportContributor", "Each contributor needs a Google subject and email.");
+      }
+    }
+    if (new Set(contributors.map(({sub}) => sub)).size !== contributors.length ||
+        new Set(contributors.map(({email}) => email.toLowerCase())).size !== contributors.length) {
+      throw failure(400, "duplicateImportContributor", "The import contains a duplicate contributor account or email.");
+    }
+    const accountPreferences = preferences.map(entry => {
+      if (!subjectId(entry?.sub)) throw failure(400, "invalidImportPreferences", "Saved preferences need a Google subject.");
+      validatePreferences(entry.preferences);
+      return {sub: entry.sub, preferences: mergePreferences({}, entry.preferences)};
+    });
+    if (new Set(accountPreferences.map(({sub}) => sub)).size !== accountPreferences.length) {
+      throw failure(400, "duplicateImportPreferences", "The import contains duplicate account preference files.");
+    }
+    const digestPreferences = legacyPreferences.map(entry => {
+      if (typeof entry?.subjectDigest !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(entry.subjectDigest)) {
+        throw failure(400, "invalidImportPreferences", "Saved preferences need a valid account digest.");
+      }
+      validatePreferences(entry.preferences);
+      return {subjectDigest: entry.subjectDigest, preferences: mergePreferences({}, entry.preferences)};
+    });
+    if (new Set(digestPreferences.map(entry => entry.subjectDigest)).size !== digestPreferences.length) {
+      throw failure(400, "duplicateImportPreferences", "The import contains duplicate account preference files.");
+    }
+    if (!visitors.every(uuid)) throw failure(400, "invalidImportVisitors", "The import contains an invalid visitor ID.");
+    const visitorIds = [...new Set(visitors.map(id => id.toLowerCase()))];
+    const counts = {recipes: entries.length, contributors: contributors.length, preferences: accountPreferences.length,
+      legacyPreferences: digestPreferences.length, visitors: visitorIds.length};
+    if (dryRun) return {...counts, dryRun: true};
+    return transaction(pool, async client => {
+      const current = await catalogRow(client, true);
+      const {rows: saved} = await client.query("SELECT id FROM cookbook_recipes WHERE id = ANY($1::text[])", [ids]);
+      const existing = new Set(saved.map(({id}) => id));
+      const selected = entries.filter(({recipe}) => replace || !existing.has(recipe.id));
+      const nextSettings = settings !== undefined && (replace || current.revision === "1") ? importedSettings : current.settings;
+      const catalogChanged = selected.length || !isDeepStrictEqual(current.settings, nextSettings);
+      const revision = catalogChanged ? await advanceCatalog(client, nextSettings) : current.revision;
+      for (const entry of selected) {
+        const {recipe, creator, author, ownerSpecified, legacyAuthorFallback, votesSpecified, votes, legacyRating, legacyCount} = entry;
+        const voteSum = votes.reduce((sum, [, stars]) => sum + stars, 0);
+        await client.query(
+          `INSERT INTO cookbook_recipes
+             (id, content, creation_version, content_version, creator_sub, author_email, legacy_author_fallback,
+              vote_count, vote_sum, legacy_rating, legacy_rating_count)
+           VALUES ($1, $2, $3, $3, $4, $5, $6, $7, $8, $9, $10)
+           ON CONFLICT (id) DO UPDATE SET content = EXCLUDED.content, content_version = EXCLUDED.content_version,
+             creator_sub = CASE WHEN $11 THEN EXCLUDED.creator_sub ELSE cookbook_recipes.creator_sub END,
+             author_email = CASE WHEN $11 THEN EXCLUDED.author_email ELSE cookbook_recipes.author_email END,
+             legacy_author_fallback = CASE WHEN $11 THEN EXCLUDED.legacy_author_fallback ELSE cookbook_recipes.legacy_author_fallback END,
+             vote_count = CASE WHEN $12 THEN EXCLUDED.vote_count ELSE cookbook_recipes.vote_count END,
+             vote_sum = CASE WHEN $12 THEN EXCLUDED.vote_sum ELSE cookbook_recipes.vote_sum END,
+             legacy_rating = CASE WHEN $12 OR cookbook_recipes.vote_count = 0
+               THEN EXCLUDED.legacy_rating ELSE cookbook_recipes.legacy_rating END,
+             legacy_rating_count = CASE WHEN $12 OR cookbook_recipes.vote_count = 0
+               THEN EXCLUDED.legacy_rating_count ELSE cookbook_recipes.legacy_rating_count END`,
+          [recipe.id, json(recipe), revision, creator, author, legacyAuthorFallback, votes.length, voteSum,
+            legacyRating, legacyCount, ownerSpecified, votesSpecified]
+        );
+        if (votesSpecified) await client.query("DELETE FROM cookbook_ratings WHERE recipe_id = $1", [recipe.id]);
+        if (votes.length) {
+          await client.query(
+            `INSERT INTO cookbook_ratings (recipe_id, voter_sub, stars)
+             SELECT $1, voter, stars FROM unnest($2::text[], $3::smallint[]) AS vote(voter, stars)`,
+            [recipe.id, votes.map(([voter]) => voter), votes.map(([, stars]) => stars)]
+          );
+        }
+      }
+      const contributorConflict = replace
+        ? `UPDATE SET email = EXCLUDED.email, authoritative = EXCLUDED.authoritative,
+                      joined_at = COALESCE($4, cookbook_contributors.joined_at)`
+        : "NOTHING";
+      for (const {sub, email, authoritative, joinedAt} of contributors) {
+        await client.query(
+          `INSERT INTO cookbook_contributors (subject, email, authoritative, joined_at)
+           VALUES ($1, $2, $3, COALESCE($4, now())) ON CONFLICT (subject) DO ${contributorConflict}`,
+          [sub, email.toLowerCase(), authoritative === true, Number.isFinite(joinedAt) ? new Date(joinedAt) : null]
+        );
+      }
+      for (const {sub, preferences} of accountPreferences) {
+        await client.query(
+          "INSERT INTO cookbook_preferences (subject, preferences) VALUES ($1, $2) ON CONFLICT DO NOTHING",
+          [sub, json(preferences)]
+        );
+      }
+      for (const {subjectDigest, preferences} of digestPreferences) {
+        await client.query(
+          `INSERT INTO cookbook_legacy_preferences (subject_digest, preferences) VALUES ($1, $2)
+           ON CONFLICT (subject_digest) DO ${replace ? "UPDATE SET preferences = EXCLUDED.preferences" : "NOTHING"}`,
+          [subjectDigest, json(preferences)]
+        );
+      }
+      if (visitorIds.length) {
+        await client.query(
+          "INSERT INTO cookbook_visitors (id) SELECT id FROM unnest($1::uuid[]) AS entries(id) ON CONFLICT DO NOTHING",
+          [visitorIds]
+        );
+      }
+      const inserted = selected.filter(({recipe}) => !existing.has(recipe.id)).length;
+      return {...counts, revision, inserted, updated: selected.length - inserted, dryRun: false};
+    });
+  }
+
+  return {
+    manifest, batch, overlay, getSettings, saveSettings, getPreferences, savePreferences,
+    assertRecipeWritable, createRecipe, updateRecipe, removeRecipe, confirmSave, rateRecipe,
+    putAuthRecord, getAuthRecord, getSessionIdentity, consumeAuthRecord, deleteAuthRecord, isContributor, listContributors, setContributor,
+    recordVisitor, visitorStats, importCatalog
+  };
+}

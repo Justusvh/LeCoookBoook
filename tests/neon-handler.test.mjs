@@ -1,0 +1,202 @@
+import assert from "node:assert/strict";
+import {createHash, generateKeyPairSync, randomBytes, sign} from "node:crypto";
+import {test} from "node:test";
+import {createNeonHandler} from "../neon/handler.mjs";
+
+const frontendURL = "https://cook.example/recipes/";
+const frontendOrigin = new URL(frontendURL).origin;
+const backendOrigin = "https://cook-api.example";
+const googleClientId = "cookbook.apps.googleusercontent.com";
+const googleClientSecret = "fixture-secret";
+const {privateKey, publicKey} = generateKeyPairSync("rsa", {modulusLength:2048});
+const googleKey = {...publicKey.export({format:"jwk"}), alg:"RS256", use:"sig", kid:"cookbook-test"};
+
+function googleToken(nonce, now) {
+  const iat = Math.floor(now / 1000);
+  const claims = {
+    iss:"https://accounts.google.com", aud:googleClientId, nonce, sub:"google-user-42",
+    email:"Cook@Gmail.com", email_verified:true, iat, exp:iat + 1800
+  };
+  const encode = object => Buffer.from(JSON.stringify(object)).toString("base64url");
+  const token = `${encode({alg:"RS256", kid:googleKey.kid})}.${encode(claims)}`;
+  return `${token}.${sign("RSA-SHA256", Buffer.from(token), privateKey).toString("base64url")}`;
+}
+
+function fixture(overrides = {}) {
+  let time = Date.now();
+  const records = new Map(), contributors = new Set(), calls = [];
+  const keyFor = (kind, key) => `${kind}:${key}`;
+  const recordFor = (kind, key) => {
+    const record = records.get(keyFor(kind, key));
+    return record?.expiresAt > time ? record.value : null;
+  };
+  const store = {
+    async putAuthRecord(kind, key, value, expiresAt) { records.set(keyFor(kind, key), {value, expiresAt}); },
+    async getAuthRecord(kind, key) { return recordFor(kind, key); },
+    async getSessionIdentity(key) {
+      const session = recordFor("session", key);
+      return session && {identity:session.identity, isContributor:contributors.has(session.identity.sub)};
+    },
+    async consumeAuthRecord(kind, key) {
+      const value = recordFor(kind, key);
+      records.delete(keyFor(kind, key));
+      return value;
+    },
+    async deleteAuthRecord(kind, key) { records.delete(keyFor(kind, key)); },
+    async isContributor(subject) { return contributors.has(subject); },
+    async manifest(knownRevision) {
+      calls.push(["manifest"]);
+      if (knownRevision === "7") return {revision:"7", unchanged:true};
+      return {revision:"7", settings:{}, entries:[{id:"soup",version:"2"}]};
+    },
+    async batch({revision, ids}) {
+      calls.push(["batch", ids]);
+      if (revision !== "7") throw Object.assign(new Error("Reload the catalog."), {status:409, reason:"catalogChanged"});
+      return {revision, recipes:[{id:"soup", canModify:false, contentVersion:"2"}]};
+    },
+    async overlay(actor) {
+      calls.push(["overlay", actor.sub]);
+      return {catalogRevision:"7", editableIds:[], drafts:[], ratings:{}};
+    },
+    async getPreferences(actor) {
+      calls.push(["preferences", actor.sub]);
+      return {preferences:{defaultServings:actor.sub === "google-user-42" ? 4 : 2}};
+    },
+    async assertRecipeWritable(actor, id, options) {
+      calls.push(["check", actor.sub, id, options]);
+      if (id !== "soup") throw Object.assign(new Error("Only the recipe author can edit it."), {status:403, reason:"notOwner"});
+    },
+    async updateRecipe(actor, id, recipe, options) {
+      calls.push(["update", actor.sub, id, recipe, options]);
+      return {recipe:{...recipe, id, contentVersion:"3"}};
+    }
+  };
+  function makeHandler(options = {}) {
+    return createNeonHandler({
+      frontendURL, backendOrigin, googleClientId, googleClientSecret, store, now:() => time,
+      async fetchImpl(url, init) {
+        if (url === "https://www.googleapis.com/oauth2/v3/certs") return Response.json({keys:[googleKey]});
+        assert.equal(url, "https://oauth2.googleapis.com/token");
+        assert.equal(init.body.get("redirect_uri"), `${backendOrigin}/auth/callback`);
+        calls.push(["google", init.body.get("code")]);
+        return Response.json({id_token:googleToken(init.body.get("code"), time)});
+      },
+      ...overrides, ...options
+    });
+  }
+  return {makeHandler, records, contributors, calls, advance:milliseconds => { time += milliseconds; }};
+}
+
+function request(path, {method = "GET", body, token, origin = frontendOrigin, headers} = {}) {
+  const requestHeaders = new Headers(headers);
+  if (origin) requestHeaders.set("Origin", origin);
+  if (token) requestHeaders.set("Authorization", `Bearer ${token}`);
+  if (body !== undefined) requestHeaders.set("Content-Type", "application/json");
+  return new Request(new URL(path, backendOrigin), {
+    method, headers:requestHeaders, body:body === undefined ? undefined : JSON.stringify(body)
+  });
+}
+
+async function handoff(makeHandler) {
+  const verifier = randomBytes(32).toString("base64url");
+  const challenge = createHash("sha256").update(verifier).digest("base64url");
+  const initiated = await makeHandler()(request(`/auth/start?challenge=${challenge}`, {origin:null}));
+  assert.equal(initiated.status, 303);
+  const google = new URL(initiated.headers.get("location"));
+  assert.equal(google.origin, "https://accounts.google.com");
+  assert.equal(google.searchParams.get("scope"), "openid email profile");
+  const callbackPath = "/auth/callback?" + new URLSearchParams({
+    state:google.searchParams.get("state"), code:google.searchParams.get("nonce")
+  });
+  const callback = await makeHandler()(request(callbackPath, {origin:null}));
+  assert.equal(callback.status, 303);
+  const location = new URL(callback.headers.get("location"));
+  assert.equal(location.origin + location.pathname, frontendURL);
+  const code = new URLSearchParams(location.hash.slice(1)).get("auth");
+  assert.ok(code);
+  return {code, verifier, callbackPath};
+}
+
+test("public catalog works without Google credentials and preserves revision conflicts", async () => {
+  const {makeHandler} = fixture({googleClientId:"", googleClientSecret:""});
+  const handler = makeHandler();
+  const manifest = await handler(request("/api/catalog/manifest"));
+  assert.equal(manifest.status, 200);
+  assert.equal(manifest.headers.get("access-control-allow-origin"), frontendOrigin);
+  assert.deepEqual(await manifest.json(), {revision:"7", settings:{}, entries:[{id:"soup",version:"2"}]});
+  const unchanged = await handler(request("/api/catalog/manifest?revision=7"));
+  assert.deepEqual(await unchanged.json(), {revision:"7", unchanged:true});
+  const batch = await handler(request("/api/catalog/batch", {method:"POST", body:{revision:"7", ids:["soup"]}}));
+  assert.deepEqual(await batch.json(), {revision:"7", recipes:[{id:"soup", canModify:false, contentVersion:"2"}]});
+  const stale = await handler(request("/api/catalog/batch", {method:"POST", body:{revision:"6", ids:["soup"]}}));
+  assert.equal(stale.status, 409);
+  assert.equal((await stale.json()).reason, "catalogChanged");
+  const start = await handler(request("/auth/start", {origin:null}));
+  assert.equal(start.status, 503);
+  assert.equal((await start.json()).reason, "signInUnavailable");
+  const denied = await handler(request("/api/catalog/manifest", {origin:"https://different.example"}));
+  assert.equal(denied.status, 403);
+  assert.equal(denied.headers.get("access-control-allow-origin"), null);
+});
+
+test("Google login is single-use across handlers and checks current roles without loading a catalog", async () => {
+  const {makeHandler, records, calls, contributors} = fixture();
+  const {code, verifier, callbackPath} = await handoff(makeHandler);
+  const replay = await makeHandler()(request(callbackPath, {origin:null}));
+  assert.equal(new URL(replay.headers.get("location")).hash, "#auth_error=invalid_state");
+  const wrong = await makeHandler()(request("/auth/exchange", {method:"POST", body:{code, verifier:"x".repeat(43)}}));
+  assert.equal(wrong.status, 400);
+
+  const exchange = () => makeHandler()(request("/auth/exchange", {method:"POST", body:{code, verifier}}));
+  const results = await Promise.all([exchange(), exchange()]);
+  assert.deepEqual(results.map(({status}) => status).sort(), [200,400]);
+  const {token, actor} = await results.find(result => result.ok).json();
+  assert.deepEqual(actor, {sub:"google-user-42", email:"cook@gmail.com", role:"reader"});
+  assert.equal(records.has(`session:${token}`), false);
+  assert.equal((await makeHandler()(request("/api/session", {token}))).headers.get("cache-control"), "no-store");
+  contributors.add(actor.sub);
+  const updated = await makeHandler()(request("/api/session", {token}));
+  assert.equal((await updated.json()).actor.role, "writer");
+  assert.deepEqual(calls.map(([name]) => name), ["google"]);
+
+  const overlay = await makeHandler()(request("/api/overlay", {token}));
+  assert.equal((await overlay.json()).catalogRevision, "7");
+  const preferences = await makeHandler()(request("/api/preferences", {token}));
+  assert.deepEqual(await preferences.json(), {preferences:{defaultServings:4}});
+  const logout = await makeHandler()(request("/auth/logout", {method:"POST", token}));
+  assert.equal(logout.status, 204);
+  assert.equal((await makeHandler()(request("/api/session", {token}))).status, 401);
+});
+
+test("only contributors can send media writes, and ownership is checked before uploading", async () => {
+  const steps = [];
+  const {makeHandler, contributors, calls} = fixture({
+    media:{async savePhotos(recipe, {recipeId}) {
+      steps.push(recipeId);
+      assert.equal(calls.at(-1)[0], "check");
+      return {...recipe, image_paths:["https://photos.example/soup.webp"]};
+    }}
+  });
+  const {code, verifier} = await handoff(makeHandler);
+  const signedIn = await makeHandler()(request("/auth/exchange", {method:"POST", body:{code, verifier}}));
+  const {token, actor} = await signedIn.json();
+  const body = {id:"soup", title:"Soup", saveId:randomBytes(16).toString("hex"), contentVersion:"2",
+    image_paths:["data:image/webp;base64,ZW1wdHk="]};
+  const update = () => request("/api/recipes/soup", {method:"PUT", body, token});
+  const reader = await makeHandler()(update());
+  assert.equal(reader.status, 403);
+  assert.deepEqual(steps, []);
+  contributors.add(actor.sub);
+  const preview = await makeHandler({readOnly:true})(update());
+  assert.equal(preview.status, 503);
+  assert.deepEqual(steps, []);
+  const otherRecipe = await makeHandler()(request("/api/recipes/salad", {method:"PUT", body:{...body, id:"salad"}, token}));
+  assert.equal(otherRecipe.status, 403);
+  assert.deepEqual(steps, []);
+  const ok = await makeHandler()(update());
+  assert.equal(ok.status, 200);
+  assert.deepEqual((await ok.json()).image_paths, ["https://photos.example/soup.webp"]);
+  assert.deepEqual(steps, ["soup"]);
+  assert.deepEqual(calls.at(-1).slice(0, 3), ["update", actor.sub, "soup"]);
+  assert.deepEqual(calls.at(-1).at(-1), {contentVersion:"2", saveId:body.saveId});
+});

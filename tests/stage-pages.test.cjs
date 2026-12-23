@@ -113,3 +113,36 @@ test("the Apps Script build configures the live endpoint without staging recipes
   assert.throws(() => stagePages({output:join(folder, "developer"), appsScriptURL:appsScriptURL.replace("/exec", "/dev")}), /ending in \/exec/);
   assert.throws(() => stagePages({output:join(folder, "mixed"), appsScriptURL, backendOrigin:"https://api.example.com"}), /one cookbook service/);
 });
+
+test("the Neon preview uses only the configured Neon backend", t => {
+  const folder = fixture(t);
+  const output = stagePages({output:join(folder,"neon"),neonBackendURL:"https://preview.example.com/"});
+  const settings = config(output);
+  assert.equal(settings.neonBackendUrl,"https://preview.example.com");
+  for (const field of ["appsScriptUrl","googleAuthBackendUrl","googleDriveFolderId","googleOAuthClientId","googleOAuthRedirectUri"]) {
+    assert.equal(settings[field],"");
+  }
+  assert.throws(()=>stagePages({output:join(folder,"mixed"),neonBackendURL:"https://preview.example.com",
+    appsScriptURL:"https://script.google.com/macros/s/test-deployment/exec"}),/one cookbook service/);
+});
+
+test("the Pages CLI keeps the previous Apps Script URL as a local favourite scope only", t => {
+  const folder=fixture(t);
+  const out=join(folder,"cutover");
+  const previousAppsScriptURL="https://script.google.com/macros/s/test-deployment/exec";
+  const neonBackendURL="https://cookbook-api.neon.example";
+  const result=spawnSync(process.execPath,[join(root,"scripts","stage-pages.cjs"),out,
+    "--neon-backend-url",neonBackendURL,"--previous-apps-script-url",previousAppsScriptURL],{encoding:"utf8"});
+  assert.equal(result.status,0,result.stderr);
+  assert.equal(config(out).previousAppsScript,previousAppsScriptURL);
+  assert.equal(config(out).appsScriptUrl,"");
+  assert.equal(config(out).neonBackendUrl,neonBackendURL);
+  assert.throws(()=>stagePages({output:join(folder,"no-neon"),previousAppsScriptURL}),/requires a Neon backend/);
+  assert.throws(()=>stagePages({output:join(folder,"invalid"),neonBackendURL,
+    previousAppsScriptURL:previousAppsScriptURL.replace("/exec","/dev")}),/ending in \/exec/);
+
+  const rollback=stagePages({root:out,output:join(folder,"rollback"),appsScriptURL:previousAppsScriptURL});
+  assert.equal(config(rollback).previousAppsScript,"");
+  assert.equal(config(rollback).neonBackendUrl,"");
+  assert.equal(config(rollback).appsScriptUrl,previousAppsScriptURL);
+});

@@ -24,8 +24,8 @@ function samples() {
     recipe("vegan-dinner",{origin:"France",meat_type:"Vegan"})
   ];
 }
-function dashboard(recipes = samples(), config, {deviceOnlyIds = []} = {}) {
-  const nodes = new Map(),storage = new Map();
+function dashboard(recipes = samples(), config, {deviceOnlyIds = [],storage = new Map()} = {}) {
+  const nodes = new Map();
   const deviceOnly=new Set(deviceOnlyIds);
   const instructions=[];
   const favouriteButtons=[];
@@ -53,7 +53,7 @@ function dashboard(recipes = samples(), config, {deviceOnlyIds = []} = {}) {
   const api = runInNewContext(`${dependencies}\n${instrumented}\nApp;`,{
     document,window:{LECOOOKBOOOK_CONFIG:config,addEventListener(){}},location:{hash:"#/"},history:{state:null},Intl,
     localStorage:{getItem:key=>storage.get(key)??null,setItem:(key,value)=>storage.set(key,value)},
-    RecipePhotos:{cover:()=>"",deferredCover:()=>"",bindArtwork(){}},
+    RecipePhotos:{cover:recipe=>recipe.image_paths?.[0]||"",thumbnail:recipe=>recipe.coverThumbnail||"",deferredCover:()=>"",bindArtwork(){}},
     RecipeService:{
       canModifyRecipe:recipe=>!config?.appsScriptUrl||(canCreateRecipe()&&recipe.canModify===true),
       canRateRecipe:canCreateRecipe,canCreateRecipe,canManageCookbook:()=>session?.actor.role==="admin",
@@ -793,4 +793,33 @@ test("custom categories are escaped and uncategorized recipes remain selectable"
   page.select("category",category,false);
   page.select("category","Uncategorized");
   assert.deepEqual(page.ids(),["legacy"]);
+});
+
+test("Neon uses a lazy thumbnail on the dashboard and the full image on the recipe page",()=>{
+  const entry=recipe("soup",{coverThumbnail:"https://photos.example/cover.webp",image_paths:["https://photos.example/full.webp"]});
+  const page=dashboard([entry],{neonBackendUrl:"https://cookbook-api.neon.example"});
+  const home=page.render();
+  assert.match(home,/src="https:\/\/photos\.example\/cover\.webp"[^>]+width="384" height="288" loading="lazy"/);
+  assert.doesNotMatch(home,/full\.webp/);
+  const detail=page.detail("soup");
+  assert.match(detail,/src="https:\/\/photos\.example\/full\.webp"/);
+  assert.doesNotMatch(detail,/cover\.webp/);
+});
+
+test("signed-out favourites share the old cookbook scope through Neon cutover and rollback",()=>{
+  const storage=new Map();
+  const entries=[recipe("soup"),recipe("bread")];
+  const appsScriptUrl="https://script.google.com/macros/s/test-deployment/exec";
+  const previous=dashboard(entries,{appsScriptUrl},{storage});
+  previous.toggleFavourite("soup");
+  const neon=dashboard(entries,{
+    neonBackendUrl:"https://cookbook-api.neon.example",previousAppsScript:appsScriptUrl
+  },{storage});
+  assert.match(neon.render(),/data-favourite-recipe="soup"[^>]+aria-pressed="true"/);
+  neon.toggleFavourite("bread");
+
+  const restored=dashboard(entries,{appsScriptUrl},{storage});
+  assert.match(restored.render(),/data-favourite-recipe="bread"[^>]+aria-pressed="true"/);
+  const separate=dashboard(entries,{neonBackendUrl:"https://preview-api.neon.example"},{storage});
+  assert.match(separate.render(),/data-favourite-recipe="soup"[^>]+aria-pressed="false"/);
 });

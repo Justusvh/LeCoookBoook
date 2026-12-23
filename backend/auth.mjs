@@ -119,20 +119,13 @@ function authorizationToken(header) {
   return typeof header === "string" ? /^Bearer ([A-Za-z0-9_-]{43})$/i.exec(header)?.[1] : undefined;
 }
 
-export function createAuth({googleClientId, googleClientSecret, backendOrigin, frontendURL,
-  adminEmails = [], writerEmails = [], adminSubjects = [], writerSubjects = [], fetchImpl = fetch, now = Date.now}) {
+export function createGoogleSignIn({googleClientId, googleClientSecret, backendOrigin, frontendURL,
+  fetchImpl = fetch, now = Date.now}) {
   if (!googleClientId || !googleClientSecret) throw new TypeError("Google identity client ID and secret are required.");
   const backend = configuredURL(backendOrigin, "Backend origin");
   if (backend.pathname !== "/") throw new TypeError("Backend origin must not contain a path.");
   const frontend = configuredURL(frontendURL, "Frontend URL");
   const redirectURI = new URL("/auth/callback", backend).href;
-  const adminEmailSet = new Set(adminEmails.map(email => email.trim().toLowerCase()));
-  const writerEmailSet = new Set(writerEmails.map(email => email.trim().toLowerCase()));
-  const adminSubjectSet = new Set(adminSubjects);
-  const writerSubjectSet = new Set(writerSubjects);
-  const states = expiringRecords(now, 1024);
-  const handoffs = expiringRecords(now, 1024);
-  const sessions = expiringRecords(now, 4096);
   const keyFor = remoteGoogleKeys(fetchImpl, now);
 
   function redirectToFrontend(key, value) {
@@ -146,7 +139,6 @@ export function createAuth({googleClientId, googleClientSecret, backendOrigin, f
       throw authError(400, "invalidSignIn", "Start Google sign-in from the cookbook and try again.");
     }
     const state = secret(), nonce = secret(), pkceVerifier = secret();
-    states.set(state, { challenge, nonce, pkceVerifier }, now() + stateLifetime);
     const url = new URL(oauthURL);
     url.search = new URLSearchParams({
       client_id: googleClientId,
@@ -161,17 +153,14 @@ export function createAuth({googleClientId, googleClientSecret, backendOrigin, f
       code_challenge_method: "S256",
       code_challenge: challengeFor(pkceVerifier)
     }).toString();
-    return url.href;
+    return {state, attempt:{challenge, nonce, pkceVerifier}, url:url.href};
   }
 
-  async function callback(params) {
-    const state = params.get("state");
-    const attempt = states.get(state);
-    if (!attempt) return redirectToFrontend("auth_error", "invalid_state");
-    states.delete(state);
-    if (params.get("error") === "access_denied") return redirectToFrontend("auth_error", "denied");
+  async function finish(params, attempt) {
+    if (!attempt) return {error:"invalid_state"};
+    if (params.get("error") === "access_denied") return {error:"denied"};
     const code = params.get("code");
-    if (params.has("error") || !code || code.length > 2048) return redirectToFrontend("auth_error", "google_error");
+    if (params.has("error") || !code || code.length > 2048) return {error:"google_error"};
 
     try {
       const response = await fetchImpl(tokenURL, {
@@ -183,29 +172,64 @@ export function createAuth({googleClientId, googleClientSecret, backendOrigin, f
         signal: AbortSignal.timeout(10_000),
         redirect: "error"
       });
-      if (!response.ok) return redirectToFrontend("auth_error", "google_error");
+      if (!response.ok) return {error:"google_error"};
       const { id_token: idToken } = await response.json();
       const identity = await verifyIdentity(idToken, attempt, googleClientId, keyFor, now);
       const email = identity.email.toLowerCase();
       // Google is authoritative for Gmail and Google Workspace addresses. An external
       // mailbox can be reassigned without re-verifying the associated Google Account.
       const authoritative = email.endsWith("@gmail.com") || (typeof identity.hd === "string" && Boolean(identity.hd));
-      const admin = adminSubjectSet.has(identity.sub) || (authoritative && adminEmailSet.has(email));
-      const writer = writerSubjectSet.has(identity.sub) || (authoritative && writerEmailSet.has(email));
-      const actor = Object.freeze({ sub: identity.sub, email, role: admin ? "admin" : writer ? "writer" : "reader" });
-      const handoff = secret();
-      handoffs.set(handoff, { actor, challenge: attempt.challenge }, now() + handoffLifetime);
-      return redirectToFrontend("auth", handoff);
+      return {identity:{sub:identity.sub, email, authoritative}};
     } catch (error) {
-      return redirectToFrontend("auth_error", error?.reason === "identityUnverified" ? "unverified_identity" : "google_unavailable");
+      return {error:error?.reason === "identityUnverified" ? "unverified_identity" : "google_unavailable"};
     }
+  }
+
+  return {start, finish, redirectToFrontend};
+}
+
+export function verifyHandoffChallenge(challenge, verifier) {
+  return typeof challenge === "string" && secretPattern.test(challenge) &&
+    typeof verifier === "string" && verifierPattern.test(verifier) &&
+    timingSafeEqual(Buffer.from(challenge), Buffer.from(challengeFor(verifier)));
+}
+
+export function createAuth({adminEmails = [], writerEmails = [], adminSubjects = [], writerSubjects = [],
+  now = Date.now, ...options}) {
+  const google = createGoogleSignIn({...options, now});
+  const adminEmailSet = new Set(adminEmails.map(email => email.trim().toLowerCase()));
+  const writerEmailSet = new Set(writerEmails.map(email => email.trim().toLowerCase()));
+  const adminSubjectSet = new Set(adminSubjects);
+  const writerSubjectSet = new Set(writerSubjects);
+  const states = expiringRecords(now, 1024);
+  const handoffs = expiringRecords(now, 1024);
+  const sessions = expiringRecords(now, 4096);
+
+  function start(challenge) {
+    const {state, attempt, url} = google.start(challenge);
+    states.set(state, attempt, now() + stateLifetime);
+    return url;
+  }
+
+  async function callback(params) {
+    const state = params.get("state");
+    const attempt = states.get(state);
+    states.delete(state);
+    const {identity, error} = await google.finish(params, attempt);
+    if (error) return google.redirectToFrontend("auth_error", error);
+    const {sub, email, authoritative} = identity;
+    const admin = adminSubjectSet.has(sub) || (authoritative && adminEmailSet.has(email));
+    const writer = writerSubjectSet.has(sub) || (authoritative && writerEmailSet.has(email));
+    const actor = Object.freeze({sub, email, role:admin ? "admin" : writer ? "writer" : "reader"});
+    const handoff = secret();
+    handoffs.set(handoff, {actor, challenge:attempt.challenge}, now() + handoffLifetime);
+    return google.redirectToFrontend("auth", handoff);
   }
 
   function exchange(payload) {
     const { code, verifier } = payload ?? {};
     const handoff = typeof code === "string" && secretPattern.test(code) ? handoffs.get(code) : undefined;
-    if (!handoff || typeof verifier !== "string" || !verifierPattern.test(verifier) ||
-      !timingSafeEqual(Buffer.from(handoff.challenge), Buffer.from(challengeFor(verifier)))) {
+    if (!verifyHandoffChallenge(handoff?.challenge, verifier)) {
       throw authError(400, "invalidSignIn", "Google sign-in expired or could not be verified. Start sign-in again from the cookbook.");
     }
     const token = secret();

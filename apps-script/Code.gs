@@ -2,6 +2,10 @@ const cookbookFrontendURLPattern = /^https:\/\/[a-z\d][a-z\d.-]*\.[a-z]{2,}\/(?:
 const cookbookDriveIdPattern = /^[A-Za-z0-9_-]+$/;
 const cookbookMaxRequestBytes = 24 * 1024 * 1024;
 const cookbookPublicRevisionProperty = "COOKBOOK_PUBLIC_REVISION";
+const cookbookCutoverWrites = new Set([
+  "recordVisitor", "savePreferences", "addContributor", "removeContributor", "create", "update",
+  "confirmSave", "rate", "remove", "settings", "publish"
+]);
 const cookbookCatalogCacheSeconds = 15 * 60;
 const cookbookCatalogChunkSize = 96 * 1024;
 const cookbookCatalogMaxChunks = 16;
@@ -17,6 +21,7 @@ function cookbookConfig_() {
     authKey:get("AUTH_KEY"),
     driveFolderId:get("DRIVE_FOLDER_ID"),
     draftsFolderId:get("DRAFTS_FOLDER_ID"),
+    cutoverReadOnly:get("CUTOVER_READ_ONLY") === "true",
     publicRevision:values[cookbookPublicRevisionProperty] || "initial",
     adminEmails:list("ADMIN_EMAILS"),
     adminSubjects:list("ADMIN_SUBJECTS")
@@ -249,8 +254,11 @@ function cookbookSessionBootstrap_(token, config) {
 
 function cookbookAction_(request, config) {
   const {action, token, id, recipe, name, saveId} = request;
+  if (config.cutoverReadOnly && cookbookCutoverWrites.has(action)) {
+    throw cookbookAuthError_(503, "cookbookReadOnly", "Cookbook edits are paused while we move to the new site. Please refresh before saving again.");
+  }
   switch (action) {
-    case "probe": return {ready:true};
+    case "probe": return {ready:true, ...(config.cutoverReadOnly && {writesPaused:true})};
     case "publicCatalog": return cookbookPublicCatalog_(config, request.snapshotVersion);
     case "publicImage": return AppsScriptDrive.exportPhoto(config, request.recipeId, name, request.key);
     case "recordVisitor": return AppsScriptDrive.recordVisitor(request.visitorId, config);
