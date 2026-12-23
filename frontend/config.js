@@ -4,6 +4,7 @@ window.LECOOOKBOOOK_CONFIG = Object.freeze({
   // Set to the HTTPS backend origin after the staged cookbook passes acceptance.
   googleAuthBackendUrl: "",
   neonBackendUrl: "",
+  previousAppsScript: "",
   privacyPolicyUrl: "",
   googleDriveFolderId: "1BoTSZ6XwGPpjOCdMK2wse8AXr8AdK8VU",
   googleOAuthClientId: "207510209047-g86ojfa9a30l8fqvpovd381h9iqel6kg.apps.googleusercontent.com",

@@ -2,6 +2,7 @@ const CookbookConnection = (() => {
   const HANDOFF_KEY = "lecoookboook.google-handoff.v1";
   const SESSION_KEY = "lecoookboook.cookbook-session.v1";
   const SCRIPT_SESSION_KEY = "lecoookboook.apps-script-session.v1";
+  const NEON_SESSION_KEY = "lecoookboook.neon-session.v1";
   const PUBLIC_CATALOG_KEY = "lecoookboook.live-public-catalog.v1";
   const NEON_CATALOG_KEY = "lecoookboook.neon-public-catalog.v1";
   const NEON_BATCH_LIMIT = 250;
@@ -112,11 +113,11 @@ const CookbookConnection = (() => {
 
   function load() {
     try {
-      const script = appsScriptMode();
-      const saved = JSON.parse(script ? localStorage.getItem(SCRIPT_SESSION_KEY) : sessionStorage.getItem(SESSION_KEY));
-      if (saved?.origin !== (script ? scriptURL() : backend()) || !validSession(saved)) return null;
-      if (script && saved.expiresAt <= Date.now()) {
-        localStorage.removeItem(SCRIPT_SESSION_KEY);
+      const {key, storage, persistent} = sessionSlot();
+      const saved = JSON.parse(storage.getItem(key));
+      if (saved?.origin !== sessionBackend() || !validSession(saved)) return null;
+      if (persistent && saved.expiresAt <= Date.now()) {
+        storage.removeItem(key);
         return null;
       }
       return saved;
@@ -126,9 +127,17 @@ const CookbookConnection = (() => {
   function clear(token) {
     if (token && load()?.token !== token) return;
     try {
-      if (appsScriptMode()) localStorage.removeItem(SCRIPT_SESSION_KEY);
-      else sessionStorage.removeItem(SESSION_KEY);
+      const {key, storage} = sessionSlot();
+      storage.removeItem(key);
     } catch {}
+  }
+
+  function sessionBackend() { return appsScriptMode() ? scriptURL() : backend(); }
+
+  function sessionSlot() {
+    const key = appsScriptMode() ? SCRIPT_SESSION_KEY : neonMode() ? NEON_SESSION_KEY : SESSION_KEY;
+    const persistent = key !== SESSION_KEY;
+    return {key, persistent, storage:persistent ? localStorage : sessionStorage};
   }
 
   function endpoint(path) {
@@ -473,11 +482,10 @@ const CookbookConnection = (() => {
     if (!validSession(session) || session.expiresAt <= Date.now()) {
       throw new Error("The cookbook server did not establish a sign-in session. Try again.");
     }
-    const script = appsScriptMode();
-    const saved = {...session, origin:script ? scriptURL() : backend()};
+    const saved = {...session, origin:sessionBackend()};
     try {
-      if (script) localStorage.setItem(SCRIPT_SESSION_KEY, JSON.stringify(saved));
-      else sessionStorage.setItem(SESSION_KEY, JSON.stringify(saved));
+      const {key, storage} = sessionSlot();
+      storage.setItem(key, JSON.stringify(saved));
     }
     catch { /* The active tab can still use the in-memory session. */ }
     return saved;

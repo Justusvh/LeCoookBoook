@@ -1,4 +1,6 @@
+import {readFile, writeFile} from "node:fs/promises";
 import {setTimeout as delay} from "node:timers/promises";
+import {parseArgs} from "node:util";
 import {createNeonPool} from "./database.mjs";
 import {createNeonPhotos} from "./photos.mjs";
 import {createNeonStore} from "./store.mjs";
@@ -32,7 +34,7 @@ async function readPublic(endpoint, request) {
   }
 }
 
-async function uploadRecipes({endpoint, recipes, assets, photoStore}) {
+async function uploadRecipes({endpoint, recipes, assets, photoStore, cachedPhotos}) {
   const byRecipe = new Map();
   const photos = new Map();
   for (const asset of assets) {
@@ -56,10 +58,16 @@ async function uploadRecipes({endpoint, recipes, assets, photoStore}) {
         }
         const asset = byRecipe.get(recipe.id)?.get(name);
         if (!asset?.key) throw new Error(`Missing public photo metadata for recipe ${recipe.id}.`);
+        const cached = cachedPhotos.get(asset.key);
+        if (cached && photoStore.coverFor(cached)) {
+          images.push(cached);
+          continue;
+        }
         if (!photos.has(asset.key)) {
           const task = readPublic(endpoint, {action:"publicImage", recipeId:recipe.id, name, key:asset.key}).then(async ({base64}) => {
             if (typeof base64 !== "string") throw new Error(`The public photo for ${recipe.id} has no image data.`);
             const url = await photoStore.publishPhoto(Buffer.from(base64, "base64"));
+            cachedPhotos.set(asset.key,url);
             preparedPhotos++;
             return url;
           });
@@ -84,32 +92,72 @@ async function uploadRecipes({endpoint, recipes, assets, photoStore}) {
 }
 
 async function main() {
-  const args = new Set(process.argv.slice(2));
-  if ([...args].some(arg => !["--dry-run", "--replace"].includes(arg))) {
-    throw new Error("Usage: node [--env-file=.env.local] neon/import-public.mjs [--dry-run] [--replace]");
-  }
+  const {values:args} = parseArgs({options:{"dry-run":{type:"boolean"}, replace:{type:"boolean"},
+    "owner-export":{type:"string"}, "photo-cache":{type:"string"}, "prepare-photos":{type:"boolean"}}});
   const endpoint = await sourceEndpoint();
-  const catalog = await readPublic(endpoint, {action:"publicCatalog", snapshotVersion:null});
-  if (!catalog.recipes?.length || !Array.isArray(catalog.assets) || !catalog.settings || !catalog.snapshotVersion) {
+  const live = await readPublic(endpoint, {action:"publicCatalog", snapshotVersion:null});
+  if (!live.recipes?.length || !Array.isArray(live.assets) || !live.settings || !live.snapshotVersion) {
     throw new Error("The public cookbook did not return a versioned catalog with recipes and photo metadata.");
   }
+  const owner = args["owner-export"] ? JSON.parse(await readFile(args["owner-export"],"utf8")) : null;
+  if (owner) {
+    const ids = new Set(owner.recipes?.map(({id}) => id));
+    if (owner.formatVersion !== 1 || owner.snapshotVersion !== live.snapshotVersion ||
+        !Array.isArray(owner.recipes) || owner.recipes.length !== live.recipes.length || ids.size !== live.recipes.length ||
+        live.recipes.some(({id}) => !ids.has(id))) {
+      throw new Error("The private export does not match the live recipe snapshot. Obtain a fresh export before importing.");
+    }
+    if (!Array.isArray(owner.contributors) || !Array.isArray(owner.legacyPreferences) ||
+        !Array.isArray(owner.pendingDrafts) || !Array.isArray(owner.visitors)) {
+      throw new Error("The owner export is missing account or draft records.");
+    }
+    if (owner.pendingDrafts.length) throw new Error(`The owner export contains ${owner.pendingDrafts.length} pending drafts. Resolve their migration before cutover.`);
+    console.log(`Owner export contains ${owner.contributors.length} contributors, ${owner.legacyPreferences.length} preference records, and ${owner.visitors.length} visitor IDs.`);
+  }
+  const catalog = owner ? {...live, recipes:owner.recipes} : live;
   console.log(`Public snapshot contains ${catalog.recipes.length} recipes and ${catalog.assets.length} photo references.`);
-  if (args.has("--dry-run")) return;
+  if (args["dry-run"]) return;
   const photoStore = createNeonPhotos();
-  if (!process.env.DATABASE_URL || !photoStore) throw new Error("Load database and storage credentials for the intended Neon branch.");
+  if (!photoStore) throw new Error("Load storage credentials for the intended Neon branch.");
+  const cachePath = args["photo-cache"];
+  const cachedPhotos = new Map();
+  if (cachePath) {
+    try {
+      const entries = JSON.parse(await readFile(cachePath,"utf8"));
+      for (const [key,url] of entries) if (typeof key === "string" && photoStore.coverFor(url)) cachedPhotos.set(key,url);
+    } catch (error) { if (error.code !== "ENOENT") throw error; }
+  }
+  const prepare = async recipes => {
+    try { return await uploadRecipes({endpoint, recipes, assets:catalog.assets, photoStore, cachedPhotos}); }
+    finally { if (cachePath) await writeFile(cachePath,JSON.stringify([...cachedPhotos]),{mode:0o600}); }
+  };
+  if (args["prepare-photos"]) {
+    if (!cachePath) throw new Error("Use --photo-cache with --prepare-photos to reuse the prepared images during cutover.");
+    await prepare(catalog.recipes);
+    return;
+  }
   const pool = createNeonPool(process.env, 2);
   try {
     const store = createNeonStore(pool);
     const existing = new Set((await store.manifest()).entries.map(({id}) => id));
-    const replace = args.has("--replace");
+    const replace = Boolean(args.replace || owner);
+    if (owner) {
+      const sourceIds = new Set(catalog.recipes.map(({id}) => id));
+      if ([...existing].some(id => !sourceIds.has(id))) {
+        throw new Error("The target contains recipes absent from the source snapshot. Reconcile them before the owner import.");
+      }
+    }
     const pending = catalog.recipes.filter(({id}) => replace || !existing.has(id));
     if (!pending.length) { console.log("All source recipes are already present."); return; }
-    const recipes = await uploadRecipes({endpoint, recipes:pending, assets:catalog.assets, photoStore});
+    const recipes = await prepare(pending);
     const latest = await readPublic(endpoint, {action:"publicCatalog", snapshotVersion:catalog.snapshotVersion});
     if (!latest.unchanged || latest.snapshotVersion !== catalog.snapshotVersion) {
       throw new Error("The live catalog changed during the copy. Run the import again to use a coherent snapshot.");
     }
-    const counts = await store.importCatalog({recipes, settings:catalog.settings}, {replace});
+    const counts = await store.importCatalog({recipes, settings:catalog.settings, ...(owner && {
+      contributors:owner.contributors, legacyPreferences:owner.legacyPreferences,
+      visitors:owner.visitors, pendingDrafts:owner.pendingDrafts
+    })}, {replace});
     console.log(JSON.stringify(counts));
   } finally {
     await pool.end();

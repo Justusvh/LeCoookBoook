@@ -1198,13 +1198,13 @@ test("Neon refresh retries a publication race and keeps a complete snapshot when
 
 test("Neon restores a session separately and applies account permissions without caching private fields", async()=>{
   const actor = {sub:"writer-account",email:"writer@example.org",role:"writer"};
-  const sessionStorage = storage();
-  sessionStorage.setItem("lecoookboook.cookbook-session.v1",JSON.stringify({
+  const localStorage = storage();
+  localStorage.setItem("lecoookboook.neon-session.v1",JSON.stringify({
     token,origin:neonBackendUrl,expiresAt:Date.now()+60000,actor
   }));
   const requests = [];
   const overlay = Promise.withResolvers();
-  const {app,connection,document,recipes} = page({neonBackendUrl,sessionStorage,render:()=>{},fetchImpl:async(url,options)=>{
+  const {app,connection,document,recipes} = page({neonBackendUrl,localStorage,render:()=>{},fetchImpl:async(url,options)=>{
     const {pathname} = new URL(url);
     requests.push(pathname);
     if(pathname.startsWith("/api/catalog/")||pathname==="/api/visitors") assert.equal(options.headers.Authorization,undefined);
@@ -1269,4 +1269,36 @@ test("Neon sends the editor's version on update and deletion", async()=>{
   assert.equal(requests[0][1].coverThumbnail,undefined);
   assert.equal(requests[1][1].contentVersion,"2");
   assert.equal(requests[1][1].saveId,requests[2][1].saveId);
+});
+
+test("Neon sign-in persists across tabs without using the Apps Script session",async()=>{
+  const localStorage=storage();
+  const actor={sub:"google-user",email:"writer@example.org",role:"writer"};
+  const scriptToken="s".repeat(43);
+  const expiresAt=Date.now()+60_000;
+  localStorage.setItem("lecoookboook.apps-script-session.v1",JSON.stringify({token:scriptToken,expiresAt,actor,origin:appsScriptUrl}));
+  const connected=page({neonBackendUrl,localStorage,fetchImpl:async(url,options)=>{
+    assert.equal(url,`${neonBackendUrl}/auth/exchange`);
+    assert.equal(options.method,"POST");
+    return response({token,expiresAt,actor});
+  }});
+  await connected.connection.exchange({code,verifier:token});
+
+  const newTab=page({neonBackendUrl,localStorage});
+  assert.equal(newTab.connection.load().token,token);
+  assert.equal(page({neonBackendUrl:"https://another-project.example",localStorage}).connection.load(),null);
+  const appsScript=page({appsScriptUrl,localStorage});
+  assert.equal(appsScript.connection.load().token,scriptToken);
+  newTab.connection.clear(token);
+  assert.equal(newTab.connection.load(),null);
+  assert.equal(appsScript.connection.load().token,scriptToken);
+});
+
+test("an expired remembered Neon session is cleared on open",()=>{
+  const localStorage=storage();
+  localStorage.setItem("lecoookboook.neon-session.v1",JSON.stringify({
+    token,expiresAt:10,origin:neonBackendUrl,actor:{sub:"google-user",email:"reader@example.org",role:"reader"}
+  }));
+  assert.equal(page({neonBackendUrl,localStorage,now:()=>11}).connection.load(),null);
+  assert.equal(localStorage.getItem("lecoookboook.neon-session.v1"),null);
 });

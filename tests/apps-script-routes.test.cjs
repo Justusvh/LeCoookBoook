@@ -170,6 +170,21 @@ test("Apps Script requires the exact HTTPS cookbook directory URL", t => {
   assert.deepEqual(post({action:"probe"}),{ok:true,data:{ready:true}});
 });
 
+test("the Drive cutover pause keeps public reads available and blocks old write requests", t => {
+  const {post,properties,drive,refreshPublishedCatalog} = routes(t,"admin");
+  refreshPublishedCatalog();
+  properties.COOKBOOK_CUTOVER_READ_ONLY = "true";
+  assert.deepEqual(post({action:"probe"}).data,{ready:true,writesPaused:true});
+  assert.equal(post({action:"publicCatalog"}).ok,true);
+  for (const action of ["recordVisitor", "savePreferences", "addContributor", "removeContributor", "create", "update",
+    "confirmSave", "rate", "remove", "settings", "publish"]) {
+    assert.equal(post({action,token}).reason,"cookbookReadOnly",action);
+  }
+  assert.equal(drive.confirmSave.mock.callCount(),0);
+  delete properties.COOKBOOK_CUTOVER_READ_ONLY;
+  assert.deepEqual(post({action:"probe"}).data,{ready:true});
+});
+
 test("contributor routes authenticate before Drive, ignore supplied identity and require admins to publish legacy drafts", t => {
   const {post,raw,fake,drive,user} = routes(t);
   assert.equal(post({action:"list"}).status,401);

@@ -18,6 +18,7 @@ const validId = value => text(value) && value.length <= 512 && Boolean(value.tri
 const subjectId = value => validId(value) && value.length <= 255;
 const version = value => typeof value === "string" && /^[1-9]\d{0,18}$/.test(value);
 const token = value => typeof value === "string" && /^[\w-]{20,128}$/.test(value);
+const uuid = value => typeof value === "string" && /^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/i.test(value);
 const emailAddress = value => text(value) && value.length <= 254 && /^[^@\s]+@[^@\s]+$/.test(value);
 const memberId = subject => digest("cookbook-contributor:" + subject);
 const defaultSettings = CookbookSettings.defaults();
@@ -63,7 +64,11 @@ function requireAdmin(actor, reason = "cookbookAdminRequired") {
 }
 
 function mayModify(actor, row) {
-  return actor?.role === "admin" || (actor?.role === "writer" && row.creator_sub === actor.sub);
+  if (actor?.role === "admin") return true;
+  if (actor?.role !== "writer") return false;
+  if (row.creator_sub !== null) return row.creator_sub === actor.sub;
+  return row.legacy_author_fallback === true && actor.authoritative === true &&
+    row.author_email === actor.email.toLowerCase();
 }
 
 function requireOwner(actor, row) {
@@ -334,10 +339,15 @@ function importRecipe(input, settings) {
   const recipe = recipeContent(input.id, input, settings, {importing: true});
   const votes = Object.entries(object(input.ratings) ? input.ratings : {}).filter(([sub, stars]) => subjectId(sub) && star(stars));
   const score = numeric(input.rating) && Number(input.rating) >= 0 && Number(input.rating) <= 5 ? Number(input.rating) : null;
+  const rawAuthor = text(input.author) ? input.author.trim().toLowerCase() : null;
+  const author = emailAddress(rawAuthor) ? rawAuthor : null;
   return {
     recipe,
     creator: subjectId(input.creatorSub) ? input.creatorSub : null,
-    author: emailAddress(input.author) ? input.author.toLowerCase() : null,
+    author,
+    legacyAuthorFallback: author !== null && !Object.hasOwn(input, "creatorSub") && input.allowLegacyAuthor !== false,
+    ownerSpecified: Object.hasOwn(input, "creatorSub") || Object.hasOwn(input, "author") || Object.hasOwn(input, "allowLegacyAuthor"),
+    votesSpecified: object(input.ratings),
     votes,
     legacyRating: votes.length ? null : score,
     legacyCount: votes.length || score === null || !Number.isInteger(input.ratingCount) || input.ratingCount < 1 ||
@@ -385,14 +395,16 @@ export function createNeonStore(pool) {
       `SELECT c.revision::text AS "catalogRevision",
           CASE WHEN $2 = 'reader' THEN '[]'::jsonb ELSE
             (SELECT COALESCE(jsonb_agg(id ORDER BY id), '[]'::jsonb)
-             FROM cookbook_recipes WHERE $2 = 'admin' OR creator_sub = $1) END AS "editableIds",
+             FROM cookbook_recipes
+             WHERE $2 = 'admin' OR creator_sub = $1 OR
+               ($3 AND creator_sub IS NULL AND legacy_author_fallback AND author_email = $4)) END AS "editableIds",
           (SELECT COALESCE(jsonb_object_agg(recipe_id, stars), '{}'::jsonb)
            FROM cookbook_ratings WHERE voter_sub = $1) AS ratings,
           CASE WHEN $2 = 'admin' THEN
             (SELECT COALESCE(jsonb_object_agg(id, author_email), '{}'::jsonb)
              FROM cookbook_recipes WHERE author_email IS NOT NULL) END AS authors
        FROM cookbook_catalog c WHERE c.singleton`,
-      [actor.sub, actor.role]
+      [actor.sub, actor.role, actor.authoritative === true, actor.email.toLowerCase()]
     );
     if (!row) throw failure(503, "catalogUnavailable", "The published cookbook is temporarily unavailable.");
     const {authors, ...result} = row;
@@ -546,8 +558,12 @@ export function createNeonStore(pool) {
 
   async function getPreferences(actor) {
     requireActor(actor);
-    const {rows: [row]} = await pool.query("SELECT preferences FROM cookbook_preferences WHERE subject = $1", [actor.sub]);
-    return {preferences: row?.preferences ?? null};
+    const {rows: [row]} = await pool.query(
+      `SELECT COALESCE((SELECT preferences FROM cookbook_preferences WHERE subject = $1),
+                       (SELECT preferences FROM cookbook_legacy_preferences WHERE subject_digest = $2)) AS preferences`,
+      [actor.sub, digest(actor.sub)]
+    );
+    return {preferences: row.preferences};
   }
 
   async function savePreferences(actor, {patch, initial}) {
@@ -557,7 +573,11 @@ export function createNeonStore(pool) {
     return transaction(pool, async client => {
       await client.query("INSERT INTO cookbook_preferences (subject) VALUES ($1) ON CONFLICT DO NOTHING", [actor.sub]);
       const {rows: [row]} = await client.query(
-        "SELECT preferences FROM cookbook_preferences WHERE subject = $1 FOR UPDATE", [actor.sub]
+        `SELECT COALESCE(account.preferences, legacy.preferences) AS preferences
+         FROM cookbook_preferences account
+         LEFT JOIN cookbook_legacy_preferences legacy ON legacy.subject_digest = $2
+         WHERE account.subject = $1 FOR UPDATE OF account`,
+        [actor.sub, digest(actor.sub)]
       );
       const preferences = mergePreferences(row.preferences ?? initial ?? {}, patch);
       await client.query("UPDATE cookbook_preferences SET preferences = $2 WHERE subject = $1", [actor.sub, json(preferences)]);
@@ -663,7 +683,7 @@ export function createNeonStore(pool) {
   }
 
   async function recordVisitor(id) {
-    if (typeof id !== "string" || !/^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/i.test(id)) {
+    if (!uuid(id)) {
       throw failure(400, "invalidVisitor", "The visitor identifier is invalid.");
     }
     await pool.query("INSERT INTO cookbook_visitors (id) VALUES ($1) ON CONFLICT DO NOTHING", [id]);
@@ -676,9 +696,13 @@ export function createNeonStore(pool) {
     return {uniqueVisitors: Number(row.count)};
   }
 
-  async function importCatalog({recipes, settings, contributors = [], preferences = []}, {replace = false, dryRun = false} = {}) {
-    if (!Array.isArray(recipes) || !Array.isArray(contributors) || !Array.isArray(preferences)) {
-      throw failure(400, "invalidImport", "The import requires recipe, contributor, and preference lists.");
+  async function importCatalog({recipes, settings, contributors = [], preferences = [],
+    legacyPreferences = [], visitors = [], pendingDrafts = []}, {replace = false, dryRun = false} = {}) {
+    if (![recipes, contributors, preferences, legacyPreferences, visitors, pendingDrafts].every(Array.isArray)) {
+      throw failure(400, "invalidImport", "The import contains an invalid data list.");
+    }
+    if (pendingDrafts.length) {
+      throw failure(409, "pendingDraftImportRequired", "Resolve unpublished drafts on the source cookbook before switching storage.");
     }
     const importedSettings = settings === undefined ? defaultSettings : normalizeSettings(settings);
     const entries = recipes.map(recipe => importRecipe(recipe, importedSettings));
@@ -689,12 +713,32 @@ export function createNeonStore(pool) {
         throw failure(400, "invalidImportContributor", "Each contributor needs a Google subject and email.");
       }
     }
+    if (new Set(contributors.map(({sub}) => sub)).size !== contributors.length ||
+        new Set(contributors.map(({email}) => email.toLowerCase())).size !== contributors.length) {
+      throw failure(400, "duplicateImportContributor", "The import contains a duplicate contributor account or email.");
+    }
     const accountPreferences = preferences.map(entry => {
       if (!subjectId(entry?.sub)) throw failure(400, "invalidImportPreferences", "Saved preferences need a Google subject.");
       validatePreferences(entry.preferences);
       return {sub: entry.sub, preferences: mergePreferences({}, entry.preferences)};
     });
-    const counts = {recipes: entries.length, contributors: contributors.length, preferences: accountPreferences.length};
+    if (new Set(accountPreferences.map(({sub}) => sub)).size !== accountPreferences.length) {
+      throw failure(400, "duplicateImportPreferences", "The import contains duplicate account preference files.");
+    }
+    const digestPreferences = legacyPreferences.map(entry => {
+      if (typeof entry?.subjectDigest !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(entry.subjectDigest)) {
+        throw failure(400, "invalidImportPreferences", "Saved preferences need a valid account digest.");
+      }
+      validatePreferences(entry.preferences);
+      return {subjectDigest: entry.subjectDigest, preferences: mergePreferences({}, entry.preferences)};
+    });
+    if (new Set(digestPreferences.map(entry => entry.subjectDigest)).size !== digestPreferences.length) {
+      throw failure(400, "duplicateImportPreferences", "The import contains duplicate account preference files.");
+    }
+    if (!visitors.every(uuid)) throw failure(400, "invalidImportVisitors", "The import contains an invalid visitor ID.");
+    const visitorIds = [...new Set(visitors.map(id => id.toLowerCase()))];
+    const counts = {recipes: entries.length, contributors: contributors.length, preferences: accountPreferences.length,
+      legacyPreferences: digestPreferences.length, visitors: visitorIds.length};
     if (dryRun) return {...counts, dryRun: true};
     return transaction(pool, async client => {
       const current = await catalogRow(client, true);
@@ -704,26 +748,29 @@ export function createNeonStore(pool) {
       const nextSettings = settings !== undefined && (replace || current.revision === "1") ? importedSettings : current.settings;
       const catalogChanged = selected.length || !isDeepStrictEqual(current.settings, nextSettings);
       const revision = catalogChanged ? await advanceCatalog(client, nextSettings) : current.revision;
-      for (const {recipe, creator, author, votes, legacyRating, legacyCount} of selected) {
+      for (const entry of selected) {
+        const {recipe, creator, author, ownerSpecified, legacyAuthorFallback, votesSpecified, votes, legacyRating, legacyCount} = entry;
         const voteSum = votes.reduce((sum, [, stars]) => sum + stars, 0);
         await client.query(
           `INSERT INTO cookbook_recipes
-             (id, content, creation_version, content_version, creator_sub, author_email, vote_count, vote_sum,
-              legacy_rating, legacy_rating_count)
-           VALUES ($1, $2, $3, $3, $4, $5, $6, $7, $8, $9)
+             (id, content, creation_version, content_version, creator_sub, author_email, legacy_author_fallback,
+              vote_count, vote_sum, legacy_rating, legacy_rating_count)
+           VALUES ($1, $2, $3, $3, $4, $5, $6, $7, $8, $9, $10)
            ON CONFLICT (id) DO UPDATE SET content = EXCLUDED.content, content_version = EXCLUDED.content_version,
-             creator_sub = COALESCE(EXCLUDED.creator_sub, cookbook_recipes.creator_sub),
-             author_email = COALESCE(EXCLUDED.author_email, cookbook_recipes.author_email),
-             vote_count = CASE WHEN EXCLUDED.vote_count > 0 THEN EXCLUDED.vote_count ELSE cookbook_recipes.vote_count END,
-             vote_sum = CASE WHEN EXCLUDED.vote_count > 0 THEN EXCLUDED.vote_sum ELSE cookbook_recipes.vote_sum END,
-             legacy_rating = CASE WHEN EXCLUDED.vote_count > 0 OR cookbook_recipes.vote_count = 0
+             creator_sub = CASE WHEN $11 THEN EXCLUDED.creator_sub ELSE cookbook_recipes.creator_sub END,
+             author_email = CASE WHEN $11 THEN EXCLUDED.author_email ELSE cookbook_recipes.author_email END,
+             legacy_author_fallback = CASE WHEN $11 THEN EXCLUDED.legacy_author_fallback ELSE cookbook_recipes.legacy_author_fallback END,
+             vote_count = CASE WHEN $12 THEN EXCLUDED.vote_count ELSE cookbook_recipes.vote_count END,
+             vote_sum = CASE WHEN $12 THEN EXCLUDED.vote_sum ELSE cookbook_recipes.vote_sum END,
+             legacy_rating = CASE WHEN $12 OR cookbook_recipes.vote_count = 0
                THEN EXCLUDED.legacy_rating ELSE cookbook_recipes.legacy_rating END,
-             legacy_rating_count = CASE WHEN EXCLUDED.vote_count > 0 OR cookbook_recipes.vote_count = 0
+             legacy_rating_count = CASE WHEN $12 OR cookbook_recipes.vote_count = 0
                THEN EXCLUDED.legacy_rating_count ELSE cookbook_recipes.legacy_rating_count END`,
-          [recipe.id, json(recipe), revision, creator, author, votes.length, voteSum, legacyRating, legacyCount]
+          [recipe.id, json(recipe), revision, creator, author, legacyAuthorFallback, votes.length, voteSum,
+            legacyRating, legacyCount, ownerSpecified, votesSpecified]
         );
+        if (votesSpecified) await client.query("DELETE FROM cookbook_ratings WHERE recipe_id = $1", [recipe.id]);
         if (votes.length) {
-          await client.query("DELETE FROM cookbook_ratings WHERE recipe_id = $1", [recipe.id]);
           await client.query(
             `INSERT INTO cookbook_ratings (recipe_id, voter_sub, stars)
              SELECT $1, voter, stars FROM unnest($2::text[], $3::smallint[]) AS vote(voter, stars)`,
@@ -731,10 +778,14 @@ export function createNeonStore(pool) {
           );
         }
       }
+      const contributorConflict = replace
+        ? `UPDATE SET email = EXCLUDED.email, authoritative = EXCLUDED.authoritative,
+                      joined_at = COALESCE($4, cookbook_contributors.joined_at)`
+        : "NOTHING";
       for (const {sub, email, authoritative, joinedAt} of contributors) {
         await client.query(
           `INSERT INTO cookbook_contributors (subject, email, authoritative, joined_at)
-           VALUES ($1, $2, $3, COALESCE($4, now())) ON CONFLICT DO NOTHING`,
+           VALUES ($1, $2, $3, COALESCE($4, now())) ON CONFLICT (subject) DO ${contributorConflict}`,
           [sub, email.toLowerCase(), authoritative === true, Number.isFinite(joinedAt) ? new Date(joinedAt) : null]
         );
       }
@@ -742,6 +793,19 @@ export function createNeonStore(pool) {
         await client.query(
           "INSERT INTO cookbook_preferences (subject, preferences) VALUES ($1, $2) ON CONFLICT DO NOTHING",
           [sub, json(preferences)]
+        );
+      }
+      for (const {subjectDigest, preferences} of digestPreferences) {
+        await client.query(
+          `INSERT INTO cookbook_legacy_preferences (subject_digest, preferences) VALUES ($1, $2)
+           ON CONFLICT (subject_digest) DO ${replace ? "UPDATE SET preferences = EXCLUDED.preferences" : "NOTHING"}`,
+          [subjectDigest, json(preferences)]
+        );
+      }
+      if (visitorIds.length) {
+        await client.query(
+          "INSERT INTO cookbook_visitors (id) SELECT id FROM unnest($1::uuid[]) AS entries(id) ON CONFLICT DO NOTHING",
+          [visitorIds]
         );
       }
       const inserted = selected.filter(({recipe}) => !existing.has(recipe.id)).length;

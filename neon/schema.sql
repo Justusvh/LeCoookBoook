@@ -23,6 +23,11 @@ CREATE TABLE IF NOT EXISTS cookbook_recipes (
 CREATE INDEX IF NOT EXISTS cookbook_recipes_by_creator
 ON cookbook_recipes (creator_sub, id) WHERE creator_sub IS NOT NULL;
 
+ALTER TABLE cookbook_recipes ADD COLUMN IF NOT EXISTS legacy_author_fallback boolean NOT NULL DEFAULT false;
+
+CREATE INDEX IF NOT EXISTS cookbook_recipes_by_legacy_author
+ON cookbook_recipes (author_email, id) WHERE creator_sub IS NULL AND legacy_author_fallback;
+
 CREATE TABLE IF NOT EXISTS cookbook_ratings (
   recipe_id text NOT NULL REFERENCES cookbook_recipes (id) ON DELETE CASCADE,
   voter_sub text NOT NULL,
@@ -50,6 +55,11 @@ ON cookbook_write_receipts (created_at);
 CREATE TABLE IF NOT EXISTS cookbook_preferences (
   subject text PRIMARY KEY,
   preferences jsonb CHECK (jsonb_typeof(preferences) = 'object')
+);
+
+CREATE TABLE IF NOT EXISTS cookbook_legacy_preferences (
+  subject_digest text PRIMARY KEY CHECK (subject_digest ~ '^[A-Za-z0-9_-]{43}$'),
+  preferences jsonb NOT NULL CHECK (jsonb_typeof(preferences) = 'object')
 );
 
 CREATE TABLE IF NOT EXISTS cookbook_auth_records (

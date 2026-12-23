@@ -49,12 +49,15 @@ jobs:
       - name: Stage browser files
         env:
           COOKBOOK_CONTRIBUTOR_SCRIPT_URL: ${{ vars.COOKBOOK_CONTRIBUTOR_SCRIPT_URL }}
-          COOKBOOK_NEON_BACKEND_URL: ${{ vars.COOKBOOK_NEON_BACKEND_URL }}
+          COOKBOOK_NEON_BACKEND_URL: ${{ vars.COOKBOOK_NEON_BACKEND_URL || 'https://br-curly-moon-bg9khzch-cookbook.compute.c-9.eu-central-1.aws.neon.tech/' }}
           COOKBOOK_PRIVACY_POLICY_URL: ${{ vars.COOKBOOK_PRIVACY_POLICY_URL }}
         run: |
           options=()
           if [[ -n "$COOKBOOK_NEON_BACKEND_URL" ]]; then
             options+=(--neon-backend-url "$COOKBOOK_NEON_BACKEND_URL")
+            if [[ -n "$COOKBOOK_CONTRIBUTOR_SCRIPT_URL" ]]; then
+              options+=(--previous-apps-script-url "$COOKBOOK_CONTRIBUTOR_SCRIPT_URL")
+            fi
           elif [[ -n "$COOKBOOK_CONTRIBUTOR_SCRIPT_URL" ]]; then
             options+=(--apps-script-url "$COOKBOOK_CONTRIBUTOR_SCRIPT_URL")
           fi

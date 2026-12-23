@@ -1676,7 +1676,8 @@ const App = (() => {
   }
   function localFavouriteScope() {
     const config=window.LECOOOKBOOOK_CONFIG;
-    const cookbook=config?.appsScriptUrl||config?.neonBackendUrl||config?.googleAuthBackendUrl||config?.googleDriveFolderId||"";
+    const cookbook=config?.appsScriptUrl||(neonCookbook()&&config?.previousAppsScript)||
+      config?.neonBackendUrl||config?.googleAuthBackendUrl||config?.googleDriveFolderId||"";
     const subject=!managedDrive()&&driveConnected?RecipeService.getDriveAccountId():null;
     return [cookbook,subject];
   }

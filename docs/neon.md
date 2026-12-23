@@ -28,6 +28,14 @@ The default preview is read-only. To exercise writes, configure a Google web app
 
 Sign-in verifies the Google identity, restores the current role through an indexed lookup, and lets the browser load account details separately. Confirm sign-in, session restoration, contributor restrictions, and recipe saving in the staging browser before changing the Pages build. The Pages workflow accepts the `COOKBOOK_NEON_BACKEND_URL` variable for a future cutover.
 
+## Production and rollback
+
+The main Pages workflow serves the production Neon Function. Keep the Drive deployment and its rollback branch available. The Pages build retains the previous Apps Script origin only as the local storage key for existing signed-out favourites.
+
+Before a Drive cutover, prepare images with `neon/import-public.mjs --prepare-photos --photo-cache <local-file>`. Pause Drive mutations with `COOKBOOK_CUTOVER_READ_ONLY=true` on a deployment that includes the write guard. The public catalog and images remain available. Run `exportCookbookForNeon` from the Apps Script editor as Drive owner, then pass the private archive to `neon/import-public.mjs --owner-export <private-file> --photo-cache <local-file>`. Check the published source version before enabling Neon writes. Keep the owner archive in private storage. The import requires empty pending approval drafts and preserves preferences even when the owner’s current roster no longer contains those accounts. Users sign in again on Neon.
+
+After the switch, leave Drive writes paused so an old browser tab cannot save to the former backend. If rolling back before Neon accepts new writes, revert the release to the Drive workflow and resume Drive writes once that workflow is serving visitors. If Neon has accepted writes, export and reconcile those changes before making Drive writable again.
+
 ## Where work happens
 
 - The browser renders its cached catalog immediately and checks one server revision. If it changed, the browser requests only missing or changed recipe records in a batch. A complete current manifest removes deleted published copies while preserving local drafts.
