@@ -169,7 +169,8 @@ const App = (() => {
   function navigate(hash) {
     if (hash===location.hash || !canLeaveDraft()) return;
     watchDraft();
-    location.hash=hash;
+    if(hash==="#/"&&history.state?.fromRecipeList) history.back();
+    else location.hash=hash;
   }
   function sessionExpired() {
     return Boolean(managedAuthorization&&managedAuthorization.expiresAt<=Date.now());
@@ -290,6 +291,8 @@ const App = (() => {
     const routeChanged=nextHash!==renderedHash;
     const nextIndex=history.state?.recipeRouteIndex;
     const hasRouteIndex=Number.isInteger(nextIndex);
+    const listReturn=history.state?.recipeListReturn;
+    const returningToRecipeList=listReturn?.hash===renderedHash&&nextIndex===routeIndex-1;
     if (!routeChanged && draftCheck) return;
     if (routeChanged && !canLeaveDraft()) {
       if (hasRouteIndex && nextIndex!==routeIndex) history.go(routeIndex-nextIndex);
@@ -350,7 +353,13 @@ const App = (() => {
     else if(hash==="/shopping-list")renderShoppingList();
     else if(hash==="/settings")renderSettings();
     else if(hash==="/help")renderHelp();
-    else renderDashboard();
+    else {
+      renderDashboard();
+      // Restore after the browser finishes traversing history and the list is rendered.
+      if(returningToRecipeList) requestAnimationFrame(()=>{
+        if(history.state?.recipeRouteIndex===nextIndex) window.scrollTo(0,listReturn.scrollY);
+      });
+    }
   }
   function recipePotCount(recipe) {
     const value=recipe.pot_count;
@@ -526,7 +535,12 @@ const App = (() => {
       menu.open=true;
       menu.querySelector("summary").focus({preventScroll:true});
     }));
-    document.querySelectorAll(".recipe-card").forEach(c=>c.addEventListener("click",()=>location.hash=`#/recipe/${encodeURIComponent(c.dataset.id)}`));
+    document.querySelectorAll(".recipe-card").forEach(card=>card.addEventListener("click",()=>{
+      const hash=`#/recipe/${encodeURIComponent(card.dataset.id)}`;
+      history.replaceState({...history.state,recipeListReturn:{hash,scrollY:Math.max(0,window.scrollY)}},"");
+      history.pushState({fromRecipeList:true},"",hash);
+      route();
+    }));
     bindFavouriteButtons();
   }
   function updateFilterSelection(key,value,checked) {
@@ -1093,7 +1107,7 @@ const App = (() => {
         syncShoppingButton(event.currentTarget,true);
       } catch { toast("Could not save your shopping list in this browser."); }
     });
-    document.getElementById("back-detail").addEventListener("click",()=>location.hash="#/");
+    document.getElementById("back-detail").addEventListener("click",()=>navigate("#/"));
     document.getElementById("edit-detail").addEventListener("click",()=>location.hash=`#/recipe/${encodeURIComponent(id)}/edit`);
     document.getElementById("discard-recipe-draft")?.addEventListener("click",()=>{
       if(!confirm("Discard this recipe draft?")) return;
@@ -1341,7 +1355,8 @@ const App = (() => {
         return helpCard(topic==="manual"?"Add a recipe manually":"Editing a recipe",`<ul>
           <li>Set the original servings so quantities can scale. Record waits like overnight marinating under <strong>Requires advanced prep</strong>.</li>
           <li>Give ingredients a quantity and unit, such as <em>200 g</em>. Add prep notes for the coooking checklist and use section names to group ingredients.</li>
-          <li>Enter <strong>Recipe time</strong> in minutes. Include ingredient prep, hands-on prep done ahead and the cooking session, counting overlap once. For required waits between sessions, choose <strong>Advanced prep wait</strong> under <strong>Step timing</strong> and give the lead time in the <strong>Advanced prep note</strong>. Set step timers for individual countdowns. Use <strong>Choose ingredients</strong> to link ingredients. If a step makes a component you’ll use later, name it in <strong>Prepares (optional)</strong> and link it from the later step.</li>
+          <li>Use the refresh button beside <strong>Recipe time</strong> to estimate it from step timers. Add time for untimed work and rests. For waits like overnight marinating, choose <strong>Advanced prep wait</strong> under <strong>Step timing</strong> and give the lead time in the <strong>Advanced prep note</strong>.</li>
+          <li>Use <strong>Choose ingredients</strong> to link ingredients to a step. If a step makes a component you’ll use later, name it in <strong>Prepares (optional)</strong> and link it from the later step.</li>
           <li>For <strong>Meanwhile</strong>, mark the earlier countdown as hands-off and link a side step to it. Allow time for setup and returning to the countdown. Use prerequisites to specify which steps must be complete before another step can begin.</li>
           <li>Upload, paste, or link a photo under <strong>Photos</strong>, then choose <strong>Save Recipe</strong>.</li>
         </ul>${shortcuts?'<a class="button button-ghost" href="#/add/manual">Enter a recipe manually</a>':""}`);

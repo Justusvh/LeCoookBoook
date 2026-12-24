@@ -310,15 +310,20 @@ test("the prompt limits ingredients and instructions to the supplied recipe",()=
   assert.match(prompt,/every ingredient explicitly named in the recipe's ingredient list or method/);
   assert.match(prompt,/Never add, infer, substitute, or replace ingredients on your own/);
   assert.match(prompt,/Salt, pepper, oil, water, garnishes, and sides are included only when the recipe explicitly calls for them as ingredients/);
-  assert.match(prompt,/Translate every ingredient name into English, including ingredients mentioned only in the method/);
-  assert.match(prompt,/Remove retailer names and product branding from ingredient names and references throughout the recipe/);
-  assert.match(prompt,/"Chicken breast" for "Waitrose chicken breast"/);
+  assert.match(prompt,/Always translate the recipe into English and use generic ingredient names/);
+  assert.match(prompt,/mixed-language sources[^\n]*section titles, prep notes, advanced prep notes, step instructions, and prepared-component names in English/);
+  assert.match(prompt,/Keep generic culinary terms already established in English/);
+  assert.match(prompt,/generic English ingredient name everywhere the ingredient appears, including ingredients mentioned only in the method/);
+  assert.match(prompt,/Remove manufacturer names, retailer names, brands, and product lines from every ingredient reference[^\n]*steps, tags, and IDs/);
+  assert.match(prompt,/"Chicken breast" for "WIESENHOF Hähnchenbrust" and "Sear the chicken breast\." for "WIESENHOF-Hähnchenbrust anbraten\."/);
+  assert.match(prompt,/If the source names only a brand, use its generic ingredient name when the product is clear\. Ask me to clarify an ambiguous product/);
   assert.match(prompt,/Preserve the ingredient's exact identity, including significant qualifiers/);
   assert.match(prompt,/Ignore suggested substitutions, variations, serving suggestions/);
   assert.match(prompt,/Never copy example ingredients, amounts, or instructions/);
   assert.match(prompt,/Keep the ingredient rows in source order/);
   assert.match(prompt,/Preserve the source's sequence and dependencies, even when stage labels alternate or repeat/);
   assert.match(prompt,/check every ingredient row, prep note, and step against the source/);
+  assert.match(prompt,/Reread the complete recipe for untranslated text and verify that every ingredient reference uses a generic English name/);
 });
 
 test("the prompt distinguishes solid mass from liquid volume and prioritizes source metric amounts",()=>{
@@ -593,7 +598,7 @@ test("the schema 5 prompt describes sections, ingredient tags, Celsius and natur
   assert.match(prompt,/Use 30 for a 30-second whisk and 300 for a 5-minute simmer/);
   assert.match(prompt,/Include any heat level, oven temperature, or appliance power from the recipe in action/);
   assert.match(prompt,/total elapsed minutes as a positive integer.*Use 90 for 1 hour 30 minutes/);
-  assert.match(prompt,/cook_time: .*Count hands-on advanced prep.*Exclude passive advanced prep waits/);
+  assert.match(prompt,/cook_time: .*Count hands-on advanced prep.*Exclude passive advanced prep waits, including marinating and overnight refrigeration/);
   assert.match(prompt,/Write all temperatures in °C in step instructions, ingredient prep and advanced prep notes/);
   assert.match(prompt,/Convert Fahrenheit using \(°F − 32\) × 5 ÷ 9/);
   assert.match(prompt,/with fan always 20°C below conventional/);

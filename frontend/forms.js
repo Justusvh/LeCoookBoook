@@ -91,6 +91,35 @@ function recipeId(value="") {
   function recipeCookMinutes({cook_time}) {
     return typeof cook_time==="string"&&cook_time.trim()?Number(cook_time):cook_time;
   }
+  function recipeTimerMinutes(recipe) {
+    const steps=recipe.steps.filter(step=>step.action);
+    let totalSeconds=0n;
+    if(recipe.schema_version===RecipeSchedule.scheduleVersion) {
+      const plan=RecipeSchedule.plan({...recipe,steps});
+      const completed=new Set();
+      for(const {id,step,timing} of plan) {
+        if(completed.has(id)) continue;
+        const duration=step.duration_seconds;
+        totalSeconds+=BigInt(duration);
+        if(timing==="hands-off") {
+          // Each side step uses part of the same countdown.
+          let remaining=duration;
+          for(const side of plan) {
+            if(side.meanwhile?.step_id!==id||side.meanwhile.minimum_seconds>remaining||
+                !side.after.every(prerequisite=>completed.has(prerequisite))) continue;
+            remaining-=side.step.duration_seconds;
+            completed.add(side.id);
+          }
+        }
+        completed.add(id);
+      }
+    } else {
+      for(const step of steps) {
+        if(step.timing!=="advance-wait") totalSeconds+=BigInt(stepDurationSeconds(step));
+      }
+    }
+    return Number((totalSeconds+59n)/60n);
+  }
   function stepInstruction(step,ingredients,{expandShortActions=false}={}) {
     const action=String(step.action||"Cook");
     const shortAction=/^\p{L}+(?:-\p{L}+)*$/u.test(action)&&ingredients.length>0;
@@ -407,12 +436,19 @@ function recipeId(value="") {
           <div class="field"><label for="origin">Cuisine</label><input id="origin" class="input" value="${escapeHtml(origin)}" list="origin-list" required><datalist id="origin-list">${originNames.map(name=>`<option value="${escapeHtml(name)}"></option>`).join("")}</datalist></div>
           <div class="field"><label for="category">Category</label><select id="category" class="input">${CookbookSettings.categories([r]).map(name=>`<option value="${escapeHtml(name)}" ${name===category?"selected":""}>${escapeDisplayText(name)}</option>`).join("")}</select></div>
           <div class="field"><label for="meat-type">Meat type</label><select id="meat-type" class="input">${meatTypes.map(v=>`<option ${v===r.meat_type?"selected":""}>${v}</option>`).join("")}</select></div>
-          <div class="field"><label for="cook-time">Recipe time (minutes)</label><input id="cook-time" type="number" min="1" max="${Number.MAX_SAFE_INTEGER}" step="1" class="input" value="${escapeHtml(cookMinutes??"")}" aria-describedby="cook-time-help" required><p class="section-help" id="cook-time-help">Include hands-on advanced prep and the whole cooking session, including untimed work and rests. Count overlapping time once. Record passive waits under Advanced prep.</p></div>
+          <div class="field">
+            <label for="cook-time">Recipe time (minutes)</label>
+            <div class="recipe-time-input">
+              <input id="cook-time" type="number" min="1" max="${Number.MAX_SAFE_INTEGER}" step="1" class="input" value="${escapeHtml(cookMinutes??"")}" required>
+              <button type="button" class="button button-ghost button-icon" id="recalculate-cook-time" aria-label="Recalculate from step timers" title="Recalculate from step timers"><span aria-hidden="true">↻</span></button>
+            </div>
+          </div>
+          <p class="section-help recipe-time-status" id="cook-time-status" role="status"></p>
           <div class="field"><label for="servings">Servings (optional)</label><input id="servings" type="number" min="1" max="${Number.MAX_SAFE_INTEGER}" step="1" class="input" value="${escapeHtml(r.servings??"")}" placeholder="e.g. 4"></div>
           <div class="field"><label for="pot-count">Pot / pan count</label><input id="pot-count" type="number" min="0" step="1" class="input" value="${escapeHtml(r.pot_count)}" required></div>
           <div class="field"><label for="choose-emoji">Card emoji</label><input id="emoji" type="hidden" value="${escapeHtml(r.imageEmoji||"")}"><button type="button" class="button button-ghost emoji-picker-trigger" id="choose-emoji" aria-haspopup="dialog" aria-label="${escapeHtml(r.imageEmoji?`Choose emoji. Current: ${r.imageEmoji}`:"Choose emoji. Using default.")}"><span data-emoji-preview aria-hidden="true">${escapeHtml(r.imageEmoji||"🍽️")}</span><span>Choose emoji</span></button></div>
         </div>
-        <label id="review-recipe-time-label" class="advance-prep-toggle" hidden><input id="review-recipe-time" type="checkbox" disabled> I checked that Recipe time excludes passive advanced prep waits and counts overlap once.</label>
+        <label id="review-recipe-time-label" class="advance-prep-toggle" hidden><input id="review-recipe-time" type="checkbox" disabled> I left out advanced prep waits and counted overlapping steps once.</label>
         <div class="recipe-marker-controls">
           <label class="recipe-marker-toggle"><input id="spicy" type="checkbox" ${r.spicy===true?"checked":""}><span>Spicy</span></label>
         </div>
@@ -704,6 +740,7 @@ function recipeId(value="") {
     const advancePrep=form.querySelector("#advance-prep");
     const advancePrepNote=form.querySelector("#advance-prep-note");
     const cookTime=form.querySelector("#cook-time");
+    const cookTimeStatus=form.querySelector("#cook-time-status");
     cookTime.value=String(recipeCookMinutes(recipe||{})??"");
     const initialCookTime=cookTime.value;
     const reviewRecipeTime=form.querySelector("#review-recipe-time");
@@ -937,6 +974,7 @@ function recipeId(value="") {
     }
     function updateDraftState() {
       if (!form.isConnected) return;
+      if(cookTimeStatus) cookTimeStatus.textContent="";
       const dirty=hasUnsavedChanges();
       if(dirty!==wasDirty) {
         wasDirty=dirty;
@@ -958,6 +996,31 @@ function recipeId(value="") {
     }
 
     cancelButton.addEventListener("click",()=>onCancel?.());
+    form.querySelector("#recalculate-cook-time")?.addEventListener("click",()=>{
+      cookTimeStatus.classList.remove("sr-only");
+      try {
+        const draft=readDraft();
+        if(stepBuilder.querySelector(".step-duration-minutes:invalid,.step-duration-seconds:invalid")) {
+          cookTimeStatus.textContent="Check the minutes and seconds on your step timers.";
+          return;
+        }
+        const minutes=recipeTimerMinutes(draft);
+        if(!minutes) {
+          cookTimeStatus.textContent="Add a step timer to recalculate.";
+          return;
+        }
+        if(!Number.isSafeInteger(minutes)) {
+          cookTimeStatus.textContent="The step timers add up to too many minutes.";
+          return;
+        }
+        cookTime.value=String(minutes);
+        updateDraftState();
+        cookTimeStatus.classList.add("sr-only");
+        cookTimeStatus.textContent=`${minutes} min from step timers.`;
+      } catch(error) {
+        cookTimeStatus.textContent=displayText(error.message);
+      }
+    });
     form.addEventListener("input",event=>{
       const input=event.target;
       if(input===titleInput) updateEditorTitle();

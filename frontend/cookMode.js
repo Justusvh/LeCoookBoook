@@ -22,6 +22,9 @@ const CookMode = (() => {
     requestWakeLock(session);
   }
   async function enterFullscreen(session) {
+    // The browser's fullscreen notice can cover the cooking controls on phones.
+    const skipFullscreen=globalThis.matchMedia?.("(max-width:767px), (pointer:coarse), (display-mode:standalone)").matches;
+    if(navigator.standalone||skipFullscreen) return;
     if(document.fullscreenElement||navigator.userActivation?.isActive===false) return;
     if(!document.documentElement.requestFullscreen) return;
     try {
