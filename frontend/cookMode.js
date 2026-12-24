@@ -203,7 +203,7 @@ const CookMode = (() => {
       return heading+items;
     }).join("");
     const note=typeof state.recipe.advance_prep_note==="string"?state.recipe.advance_prep_note.trim():"";
-    const advance=state.recipe.advance_prep===true?`<div class="advance-prep-notice" role="note"><strong><span aria-hidden="true">◷</span> Start ahead</strong><p>${Forms.highlightRecipeText(note||"Check the advance prep steps before starting.",system)}</p></div>`:"";
+    const advance=state.recipe.advance_prep===true?`<div class="advance-prep-notice" role="note"><strong><span aria-hidden="true">◷</span> Advanced prep</strong><p>${Forms.highlightRecipeText(note||"Check the advanced prep steps before starting.",system)}</p></div>`:"";
     return `<section class="step-card"><p class="eyebrow">Prep</p><h2 id="cook-step-heading" tabindex="-1">Prepare ingredients</h2>
       ${advance}
       ${rows?`<ul class="prep-checklist" id="prep-checklist" role="list">${rows}</ul>`:`<p>${state.steps.length?"No ingredients need prep. Continue to the coooking steps.":"No ingredient prep notes."}</p>`}

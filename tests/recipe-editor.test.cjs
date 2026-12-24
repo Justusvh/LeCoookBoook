@@ -562,6 +562,8 @@ test("ingredient and step section titles roundtrip with advance-prep metadata an
   assert.match(html,/class="input ingredient-section" value="Sauce &amp; toppings" list="recipe-section-titles"/);
   assert.match(html,/class="input step-section" value="Day before" list="recipe-section-titles"/);
   assert.match(html,/id="advance-prep" type="checkbox" checked/);
+  assert.match(html,/>Requires advanced prep<\/span>/);
+  assert.match(html,/<label for="advance-prep-note">Advanced prep note \(optional\)<\/label>/);
   assert.match(html,/id="advance-prep-note"[^>]*value="Marinate overnight"/);
   const reopened=editor(result);
   await reopened.form.fire("submit");
@@ -888,7 +890,7 @@ test("adding an overlapping timer preserves the stored cooking time even when it
   assert.equal(saved[0].steps[1].duration_seconds,600);
 });
 
-test("ordinary edits preserve unreviewed recipe times and can explicitly classify a start-ahead wait",async()=>{
+test("ordinary edits preserve unreviewed recipe times and can explicitly classify an advanced prep wait",async()=>{
   const original=recipe({
     cook_time:1500,advance_prep:true,advance_prep_note:"Marinate for 24 hours.",
     steps:[
@@ -898,7 +900,9 @@ test("ordinary edits preserve unreviewed recipe times and can explicitly classif
     ]
   });
   const {api,fields,form,steps,saved}=editor(original);
-  assert.match(api.renderEditor(original),/<input id="cook-time"[^>]*value="1500"/);
+  const html=api.renderEditor(original);
+  assert.match(html,/<input id="cook-time"[^>]*value="1500"/);
+  assert.match(html,/<option value="advance-wait">Advanced prep wait<\/option>/);
   assert.equal(fields["cook-time"].value,"1500");
   const timer=steps[2].fields[".step-duration-minutes"];
   timer.value="58";

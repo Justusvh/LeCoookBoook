@@ -120,6 +120,8 @@ test("recipe creation shortcuts follow the signed-in contributor's access",()=>{
   const help=page.help();
   assert.match(help,/Import a recipe with AI/);
   assert.match(help,/Add a recipe manually/);
+  assert.match(help,/<strong>Requires advanced prep<\/strong>/);
+  assert.match(help,/<strong>Advanced prep wait<\/strong>.*<strong>Advanced prep note<\/strong>/);
   assert.match(help,/<h2>Coooking mode<\/h2>/);
   assert.match(help,/href="#\/add"/);
   assert.match(help,/href="#\/add\/manual"/);
@@ -301,9 +303,9 @@ test("advance-prep cards require an explicit toggle and escape their timing note
   const marked=recipe("overnight",{advance_prep:true,advance_prep_note:'Marinate <overnight> "covered"'});
   const before=plain(marked);
   const html=api.card(marked,{});
-  assert.match(html,/class="advance-prep-badge"/);
+  assert.match(html,/class="advance-prep-badge"[^>]*>.* Advanced prep<\/span>/);
   assert.match(html,/title="Marinate &lt;overnight&gt; &quot;covered&quot;"/);
-  assert.match(api.advancePrepNotice(marked),/Start ahead/);
+  assert.match(api.advancePrepNotice(marked),/ Advanced prep<\/strong>/);
   assert.match(api.advancePrepNotice(marked),/Marinate &lt;<span class="time-mention">overnight<\/span>&gt;/);
   for(const advance_prep of [undefined,false,"true",1]) {
     const unmarked={...marked,advance_prep,steps:[{section:"Day before"}]};

@@ -158,7 +158,7 @@ test("cooking prep retains section order and source indices while omitting group
   const session=cooking([],{recipe});
   assert.deepEqual([...session.html.matchAll(/class="prep-section-heading"><h3>(.*?)<\/h3>/g)].map(match=>match[1]),["Sauce","Rice","Sauce"]);
   assert.deepEqual([...session.html.matchAll(/data-prep-item="(\d+)"/g)].map(match=>match[1]),["1","2","3"]);
-  assert.match(session.html,/Start ahead/);
+  assert.match(session.html,/ Advanced prep<\/strong>/);
   assert.match(session.html,/Marinate &lt;<span class="time-mention">overnight<\/span>&gt; below <span class="temperature-mention">4°C<\/span>/);
   assert.doesNotMatch(session.html,/Chicken|Marinade/);
   session.element("prep-checklist").fire("change",{target:{dataset:{prepItem:"3"},checked:true}});

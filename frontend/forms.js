@@ -407,19 +407,19 @@ function recipeId(value="") {
           <div class="field"><label for="origin">Cuisine</label><input id="origin" class="input" value="${escapeHtml(origin)}" list="origin-list" required><datalist id="origin-list">${originNames.map(name=>`<option value="${escapeHtml(name)}"></option>`).join("")}</datalist></div>
           <div class="field"><label for="category">Category</label><select id="category" class="input">${CookbookSettings.categories([r]).map(name=>`<option value="${escapeHtml(name)}" ${name===category?"selected":""}>${escapeDisplayText(name)}</option>`).join("")}</select></div>
           <div class="field"><label for="meat-type">Meat type</label><select id="meat-type" class="input">${meatTypes.map(v=>`<option ${v===r.meat_type?"selected":""}>${v}</option>`).join("")}</select></div>
-          <div class="field"><label for="cook-time">Recipe time (minutes)</label><input id="cook-time" type="number" min="1" max="${Number.MAX_SAFE_INTEGER}" step="1" class="input" value="${escapeHtml(cookMinutes??"")}" aria-describedby="cook-time-help" required><p class="section-help" id="cook-time-help">Include hands-on advance prep and the whole cooking session, including untimed work and rests. Count overlapping time once. Put passive make-ahead waits under Start ahead.</p></div>
+          <div class="field"><label for="cook-time">Recipe time (minutes)</label><input id="cook-time" type="number" min="1" max="${Number.MAX_SAFE_INTEGER}" step="1" class="input" value="${escapeHtml(cookMinutes??"")}" aria-describedby="cook-time-help" required><p class="section-help" id="cook-time-help">Include hands-on advanced prep and the whole cooking session, including untimed work and rests. Count overlapping time once. Record passive waits under Advanced prep.</p></div>
           <div class="field"><label for="servings">Servings (optional)</label><input id="servings" type="number" min="1" max="${Number.MAX_SAFE_INTEGER}" step="1" class="input" value="${escapeHtml(r.servings??"")}" placeholder="e.g. 4"></div>
           <div class="field"><label for="pot-count">Pot / pan count</label><input id="pot-count" type="number" min="0" step="1" class="input" value="${escapeHtml(r.pot_count)}" required></div>
           <div class="field"><label for="choose-emoji">Card emoji</label><input id="emoji" type="hidden" value="${escapeHtml(r.imageEmoji||"")}"><button type="button" class="button button-ghost emoji-picker-trigger" id="choose-emoji" aria-haspopup="dialog" aria-label="${escapeHtml(r.imageEmoji?`Choose emoji. Current: ${r.imageEmoji}`:"Choose emoji. Using default.")}"><span data-emoji-preview aria-hidden="true">${escapeHtml(r.imageEmoji||"🍽️")}</span><span>Choose emoji</span></button></div>
         </div>
-        <label id="review-recipe-time-label" class="advance-prep-toggle" hidden><input id="review-recipe-time" type="checkbox" disabled> I checked that Recipe time excludes passive make-ahead waits and counts overlap once.</label>
+        <label id="review-recipe-time-label" class="advance-prep-toggle" hidden><input id="review-recipe-time" type="checkbox" disabled> I checked that Recipe time excludes passive advanced prep waits and counts overlap once.</label>
         <div class="recipe-marker-controls">
           <label class="recipe-marker-toggle"><input id="spicy" type="checkbox" ${r.spicy===true?"checked":""}><span>Spicy</span></label>
         </div>
         <div class="advance-prep-settings">
-          <label class="advance-prep-toggle" for="advance-prep"><input id="advance-prep" type="checkbox" ${r.advance_prep===true?"checked":""}><span>Requires advance prep</span></label>
+          <label class="advance-prep-toggle" for="advance-prep"><input id="advance-prep" type="checkbox" ${r.advance_prep===true?"checked":""}><span>Requires advanced prep</span></label>
           <p class="section-help" id="advance-prep-help">Give the lead time and the task to do ahead.</p>
-          <div class="field advance-prep-note-field"><label for="advance-prep-note">Start ahead (optional)</label><input id="advance-prep-note" class="input" value="${escapeHtml(typeof r.advance_prep_note==="string"?normalizeTemperatures(r.advance_prep_note):"")}" placeholder="e.g. Marinate overnight" aria-describedby="advance-prep-help" ${r.advance_prep===true?"":"disabled"}></div>
+          <div class="field advance-prep-note-field"><label for="advance-prep-note">Advanced prep note (optional)</label><input id="advance-prep-note" class="input" value="${escapeHtml(typeof r.advance_prep_note==="string"?normalizeTemperatures(r.advance_prep_note):"")}" placeholder="e.g. Marinate overnight" aria-describedby="advance-prep-help" ${r.advance_prep===true?"":"disabled"}></div>
         </div>
         <datalist id="recipe-section-titles">${sectionOptions([...r.ingredients,...r.steps])}</datalist>
         <details class="section-builder ingredient-builder" id="ingredient-editor" open>
@@ -584,7 +584,7 @@ function recipeId(value="") {
         <label class="field"><span>Step timing</span><select class="input step-timing-kind">
           <option value="">Hands-on or monitored</option>
           <option value="hands-off"${s.timing==="hands-off"?" selected":""}>Hands-off timer</option>
-          <option value="advance-wait"${advanceWait?" selected":""}>Start-ahead wait</option>
+          <option value="advance-wait"${advanceWait?" selected":""}>Advanced prep wait</option>
         </select></label>
         <div class="step-timing"${advanceWait?" hidden":""}>
           <label class="field"><span>Timer minutes</span><input class="input step-duration-minutes" type="number" min="0" max="${maxStepMinutes}" step="1" value="${Math.floor(seconds/60)}"${advanceWait?" disabled":""}></label>

@@ -33,7 +33,7 @@ const RecipeSchedule = (() => {
       }
       if (timing === "advance-wait") {
         if (recipe.advance_prep !== true || typeof recipe.advance_prep_note !== "string" || !recipe.advance_prep_note.trim()) {
-          throw invalid("needs a Start ahead note for the advance wait.");
+          throw invalid("needs an advanced prep note for the advance wait.");
         }
         if (step.duration_seconds !== 0) throw invalid("must use instructions for the advance wait and leave its timer at zero.");
       }

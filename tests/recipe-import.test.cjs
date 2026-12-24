@@ -336,7 +336,7 @@ test("the prompt distinguishes solid mass from liquid volume and prioritizes sou
   assert.match(prompt,/quantity "237 mL" and prep "Source measure for the original batch: 1 US cup\."/);
   assert.match(prompt,/Do not repeat this fixed reference amount in prep instructions or cooking steps/);
   assert.match(prompt,/If a cup conversion cannot be verified, ask me.*Wait for the answer before returning JSON\. Never put a cup-only amount in quantity/);
-  assert.match(prompt,/Keep quantities consistent in prep notes, advance prep notes, and step instructions.*including preserved tsp and tbsp/);
+  assert.match(prompt,/Keep quantities consistent in prep notes, advanced prep notes, and step instructions.*including preserved tsp and tbsp/);
   assert.match(prompt,/When a step uses the full listed amount, refer to the ingredient by name and link its ID/);
   assert.match(prompt,/preserve the split using a fraction of the total.*Reconcile those portions with the listed total/);
 });
@@ -571,7 +571,7 @@ test("schema 5 imports keep advance waits separate from the reviewed elapsed tim
     assert.deepEqual(JSON.parse(JSON.stringify(result.steps)),steps);
     assert.equal(Object.hasOwn(result,"cook_time_excludes_advance_wait"),false);
     assert.throws(()=>parse({...data,cook_time:undefined}),/cook_time must be a whole number 1 or greater/);
-    assert.throws(()=>parse({...data,advance_prep_note:undefined}),/Start ahead note for the advance wait/);
+    assert.throws(()=>parse({...data,advance_prep_note:undefined}),/needs an advanced prep note for the advance wait/);
     assert.throws(()=>parse({...data,steps:[steps[0],{...steps[1],duration_seconds:86400},steps[2]]}),/leave its timer at zero/);
   }
 });
@@ -582,7 +582,7 @@ test("the schema 5 prompt describes sections, ingredient tags, Celsius and natur
   assert.match(prompt,/- advance_prep: a boolean/);
   assert.match(prompt,/- advance_prep_note: optional string/);
   assert.doesNotMatch(prompt,/cook_time_excludes_advance_wait/);
-  assert.match(prompt,/A section title alone does not imply advance prep/);
+  assert.match(prompt,/A section title alone does not imply advanced prep/);
   assert.match(prompt,/separate amounts in different sections[^\n]*unique[^\n]*IDs/i);
   assert.match(prompt,/Automatically add a tags array of useful alternate names for each ingredient/);
   assert.match(prompt,/\["chicken"\] for "Chicken thighs" or \["sugar", "superfine sugar"\] for "Caster sugar"/);
@@ -593,8 +593,8 @@ test("the schema 5 prompt describes sections, ingredient tags, Celsius and natur
   assert.match(prompt,/Use 30 for a 30-second whisk and 300 for a 5-minute simmer/);
   assert.match(prompt,/Include any heat level, oven temperature, or appliance power from the recipe in action/);
   assert.match(prompt,/total elapsed minutes as a positive integer.*Use 90 for 1 hour 30 minutes/);
-  assert.match(prompt,/cook_time: .*Count hands-on advance prep.*Exclude passive advance prep waits/);
-  assert.match(prompt,/Write all temperatures in °C in step instructions, ingredient prep and advance prep notes/);
+  assert.match(prompt,/cook_time: .*Count hands-on advanced prep.*Exclude passive advanced prep waits/);
+  assert.match(prompt,/Write all temperatures in °C in step instructions, ingredient prep and advanced prep notes/);
   assert.match(prompt,/Convert Fahrenheit using \(°F − 32\) × 5 ÷ 9/);
   assert.match(prompt,/with fan always 20°C below conventional/);
   assert.match(prompt,/Convert to Celsius first, round the conventional setting to the nearest 10°C, and subtract 20°C for fan/);

@@ -590,7 +590,7 @@ const App = (() => {
   }
   function advancePrepNotice(recipe,system) {
     if(recipe.advance_prep!==true) return "";
-    return `<div class="advance-prep-notice" role="note"><strong><span aria-hidden="true">◷</span> Start ahead</strong><p id="recipe-advance-prep-note">${advancePrepText(recipe,system)}</p></div>`;
+    return `<div class="advance-prep-notice" role="note"><strong><span aria-hidden="true">◷</span> Advanced prep</strong><p id="recipe-advance-prep-note">${advancePrepText(recipe,system)}</p></div>`;
   }
   function canToggleFavourite() {
     return !connectingCookbook&&!sessionExpired();
@@ -635,7 +635,7 @@ const App = (() => {
     const length=formatRecipeLength(Forms.recipeCookMinutes(r));
     const rating=recipeRatingLabel(r);
     const note=typeof r.advance_prep_note==="string"?r.advance_prep_note.trim():"";
-    const badge=r.advance_prep===true?`<span class="advance-prep-badge" title="${Forms.escapeDisplayText(note||"Prepare some steps hours or a day before cooking.")}"><span aria-hidden="true">◷</span> Start ahead</span>`:"";
+    const badge=r.advance_prep===true?`<span class="advance-prep-badge" title="${Forms.escapeDisplayText(note||"Prepare some steps hours or a day before cooking.")}"><span aria-hidden="true">◷</span> Advanced prep</span>`:"";
     const spicy=r.spicy===true?`<span class="recipe-card-markers" role="img" aria-label="Spicy" title="Spicy">🌶️</span>`:"";
     return `<article class="card recipe-card" data-id="${Forms.escapeHtml(r.id)}"><div class="meat-type-stripe" style="background:${Forms.escapeHtml(stripeColor)}"></div><div class="card-image">${recipeArtwork(r,"card-placeholder",{lazy:true})}${badge}${favouriteButton(r,selected,{card:true})}</div><div class="card-body"><div class="card-title-row"><h3>${Forms.escapeDisplayText(r.title)}</h3>${rating?`<span class="rating" title="${recipeRatingSource(r)}">${rating}</span>`:""}</div><div class="card-meta">${length?`<span class="time-mention">${length}</span>`:""}<span class="card-diets">${Forms.escapeHtml(r.meat_type)}</span>${spicy}</div></div></article>`;
   }
@@ -1339,9 +1339,9 @@ const App = (() => {
       case "manual":
       case "editor":
         return helpCard(topic==="manual"?"Add a recipe manually":"Editing a recipe",`<ul>
-          <li>Set the original servings so quantities can scale. Record waits like overnight marinating under <strong>Requires advance prep</strong>.</li>
+          <li>Set the original servings so quantities can scale. Record waits like overnight marinating under <strong>Requires advanced prep</strong>.</li>
           <li>Give ingredients a quantity and unit, such as <em>200 g</em>. Add prep notes for the coooking checklist and use section names to group ingredients.</li>
-          <li>Enter <strong>Recipe time</strong> in minutes. Include ingredient prep, hands-on prep done ahead and the cooking session, counting overlap once. Put required waits between sessions in <strong>Start ahead</strong>. Set step timers for individual countdowns. Use <strong>Choose ingredients</strong> to link ingredients. If a step makes a component you’ll use later, name it in <strong>Prepares (optional)</strong> and link it from the later step.</li>
+          <li>Enter <strong>Recipe time</strong> in minutes. Include ingredient prep, hands-on prep done ahead and the cooking session, counting overlap once. For required waits between sessions, choose <strong>Advanced prep wait</strong> under <strong>Step timing</strong> and give the lead time in the <strong>Advanced prep note</strong>. Set step timers for individual countdowns. Use <strong>Choose ingredients</strong> to link ingredients. If a step makes a component you’ll use later, name it in <strong>Prepares (optional)</strong> and link it from the later step.</li>
           <li>For <strong>Meanwhile</strong>, mark the earlier countdown as hands-off and link a side step to it. Allow time for setup and returning to the countdown. Use prerequisites to specify which steps must be complete before another step can begin.</li>
           <li>Upload, paste, or link a photo under <strong>Photos</strong>, then choose <strong>Save Recipe</strong>.</li>
         </ul>${shortcuts?'<a class="button button-ghost" href="#/add/manual">Enter a recipe manually</a>':""}`);
