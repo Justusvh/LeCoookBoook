@@ -605,6 +605,8 @@ test("the schema 5 prompt describes sections, ingredient tags, Celsius and natur
   assert.match(prompt,/If the source gives only a fan setting, convert it to Celsius, round it to the nearest 10°C, and add 20°C for conventional/);
   assert.match(prompt,/350°F conventional becomes "180°C conventional or 160°C fan"/);
   assert.match(prompt,/Keep concrete times and ranges in natural text even when the step has a timer/);
+  assert.match(prompt,/Give each frying, baking, roasting, simmering, or other cooking step a countdown/);
+  assert.match(prompt,/"Roast for 15–18 minutes until crisp", set duration_seconds to 900/);
   assert.match(prompt,/For 24 hours of marinating plus 2 hours of cooking, cook_time is 120/);
   assert.match(prompt,/For a required 3-day wait plus 30 minutes of prep and cooking, cook_time is 30/);
   assert.match(prompt,/Keep the required wait in the action and advance_prep_note/);

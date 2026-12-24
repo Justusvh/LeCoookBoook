@@ -142,11 +142,17 @@ function editor(recipe,options={}) {
   const fields=Object.fromEntries([
     ["title",recipe.title],["category",recipe.category||"Uncategorized"],["origin",recipe.origin],
     ["cook-time",recipe.cook_time],["servings",recipe.servings],
+    ["recalculate-cook-time",""],["cook-time-status",""],
     ["meat-type",recipe.meat_type],["pot-count",recipe.pot_count],["emoji",recipe.imageEmoji],
     ["advance-prep",""],["advance-prep-note",recipe.advance_prep_note],["recipe-section-titles",""],
     ["review-recipe-time",""],["review-recipe-time-label",""],
     ["spicy",""]
   ].map(([key,value])=>[key,node(value)]));
+  const cookTimeStatusClasses=new Set();
+  fields["cook-time-status"].classList={
+    add:name=>cookTimeStatusClasses.add(name),
+    remove:name=>cookTimeStatusClasses.delete(name)
+  };
   fields["advance-prep"].checked=recipe.advance_prep===true;
   fields["advance-prep-note"].disabled=!fields["advance-prep"].checked;
   fields.spicy.checked=recipe.spicy===true;
@@ -873,6 +879,58 @@ test("the recipe creator requires an explicit recipe time independent of timers"
   assert.equal(saved[0].schema_version,5);
   assert.deepEqual(saved[0].steps,[{id:"step-1",action:"Whisk",ingredient_ids:[],duration_seconds:480}]);
   assert.equal(Object.hasOwn(saved[0],"cook_time_excludes_advance_wait"),false);
+});
+
+test("Recalculate reads current legacy and edited timers and rounds the total once",async()=>{
+  const original=recipe({schema_version:3,steps:[
+    {action:"Boil the sauce.",duration:5.25},
+    {action:"Fry the garlic.",duration:0}
+  ]});
+  const {api,fields,form,steps,saved,isDirty}=editor(original);
+  assert.match(api.renderEditor(original),/<input id="cook-time"[^>]+>\s*<button type="button"[^>]+id="recalculate-cook-time"[^>]*>Recalculate<\/button>/);
+  const seconds=steps[1].fields[".step-duration-seconds"];
+  seconds.value="20";
+  await form.fire("input",{target:seconds});
+  assert.equal(fields["cook-time"].value,"30");
+
+  await fields["recalculate-cook-time"].fire("click");
+  assert.equal(fields["cook-time"].value,"6");
+  assert.equal(fields["cook-time-status"].textContent,"6 min from step timers.");
+  assert.equal(isDirty(),true);
+  assert.equal(saved.length,0);
+  await form.fire("submit");
+  assert.equal(saved[0].cook_time,6);
+});
+
+test("Recalculate accounts for overlap and reviews an unchanged recipe time when enabling a schedule",async()=>{
+  const original=recipe({schema_version:4,cook_time:13,advance_prep:true,advance_prep_note:"Marinate overnight.",steps:[
+    {action:"Marinate overnight.",duration_seconds:86400},
+    {action:"Roast the vegetables.",duration_seconds:720},
+    {action:"Fry the onions while the vegetables roast.",duration_seconds:120},
+    {action:"Toss the vegetables and onions together.",duration_seconds:30}
+  ]});
+  const {fields,form,steps,saved}=editor(original);
+  const [marinade,vegetables,onions]=steps;
+  const advanceWait=marinade.fields[".step-timing-kind"];
+  advanceWait.value="advance-wait";
+  await form.fire("change",{target:advanceWait});
+  const countdown=vegetables.fields[".step-timing-kind"];
+  countdown.value="hands-off";
+  await form.fire("change",{target:countdown});
+  const meanwhile=onions.fields[".step-meanwhile"];
+  meanwhile.value=vegetables.row.dataset.stepId;
+  await form.fire("change",{target:meanwhile});
+  const minimum=onions.fields[".step-meanwhile-minimum"];
+  minimum.value="180";
+  await form.fire("input",{target:minimum});
+  assert.match(fields["review-recipe-time"].validationMessage,/review the recipe time/i);
+
+  await fields["recalculate-cook-time"].fire("click");
+  assert.equal(fields["cook-time"].value,"13");
+  assert.equal(fields["review-recipe-time"].validationMessage,"");
+  await form.fire("submit");
+  assert.equal(saved[0].cook_time,13);
+  assert.equal(saved[0].schema_version,5);
 });
 
 test("adding an overlapping timer preserves the stored cooking time even when it matched the previous timers",async()=>{

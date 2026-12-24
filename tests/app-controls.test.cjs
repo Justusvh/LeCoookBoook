@@ -9,7 +9,7 @@ const formsSource=readFileSync(join(__dirname,"..","frontend","forms.js"),"utf8"
 const exposed=source.replace("return {init,toast};",`route=()=>{};
 return {
   renderRecipeRating,bindRecipeRating,setRatingControls,bindDevRefresh,applyCookingTextColors,bindPermanentIngredients,bindGlobal,updateConnectionControls,
-  renderAdminSettings,bindContributorSettings,bindVisitorSettings,helpTopicContent,refreshViewAfterConnection,
+  renderAdminSettings,bindContributorSettings,bindVisitorSettings,bindNeonUsageSettings,helpTopicContent,refreshViewAfterConnection,
   applyTheme,
   configure(options) {
     if(Object.hasOwn(options,"recipes")) recipes=options.recipes;
@@ -86,7 +86,7 @@ function controls(options={}) {
       addEventListener(name,listener){browserEvents.set(name,listener);},
       removeEventListener(name){browserEvents.delete(name);}
     },
-    CookbookConnection:{contributorRequest:options.contributorRequest,loadVisitorStats:options.loadVisitorStats},
+    CookbookConnection:{contributorRequest:options.contributorRequest,loadVisitorStats:options.loadVisitorStats,request:options.request},
     RecipeService:{
       canManageCookbook:()=>options.admin??false,
       canCreateRecipe:()=>options.connected??false,
@@ -524,6 +524,62 @@ test("Administration groups tools and leaves the contributor roster collapsed",(
     assert.match(markup,/<details class="admin-disclosure" id="contributor-settings">/);
     assert.doesNotMatch(markup,/cookbook-settings|Meat type colors|add-category|cookbook-categories/i);
   }
+});
+
+test("monthly Neon usage rings show the percentage of each available allowance",async()=>{
+  const requests=[];
+  const databaseBytes=32 * 1024 ** 2;
+  const responses=[
+    {databaseBytes,computeSeconds:25 * 3600,transferBytes:0},
+    {databaseBytes,transferBytes:6e9},
+    {databaseBytes,transferBytes:1e6}
+  ];
+  const {api,node}=controls({neon:true,connected:true,admin:true,hash:"#/settings",request:async(path,{token})=>{
+    requests.push([path,token]);
+    return responses.shift();
+  }});
+  api.configure({renderedHash:"#/settings"});
+  node("neon-usage-settings");
+  const metrics=node("neon-usage-metrics"),refresh=node("refresh-neon-usage");
+  node("neon-usage-status");
+  node("neon-usage-console");
+
+  function monthlyUsage(label) {
+    return metrics.innerHTML.split(`<dt>${label}</dt>`)[1].split("</dd>")[0];
+  }
+  const percent=ratio=>ratio.toLocaleString(undefined,{style:"percent",maximumFractionDigits:1});
+  function assertRing(label,percentage,fill,amount) {
+    const usage=monthlyUsage(label);
+    const tag=usage.match(/<span\b[^>]*role="meter"[^>]*>/)?.[0];
+    assert.ok(tag, label);
+    assert.match(tag,/class="neon-usage-ring(?: |")/);
+    assert.ok(tag.includes(`aria-label="${label} used"`));
+    assert.ok(tag.includes(`aria-valuenow="${fill}"`));
+    assert.ok(tag.includes(`aria-valuetext="${percentage}"`));
+    const content=usage.replace(/<[^>]+>/g,"");
+    assert.ok(content.includes(percentage));
+    assert.ok(content.replace(/\s+/g," ").includes(amount));
+  }
+
+  api.bindNeonUsageSettings();
+  await settle();
+  assert.match(metrics.innerHTML,/<meter\b[^>]*aria-label="Branch storage used"/);
+  assertRing("Monthly compute",percent(0.25),25,"25 CU-hours of 100 CU-hours");
+  assertRing("Monthly transfer",percent(0),0,"0 GB of 5 GB");
+
+  await refresh.fire("click");
+  const unavailable=monthlyUsage("Monthly compute");
+  assert.doesNotMatch(unavailable,/role="meter"/);
+  assert.match(unavailable,/100 CU-hours included/);
+  assertRing("Monthly transfer",percent(1.2),100,"6 GB of 5 GB");
+
+  await refresh.fire("click");
+  assertRing("Monthly transfer",`&lt;${percent(0.001)}`,0.02,"&lt;0.01 GB of 5 GB");
+  assert.deepEqual(requests,[
+    ["/api/admin/usage","session"],
+    ["/api/admin/usage","session"],
+    ["/api/admin/usage","session"]
+  ]);
 });
 
 test("visitor stats can refresh in place and discard results when administrator access changes",async()=>{

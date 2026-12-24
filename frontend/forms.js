@@ -435,15 +435,15 @@ function recipeId(value="") {
           <div class="field"><label for="origin">Cuisine</label><input id="origin" class="input" value="${escapeHtml(origin)}" list="origin-list" required><datalist id="origin-list">${originNames.map(name=>`<option value="${escapeHtml(name)}"></option>`).join("")}</datalist></div>
           <div class="field"><label for="category">Category</label><select id="category" class="input">${CookbookSettings.categories().map(name=>`<option value="${escapeHtml(name)}" ${name===category?"selected":""}>${escapeDisplayText(name)}</option>`).join("")}</select></div>
           <div class="field"><label for="meat-type">Meat type</label><select id="meat-type" class="input">${CookbookSettings.meatTypes.map(v=>`<option ${v===r.meat_type?"selected":""}>${v}</option>`).join("")}</select></div>
-          <div class="field">
+          <div class="field"><label for="servings">Servings (optional)</label><input id="servings" type="number" min="1" max="${Number.MAX_SAFE_INTEGER}" step="1" class="input" value="${escapeHtml(r.servings??"")}" placeholder="e.g. 4"></div>
+          <div class="field recipe-time-field">
             <label for="cook-time">Recipe time (minutes)</label>
             <div class="recipe-time-input">
               <input id="cook-time" type="number" min="1" max="${Number.MAX_SAFE_INTEGER}" step="1" class="input" value="${escapeHtml(cookMinutes??"")}" required>
-              <button type="button" class="button button-ghost button-icon" id="recalculate-cook-time" aria-label="Recalculate from step timers" title="Recalculate from step timers"><span aria-hidden="true">↻</span></button>
+              <button type="button" class="button button-ghost" id="recalculate-cook-time" aria-label="Recalculate recipe time from step timers" title="Recalculate recipe time from step timers">Recalculate</button>
             </div>
+            <p class="section-help recipe-time-status" id="cook-time-status" role="status"></p>
           </div>
-          <p class="section-help recipe-time-status" id="cook-time-status" role="status"></p>
-          <div class="field"><label for="servings">Servings (optional)</label><input id="servings" type="number" min="1" max="${Number.MAX_SAFE_INTEGER}" step="1" class="input" value="${escapeHtml(r.servings??"")}" placeholder="e.g. 4"></div>
           <div class="field"><label for="pot-count">Pot / pan count</label><input id="pot-count" type="number" min="0" step="1" class="input" value="${escapeHtml(r.pot_count)}" required></div>
           <div class="field"><label for="choose-emoji">Card emoji</label><input id="emoji" type="hidden" value="${escapeHtml(r.imageEmoji||"")}"><button type="button" class="button button-ghost emoji-picker-trigger" id="choose-emoji" aria-haspopup="dialog" aria-label="${escapeHtml(r.imageEmoji?`Choose emoji. Current: ${r.imageEmoji}`:"Choose emoji. Using default.")}"><span data-emoji-preview aria-hidden="true">${escapeHtml(r.imageEmoji||"🍽️")}</span><span>Choose emoji</span></button></div>
         </div>
@@ -973,7 +973,7 @@ function recipeId(value="") {
     }
     function updateDraftState() {
       if (!form.isConnected) return;
-      if(cookTimeStatus) cookTimeStatus.textContent="";
+      cookTimeStatus.textContent="";
       const dirty=hasUnsavedChanges();
       if(dirty!==wasDirty) {
         wasDirty=dirty;
@@ -995,7 +995,7 @@ function recipeId(value="") {
     }
 
     cancelButton.addEventListener("click",()=>onCancel?.());
-    form.querySelector("#recalculate-cook-time")?.addEventListener("click",()=>{
+    form.querySelector("#recalculate-cook-time").addEventListener("click",()=>{
       cookTimeStatus.classList.remove("sr-only");
       try {
         const draft=readDraft();
@@ -1013,6 +1013,7 @@ function recipeId(value="") {
           return;
         }
         cookTime.value=String(minutes);
+        if(draft.schema_version===RecipeSchedule.scheduleVersion) reviewRecipeTime.checked=true;
         updateDraftState();
         cookTimeStatus.classList.add("sr-only");
         cookTimeStatus.textContent=`${minutes} min from step timers.`;
