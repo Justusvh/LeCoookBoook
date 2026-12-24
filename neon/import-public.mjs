@@ -96,7 +96,7 @@ async function main() {
     "owner-export":{type:"string"}, "photo-cache":{type:"string"}, "prepare-photos":{type:"boolean"}}});
   const endpoint = await sourceEndpoint();
   const live = await readPublic(endpoint, {action:"publicCatalog", snapshotVersion:null});
-  if (!live.recipes?.length || !Array.isArray(live.assets) || !live.settings || !live.snapshotVersion) {
+  if (!live.recipes?.length || !Array.isArray(live.assets) || !live.snapshotVersion) {
     throw new Error("The public cookbook did not return a versioned catalog with recipes and photo metadata.");
   }
   const owner = args["owner-export"] ? JSON.parse(await readFile(args["owner-export"],"utf8")) : null;
@@ -154,7 +154,7 @@ async function main() {
     if (!latest.unchanged || latest.snapshotVersion !== catalog.snapshotVersion) {
       throw new Error("The live catalog changed during the copy. Run the import again to use a coherent snapshot.");
     }
-    const counts = await store.importCatalog({recipes, settings:catalog.settings, ...(owner && {
+    const counts = await store.importCatalog({recipes, ...(owner && {
       contributors:owner.contributors, legacyPreferences:owner.legacyPreferences,
       visitors:owner.visitors, pendingDrafts:owner.pendingDrafts
     })}, {replace});

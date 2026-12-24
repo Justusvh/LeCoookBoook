@@ -12,35 +12,22 @@ const secondCookbook = "https://family-b.example";
 const fixedCategories = ["Dinner","Starter","Dessert","Sauce","Breakfast","Bread and Toppings","Drinks","Uncategorized"];
 const plain = value => JSON.parse(JSON.stringify(value));
 
-function cookbook({storage = new Map(),backend = firstCookbook} = {}) {
-  const control = {failWrite:false,failRead:false};
+function cookbook({storage = new Map()} = {}) {
   const writes = [];
-  const window = {LECOOOKBOOOK_CONFIG:{neonBackendUrl:backend}};
   const localStorage = {
-    getItem:key => { if(control.failRead) throw Error("Denied"); return storage.get(key) ?? null; },
-    setItem:(key,value) => { if(control.failWrite) throw Error("Quota exceeded"); storage.set(key,value); writes.push(key); }
+    getItem:key => storage.get(key) ?? null,
+    setItem:(key,value) => { storage.set(key,value); writes.push(key); }
   };
-  const api = runInNewContext(`${inventorySource}\n${settingsSource}\n({settings:CookbookSettings,inventory:Inventory});`,{localStorage,window,Intl});
-  return {...api,storage,writes,control,window};
+  const api = runInNewContext(`${inventorySource}\n${settingsSource}\n({settings:CookbookSettings,inventory:Inventory});`,{localStorage,Intl});
+  return {...api,storage,writes};
 }
 
-test("shared defaults use meat type colors and leave device preferences intact",() => {
-  const personal = JSON.stringify({theme:"dark",defaultServings:6,defaultUnitSystem:"imperial",backgroundSaturation:0,backgroundOpacity:0,backgroundFile:"christmas.png",originColors:{USA:"#123456"}});
+test("reading fixed classifications leaves saved device preferences intact",() => {
+  const personal = JSON.stringify({theme:"dark",defaultServings:6,defaultUnitSystem:"imperial",backgroundSaturation:0,backgroundOpacity:0,backgroundFile:"christmas.png"});
   const storage = new Map([[personalKey,personal]]);
   const {settings,inventory,writes} = cookbook({storage});
-  const value = settings.get();
-  assert.equal(Object.hasOwn(value,"categories"),false);
   assert.deepEqual(plain(settings.categories()),fixedCategories);
-  assert.equal(value.schema_version,1);
-  assert.equal(value.maxPotCount,undefined);
-  assert.deepEqual(plain(value.meatTypeColors),{Poultry:"#B45309",Beef:"#B91C1C",Pork:"#BE185D",Fish:"#0369A1",Vegetarian:"#4D7C0F",Vegan:"#047857"});
-  assert.equal(Object.hasOwn(value,"originColors"),false);
-  assert.equal(value.theme,undefined);
-  assert.equal(value.defaultServings,undefined);
-  assert.equal(value.defaultUnitSystem,undefined);
-  assert.equal(value.backgroundSaturation,undefined);
-  assert.equal(value.backgroundOpacity,undefined);
-  assert.equal(value.backgroundFile,undefined);
+  assert.deepEqual(plain(settings.meatTypes),["Poultry","Beef","Pork","Fish","Vegetarian","Vegan"]);
   assert.equal(inventory.getSettings().backgroundSaturation,0);
   assert.equal(inventory.getSettings().backgroundOpacity,0);
   assert.equal(inventory.getSettings().backgroundFile,"christmas.png");
@@ -63,61 +50,8 @@ test("signed-out favourites survive reloads and stay separate by cookbook",() =>
   assert.deepEqual(plain(refreshed.deviceFavouriteRecipes(secondCookbook,null)),{"other-recipe":true});
 });
 
-test("settings are cached independently by cookbook and returned snapshots are isolated",() => {
-  const {settings,window,storage} = cookbook();
-  const firstKey = settings.cacheKey();
-  settings.set({...settings.get(),meatTypeColors:{Poultry:"#123456"}});
-  const snapshot = settings.get();
-  snapshot.meatTypeColors.Poultry = "#000000";
-  assert.equal(settings.get().meatTypeColors.Poultry,"#123456");
-  window.LECOOOKBOOOK_CONFIG.neonBackendUrl = secondCookbook;
-  assert.notEqual(settings.cacheKey(),firstKey);
-  assert.equal(settings.get().meatTypeColors.Poultry,"#B45309");
-  settings.set({...settings.get(),meatTypeColors:{Poultry:"#654321"}});
-  window.LECOOOKBOOOK_CONFIG.neonBackendUrl = firstCookbook;
-  assert.equal(settings.get().meatTypeColors.Poultry,"#123456");
-  assert.equal(cookbook({storage,backend:secondCookbook}).settings.get().meatTypeColors.Poultry,"#654321");
-});
-
-test("normalization validates shared data, preserves unknown globals, and excludes personal fields",() => {
-  const {settings} = cookbook();
-  const normalized = settings.normalize({schema_version:1,categories:[" dinner ","DINNER","Lunch","uncategorized"],meatTypeColors:{Fish:"#abcdef"},maxPotCount:5,futureSetting:{enabled:true},theme:"dark",recipeServingCounts:{pasta:8},backgroundSaturation:0,backgroundOpacity:0,backgroundFile:"easter.png",cookingTextColors:{dark:{ingredients:"#fefefe"}},permanentIngredients:["Salt"],favouriteRecipes:{soup:true}});
-  assert.equal(Object.hasOwn(normalized,"categories"),false);
-  assert.equal(normalized.meatTypeColors.Fish,"#ABCDEF");
-  assert.equal(normalized.meatTypeColors.Vegan,"#047857");
-  assert.deepEqual(plain(normalized.futureSetting),{enabled:true});
-  assert.equal(normalized.maxPotCount,undefined);
-  assert.equal(normalized.theme,undefined);
-  assert.equal(normalized.recipeServingCounts,undefined);
-  assert.equal(normalized.backgroundSaturation,undefined);
-  assert.equal(normalized.favouriteRecipes,undefined);
-  assert.equal(normalized.backgroundOpacity,undefined);
-  assert.equal(normalized.backgroundFile,undefined);
-  assert.equal(normalized.cookingTextColors,undefined);
-  assert.equal(normalized.permanentIngredients,undefined);
-  for(const meatTypeColors of [null,[],{Beef:"red"},{Fish:"#123"},{Italy:"#123456"}]) {
-    assert.throws(() => settings.normalize({meatTypeColors}),/hex color/);
-  }
-  assert.throws(() => settings.normalize({schema_version:2}),/not supported/);
-  assert.throws(() => settings.normalize(null),/JSON object/);
-});
-
-test("cached cookbook settings discard obsolete fields and still load the palette",() => {
-  const {settings,storage} = cookbook();
-  storage.set(settings.cacheKey(),JSON.stringify({schema_version:1,categories:["Lunch"],meatTypeColors:{Fish:"#abcdef"},originColors:{France:"#112233"},maxPotCount:"invalid"}));
-  const cached=settings.get();
-  assert.equal(Object.hasOwn(cached,"categories"),false);
-  assert.equal(cached.meatTypeColors.Fish,"#ABCDEF");
-  assert.equal(cached.meatTypeColors.Beef,settings.defaults().meatTypeColors.Beef);
-  assert.equal(Object.hasOwn(cached,"originColors"),false);
-  assert.equal(Object.hasOwn(cached,"maxPotCount"),false);
-  settings.set(cached);
-  assert.equal(Object.hasOwn(JSON.parse(storage.get(settings.cacheKey())),"maxPotCount"),false);
-});
-
 test("the category list stays fixed and unknown recipe labels fall back to Uncategorized",() => {
   const {settings} = cookbook();
-  settings.set({...settings.get(),categories:["Dinner","Lunch"]});
   settings.categories().push("Picnic");
   assert.deepEqual(plain(settings.categories()),fixedCategories);
   assert.equal(settings.categoryName(" dinner "),"Dinner");
@@ -171,21 +105,4 @@ test("recipe schema upgrades preserve section and advance metadata without chang
   assert.equal(settings.normalizeRecipe({...original,schema_version:8}).schema_version,8);
   const legacySection={...original,ingredients:[{name:"Flour",section:{future_kind:"nested"}}]};
   assert.deepEqual(plain(settings.normalizeRecipe(legacySection).ingredients[0].section),{future_kind:"nested"});
-});
-
-test("failed writes and unsupported cached versions do not replace saved user data",() => {
-  const {settings,control,storage} = cookbook();
-  settings.set({...settings.get(),meatTypeColors:{Poultry:"#123456"}});
-  const before = storage.get(settings.cacheKey());
-  control.failWrite = true;
-  assert.throws(() => settings.set({...settings.get(),meatTypeColors:{Poultry:"#654321"}}),/Quota exceeded/);
-  assert.equal(settings.get().meatTypeColors.Poultry,"#123456");
-  assert.equal(storage.get(settings.cacheKey()),before);
-  const future = JSON.stringify({schema_version:9,categories:["Future"]});
-  storage.set(settings.cacheKey(),future);
-  const loaded = cookbook({storage}).settings;
-  assert.equal(loaded.get().meatTypeColors.Poultry,"#B45309");
-  assert.equal(storage.get(loaded.cacheKey()),future);
-  assert.throws(() => loaded.replace(JSON.parse(future)),/not supported/);
-  assert.equal(storage.get(loaded.cacheKey()),future);
 });

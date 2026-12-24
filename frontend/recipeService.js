@@ -4,7 +4,7 @@ const RecipeService = (() => {
   const DEVICE_RECIPES_KEY = "lecoookboook.managed-local-recipes.v1";
   const pendingRemovals = new Map();
   let session = null, sessionGeneration = 0;
-  let sharedRecipes = [], settingsBaseline = null;
+  let sharedRecipes = [];
   let appliedCatalog = null, appliedOverlayKey = null, catalogMutation = 0;
 
   function neonMode() { return Boolean(window.LECOOOKBOOOK_CONFIG?.neonBackendUrl); }
@@ -107,16 +107,10 @@ const RecipeService = (() => {
       return CookbookSettings.normalizeRecipe(ids.has(recipe.id)&&isVote(myRating)?{...visible,myRating}:visible);
     });
   }
-  function getCookbookSettings() { return CookbookSettings.get(); }
-  function applySharedSettings(settings) {
-    CookbookSettings.set(settings,{persist:false});
-    settingsBaseline=settings;
-  }
   function disconnect() {
     sessionGeneration++;
     session=null;
     sharedRecipes=[];
-    settingsBaseline=null;
     appliedCatalog=null;
     appliedOverlayKey=null;
     pendingRemovals.clear();
@@ -139,9 +133,7 @@ const RecipeService = (() => {
       const cached=CookbookConnection.cachedPublicCatalog();
       if(cached) {
         try {
-          const settings=CookbookSettings.normalize(cached.settings);
           sharedRecipes=cached.recipes.map(recipe=>CookbookSettings.normalizeRecipe(publicRecipe(recipe)));
-          applySharedSettings(settings);
           appliedCatalog=cached;
         } catch { /* A newer catalog will replace an unreadable browser copy. */ }
       }
@@ -178,7 +170,6 @@ const RecipeService = (() => {
     }
     const overlayKey=authorization?JSON.stringify(overlay):null;
     if(snapshot===appliedCatalog&&overlayKey===appliedOverlayKey&&session===authorization) return getCache();
-    const settings=CookbookSettings.normalize(snapshot.settings,{strict:true});
     const editable=new Set(overlay?.editableIds);
     const loaded=snapshot.recipes.map(recipe=>{
       const visible=publicRecipe(recipe);
@@ -190,7 +181,6 @@ const RecipeService = (() => {
       }
       return CookbookSettings.normalizeRecipe(visible);
     });
-    applySharedSettings(settings);
     sharedRecipes=loaded;
     session=authorization;
     appliedCatalog=snapshot;
@@ -203,14 +193,6 @@ const RecipeService = (() => {
     CookbookConnection.rememberNeonRecipe(recipe);
     sharedRecipes=[updated,...sharedRecipes.filter(item=>item.id!==updated.id)];
     return updated;
-  }
-  async function saveCookbookSettings(draft) {
-    if(!canManageCookbook()) throw cookbookOwnerError("Only a cookbook administrator can change shared settings.");
-    const settings=await request("/api/settings",{method:"PUT",body:{draft:CookbookSettings.normalize(draft,{strict:true}),baseline:settingsBaseline}});
-    catalogMutation++;
-    CookbookConnection.invalidateNeonCatalog();
-    applySharedSettings(settings);
-    return getCookbookSettings();
   }
   function mergeRecipe(existing,recipe,changes=recipe) {
     const merged={...existing,...recipe};
@@ -412,6 +394,6 @@ const RecipeService = (() => {
   return {
     list,save,rate,setRecipeExperimental,remove,init,disconnect,getCache,
     isDeviceOnlyRecipe,canUploadDeviceOnlyRecipe,uploadDeviceOnlyRecipe,
-    canModifyRecipe,canCreateRecipe,canRateRecipe,canManageCookbook,getCookbookSettings,saveCookbookSettings
+    canModifyRecipe,canCreateRecipe,canRateRecipe,canManageCookbook
   };
 })();

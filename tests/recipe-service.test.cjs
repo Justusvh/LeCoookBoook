@@ -59,7 +59,7 @@ test("recipe approval sends a versioned status-only write for an admin",async()=
     }
   };
   const catalog={
-    publicCatalog:{catalogRevision:"1",recipes:[trial],settings:{}},
+    publicCatalog:{catalogRevision:"1",recipes:[trial]},
     overlay:{catalogRevision:"1",editableIds:[trial.id],ratings:{}}
   };
   await service.init({token:"writer-session",actor:{role:"writer"}},catalog);
@@ -141,7 +141,7 @@ test("Neon device-only upload checks contributor access and preserves the local 
   const pending=recipe("pending",{pending:true});
   storage.set(cacheKey,JSON.stringify([local,shared,pending,recipe("unmarked-cache")]));
   storage.set("lecoookboook.local-recipes.v1",JSON.stringify({ids:[local.id,shared.id,pending.id],reconciled:true}));
-  const catalog={catalogRevision:"1",recipes:[shared],settings:{},assets:[]};
+  const catalog={catalogRevision:"1",recipes:[shared],assets:[]};
   const overlay={catalogRevision:"1",editableIds:[],drafts:[],ratings:{}};
   const uploads=[];
   let uploadError=new Error("Connection interrupted");
@@ -188,7 +188,7 @@ test("a confirmed Neon upload leaves the shared recipe visible when local storag
   const local = recipe("local-potato");
   const localKey = "lecoookboook.managed-local-recipes.v1";
   storage.set(localKey,JSON.stringify([local]));
-  const catalog = {catalogRevision:"1",recipes:[],settings:{},assets:[]};
+  const catalog = {catalogRevision:"1",recipes:[],assets:[]};
   const overlay = {catalogRevision:"1",editableIds:[],ratings:{}};
   context.CookbookConnection = {
     rememberNeonRecipe() {},
@@ -250,7 +250,7 @@ test("retrying a Neon recipe save reuses the receipt before uploading photos aga
     }
   };
   await service.init({token:"writer-session",actor:{role:"writer"}},{
-    publicCatalog:{catalogRevision:"1",recipes:[],settings:{}},
+    publicCatalog:{catalogRevision:"1",recipes:[]},
     overlay:{catalogRevision:"1",editableIds:[],ratings:{}}
   });
   await assert.rejects(service.save(draft),error=>error.reason==="cookbookRequestTimeout"&&error.saveId===photoRequestId);

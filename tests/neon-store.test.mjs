@@ -103,10 +103,10 @@ test("St Lucia guests see only admin-tagged recipes while the normal catalog is 
     const first = await store.updateStLuciaInvite(admin, "rotate");
     assert.match(first.inviteKey, /^[A-Za-z0-9_-]{43}$/);
     assert.deepEqual(first.recipeIds, []);
-    assert.deepEqual(await store.stLuciaCatalog(first.inviteKey), {settings:normal.settings, recipes:[]});
+    assert.deepEqual(await store.stLuciaCatalog(first.inviteKey), {recipes:[]});
     assert.deepEqual(await store.setStLuciaRecipe(admin, "soup", true), {enabled:true});
     assert.deepEqual(await store.setStLuciaRecipe(admin, "soup", true), {enabled:true});
-    const onlySoup = {settings:normal.settings, recipes:[normal.recipes[1]]};
+    const onlySoup = {recipes:[normal.recipes[1]]};
     assert.deepEqual(await store.stLuciaCatalog(first.inviteKey), onlySoup);
     assert.deepEqual(await store.manifest(null, {includeRecipes:true}), normal);
 
@@ -135,30 +135,21 @@ test("St Lucia guests see only admin-tagged recipes while the normal catalog is 
   }
 });
 
-test("Neon ignores former category settings while preserving palette saves", async () => {
+test("public catalog and recipe writes ignore stored cookbook settings", async () => {
   const db = new PGlite();
   const query = (statement, values) => db.query(statement, values);
   const store = createNeonStore({query, connect:async () => ({query, release(){}})});
   const admin = {sub:"admin", email:"admin@example.com", role:"admin", authoritative:true};
   try {
     await db.exec(await readFile(new URL("../neon/schema.sql", import.meta.url), "utf8"));
-    await db.exec(`UPDATE cookbook_catalog SET revision = 2,
-      settings = '{"schema_version":1,"categories":["Picnic"],"meatTypeColors":{"Fish":"#abcdef"}}';`);
-    const palette = await store.getSettings();
-    assert.equal(Object.hasOwn(palette, "categories"), false);
-    assert.equal(palette.meatTypeColors.Fish, "#ABCDEF");
-    const baseline = {...palette, categories:["Picnic"]};
-    assert.deepEqual(await store.saveSettings(admin, {baseline, draft:{...baseline, categories:["Lunch"]}}), palette);
-    assert.deepEqual(await store.manifest("2"), {revision:"2", unchanged:true});
-
-    const draft = {categories:["Lunch"], meatTypeColors:{Fish:"#123456"}};
-    const saved = await store.saveSettings(admin, {baseline, draft});
-    assert.equal(Object.hasOwn(saved, "categories"), false);
-    assert.equal(saved.meatTypeColors.Fish, "#123456");
-    assert.deepEqual((await store.changes("2")).settings, saved);
+    const settings = {schema_version:1, categories:["Picnic"], meatTypeColors:{Fish:"#abcdef"}};
+    await db.query("UPDATE cookbook_catalog SET revision = 2, settings = $1 WHERE singleton", [JSON.stringify(settings)]);
+    assert.deepEqual(await store.manifest(), {revision:"2", entries:[]});
+    assert.deepEqual(await store.changes("1"), {revision:"2", recipes:[], ratings:[], removed:[]});
+    const {recipe} = await store.createRecipe(admin, {id:"soup", title:"Soup", category:"Picnic"});
+    assert.equal(recipe.category, "Uncategorized");
     const {rows:[row]} = await db.query("SELECT settings FROM cookbook_catalog WHERE singleton");
-    assert.deepEqual(row.settings, saved);
-    assert.equal((await store.createRecipe(admin, {id:"soup", title:"Soup", category:"Lunch"})).recipe.category, "Uncategorized");
+    assert.deepEqual(row.settings, settings);
   } finally {
     await db.close();
   }
@@ -188,7 +179,7 @@ test("catalog deltas use a migration floor, preserve deletes, and send rating-on
     await store.removeRecipe(admin, "salad", {contentVersion:since});
     // The deployed writer advances the revision in a separate statement after deleting.
     await db.exec(`DELETE FROM cookbook_recipes WHERE id = 'legacy';
-      UPDATE cookbook_catalog SET revision = revision + 1, settings = '{"meatTypeColors":{"Fish":"#abcdef"}}';`);
+      UPDATE cookbook_catalog SET revision = revision + 1;`);
     const latest = await store.manifest();
     await db.exec(schema);
     const delta = await store.changes(since);
@@ -196,8 +187,7 @@ test("catalog deltas use a migration floor, preserve deletes, and send rating-on
       revision:latest.revision,
       recipes:(await store.batch({revision:latest.revision, ids:["bread"]})).recipes,
       ratings:[{id:"soup", version:rated.version, contentVersion:since, rating:4, ratingCount:1}],
-      removed:["legacy", "salad"],
-      settings:latest.settings
+      removed:["legacy", "salad"]
     });
 
     const {recipe:replacement} = await store.createRecipe(admin, recipe("salad"));

@@ -8,7 +8,7 @@ const dependencies = ["inventory.js","cookbookSettings.js","recipeUnits.js","for
   .map(file => readFileSync(join(__dirname,"..","frontend",file),"utf8")).join("\n");
 const appSource = readFileSync(join(__dirname,"..","frontend","app.js"),"utf8");
 const instrumented = appSource.replace("return {init,toast};",
-  "return {renderDashboard,renderDetail,renderHelp,card,dietaryLabels,ingredientRows,detailSteps,advancePrepNotice,updateFilterSelection,getFilter:()=>filter,setRecipes:value=>{recipes=value;},setCookbookSettings:value=>CookbookSettings.set(value),setSession:session=>{managedAuthorization=session;catalogConnected=Boolean(session);}};");
+  "return {renderDashboard,renderDetail,renderHelp,card,dietaryLabels,ingredientRows,detailSteps,advancePrepNotice,updateFilterSelection,getFilter:()=>filter,setRecipes:value=>{recipes=value;},setSession:session=>{managedAuthorization=session;catalogConnected=Boolean(session);}};");
 const plain = value => JSON.parse(JSON.stringify(value));
 const cardIds = html => [...html.matchAll(/<article\b[^>]*\bdata-id="([^"]*)"/g)].map(match=>match[1]);
 
@@ -200,24 +200,31 @@ test("a device-only recipe offers sign-in or upload according to contributor acc
   assert.doesNotMatch(page.detail(shared.id),/Only on this device|Retry upload/);
 });
 
-test("category groups show card stripes by saved classification and keep the category in the section heading",() => {
+test("category groups use fixed card stripe colors for recipe meat types",() => {
   const original = recipe("buffalo-sauce",{category:"Sauce",meat_type:"Vegan"});
   const before = plain(original);
+  const legacySettings = JSON.stringify({schema_version:1,meatTypeColors:{Vegan:"#123456",Vegetarian:"#654321"}});
+  const storage = new Map([["lecoookboook.cookbook-settings.v1.local",legacySettings]]);
   const page = dashboard([
     original,
-    recipe("curry",{origin:"India",meat_type:"Vegan"}),
+    recipe("curry",{origin:"India",meat_type:"Poultry"}),
+    recipe("stew",{meat_type:"Beef"}),
+    recipe("roast",{meat_type:"Pork"}),
+    recipe("salmon",{meat_type:"Fish"}),
     recipe("pasta",{origin:"Italy",meat_type:"Vegetarian"}),
     recipe("legacy",{meat_type:undefined})
-  ]);
-  page.api.setCookbookSettings({meatTypeColors:{Vegan:"#123456",Vegetarian:"#654321"}});
+  ],undefined,{storage});
   const html = page.render();
   const cards = new Map([...html.matchAll(/<article class="card recipe-card" data-id="([^"]+)">(.*?)<\/article>/g)]
     .map(([,id,body])=>[id,body]));
 
   assert.match(html,/<h2 class="recipe-category-heading"[^>]*>Sauce<\/h2>/);
-  assert.match(cards.get("buffalo-sauce"),/class="meat-type-stripe" style="background:#123456"/);
-  assert.match(cards.get("curry"),/class="meat-type-stripe" style="background:#123456"/);
-  assert.match(cards.get("pasta"),/class="meat-type-stripe" style="background:#654321"/);
+  assert.match(cards.get("buffalo-sauce"),/class="meat-type-stripe" style="background:#047857"/);
+  assert.match(cards.get("curry"),/class="meat-type-stripe" style="background:#B45309"/);
+  assert.match(cards.get("stew"),/class="meat-type-stripe" style="background:#B91C1C"/);
+  assert.match(cards.get("roast"),/class="meat-type-stripe" style="background:#BE185D"/);
+  assert.match(cards.get("salmon"),/class="meat-type-stripe" style="background:#0369A1"/);
+  assert.match(cards.get("pasta"),/class="meat-type-stripe" style="background:#4D7C0F"/);
   assert.match(cards.get("legacy"),/class="meat-type-stripe" style="background:var\(--border\)"/);
   const sauce = cards.get("buffalo-sauce");
   assert.equal((sauce.match(/Vegan/g)||[]).length,1);
@@ -234,9 +241,9 @@ test("cards, rating filters, and Highest rated use personal votes before average
   const unrated=recipe("unrated",{rating:undefined});
   const starter=recipe("starter",{rating:5,category:"Starter"});
   const page=dashboard([lowVote,tied,average,highVote,unrated,starter]);
-  assert.match(page.api.card(average,{}),/<span class="rating" title="Average rating">★ 4\.5 \(2\)<\/span>/);
-  assert.match(page.api.card(lowVote,{}),/<span class="rating" title="Your rating">★ 2<\/span>/);
-  assert.doesNotMatch(page.api.card(unrated,{}),/class="rating"|★/);
+  assert.match(page.api.card(average),/<span class="rating" title="Average rating">★ 4\.5 \(2\)<\/span>/);
+  assert.match(page.api.card(lowVote),/<span class="rating" title="Your rating">★ 2<\/span>/);
+  assert.doesNotMatch(page.api.card(unrated),/class="rating"|★/);
 
   page.render();
   const sort=page.element("recipe-sort");
@@ -257,7 +264,7 @@ test("recipe cards and details show total time as hours and minutes",()=>{
   const page=dashboard(recipes);
   cases.forEach(([,label],index)=>{
     const item=recipes[index];
-    assert.ok(page.api.card(item,{}).includes(`<div class="card-meta"><span class="time-mention">${label}</span>`));
+    assert.ok(page.api.card(item).includes(`<div class="card-meta"><span class="time-mention">${label}</span>`));
     assert.ok(page.detail(item.id).includes(`<span class="tag time-mention">${label}</span>`));
   });
   assert.deepEqual(recipes,before);
@@ -278,12 +285,12 @@ test("recipe time uses the saved estimate and displays advance waits separately"
   const page=dashboard(items);
 
   for(const [item,label] of [[marinated,"2 hr"],[multiDay,"30 min"],[legacy,"2 hr 30 min"]]) {
-    const card=page.api.card(item,{});
+    const card=page.api.card(item);
     assert.match(card,/class="advance-prep-badge"/);
     assert.ok(card.includes(`<span class="time-mention">${label}</span>`));
     assert.ok(page.detail(item.id).includes(`<span class="tag time-mention">${label}</span>`));
   }
-  assert.match(page.api.card(marinated,{}),/title="Marinate for 24 hours."/);
+  assert.match(page.api.card(marinated),/title="Marinate for 24 hours."/);
   assert.match(page.detail(marinated.id),/Marinate for <span class="time-mention">24 hours<\/span>/);
   assert.match(page.detail(multiDay.id),/Leave for <span class="time-mention">3 days<\/span>/);
   page.select("time",60);
@@ -293,10 +300,10 @@ test("recipe time uses the saved estimate and displays advance waits separately"
 
 test("recipe cards show the Spicy icon and omit the retired Human icon",()=>{
   const {api}=dashboard();
-  const marked=api.card(recipe("marked",{spicy:true,human:true}),{});
+  const marked=api.card(recipe("marked",{spicy:true,human:true}));
   assert.match(marked,/aria-label="Spicy"[^>]*>🌶️/);
   assert.doesNotMatch(marked,/Human-written or tested|👤/);
-  const older=api.card(recipe("older",{spicy:"true",human:false}),{});
+  const older=api.card(recipe("older",{spicy:"true",human:false}));
   assert.doesNotMatch(older,/recipe-card-markers|aria-label="(?:Spicy|Human-written or tested)"/);
 });
 
@@ -304,14 +311,14 @@ test("advance-prep cards require an explicit toggle and escape their timing note
   const {api}=dashboard();
   const marked=recipe("overnight",{advance_prep:true,advance_prep_note:'Marinate <overnight> "covered"'});
   const before=plain(marked);
-  const html=api.card(marked,{});
+  const html=api.card(marked);
   assert.match(html,/class="advance-prep-badge"[^>]*>.* Advanced prep<\/span>/);
   assert.match(html,/title="Marinate &lt;overnight&gt; &quot;covered&quot;"/);
   assert.match(api.advancePrepNotice(marked),/ Advanced prep<\/strong>/);
   assert.match(api.advancePrepNotice(marked),/Marinate &lt;<span class="time-mention">overnight<\/span>&gt;/);
   for(const advance_prep of [undefined,false,"true",1]) {
     const unmarked={...marked,advance_prep,steps:[{section:"Day before"}]};
-    assert.doesNotMatch(api.card(unmarked,{}),/advance-prep-badge/);
+    assert.doesNotMatch(api.card(unmarked),/advance-prep-badge/);
     assert.equal(api.advancePrepNotice(unmarked),"");
   }
   assert.deepEqual(marked,before);

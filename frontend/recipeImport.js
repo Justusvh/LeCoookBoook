@@ -59,7 +59,7 @@ Fields
 - cuisine: the full English name of the country or region whose cuisine the recipe represents, such as "United States", "South Korea", or "Mediterranean". Use standard capitalization and country names, including "United States" for USA, US, and United States of America.${cuisineContext} Use "Unspecified" if the cuisine is unknown.
 - cook_time: total elapsed minutes as a positive integer. Count hands-on advanced prep, prep checklist work, and the time spent cooking and resting during the cooking session. Exclude passive advanced prep waits, including marinating and overnight refrigeration. Count overlapping time once and include work that has no timer. Round up to whole minutes and make sure the total covers the longest countdown. Use 90 for 1 hour 30 minutes. Use a total supported by the source or confirmed by me. If the total cannot be determined from those details, ask me for an elapsed-time estimate before returning JSON. Adding countdowns alone cannot give the recipe time.
 - servings: optional positive whole number. Use the number of people the amounts in the source recipe serve. Omit servings if the source gives only a range such as "serves 4–6", only a yield such as "makes 12 cookies", or no serving count.
-- meat_type: one of ${Forms.meatTypes.join(", ")}.
+- meat_type: one of ${CookbookSettings.meatTypes.join(", ")}.
 - spicy: optional boolean. Set true if the source describes the dish as spicy. Set false if the source describes the flavor as mild. Omit the field when the spice level is unclear.
 - pot_count: a nonnegative whole number. Count the pots and pans needed for the source method. Use 0 if no pots or pans are needed.
 - imageEmoji: optional string containing one emoji. Leave out the recipe's top-level id and image_paths. The app creates the recipe ID and lets the user attach photos before saving.
@@ -241,8 +241,8 @@ Recipe to convert:
     if(advance_prep_note && !advance_prep) {
       throw new Error("Set advance_prep to true when providing an advance_prep_note.");
     }
-    if (!Forms.meatTypes.includes(data.meat_type)) {
-      throw new Error(`meat_type must be one of ${Forms.meatTypes.join(", ")}.`);
+    if (!CookbookSettings.meatTypes.includes(data.meat_type)) {
+      throw new Error(`meat_type must be one of ${CookbookSettings.meatTypes.join(", ")}.`);
     }
     if (!Array.isArray(data.ingredients) || !data.ingredients.length) {
       throw new Error("ingredients must contain at least one ingredient.");

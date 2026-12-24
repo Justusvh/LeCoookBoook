@@ -9,7 +9,7 @@ For compact logs, use `node --test --test-reporter=dot`. To run one suite, pass 
 | `app-controls`, `dashboard-filters` | App controls, permissions, ratings, preferences, and recipe filtering |
 | `recipe-editor`, `recipe-import*`, `recipe-photos`, `recipe-save` | Recipe entry, import, photo processing, and save flows |
 | `recipe-units`, `cook-mode`, `cooking-history`, `shopping-list` | Ingredient measures, cooking, and shopping |
-| `cookbook-connection`, `cookbook-settings`, `recipe-service` | Browser sessions, catalog caching and refresh, recipe storage, and shared settings |
+| `cookbook-connection`, `cookbook-settings`, `recipe-service` | Browser sessions, catalog caching and refresh, recipe storage, and fixed recipe classifications |
 | `neon-handler`, `neon-store`, `neon-photos` | Production API, database storage, uploads, and photo processing |
 | `neon-export-private` | Owner-only Drive data export for the Neon migration |
 | `backend-auth` | Google identity verification shared with the Neon API |

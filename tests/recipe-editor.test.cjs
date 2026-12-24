@@ -137,7 +137,7 @@ function recipe(fields={}) {
     ...fields
   };
 }
-function editor(recipe,config={},options={}) {
+function editor(recipe,options={}) {
   const storage=new Map();
   const fields=Object.fromEntries([
     ["title",recipe.title],["category",recipe.category||"Uncategorized"],["origin",recipe.origin],
@@ -206,13 +206,12 @@ function editor(recipe,config={},options={}) {
     confirmationMessages.push(message);
     return options.confirm?.(message)??true;
   }
-  const {Forms,CookbookSettings}=runInNewContext(source+"\n({Forms,CookbookSettings});",{
+  const Forms=runInNewContext(source+"\nForms;",{
     localStorage:{getItem:key=>storage.get(key)??null,setItem:(key,value)=>storage.set(key,value)},
     document:{getElementById:id=>id==="modal-root"?modalRoot:id==="ingredient-modal"?modal:form},
     Event,confirm,EmojiPicker:{open:options=>pickerCalls.push(options)},
     RecipePhotos:{render:()=>"",bind:()=>photos}
   });
-  CookbookSettings.set({...CookbookSettings.get(),...config});
   const saved=[];
   const isDirty=Forms.bindEditor(options.creating?null:recipe,{
     savedRecipe:options.savedRecipe,
@@ -221,7 +220,7 @@ function editor(recipe,config={},options={}) {
     onSave:async (result,isCurrent,editingId)=>{saved.push(plain(result));return options.onSave ? options.onSave(result,isCurrent,editingId) : true;}
   });
   return {
-    api:Forms,settings:CookbookSettings,fields,ingredients,steps,form,saved,isDirty,saveButton,cancelButton,status,editorTitle,emojiTrigger,emojiPreview,emojiEvents,pickerCalls,draftChanges,confirmationMessages,ingredientEditor,ingredientManager,stepsEditor,stepBuilder,reorderStatus,
+    api:Forms,fields,ingredients,steps,form,saved,isDirty,saveButton,cancelButton,status,editorTitle,emojiTrigger,emojiPreview,emojiEvents,pickerCalls,draftChanges,confirmationMessages,ingredientEditor,ingredientManager,stepsEditor,stepBuilder,reorderStatus,
     get modalMarkup(){return modalMarkup;},
     get modalOptionsMarkup(){return modalOptions.innerHTML;},
     moveIngredient:(index,key)=>ingredientManager.fire("keydown",{target:ingredients[index].fields["[data-ingredient-drag]"],key}),
@@ -244,7 +243,7 @@ test("the editor header follows the current recipe name",async()=>{
   const editing=editor(recipe());
   assert.equal(editing.editorTitle.textContent,"Curry");
   assert.equal(editing.editorTitle.hidden,false);
-  const adding=editor(recipe({title:""}),{},{creating:true});
+  const adding=editor(recipe({title:""}),{creating:true});
   assert.equal(adding.editorTitle.hidden,true);
 
   for(const {editorTitle,fields,form} of [editing,adding]) {
@@ -458,7 +457,7 @@ test("tag highlights preserve longest names and permanent highlights add no link
 
 test("ingredient and step removal both wait for confirmation",async()=>{
   let allowRemoval=false;
-  const session=editor(recipe(),{},{confirm:()=>allowRemoval});
+  const session=editor(recipe(),{confirm:()=>allowRemoval});
   const [ingredient]=session.ingredients;
   const [step]=session.steps;
   await session.removeRow(ingredient);
@@ -853,7 +852,7 @@ test("the recipe creator requires an explicit recipe time independent of timers"
   const {api,fields,form,steps,saved,removeRow}=editor(recipe({steps:[
     {action:"Whisk",duration_seconds:600},
     {action:"Fold",duration_seconds:0}
-  ]}),{},{creating:true});
+  ]}),{creating:true});
   const total=fields["cook-time"];
   const html=api.renderEditor();
   assert.match(html,/Recipe time \(minutes\)/);
@@ -1063,7 +1062,7 @@ test("a step timer rejects combinations that exceed the largest safe duration",a
 });
 
 test("the editor accepts legacy and new whole pot counts without a cookbook limit",async()=>{
-  const {api,fields,form,saved}=editor(recipe({pot_count:6}),{maxPotCount:3});
+  const {api,fields,form,saved}=editor(recipe({pot_count:6}));
   const input=api.renderEditor(recipe({pot_count:6})).match(/<input id="pot-count"[^>]*>/)[0];
   assert.match(input,/min="0" step="1"[^>]*value="6"/);
   assert.doesNotMatch(input,/\bmax=/);
@@ -1094,11 +1093,16 @@ test("new rows do not inherit removed metadata and clearing servings removes the
   assert.deepEqual(saved[0].ingredients,[{name:"Pasta",quantity:"200 g"}]);
 });
 
-test("a new recipe defaults to one pot even if cookbook settings used to define a limit",()=>{
-  const {api}=editor(recipe(),{maxPotCount:7});
-  const input=api.renderEditor().match(/<input id="pot-count"[^>]*>/)[0];
+test("a new recipe defaults to one pot and offers the fixed meat types",()=>{
+  const {api}=editor(recipe());
+  const markup=api.renderEditor();
+  const input=markup.match(/<input id="pot-count"[^>]*>/)[0];
   assert.match(input,/\bvalue="1"/);
   assert.doesNotMatch(input,/\bmax=/);
+  const select=markup.match(/<select id="meat-type"[^>]*>(.*?)<\/select>/)[1];
+  assert.deepEqual([...select.matchAll(/<option[^>]*>([^<]*)<\/option>/g)].map(([,name])=>name),
+    ["Poultry","Beef","Pork","Fish","Vegetarian","Vegan"]);
+  assert.match(select,/<option selected>Vegetarian<\/option>/);
 });
 
 test("recipe editors omit rating controls while ordinary edits preserve the rating and count",async()=>{
@@ -1142,7 +1146,7 @@ test("creating or editing an unrated recipe leaves it unrated",async()=>{
   for(const creating of [true,false]) {
     const unrated=recipe();
     delete unrated.rating;
-    const {fields,form,saved}=editor(unrated,{},{creating});
+    const {fields,form,saved}=editor(unrated,{creating});
     fields["cook-time"].value="30";
     await form.fire("submit");
     assert.equal(Object.hasOwn(saved[0],"rating"),false);
@@ -1164,7 +1168,7 @@ test("recipe authors can clear Spicy and the editor omits the retired Human mark
 test("Spicy changes made during a save use the submitted state as the next baseline",async()=>{
   let resolveSave;
   const operation=new Promise(resolve=>{resolveSave=resolve;});
-  const {fields,form,saved,isDirty}=editor(recipe(),{},{
+  const {fields,form,saved,isDirty}=editor(recipe(),{
     onSave:()=>saved.length===1?operation:true
   });
   fields.spicy.checked=true;
@@ -1182,7 +1186,7 @@ test("Spicy changes made during a save use the submitted state as the next basel
 test("a recovered draft retries Spicy changes against the last saved recipe",async()=>{
   const savedRecipe=recipe({spicy:true});
   const attempted={...savedRecipe,spicy:false};
-  const {form,saved}=editor(attempted,{},{savedRecipe});
+  const {form,saved}=editor(attempted,{savedRecipe});
   await form.fire("submit");
   assert.equal(saved[0].spicy,false);
 });
@@ -1194,7 +1198,7 @@ for(const phase of ["photo preparation","persistence"]) {
     const options=phase==="photo preparation"
       ? {photos:{hasPendingURL:()=>true,addPendingURL:()=>operation}}
       : {onSave:()=>operation};
-    const {fields,form,emojiTrigger,emojiPreview,emojiEvents,pickerCalls,saved,isDirty}=editor(recipe({imageEmoji:"🥘"}),{},options);
+    const {fields,form,emojiTrigger,emojiPreview,emojiEvents,pickerCalls,saved,isDirty}=editor(recipe({imageEmoji:"🥘"}),options);
     await emojiTrigger.fire("click");
     const previousPicker=pickerCalls[0];
     fields.title.value="Curry with a new title";
@@ -1221,7 +1225,7 @@ test("saving shows immediate progress and blocks duplicate saves while Cancel st
   let resolveSave;
   const operation=new Promise(resolve=>{resolveSave=resolve;});
   let cancelled=0;
-  const {fields,form,saved,isDirty,saveButton,cancelButton,status}=editor(recipe(),{}, {
+  const {fields,form,saved,isDirty,saveButton,cancelButton,status}=editor(recipe(), {
     onSave:()=>operation,onCancel:()=>cancelled++
   });
   fields.title.value="Updated curry";
@@ -1257,7 +1261,7 @@ test("a background save records only its snapshot and keeps the actual recipe ID
   const editingIds=[];
   const photoPaths=["cover.webp"];
   let photoBusy=false,pendingURL=false;
-  const {fields,form,saved,isDirty}=editor(recipe(),{}, {
+  const {fields,form,saved,isDirty}=editor(recipe(), {
     creating:true,
     photos:{snapshot:()=>[...photoPaths],isBusy:()=>photoBusy,hasPendingURL:()=>pendingURL},
     onSave:(result,isCurrent,editingId)=>{
@@ -1306,7 +1310,7 @@ test("failed saves keep an accessible persistent error and draft so the same cha
   let rejectSave;
   let attempt=0;
   const operation=new Promise((resolve,reject)=>{rejectSave=reject;});
-  const {fields,form,saved,isDirty,saveButton,cancelButton,status}=editor(recipe(),{}, {
+  const {fields,form,saved,isDirty,saveButton,cancelButton,status}=editor(recipe(), {
     onSave:()=>++attempt===1 ? operation : true
   });
   fields.title.value="Curry with extra garlic";
@@ -1333,7 +1337,7 @@ test("failed saves keep an accessible persistent error and draft so the same cha
 });
 
 test("declining a save clears progress and retains the unsaved draft without an error",async()=>{
-  const {fields,form,isDirty,status,saveButton}=editor(recipe(),{}, {onSave:()=>false});
+  const {fields,form,isDirty,status,saveButton}=editor(recipe(), {onSave:()=>false});
   fields.title.value="Another curry";
   await form.fire("submit");
   assert.equal(isDirty(),true);
@@ -1347,7 +1351,7 @@ test("pending photo preparation has progress and a caught failure before persist
   let rejectPhoto;
   const operation=new Promise((resolve,reject)=>{rejectPhoto=reject;});
   let photoAttempts=0;
-  const {fields,form,saved,isDirty,saveButton,cancelButton,status}=editor(recipe(),{}, {
+  const {fields,form,saved,isDirty,saveButton,cancelButton,status}=editor(recipe(), {
     photos:{hasPendingURL:()=>true,addPendingURL:()=>{photoAttempts++;return operation;}}
   });
   fields.title.value="Curry with a photo";
@@ -1376,7 +1380,7 @@ test("photo preparation adds the submitted URL without absorbing field edits mad
   let pendingURL=true;
   const photoPaths=[];
   let submittedCurrent;
-  const {fields,form,saved,isDirty}=editor(recipe(),{}, {
+  const {fields,form,saved,isDirty}=editor(recipe(), {
     photos:{
       snapshot:()=>[...photoPaths],
       hasPendingURL:()=>pendingURL,
@@ -1401,7 +1405,7 @@ test("photo preparation adds the submitted URL without absorbing field edits mad
 });
 
 test("a failed photo check restores the form without persisting or hiding photo validation",async()=>{
-  const {form,saved,isDirty,status,saveButton,cancelButton}=editor(recipe(),{}, {
+  const {form,saved,isDirty,status,saveButton,cancelButton}=editor(recipe(), {
     photos:{hasPendingURL:()=>true,addPendingURL:async()=>false}
   });
   await form.fire("submit");
@@ -1414,7 +1418,7 @@ test("a failed photo check restores the form without persisting or hiding photo 
 });
 
 test("unexpected save errors receive a useful fallback message",async()=>{
-  const {form,status}=editor(recipe(),{}, {onSave:()=>Promise.reject(null)});
+  const {form,status}=editor(recipe(), {onSave:()=>Promise.reject(null)});
   await form.fire("submit");
   assert.match(status.textContent,/Could not save the recipe.*changes are still here.*Try again/);
   assert.equal(status.getAttribute("role"),"alert");

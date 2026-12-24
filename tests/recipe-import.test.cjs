@@ -6,14 +6,13 @@ const {runInNewContext} = require("node:vm");
 
 const source=["inventory.js","cookbookSettings.js","recipeSchedule.js","forms.js","recipeImport.js"].map(file=>readFileSync(join(__dirname,"..","frontend",file),"utf8")).join("\n");
 
-function importer(settings={}) {
+function importer() {
   const storage=new Map();
-  const {RecipeImport,CookbookSettings}=runInNewContext(source+"\n({RecipeImport,CookbookSettings});",{
+  const api=runInNewContext(source+"\nRecipeImport;",{
     localStorage:{getItem:key=>storage.get(key)??null,setItem:(key,value)=>storage.set(key,value)},
     RecipePhotos:{render:()=>""}
   });
-  CookbookSettings.set({...CookbookSettings.get(),...settings});
-  return {api:RecipeImport,settings:CookbookSettings,parse:data=>RecipeImport.parse(JSON.stringify(data))};
+  return {api,parse:data=>api.parse(JSON.stringify(data))};
 }
 function recipe(fields={}) {
   return {
@@ -246,7 +245,7 @@ test("unsupported categories and schema versions fail with actionable errors",()
 });
 
 test("import accepts whole pot counts without a cookbook limit",()=>{
-  const {parse}=importer({maxPotCount:2});
+  const {parse}=importer();
   for(const pot_count of [0,5,105,Number.MAX_SAFE_INTEGER]) {
     assert.equal(parse(recipe({pot_count})).pot_count,pot_count);
   }
@@ -264,13 +263,13 @@ test("the import prompt gives bread guidance and the parser accepts old category
   assert.equal(parse(recipe({category:"Drink"})).category,"Drinks");
 });
 
-test("the copied prompt and its valid example use the fixed cookbook categories",()=>{
-  const {api,settings,parse}=importer();
-  settings.set({...settings.get(),categories:["Picnic"],maxPotCount:1});
+test("the copied prompt and its example use the fixed recipe categories and meat types",()=>{
+  const {api,parse}=importer();
   const prompt=api.getPrompt();
   assert.match(prompt,/- schema_version: 5\./);
   assert.match(prompt,/- category: exactly one of "Dinner", "Starter", "Dessert", "Sauce", "Breakfast", "Bread and Toppings", "Drinks", "Uncategorized"\./);
-  assert.doesNotMatch(prompt,/Picnic/);
+  assert.match(prompt,/- meat_type: one of Poultry, Beef, Pork, Fish, Vegetarian, Vegan\./);
+  assert.throws(()=>parse(recipe({meat_type:"Other"})),/meat_type must be one of/);
   assert.match(prompt,/- pot_count: a nonnegative whole number/);
   assert.doesNotMatch(prompt,/maximum pot count/);
   const example=JSON.parse(/Example:\s*\n\x60{3}json\n([\s\S]*?)\n\x60{3}/.exec(prompt)[1]);

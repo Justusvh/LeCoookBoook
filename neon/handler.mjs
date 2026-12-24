@@ -202,7 +202,6 @@ export function createNeonHandler({frontendURL, backendOrigin, googleClientId, g
       if (method === "POST" && pathname === "/api/catalog/batch") {
         return send(200, await store.batch(await readJson(request, maxCatalogBatchBytes, true)));
       }
-      if (method === "GET" && pathname === "/api/settings") return send(200, await store.getSettings());
       if (method === "POST" && pathname === "/api/visitors") {
         if (readOnly || !auth) return send(204);
         const {visitorId} = await readJson(request);
@@ -220,11 +219,6 @@ export function createNeonHandler({frontendURL, backendOrigin, googleClientId, g
         requireWritable();
         const {preferences, initialPreferences} = await readJson(request);
         return send(200, await store.savePreferences(actor, {patch:preferences, initial:initialPreferences}));
-      }
-      if (method === "PUT" && pathname === "/api/settings") {
-        requireWritable();
-        requireAdmin(actor);
-        return send(200, await store.saveSettings(actor, await readJson(request)));
       }
       if (method === "GET" && pathname === "/api/visitors") {
         requireAdmin(actor);

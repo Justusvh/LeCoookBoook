@@ -10,6 +10,7 @@ const photoKey = 'lecoookboookRecipePhoto';
 const jsonMime = 'application/json';
 const jsonTypes = new Set([jsonMime, 'application/octet-stream', 'text/plain']);
 const textFields = ['origin', 'meat_type', 'imageEmoji', 'advance_prep_note'];
+const deviceSettings = ['theme', 'defaultServings', 'defaultUnitSystem', 'recipeServingCounts', 'recipeUnitSystems', 'unitSystem', 'backgroundSaturation', 'backgroundOpacity', 'backgroundFile', 'cookingTextColors', 'permanentIngredients', 'favouriteRecipes'];
 const assetPattern = /^[^/:\\\x00-\x1f\x7f]+\.(?:png|webp|jpe?g|gif|avif)$/i;
 const digest = value => createHash('sha256').update(value).digest('hex');
 const object = value => Boolean(value && typeof value === 'object' && !Array.isArray(value));
@@ -238,8 +239,25 @@ function jsonFile(store, parentId, name, value, options = {}) {
 }
 
 function normalizeSettings(value, writable = false) {
-  try { return CookbookSettings.normalize(value); }
-  catch (error) {
+  try {
+    if (!object(value)) throw new TypeError('Cookbook settings must be a JSON object.');
+    if (value.schema_version !== undefined && value.schema_version !== 1) {
+      throw new Error('This cookbook settings version is not supported. Update the app before changing it.');
+    }
+    const meatTypeColors = {...CookbookSettings.meatTypeColors};
+    if (value.meatTypeColors !== undefined) {
+      if (!object(value.meatTypeColors)) throw new TypeError('Meat type colors must be an object of names and hex colors.');
+      for (const [type, color] of Object.entries(value.meatTypeColors)) {
+        if (!Object.hasOwn(meatTypeColors, type) || !text(color) || !/^#[\da-f]{6}$/i.test(color)) {
+          throw new TypeError('Use a supported meat type and a six-digit hex color.');
+        }
+        meatTypeColors[type] = color.toUpperCase();
+      }
+    }
+    const result = {...JSON.parse(JSON.stringify(value)), schema_version:1, meatTypeColors};
+    for (const key of ['categories', 'originColors', 'maxPotCount', ...deviceSettings]) delete result[key];
+    return result;
+  } catch (error) {
     throw new StorageError(writable ? 400 : 502, 'invalidCookbookSettings', error.message);
   }
 }

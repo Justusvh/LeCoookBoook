@@ -37,8 +37,7 @@ const App = (() => {
     temperature:"--temperature-color",
     time:"--time-color"
   };
-  let filtersExpanded=false, savingSettings=false, refreshingApp=false;
-  let pendingCookbookSave=null;
+  let filtersExpanded=false, refreshingApp=false;
   let pendingAccountPreferences=null, sendingAccountPreferences=null, favouriteChangesStored=true;
   let accountPreferencesMessage="", accountPreferencesFailed=false, accountPreferencesStored=false;
   let sessionExpiryTimer=null;
@@ -87,7 +86,6 @@ const App = (() => {
       if(stLuciaRequest!==request) return;
       const signature=JSON.stringify(snapshot);
       if(signature===stLuciaSnapshot) return;
-      CookbookSettings.set(snapshot.settings,{persist:false});
       recipes=snapshot.recipes.map(recipe=>CookbookSettings.normalizeRecipe(recipe));
       ShoppingList.setGuestRecipes(recipes);
       stLuciaStatus="available";
@@ -287,12 +285,12 @@ const App = (() => {
       key!=="favouriteRecipes"||!favouriteChangesStored);
   }
   function warnBeforeUnload(event) {
-    if (!anyRecipeWritePending()&&!submittedRecipeDrafts.size&&!draftCheck?.()&&!hasVolatileAccountPreferences()&&!(pendingCookbookSave&&!pendingCookbookSave.error)) return;
+    if (!anyRecipeWritePending()&&!submittedRecipeDrafts.size&&!draftCheck?.()&&!hasVolatileAccountPreferences()) return;
     event.preventDefault();
     event.returnValue="";
   }
   function syncDraftWarning() {
-    if (anyRecipeWritePending()||submittedRecipeDrafts.size||draftCheck?.()||hasVolatileAccountPreferences()||(pendingCookbookSave&&!pendingCookbookSave.error)) window.addEventListener("beforeunload",warnBeforeUnload);
+    if (anyRecipeWritePending()||submittedRecipeDrafts.size||draftCheck?.()||hasVolatileAccountPreferences()) window.addEventListener("beforeunload",warnBeforeUnload);
     else window.removeEventListener("beforeunload",warnBeforeUnload);
   }
   function watchDraft(check=null) {
@@ -335,7 +333,7 @@ const App = (() => {
     return managedCatalogNotice()||"Anyone can browse recipes. Approved contributors can sign in to add recipes and edit their own.";
   }
   function signInBusy() {
-    return connectingCookbook||savingSettings||Boolean(sendingAccountPreferences);
+    return connectingCookbook||Boolean(sendingAccountPreferences);
   }
   function updateConnectionControls() {
     for(const id of ["cookbook-auth","settings-cookbook-auth"]) {
@@ -561,14 +559,13 @@ const App = (() => {
     const potCounts=[...new Set(recipes.map(recipePotCount).filter(value=>value!==null))].sort((a,b)=>a-b);
     filter.category=[...new Set(filter.category.map(value=>CookbookSettings.categoryName(value)).filter(value=>categories.includes(value)))];
     filter.pots=filter.pots.filter(value=>potCounts.includes(Number(value)));
-    const {meatTypeColors}=CookbookSettings.get();
     const cuisineNames=cuisineOptions();
     const filterGroups={
       category:{label:"Category",options:categories,matches:(item,value)=>item.category===value},
       time:{label:"Time",options:timeOptions,matches:({cookMinutes},value)=>cookMinutes<=Number(value)},
       rating:{label:"Rating",options:["3","4","5"],matches:({recipe},value)=>recipeRating(recipe)>=Number(value)},
       cuisine:{label:"Cuisine",options:cuisineNames,matches:(item,value)=>item.cuisineKey===Inventory.originKey(value)},
-      meat:{label:"Meat",options:Forms.meatTypes,matches:({recipe},value)=>recipe.meat_type===value},
+      meat:{label:"Meat",options:CookbookSettings.meatTypes,matches:({recipe},value)=>recipe.meat_type===value},
       pots:{label:"Pot count",options:potCounts.map(String),matches:({potCount},value)=>potCount!==null&&potCount<=Number(value)}
     };
     const activeFilters=Object.keys(filterGroups).filter(key=>filter[key].length);
@@ -617,7 +614,7 @@ const App = (() => {
         <section class="recipe-category-group" aria-labelledby="recipe-category-${index}">
           <h2 class="recipe-category-heading" id="recipe-category-${index}">${Forms.escapeDisplayText(category)}</h2>
           <div class="recipe-grid ${layout==="list"?"list":""}" id="${index?`recipe-grid-${index}`:"recipe-grid"}">
-            ${items.map(({recipe})=>card(recipe,meatTypeColors,favourites[recipe.id]===true,favouritesOnly)).join("")}
+            ${items.map(({recipe})=>card(recipe,favourites[recipe.id]===true,favouritesOnly)).join("")}
           </div>
         </section>`).join("")}</div>`;
     } else if(recipes.length||!managedCatalogNotice()) {
@@ -834,7 +831,8 @@ const App = (() => {
       if(saveFavourite(id,selected)) refreshFavouriteView(button);
     }));
   }
-  function card(r, meatTypeColors, selected=favouriteRecipes()[r.id]===true, showExperimental=false) {
+  function card(r, selected=favouriteRecipes()[r.id]===true, showExperimental=false) {
+    const {meatTypeColors}=CookbookSettings;
     const stripeColor=Object.hasOwn(meatTypeColors,r.meat_type)?meatTypeColors[r.meat_type]:"var(--border)";
     const length=formatRecipeLength(Forms.recipeCookMinutes(r));
     const rating=recipeRatingLabel(r);
@@ -1227,7 +1225,7 @@ const App = (() => {
   }
   async function toggleRecipeExperimental(id) {
     const recipe=recipes.find(item=>item.id===id);
-    if(!canReviewRecipe(recipe)||connectingCookbook||refreshingApp||savingSettings||deletingRecipeId!==null||
+    if(!canReviewRecipe(recipe)||connectingCookbook||refreshingApp||deletingRecipeId!==null||
         recipeWritePending(id)||pendingRatings.has(id)) return;
     const experimental=recipe.experimental!==true;
     const authorization=managedAuthorization;
@@ -1251,7 +1249,6 @@ const App = (() => {
     } finally {
       pendingRecipeSaves.delete(id);
       syncDraftWarning();
-      void flushCookbookSave();
       refreshRecipeSaveView(hash);
       if(hadFocus&&location.hash===hash&&document.activeElement===document.body) {
         document.getElementById("recipe-approval")?.focus({preventScroll:true});
@@ -1474,7 +1471,7 @@ const App = (() => {
         return;
       }
       if(form.inert || saveButton.disabled) return;
-      if(anyRecipeWritePending()||savingSettings||pendingRatings.has(recipe.id)) {
+      if(anyRecipeWritePending()||pendingRatings.has(recipe.id)) {
         toast("Wait for the current save to finish, then delete the recipe.");
         return;
       }
@@ -1516,7 +1513,6 @@ const App = (() => {
       } finally {
         deletingRecipeId=null;
         syncDraftWarning();
-        void flushCookbookSave();
       }
       if(restored) rememberSavedRecipe(restored);
       else {
@@ -1640,8 +1636,7 @@ const App = (() => {
         return helpCard("Your preferences",`<p>Set your default units and servings, change the background, or customize how ingredients, times, and temperatures are highlighted.</p>
           <p>${preferenceScope}</p>
           ${neonCookbook()?"<p>After signing in, choose <strong>Import browser favourites</strong> to add hearts saved while signed out.</p>":""}`)
-          +(canManageContributors()?helpCard("Administration",`<p>In Settings, expand <strong>Contributors and signed-in readers</strong> to manage contributor access. Ask the person to sign in with Google, find them under <strong>Signed-in readers</strong>, and choose <strong>Add as contributor</strong>. Ask them to reload the cookbook. Use <strong>Remove</strong> to revoke contributor access.</p>
-          <p>Expand <strong>Meat type colors</strong> to change the stripes on recipe cards.</p>`):"");
+          +(canManageContributors()?helpCard("Administration",`<p>In Settings, expand <strong>Contributors and signed-in readers</strong> to manage contributor access. Ask the person to sign in with Google, find them under <strong>Signed-in readers</strong>, and choose <strong>Add as contributor</strong>. Ask them to reload the cookbook. Use <strong>Remove</strong> to revoke contributor access.</p>`):"");
       }
       case "import":
         return helpCard("Import a recipe with AI",`<ol>
@@ -1677,41 +1672,6 @@ const App = (() => {
       ${topics.map(topic=>helpTopicContent(topic,{shortcuts:true})).join("")}
     </main>`);
     bindShell();
-  }
-  function meatTypeColorRow(name,color) {
-    const label=Forms.escapeDisplayText(name);
-    return `<label class="meat-type-color-row">
-      <span>${label}</span>
-      <input type="color" class="meat-type-color" data-meat-type="${label}" value="${Forms.escapeHtml(color)}" aria-label="${label} color">
-    </label>`;
-  }
-  function renderCookbookSettings(cookbook) {
-    return `<details class="admin-disclosure" id="cookbook-settings">
-      <summary>Meat type colors</summary>
-      <div class="admin-disclosure-body">
-        <p class="small">Choose a swatch to change the stripe on recipe cards for everyone.</p>
-        <div class="meat-type-color-list" id="meat-type-colors">${Object.entries(cookbook.meatTypeColors).map(([name,color])=>meatTypeColorRow(name,color)).join("")}</div>
-        <p class="small" id="cookbook-save-status" role="status"></p>
-        <button type="button" class="button button-ghost" id="retry-cookbook-save" hidden>Retry saving cookbook settings</button>
-      </div>
-    </details>`;
-  }
-  function bindCookbookSettings(cookbook) {
-    let draft=cookbook;
-    document.getElementById("meat-type-colors").addEventListener("change",({target})=>{
-      const name=target.dataset.meatType;
-      if(!canManageContributors()||!Object.hasOwn(draft.meatTypeColors,name)) return;
-      const next=CookbookSettings.normalize({...draft,meatTypeColors:{...draft.meatTypeColors,[name]:target.value}});
-      queueCookbookSave(draft,next);
-      draft=next;
-    });
-    document.getElementById("retry-cookbook-save").addEventListener("click",()=>{
-      if(!canManageContributors()||!pendingCookbookSave) return;
-      pendingCookbookSave.error="";
-      syncDraftWarning();
-      void flushCookbookSave();
-    });
-    updateCookbookSaveStatus();
   }
   function permanentIngredientRows(ingredients) {
     return ingredients.map((name,index)=>{
@@ -1777,50 +1737,6 @@ const App = (() => {
     });
   }
   const sameSetting=(first,second)=>JSON.stringify(first)===JSON.stringify(second);
-  function updateCookbookSaveStatus(message="") {
-    const status=document.getElementById("cookbook-save-status");
-    if(!status) return;
-    const pending=pendingCookbookSave;
-    status.textContent=pending?.error||(pending?"Saving cookbook settings…":message);
-    document.getElementById("retry-cookbook-save").hidden=!pending?.error||sessionExpired();
-  }
-  function queueCookbookSave(before,draft) {
-    if(sameSetting(before,draft)) return;
-    pendingCookbookSave={baseline:pendingCookbookSave?.baseline||before,draft,error:""};
-    syncDraftWarning();
-    void flushCookbookSave();
-  }
-  async function flushCookbookSave() {
-    const submission=pendingCookbookSave;
-    if(!submission||submission.error||savingSettings) return;
-    updateCookbookSaveStatus();
-    if(connectingCookbook||anyRecipeWritePending()) return;
-    savingSettings=true;
-    updateConnectionControls();
-    try {
-      if(sessionExpired()) throw new Error(sessionExpiredMessage());
-      const {baseline,draft}=submission;
-      const current=RecipeService.getCookbookSettings();
-      const shared={...current,meatTypeColors:{...current.meatTypeColors}};
-      for(const [name,color] of Object.entries(draft.meatTypeColors)) {
-        if(color!==baseline.meatTypeColors[name]) shared.meatTypeColors[name]=color;
-      }
-      if(!sameSetting(shared,current)) await RecipeService.saveCookbookSettings(shared);
-      if(pendingCookbookSave===submission) pendingCookbookSave=null;
-      else pendingCookbookSave.baseline=draft;
-    } catch(error) {
-      const message=`Could not save cookbook settings. ${cookbookErrorMessage(error)}`;
-      pendingCookbookSave.error=message;
-      if(!document.getElementById("cookbook-save-status")) toast(message);
-      void reconcileContributorError(error);
-    } finally {
-      savingSettings=false;
-      updateConnectionControls();
-      syncDraftWarning();
-    }
-    updateCookbookSaveStatus("Cookbook settings saved.");
-    if(pendingCookbookSave&&!pendingCookbookSave.error) void flushCookbookSave();
-  }
   function localFavouriteScope() {
     const config=window.LECOOOKBOOOK_CONFIG;
     // Keep using the deployed browser scope so existing guest favourites and rollback builds agree.
@@ -2410,7 +2326,7 @@ const App = (() => {
     refreshButton.addEventListener("click",refresh);
     void refresh();
   }
-  function renderAdminSettings(cookbook) {
+  function renderAdminSettings() {
     if(!canManageContributors()) return "";
     return `<section class="card settings-card admin-settings" id="admin-settings" aria-labelledby="admin-settings-heading">
       <h2 id="admin-settings-heading">Administration</h2>
@@ -2429,7 +2345,6 @@ const App = (() => {
             <p class="dev-refresh-status" id="dev-refresh-status" role="status" aria-live="polite" hidden></p>
           </section>
           ${renderContributorSettings()}
-          ${renderCookbookSettings(cookbook)}
         </div>
         ${renderStLuciaSettings()}
       </div>
@@ -2441,11 +2356,10 @@ const App = (() => {
       : Inventory.getSettings();
     const permanentIngredients=Forms.permanentIngredients(settings);
     const background=backgroundAppearance(settings);
-    const cookbook=canManageContributors()?(pendingCookbookSave?.draft||RecipeService.getCookbookSettings()):null;
     app.innerHTML=shell(`<main class="main settings-page">
       <div class="settings-head"><h1 class="page-title-art"><img src="assets/settings.webp" alt="Settings"></h1></div>
-      <div class="settings-grid" id="settings-fields">
-        ${renderAdminSettings(cookbook)}
+      <div class="settings-grid">
+        ${renderAdminSettings()}
         <section class="card settings-card" aria-labelledby="personal-settings-heading">
           <h2 id="personal-settings-heading">Your preferences</h2>
           <p class="settings-scope">${stLuciaMode||!neonCookbook()?"Saved in this browser.":managedAuthorization?"Changes sync to your cookbook account.":"Sign in with Google to sync preferences across devices."}</p>
@@ -2493,12 +2407,6 @@ const App = (() => {
     bindVisitorSettings();
     bindNeonUsageSettings();
     bindDevRefresh();
-    const fields=document.getElementById("settings-fields");
-    const markEdited=()=>{fields.dataset.edited="true";};
-    if(cookbook) {
-      document.getElementById("cookbook-settings").addEventListener("input",markEdited);
-      bindCookbookSettings(cookbook);
-    }
     const preferenceStatus=document.getElementById("preferences-save-status");
     document.getElementById("retry-preferences-save").addEventListener("click",retryAccountPreferences);
     document.getElementById("import-guest-favourites")?.addEventListener("click",importGuestFavourites);
@@ -2609,7 +2517,7 @@ const App = (() => {
     const status=document.getElementById("dev-refresh-status");
     button?.addEventListener("click",async()=>{
       if(!canManageContributors()||refreshingApp||button.disabled) return;
-      if(savingSettings||sendingAccountPreferences||anyRecipeWritePending()||pendingRatings.size||connectingCookbook) {
+      if(sendingAccountPreferences||anyRecipeWritePending()||pendingRatings.size||connectingCookbook) {
         toast("Wait for the current save or cookbook connection to finish, then refresh the app.");
         return;
       }
@@ -2733,7 +2641,7 @@ const App = (() => {
   async function saveAndOpen(recipe,message,form,{isCurrent=()=>true,editingId,recoveryId,retryUpload=false,recipeEntryMode}={}) {
     if(connectingCookbook) throw new Error("Wait for the cookbook connection, then save again.");
     if(sessionExpired()) throw new Error(sessionExpiredMessage());
-    if(deletingRecipeId!==null||savingSettings) throw new Error("Wait for the current change to finish, then try again.");
+    if(deletingRecipeId!==null) throw new Error("Wait for the current change to finish, then try again.");
     const deviceUpload=retryUpload&&recoveryId===undefined;
     const conflict=retryUpload?null:recipeConflict(recipe,editingId);
     const saveId=conflict?.id || recipe.id || Forms.recipeId(recipe.title);
@@ -2830,7 +2738,6 @@ const App = (() => {
       }
       pendingRecipeSaves.delete(saveId);
       syncDraftWarning();
-      void flushCookbookSave();
       if(!saved) refreshRecipeSaveView(detailHash);
     }
     toast(shared?`${message} to the shared cookbook.`:`${message} on this device.`);
@@ -2854,13 +2761,11 @@ const App = (() => {
     return error?.message||"The cookbook could not complete the request. Try again.";
   }
   function refreshViewAfterConnection() {
-    void flushCookbookSave();
     if(!canManageContributors()) {
       document.getElementById("admin-settings")?.remove();
       document.getElementById("st-lucia-recipe-sharing")?.remove();
     }
-    const settingsEdited=document.getElementById("settings-fields")?.dataset?.edited==="true";
-    if(location.hash===renderedHash&&(settingsEdited||draftCheck?.())) {
+    if(location.hash===renderedHash&&draftCheck?.()) {
       document.querySelector("#help-dialog[open]")?.close();
       return;
     }
@@ -3065,7 +2970,7 @@ const App = (() => {
   }
   function connectCookbook() {
     if(!neonCookbook()||connectingCookbook) return;
-    if(pendingRatings.size||savingSettings||sendingAccountPreferences||anyRecipeWritePending()) {
+    if(pendingRatings.size||sendingAccountPreferences||anyRecipeWritePending()) {
       toast("Wait for the current save to finish before changing your cookbook connection.");
       return;
     }

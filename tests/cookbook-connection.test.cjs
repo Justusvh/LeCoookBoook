@@ -77,24 +77,25 @@ const neonBackendUrl = "https://cookbook-api.neon.example";
 const neonSoup = {id:"soup",title:"Public soup",canModify:false,contentVersion:"1",
   image_paths:["https://photos.example/soup.webp"],coverThumbnail:"https://photos.example/soup-cover.webp"};
 const neonSalad = {id:"salad",title:"Salad",canModify:false,contentVersion:"1"};
-const showManifest = (revision,recipes) => ({revision,settings:{},entries:recipes.map(
+const showManifest = (revision,recipes) => ({revision,entries:recipes.map(
   ({id,contentVersion:version})=>({id,version}))});
+const legacyPalette = {schema_version:1,meatTypeColors:{Fish:"#123456"}};
 const nextTurn = () => new Promise(resolve=>setImmediate(resolve));
 
 test("the St Lucia invite loads a scoped catalog without touching the public cache",async()=>{
   const localStorage=storage();
   const requests=[];
-  let guestResponse=response({recipes:[neonSoup],settings:{}});
+  let guestResponse=response({recipes:[neonSoup],settings:legacyPalette});
   const {connection}=page({neonBackendUrl,localStorage,fetchImpl:async(url,options)=>{
     requests.push({url,headers:options.headers,cache:options.cache});
     return guestResponse;
   }});
   await assert.rejects(connection.loadStLucia("bad-link"),{status:401,reason:"guestInviteInvalid"});
   assert.equal(requests.length,0);
-  assert.deepEqual(plain((await connection.loadStLucia(code)).recipes),[neonSoup]);
+  assert.deepEqual(plain(await connection.loadStLucia(code)),{recipes:[neonSoup]});
   assert.deepEqual(plain(requests),[{url:`${neonBackendUrl}/api/guest/st-lucia`,headers:{Authorization:`Bearer ${code}`},cache:"no-store"}]);
   assert.equal(connection.cachedPublicCatalog(),null);
-  guestResponse=response({recipes:[{...neonSoup,canModify:true}],settings:{}});
+  guestResponse=response({recipes:[{...neonSoup,canModify:true}]});
   await assert.rejects(connection.loadStLucia(code),/invalid format/);
   guestResponse=new Response(JSON.stringify({reason:"guestInviteInvalid"}),{status:401});
   await assert.rejects(connection.loadStLucia(code),{status:401,reason:"guestInviteInvalid"});
@@ -106,7 +107,7 @@ test("opening St Lucia skips a warm family catalog and the normal administrator 
     actor:{role:"admin",email:"admin@example.com",sub:"admin"}};
   localStorage.setItem("lecoookboook.neon-session.v1",JSON.stringify(normalSession));
   localStorage.setItem("lecoookboook.neon-public-catalog.v1",JSON.stringify({
-    origin:neonBackendUrl,...showManifest("1",[neonSalad]),recipes:[neonSalad]
+    origin:neonBackendUrl,...showManifest("1",[neonSalad]),recipes:[neonSalad],settings:legacyPalette
   }));
   sessionStorage.setItem("lecoookboook.st-lucia.invite.v1",code);
   const visits=[],requests=[],renders=[];
@@ -116,7 +117,7 @@ test("opening St Lucia skips a warm family catalog and the normal administrator 
     fetchImpl:async(url,options)=>{
       requests.push(new URL(url).pathname);
       assert.equal(options.headers.Authorization,`Bearer ${code}`);
-      return response({recipes:[neonSoup],settings:{}});
+      return response({recipes:[neonSoup]});
     }
   });
   await app.init();
@@ -125,6 +126,7 @@ test("opening St Lucia skips a warm family catalog and the normal administrator 
   assert.deepEqual(renders,[{ids:[],canAdd:false},{ids:["soup"],canAdd:false}]);
   assert.deepEqual(plain(connection.load()),normalSession);
   assert.deepEqual(plain(connection.cachedPublicCatalog().recipes),[neonSalad]);
+  assert.equal(Object.hasOwn(connection.cachedPublicCatalog(),"settings"),false);
 });
 
 test("the St Lucia admin controls use the account token and share a fragment URL",async()=>{
@@ -448,7 +450,7 @@ test("Neon loads a small catalog inline and keeps warm revision checks when stor
     }
     if(searchParams.get("revision")==="1"&&requests.length===2) return response({revision:"1",unchanged:true});
     if(searchParams.get("revision")==="1") {
-      return response({revision:"2",settings:{},entries:[{id:"soup",version:"2"}],batchContentType:"text/plain"});
+      return response({revision:"2",entries:[{id:"soup",version:"2"}],batchContentType:"text/plain"});
     }
     assert.equal(pathname,"/api/catalog/batch");
     assert.deepEqual(plain(options.headers),{"Content-Type":"text/plain"});
@@ -470,21 +472,22 @@ test("Neon shares recent checks across tabs and applies a compact catalog delta 
   const open=()=>page({neonBackendUrl,localStorage,now:()=>time,fetchImpl:async url=>{
     const {pathname,search}=new URL(url);
     requests.push(pathname+search);
-    if(pathname==="/api/catalog/manifest") return response({...showManifest("1",initial),recipes:initial,changesSupported:true});
+    if(pathname==="/api/catalog/manifest") return response({...showManifest("1",initial),recipes:initial,changesSupported:true,settings:legacyPalette});
     if(search==="?since=1") return response({revision:"5",recipes:[bread],removed:["salad"],
-      ratings:[{id:"soup",version:"4",contentVersion:"1",rating:4,ratingCount:2}],settings:{categories:["Bakes"]}});
+      ratings:[{id:"soup",version:"4",contentVersion:"1",rating:4,ratingCount:2}]});
     assert.equal(search,"?since=5");
     return response({revision:"5",unchanged:true});
   }}).connection;
 
-  await open().loadPublicCatalog();
+  const firstCatalog=await open().loadPublicCatalog();
+  assert.equal(Object.hasOwn(firstCatalog,"settings"),false);
   const secondTab=open();
   assert.equal((await secondTab.loadPublicCatalog()).catalogRevision,"1");
   assert.equal(requests.length,1);
 
   const updated=await secondTab.loadPublicCatalog({force:true});
   assert.deepEqual(plain(updated.recipes),[{...neonSoup,version:"4",rating:4,ratingCount:2},bread]);
-  assert.deepEqual(plain(updated.settings),{categories:["Bakes"]});
+  assert.equal(Object.hasOwn(updated,"settings"),false);
   assert.deepEqual(plain(updated.entries),[{id:"soup",version:"4"},{id:"bread",version:"3"}]);
   assert.equal(secondTab.cachedNeonCatalogAt("5"),updated);
   assert.equal(secondTab.cachedNeonCatalogAt("1"),null);
@@ -526,7 +529,7 @@ test("Neon reuses a saved recipe at its exact public version without sharing acc
   const {connection}=page({neonBackendUrl,fetchImpl:async(url,options)=>{
     const {pathname}=new URL(url);
     requests.push(pathname);
-    if(pathname==="/api/catalog/manifest") return response({revision,settings:{},
+    if(pathname==="/api/catalog/manifest") return response({revision,
       entries:[{id:published.id,version:published.version??published.contentVersion}]});
     assert.deepEqual(JSON.parse(options.body),{revision,ids:["soup"]});
     return response({revision,recipes:[published]});
@@ -596,7 +599,7 @@ test("Neon only retries the catalog or overlay that is behind",async()=>{
   assert.deepEqual(requests,["/api/catalog/manifest","/api/overlay"]);
   assert.equal(recipes.getCache()[0].myRating,5);
 
-  const staleCatalog={catalogRevision:"1",recipes:[neonSoup],settings:{}};
+  const staleCatalog={catalogRevision:"1",recipes:[neonSoup]};
   await recipes.init(authorization,{publicCatalog:Promise.resolve(staleCatalog)});
   assert.deepEqual(requests.slice(2),["/api/overlay","/api/catalog/manifest"]);
   assert.equal(recipes.getCache()[0].myRating,5);

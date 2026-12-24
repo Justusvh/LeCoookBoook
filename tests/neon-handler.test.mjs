@@ -47,7 +47,7 @@ function fixture({bootstrapFailure, ...overrides} = {}) {
     async manifest(knownRevision, {includeRecipes}) {
       calls.push(["manifest"]);
       if (knownRevision === "7") return {revision:"7", unchanged:true};
-      return {revision:"7", settings:{}, entries:[{id:"soup",version:"2"}],
+      return {revision:"7", entries:[{id:"soup",version:"2"}],
         ...(includeRecipes && {recipes:[{id:"soup", version:"2", contentVersion:"2", canModify:false}]})};
     },
     async batch({revision, ids}) {
@@ -64,7 +64,7 @@ function fixture({bootstrapFailure, ...overrides} = {}) {
       if (inviteKey !== "s".repeat(43)) {
         throw Object.assign(new Error("Ask your host for the current link."), {status:401, reason:"guestInviteInvalid"});
       }
-      return {recipes:[{id:"soup", canModify:false}], settings:{}};
+      return {recipes:[{id:"soup", canModify:false}]};
     },
     async getStLuciaAccess(actor) {
       calls.push(["getStLuciaAccess", actor.role]);
@@ -160,7 +160,7 @@ test("public catalog works without Google credentials and preserves revision con
   assert.equal(manifest.status, 200);
   assert.equal(manifest.headers.get("access-control-allow-origin"), frontendOrigin);
   assert.deepEqual(await manifest.json(), {
-    revision:"7", settings:{}, entries:[{id:"soup",version:"2"}], batchContentType:"text/plain"
+    revision:"7", entries:[{id:"soup",version:"2"}], batchContentType:"text/plain"
   });
   const bootstrap = await handler(request("/api/catalog/manifest?includeRecipes=1"));
   assert.deepEqual((await bootstrap.json()).recipes, [{id:"soup", version:"2", contentVersion:"2", canModify:false}]);
@@ -215,7 +215,7 @@ test("St Lucia guests use an invite bearer without an account", async () => {
   const response = await handler(request(path, {token:inviteKey}));
   assert.equal(response.status, 200);
   assert.equal(response.headers.get("cache-control"), "no-store");
-  assert.deepEqual(await response.json(), {recipes:[{id:"soup", canModify:false}], settings:{}});
+  assert.deepEqual(await response.json(), {recipes:[{id:"soup", canModify:false}]});
   assert.deepEqual(calls, [["stLuciaCatalog", undefined], ["stLuciaCatalog", inviteKey]]);
 });
 

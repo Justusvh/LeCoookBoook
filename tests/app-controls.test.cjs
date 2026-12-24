@@ -6,8 +6,9 @@ const {runInNewContext}=require("node:vm");
 
 const source=readFileSync(join(__dirname,"..","frontend","app.js"),"utf8");
 const formsSource=readFileSync(join(__dirname,"..","frontend","forms.js"),"utf8");
-const exposed=source.replace("return {init,toast};",`return {
-  renderRecipeRating,bindRecipeRating,setRatingControls,bindDevRefresh,applyCookingTextColors,bindPermanentIngredients,bindGlobal,updateConnectionControls,queueCookbookSave,
+const exposed=source.replace("return {init,toast};",`route=()=>{};
+return {
+  renderRecipeRating,bindRecipeRating,setRatingControls,bindDevRefresh,applyCookingTextColors,bindPermanentIngredients,bindGlobal,updateConnectionControls,
   renderAdminSettings,bindContributorSettings,bindVisitorSettings,helpTopicContent,refreshViewAfterConnection,
   applyTheme,
   configure(options) {
@@ -17,7 +18,7 @@ const exposed=source.replace("return {init,toast};",`return {
     if(Object.hasOwn(options,"renderedHash")) renderedHash=options.renderedHash;
     if(Object.hasOwn(options,"connecting")) connectingCookbook=options.connecting;
     if(Object.hasOwn(options,"leavingForGoogle")) leavingForGoogle=options.leavingForGoogle;
-    if(Object.hasOwn(options,"saving")) savingSettings=options.saving;
+    if(Object.hasOwn(options,"sendingPreferences")) sendingAccountPreferences=options.sendingPreferences;
     if(Object.hasOwn(options,"refreshing")) refreshingApp=options.refreshing;
     if(Object.hasOwn(options,"pending")) { pendingRatings.clear(); options.pending.forEach(([id,rating])=>pendingRatings.set(id,rating)); }
   },
@@ -78,8 +79,6 @@ function controls(options={}) {
   devStatus.hidden=true;
   const location={hash:options.hash??"#/recipe/soup",replace:url=>navigations.push(url)};
   const initial=options.recipes??[recipe()];
-  const cookbookWrites=[];
-  let cookbookSettings=options.cookbookSettings;
   const browserEvents=new Map();
   const api=runInNewContext(formsSource+"\n"+exposed+"\nApp;",{
     document,location,URL,Error,setTimeout:()=>0,window:{
@@ -93,12 +92,6 @@ function controls(options={}) {
       canCreateRecipe:()=>options.connected??false,
       canRateRecipe:()=>!options.neon||options.connected===true,
       canModifyRecipe:()=>false,
-      getCookbookSettings:()=>plain(cookbookSettings),
-      async saveCookbookSettings(draft) {
-        cookbookWrites.push(plain(draft));
-        await options.saveCookbookSettings?.(draft);
-        cookbookSettings=plain(draft);
-      },
       async rate(id,rating) {writes.push({id,rating});return options.rate?await options.rate(id,rating):{...initial.find(item=>item.id===id),rating,ratingCount:1,myRating:rating};}
     },
     DevRefresh:{async refresh(settings){refreshes.push(settings);return options.refresh?await options.refresh(settings):"https://cook.example/?_dev_reload=new#/settings";}}
@@ -126,7 +119,7 @@ function controls(options={}) {
   mountRating(initial[0]);
   api.bindDevRefresh();
   return {
-    api,document,location,messages,writes,refreshes,navigations,app,devButton,devStatus,mountRating,styles,node,browserEvents,cookbookWrites,
+    api,document,location,messages,writes,refreshes,navigations,app,devButton,devStatus,mountRating,styles,node,browserEvents,
     get group(){return group;},get buttons(){return buttons;},
     element:id=>elements.get(id),
     filled:()=>buttons.filter(button=>button.dataset.filled==="true").length,
@@ -200,25 +193,6 @@ test("removing a permanent ingredient clears matching pending input while keepin
   assert.equal(empty.hidden,true);
   assert.match(list.innerHTML,/<span>Za&#039;atar<\/span>/);
   assert.equal(updates,3);
-});
-
-test("meat type colors autosave serializes changes and preserves unrelated colors",async()=>{
-  const write=deferred();
-  const original={meatTypeColors:{Pork:"#BE185D",Fish:"#0369A1",Beef:"#B91C1C"}};
-  const first={meatTypeColors:{...original.meatTypeColors,Pork:"#112233"}};
-  const latest={meatTypeColors:{...first.meatTypeColors,Fish:"#AABBCC"}};
-  const ui=controls({hash:"#/settings",neon:true,connected:true,admin:true,cookbookSettings:original,saveCookbookSettings:()=>write.promise});
-  const status=ui.node("cookbook-save-status");
-  ui.node("retry-cookbook-save");
-  ui.api.queueCookbookSave(original,first);
-  ui.api.queueCookbookSave(first,latest);
-  assert.deepEqual(ui.cookbookWrites,[first]);
-  assert.match(status.textContent,/Saving/);
-  write.resolve();
-  await settle();
-  assert.deepEqual(ui.cookbookWrites,[first,latest]);
-  assert.equal(status.textContent,"Cookbook settings saved.");
-  assert.equal(ui.browserEvents.has("beforeunload"),false);
 });
 
 test("recipe rating displays and selects the viewer's own vote",async()=>{
@@ -492,8 +466,8 @@ test("a Dev refresh does not navigate away after the route, page, or permission 
   }
 });
 
-test("Dev refresh waits for settings saves, rating writes and cookbook connections",async()=>{
-  for(const flags of [{saving:true},{pending:[["soup",5]]},{connecting:true}]) {
+test("Dev refresh waits for account preference saves, rating writes and cookbook connections",async()=>{
+  for(const flags of [{sendingPreferences:{theme:"dark"}},{pending:[["soup",5]]},{connecting:true}]) {
     const ui=controls({hash:"#/settings",neon:true,connected:true,admin:true});
     ui.api.configure(flags);
     await ui.devButton.fire("click");
@@ -522,7 +496,7 @@ test("the Administration panel and developer refresh require an active cookbook 
   }
 });
 
-test("Administration groups tools and leaves the roster and colors collapsed",()=>{
+test("Administration groups tools and leaves the contributor roster collapsed",()=>{
   const activeUntil=Date.now()+60_000;
   for(const [role,expiresAt,neon,connected,visible] of [
     [undefined,activeUntil,true,false,false],
@@ -534,8 +508,10 @@ test("Administration groups tools and leaves the roster and colors collapsed",()
   ]) {
     const {api}=controls({neon,connected,admin:role==="admin"});
     api.configure({managedAuthorization:role?{actor:{role},expiresAt}:null});
-    const markup=api.renderAdminSettings({meatTypeColors:{Pork:"#BE185D"}});
-    assert.equal(api.helpTopicContent("settings").includes("<h2>Administration</h2>"),visible);
+    const markup=api.renderAdminSettings();
+    const help=api.helpTopicContent("settings");
+    assert.equal(help.includes("<h2>Administration</h2>"),visible);
+    assert.doesNotMatch(help,/Meat type colors/i);
     if(!visible) {
       assert.equal(markup,"");
       continue;
@@ -546,8 +522,7 @@ test("Administration groups tools and leaves the roster and colors collapsed",()
       assert.ok(markup.indexOf(`id="${id}"`)>panel,id);
     }
     assert.match(markup,/<details class="admin-disclosure" id="contributor-settings">/);
-    assert.match(markup,/<details class="admin-disclosure" id="cookbook-settings">/);
-    assert.doesNotMatch(markup,/add-category|cookbook-categories/);
+    assert.doesNotMatch(markup,/cookbook-settings|Meat type colors|add-category|cookbook-categories/i);
   }
 });
 
@@ -564,7 +539,6 @@ test("visitor stats can refresh in place and discard results when administrator 
   const panel=node("admin-settings"),total=node("visitor-total"),status=node("visitor-status");
   node("visitor-settings");
   const refresh=node("refresh-visitor-count");
-  node("settings-fields").dataset.edited="true";
   api.bindVisitorSettings();
   assert.match(status.textContent,/Loading visitor count/);
   assert.equal(refresh.getAttribute("aria-disabled"),"true");
@@ -606,7 +580,6 @@ test("the administrator roster shows full email addresses and is removed when ac
   const adminPanel=node("admin-settings"),panel=node("contributor-settings");
   const list=node("contributor-list"),readerList=node("signed-in-reader-list"),refresh=node("refresh-contributors");
   node("contributor-status");
-  node("settings-fields").dataset.edited="true";
   api.bindContributorSettings();
   await settle();
   assert.deepEqual(requests,[]);

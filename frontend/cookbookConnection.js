@@ -111,12 +111,12 @@ const CookbookConnection = (() => {
     if (!TOKEN.test(key || "")) {
       throw responseError(401, {reason:"guestInviteInvalid",message:"Open the St Lucia invitation link to view the guest cookbook."});
     }
-    const {recipes,settings} = await request("/api/guest/st-lucia", {token:key,timeout:30000});
+    const {recipes} = await request("/api/guest/st-lucia", {token:key,timeout:30000});
     if (!Array.isArray(recipes) || recipes.some(recipe => !validCatalogVersion(recipe?.version ?? recipe?.contentVersion))) {
       throw invalidPublicCatalog();
     }
     neonRecipeMap(recipes,recipes.map(recipe => ({id:recipe.id,version:recipe.version ?? recipe.contentVersion})));
-    return {recipes,settings:CookbookSettings.normalize(settings)};
+    return {recipes};
   }
 
   const stLuciaAdminPath = "/api/admin/st-lucia";
@@ -189,12 +189,11 @@ const CookbookConnection = (() => {
   }
 
   function validateNeonManifest(manifest) {
-    const {revision,settings,entries} = manifest || {};
+    const {revision,entries} = manifest || {};
     if (!validCatalogVersion(revision) || !Array.isArray(entries) || entries.some(entry =>
       typeof entry?.id !== "string" || !entry.id || !validCatalogVersion(entry.version)) ||
       new Set(entries.map(entry => entry.id)).size !== entries.length) throw invalidPublicCatalog();
-    CookbookSettings.normalize(settings, {strict:true});
-    return {revision,settings,entries};
+    return {revision,entries};
   }
 
   function invalidPublicCatalog() { return new Error("The public cookbook has an invalid format."); }
@@ -222,14 +221,14 @@ const CookbookConnection = (() => {
       neonCatalogStorageValue = raw;
       const saved = JSON.parse(raw);
       if (saved?.origin !== origin) return current;
-      const {revision,settings,entries} = validateNeonManifest(saved);
+      const {revision,entries} = validateNeonManifest(saved);
       neonRecipeMap(saved.recipes,entries);
       const needsManifest = saved.needsManifest === true;
       const changesSupported = saved.changesSupported === true;
       if (current && BigInt(current.catalogRevision) > BigInt(revision)) return current;
       if (current?.catalogRevision === revision && (current.needsManifest ||
         (!needsManifest && Boolean(current.changesSupported) === changesSupported))) return current;
-      const catalog = {recipes:saved.recipes,settings,entries,catalogRevision:revision,needsManifest,changesSupported};
+      const catalog = {recipes:saved.recipes,entries,catalogRevision:revision,needsManifest,changesSupported};
       neonCatalogCache = {origin,catalog};
       return catalog;
     } catch { return current; }
@@ -237,10 +236,10 @@ const CookbookConnection = (() => {
 
   function storeNeonCatalog(catalog) {
     const origin = backend();
-    const {recipes,settings,entries,catalogRevision,needsManifest,changesSupported} = catalog;
+    const {recipes,entries,catalogRevision,needsManifest,changesSupported} = catalog;
     neonCatalogCache = {origin,catalog};
     try {
-      const raw = JSON.stringify({origin,revision:catalogRevision,settings,entries,recipes,
+      const raw = JSON.stringify({origin,revision:catalogRevision,entries,recipes,
         ...(needsManifest && {needsManifest}),...(changesSupported && {changesSupported})});
       localStorage.setItem(NEON_CATALOG_KEY, raw);
       neonCatalogStorageValue = raw;
@@ -307,11 +306,10 @@ const CookbookConnection = (() => {
   }
 
   function applyNeonCatalogChanges(cached, changes) {
-    const {revision,recipes,ratings,removed,settings=cached.settings} = changes;
+    const {revision,recipes,ratings,removed} = changes;
     if (changes.unchanged === true && revision === cached.catalogRevision) return cached;
     if (!validCatalogVersion(revision) || BigInt(revision) <= BigInt(cached.catalogRevision) ||
         !Array.isArray(recipes) || !Array.isArray(ratings) || !Array.isArray(removed)) throw invalidPublicCatalog();
-    if (settings !== cached.settings) CookbookSettings.normalize(settings, {strict:true});
 
     const since = BigInt(cached.catalogRevision), through = BigInt(revision);
     const changedVersion = version => validCatalogVersion(version) && BigInt(version) > since && BigInt(version) <= through;
@@ -341,7 +339,7 @@ const CookbookConnection = (() => {
     }
     const updatedRecipes = [...updated.values()];
     const updatedEntries = updatedRecipes.map(({id,version,contentVersion}) => ({id,version:version ?? contentVersion}));
-    return {...cached,settings,catalogRevision:revision,recipes:updatedRecipes,entries:updatedEntries};
+    return {...cached,catalogRevision:revision,recipes:updatedRecipes,entries:updatedEntries};
   }
 
   async function loadNeonCatalogChanges(cached) {
@@ -397,9 +395,9 @@ const CookbookConnection = (() => {
       if (!requestedRevision || manifest.revision !== requestedRevision) return null;
       return Boolean(cached.changesSupported) === changesSupported ? cached : {...cached,changesSupported};
     }
-    const {revision,settings,entries} = validateNeonManifest(manifest);
+    const {revision,entries} = validateNeonManifest(manifest);
     const updated = manifest.recipes === undefined ? await loadNeonRecipeBatch(manifest, cached) : neonRecipeMap(manifest.recipes,entries);
-    return {settings,entries,catalogRevision:revision,changesSupported,recipes:entries.map(({id}) => updated.get(id))};
+    return {entries,catalogRevision:revision,changesSupported,recipes:entries.map(({id}) => updated.get(id))};
   }
 
   async function loadNeonRecipeBatch({revision,entries,batchContentType}, cached) {

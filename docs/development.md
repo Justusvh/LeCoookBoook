@@ -55,13 +55,13 @@ The earlier managed Node and direct Google Drive setups have their own guide. [M
 
 The details below describe behavior to preserve when changing the app. Signed-in contributors can find manual entry and AI-assisted import instructions in the in-app [Help](https://justusvh.github.io/LeCoookBoook/#/help).
 
-### Browsing and shared settings
+### Browsing and filters
 
 - **Family favourites** opens by default and includes existing recipes and recipes approved by an admin. **Experimental** shows recipes awaiting approval. Each collection groups recipes into the fixed categories Dinner, Starter, Dessert, Sauce, Breakfast, Bread and Toppings, Drinks, and Uncategorized. Existing Bread and Drink recipes appear under **Bread and Toppings** and **Drinks**, respectively. Recipes with a missing or previously customized category appear under **Uncategorized**.
 - Use the heart on a recipe card or the **Favourite** button on its page to save it to **Favourites** from either collection. Search and filters work in all three tabs. Favourites sync to your private cookbook account when signed in. Signed-out favourites stay in this browser.
 - Category, Cuisine, and Meat allow multiple selections. Recipes match any selected value within a group and every active group. Time and Pot count apply one **Up to** limit each, and Rating applies one **At or above** threshold. Pot count options come from saved recipes. Each menu shows options that match the search and other filters, plus selected options so users can clear them.
 - Selecting **Vegetarian** also selects **Vegan** initially. Either checkbox can then be changed independently. Cards and recipe details display the saved classification.
-- Each card stripe uses its saved meat type, with separate colors for Vegetarian and Vegan. Cookbook administrators manage the palette under **Settings → Administration → Meat type colors**. Saves check for conflicting remote changes before writing.
+- The recipe editor and Meat filter use the same fixed list of meat types. Each card stripe uses the fixed color for its saved meat type, with separate colors for Vegetarian and Vegan.
 
 ### Editor, import, and saves
 

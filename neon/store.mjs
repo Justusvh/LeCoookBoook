@@ -31,7 +31,6 @@ const token = value => typeof value === "string" && /^[\w-]{20,128}$/.test(value
 const uuid = value => typeof value === "string" && /^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/i.test(value);
 const emailAddress = value => text(value) && value.length <= 254 && /^[^@\s]+@[^@\s]+$/.test(value);
 const memberId = subject => digest("cookbook-contributor:" + subject);
-const defaultSettings = CookbookSettings.defaults();
 const preferencesLookup = `COALESCE((SELECT preferences FROM cookbook_preferences WHERE subject = $1),
                                    (SELECT preferences FROM cookbook_legacy_preferences WHERE subject_digest = $2))`;
 
@@ -93,15 +92,6 @@ function checkExperimentalStatus(actor, row, input) {
   if (!flag(experimental)) throw invalidRecipe("Check the value for experimental.");
   if (row && experimental !== (row.content.experimental === true)) {
     requireAdmin(actor, "recipeApprovalAdminRequired");
-  }
-}
-
-function normalizeSettings(input) {
-  try {
-    const {schema_version, meatTypeColors} = CookbookSettings.normalize(input);
-    return {schema_version, meatTypeColors};
-  } catch (error) {
-    throw failure(400, "invalidCookbookSettings", error.message);
   }
 }
 
@@ -301,19 +291,9 @@ async function transaction(pool, operation) {
   }
 }
 
-async function catalogRow(queryable, lock = false) {
-  const {rows: [row]} = await queryable.query(lock
-    ? "SELECT revision::text, settings FROM cookbook_catalog WHERE singleton FOR UPDATE"
-    : "SELECT revision::text, settings FROM cookbook_catalog WHERE singleton");
+async function lockCatalog(client) {
+  const {rows: [row]} = await client.query("SELECT revision::text FROM cookbook_catalog WHERE singleton FOR UPDATE");
   if (!row) throw failure(503, "catalogUnavailable", "The published cookbook is temporarily unavailable.");
-  return {...row, settings: normalizeSettings(row.settings)};
-}
-
-async function advanceCatalog(client, settings) {
-  const {rows: [row]} = settings === undefined
-    ? await client.query("UPDATE cookbook_catalog SET revision = revision + 1 WHERE singleton RETURNING revision::text")
-    : await client.query("UPDATE cookbook_catalog SET revision = revision + 1, settings = $1 WHERE singleton RETURNING revision::text",
-      [json(settings)]);
   return row.revision;
 }
 
@@ -412,15 +392,13 @@ export function createNeonStore(pool) {
     const invalidInvite = () => failure(401, "guestInviteInvalid", "This St Lucia link is no longer valid. Ask your host for the current link.");
     if (typeof inviteKey !== "string" || !stLuciaKeyPattern.test(inviteKey)) throw invalidInvite();
     const {rows: [row]} = await pool.query(
-      `SELECT c.settings,
-          (SELECT COALESCE(jsonb_agg(to_jsonb(r) ORDER BY r.id), '[]'::jsonb)
-           FROM (SELECT ${publicRecipeColumns} FROM cookbook_recipes WHERE st_lucia) r) AS recipes
-       FROM cookbook_st_lucia i CROSS JOIN cookbook_catalog c
-       WHERE i.singleton AND c.singleton AND i.invite_key = $1`,
+      `SELECT (SELECT COALESCE(jsonb_agg(to_jsonb(r) ORDER BY r.id), '[]'::jsonb)
+               FROM (SELECT ${publicRecipeColumns} FROM cookbook_recipes WHERE st_lucia) r) AS recipes
+       FROM cookbook_st_lucia WHERE singleton AND invite_key = $1`,
       [inviteKey]
     );
     if (!row) throw invalidInvite();
-    return {recipes:row.recipes.map(recipe => viewRecipe(recipe)), settings:normalizeSettings(row.settings)};
+    return {recipes:row.recipes.map(recipe => viewRecipe(recipe))};
   }
 
   async function getStLuciaAccess(actor) {
@@ -460,10 +438,10 @@ export function createNeonStore(pool) {
   async function manifest(knownRevision = null, {includeRecipes = false} = {}) {
     const {rows: [row]} = await pool.query(
       `WITH catalog AS (
-         SELECT revision::text, settings, (revision::text IS NOT DISTINCT FROM $1) AS unchanged
+         SELECT revision::text, (revision::text IS NOT DISTINCT FROM $1) AS unchanged
          FROM cookbook_catalog WHERE singleton
        )
-       SELECT revision, unchanged, CASE WHEN NOT unchanged THEN settings END AS settings,
+       SELECT revision, unchanged,
          CASE WHEN NOT unchanged THEN
            (SELECT COALESCE(jsonb_agg(jsonb_build_object('id', id, 'version', ${publicRecipeVersion}) ORDER BY id),
                             '[]'::jsonb) FROM cookbook_recipes) END AS entries,
@@ -482,7 +460,7 @@ export function createNeonStore(pool) {
     );
     if (!row) throw failure(503, "catalogUnavailable", "The published cookbook is temporarily unavailable.");
     if (row.unchanged) return {revision: row.revision, unchanged: true};
-    return {revision: row.revision, settings: normalizeSettings(row.settings), entries: row.entries,
+    return {revision: row.revision, entries: row.entries,
       ...(row.recipes !== null && {recipes: row.recipes.map(recipe => viewRecipe(recipe))})};
   }
 
@@ -511,7 +489,6 @@ export function createNeonStore(pool) {
     }
     const {rows: [row]} = await pool.query(
       `SELECT c.revision::text,
-          CASE WHEN c.settings_version > $1 THEN c.settings END AS settings,
           CASE WHEN c.revision > $1 AND $1 >= c.delta_floor AND c.revision - $1 <= $2::integer THEN (
             WITH changed AS MATERIALIZED (
               SELECT id, content_version::text, ${publicRecipeVersion} AS catalog_version,
@@ -537,7 +514,7 @@ export function createNeonStore(pool) {
       [since, catalogDeltaRevisions, maximumBatchSize, maximumCatalogSnapshotBytes]
     );
     if (!row) throw failure(503, "catalogUnavailable", "The published cookbook is temporarily unavailable.");
-    const {revision, delta, settings} = row;
+    const {revision, delta} = row;
     if (revision === since) return {revision, unchanged: true};
     if (delta === null) return {revision, reset: true};
     const result = {
@@ -545,8 +522,7 @@ export function createNeonStore(pool) {
       recipes: delta.recipes.map(recipe => viewRecipe(recipe)),
       ratings: delta.ratings.map(recipe => ({id:recipe.id, version:recipe.catalog_version,
         contentVersion:recipe.content_version, ...ratingFields(recipe)})),
-      removed: delta.removed,
-      ...(settings && {settings: normalizeSettings(settings)})
+      removed: delta.removed
     };
     return Buffer.byteLength(json(result)) <= maximumCatalogSnapshotBytes ? result : {revision, reset: true};
   }
@@ -608,7 +584,7 @@ export function createNeonStore(pool) {
     const requestDigest = saveId ? uploadDigest ?? recipeRequestDigest(input, contentVersion) : null;
     return transaction(pool, async client => {
       // Take the catalog lock before reading recipe and receipt state from a fresh statement snapshot.
-      await catalogRow(client, true);
+      await lockCatalog(client);
       const {row, receipt} = await recipeWriteContext(client, actor, id, saveId);
       if (receipt) {
         // Earlier functions recorded a digest of the recipe after photo normalization.
@@ -672,7 +648,7 @@ export function createNeonStore(pool) {
     validateSaveId(saveId);
     const requestDigest = saveId ? digest(json([contentVersion])) : null;
     return transaction(pool, async client => {
-      await catalogRow(client, true);
+      await lockCatalog(client);
       const {row, receipt} = await recipeWriteContext(client, actor, id, saveId);
       if (receipt) {
         validateReceipt(receipt, id, "remove", requestDigest);
@@ -703,7 +679,7 @@ export function createNeonStore(pool) {
     if (!validId(id)) throw invalidRecipe("A recipe needs a valid ID.");
     if (!star(rating)) throw invalidRecipe("Choose a whole number from 1 to 5 stars.");
     return transaction(pool, async client => {
-      await catalogRow(client, true);
+      await lockCatalog(client);
       const {row} = await recipeWriteContext(client, actor, id);
       if (!row) throw missingRecipe();
       if (row.my_rating === rating) return {recipe: viewRecipe(row, actor, rating)};
@@ -719,25 +695,6 @@ export function createNeonStore(pool) {
         [id, actor.sub, rating, row.my_rating == null ? 1 : 0, rating - (row.my_rating ?? 0)]
       );
       return {recipe: viewRecipe(saved, actor, rating)};
-    });
-  }
-
-  async function getSettings() {
-    return (await catalogRow(pool)).settings;
-  }
-
-  async function saveSettings(actor, {draft, baseline}) {
-    requireAdmin(actor);
-    const next = normalizeSettings(draft);
-    const before = normalizeSettings(baseline);
-    return transaction(pool, async client => {
-      const current = (await catalogRow(client, true)).settings;
-      if (isDeepStrictEqual(current, next)) return current;
-      if (!isDeepStrictEqual(current, before)) {
-        throw failure(409, "cookbookSettingsConflict", "The cookbook settings changed. Reload them before saving.");
-      }
-      await advanceCatalog(client, next);
-      return next;
     });
   }
 
@@ -898,7 +855,7 @@ export function createNeonStore(pool) {
     }
   }
 
-  async function importCatalog({recipes, settings, contributors = [], preferences = [],
+  async function importCatalog({recipes, contributors = [], preferences = [],
     legacyPreferences = [], visitors = [], pendingDrafts = []}, {replace = false, dryRun = false} = {}) {
     if (![recipes, contributors, preferences, legacyPreferences, visitors, pendingDrafts].every(Array.isArray)) {
       throw failure(400, "invalidImport", "The import contains an invalid data list.");
@@ -906,7 +863,6 @@ export function createNeonStore(pool) {
     if (pendingDrafts.length) {
       throw failure(409, "pendingDraftImportRequired", "Resolve unpublished drafts on the source cookbook before switching storage.");
     }
-    const importedSettings = settings === undefined ? defaultSettings : normalizeSettings(settings);
     const entries = recipes.map(importRecipe);
     const ids = entries.map(({recipe}) => recipe.id);
     if (new Set(ids).size !== ids.length) throw failure(400, "duplicateRecipeId", "The import has duplicate recipe IDs.");
@@ -943,13 +899,17 @@ export function createNeonStore(pool) {
       legacyPreferences: digestPreferences.length, visitors: visitorIds.length};
     if (dryRun) return {...counts, dryRun: true};
     return transaction(pool, async client => {
-      const current = await catalogRow(client, true);
+      const currentRevision = await lockCatalog(client);
       const {rows: saved} = await client.query("SELECT id FROM cookbook_recipes WHERE id = ANY($1::text[])", [ids]);
       const existing = new Set(saved.map(({id}) => id));
       const selected = entries.filter(({recipe}) => replace || !existing.has(recipe.id));
-      const nextSettings = settings !== undefined && (replace || current.revision === "1") ? importedSettings : current.settings;
-      const catalogChanged = selected.length || !isDeepStrictEqual(current.settings, nextSettings);
-      const revision = catalogChanged ? await advanceCatalog(client, nextSettings) : current.revision;
+      let revision = currentRevision;
+      if (selected.length) {
+        const {rows: [catalog]} = await client.query(
+          "UPDATE cookbook_catalog SET revision = revision + 1 WHERE singleton RETURNING revision::text"
+        );
+        revision = catalog.revision;
+      }
       for (const entry of selected) {
         const {recipe, creator, author, ownerSpecified, legacyAuthorFallback, votesSpecified, votes, legacyRating, legacyCount} = entry;
         const voteSum = votes.reduce((sum, [, stars]) => sum + stars, 0);
@@ -1016,7 +976,7 @@ export function createNeonStore(pool) {
   }
 
   return {
-    manifest, batch, changes, overlay, bootstrap, getSettings, saveSettings, getPreferences, savePreferences,
+    manifest, batch, changes, overlay, bootstrap, getPreferences, savePreferences,
     stLuciaCatalog, getStLuciaAccess, updateStLuciaInvite, setStLuciaRecipe,
     assertRecipeWritable, createRecipe, updateRecipe, removeRecipe, confirmSave, rateRecipe,
     putAuthRecord, getAuthRecord, getSessionIdentity, consumeAuthRecord, deleteAuthRecord, isContributor, listContributors, setContributor,
