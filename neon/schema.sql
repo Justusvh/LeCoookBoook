@@ -51,13 +51,6 @@ ALTER TABLE cookbook_recipes ADD COLUMN IF NOT EXISTS st_lucia boolean NOT NULL 
 CREATE INDEX IF NOT EXISTS cookbook_recipes_st_lucia
 ON cookbook_recipes (id) WHERE st_lucia;
 
-CREATE TABLE IF NOT EXISTS cookbook_st_lucia (
-  singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
-  invite_key text CHECK (invite_key ~ '^[A-Za-z0-9_-]{43}$')
-);
-
-INSERT INTO cookbook_st_lucia (singleton) VALUES (true) ON CONFLICT DO NOTHING;
-
 CREATE INDEX IF NOT EXISTS cookbook_recipes_by_version
 ON cookbook_recipes ((GREATEST(content_version, catalog_version)));
 

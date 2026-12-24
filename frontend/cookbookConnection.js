@@ -107,11 +107,8 @@ const CookbookConnection = (() => {
     return `${backend()}${path}`;
   }
 
-  async function loadStLucia(key) {
-    if (!TOKEN.test(key || "")) {
-      throw responseError(401, {reason:"guestInviteInvalid",message:"Open the St Lucia invitation link to view the guest cookbook."});
-    }
-    const {recipes} = await request("/api/guest/st-lucia", {token:key,timeout:30000});
+  async function loadStLucia() {
+    const {recipes} = await request("/api/guest/st-lucia", {timeout:30000});
     if (!Array.isArray(recipes) || recipes.some(recipe => !validCatalogVersion(recipe?.version ?? recipe?.contentVersion))) {
       throw invalidPublicCatalog();
     }
@@ -121,23 +118,10 @@ const CookbookConnection = (() => {
 
   const stLuciaAdminPath = "/api/admin/st-lucia";
 
-  async function stLuciaAdminState(options) {
-    const state = await request(stLuciaAdminPath, options);
-    if (!state || (state.inviteKey !== null && !TOKEN.test(state.inviteKey || "")) ||
-        !Array.isArray(state.recipeIds) || state.recipeIds.some(id => typeof id !== "string" || !id)) {
+  async function loadStLuciaAdmin(session) {
+    const state = await request(stLuciaAdminPath, {token:session.token});
+    if (!Array.isArray(state?.recipeIds) || state.recipeIds.some(id => typeof id !== "string" || !id)) {
       throw new Error("The cookbook server did not return valid St Lucia settings.");
-    }
-    return state;
-  }
-
-  function loadStLuciaAdmin(session) {
-    return stLuciaAdminState({token:session.token});
-  }
-
-  async function updateStLuciaInvite(session, action) {
-    const state = await stLuciaAdminState({token:session.token,method:"PUT",body:{action}});
-    if ((state.inviteKey === null) !== (action === "revoke")) {
-      throw new Error("The cookbook server did not confirm the invitation change.");
     }
     return state;
   }
@@ -149,17 +133,14 @@ const CookbookConnection = (() => {
     return result;
   }
 
-  function stLuciaInviteUrl(key) {
-    const invite = new URL(location.href);
-    invite.search = "";
-    invite.hash = `/guest/st-lucia/join/${key}`;
-    return invite.href;
+  function stLuciaUrl() {
+    return new URL("stLucia", document.baseURI).href;
   }
 
-  async function stLuciaQrCode(inviteUrl) {
+  async function stLuciaQrCode(shareUrl) {
     const {qrcode} = await import("../vendor/qrcode-generator-2.0.4/qrcode.mjs");
     const code = qrcode(0,"M");
-    code.addData(inviteUrl);
+    code.addData(shareUrl);
     code.make();
 
     const cellSize = 8;
@@ -568,6 +549,6 @@ const CookbookConnection = (() => {
   return {start, takeHandoff, load, clear, exchange, request, logout, cachedPublicCatalog, loadPublicCatalog,
     cachedNeonCatalogAt, invalidateNeonCatalog, forgetPublicRecipe, rememberNeonRecipe,
     recordVisit, loadVisitorStats, contributorRequest, restoreContributor,
-    loadStLucia, loadStLuciaAccount, clearStLuciaAccount, loadStLuciaAdmin, updateStLuciaInvite,
-    setStLuciaRecipe, stLuciaInviteUrl, stLuciaQrCode};
+    loadStLucia, loadStLuciaAccount, clearStLuciaAccount, loadStLuciaAdmin,
+    setStLuciaRecipe, stLuciaUrl, stLuciaQrCode};
 })();

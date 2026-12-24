@@ -108,6 +108,8 @@ function stagePages({root = projectRoot, output, neonBackendURL, legacyGuestFavo
     else if (file === configFile) writeFileSync(destination, config, "utf8");
     else copyFileSync(path, destination);
   }
+  // GitHub Pages serves this at /stLucia, so relative assets still resolve from the cookbook root.
+  writeFileSync(join(target, "stLucia.html"), index, "utf8");
   return target;
 }
 

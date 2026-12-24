@@ -20,7 +20,6 @@ const App = (() => {
   ];
   const ST_LUCIA_COLLECTION="st-lucia";
   const ST_LUCIA_ROOT="#/guest/st-lucia";
-  const ST_LUCIA_KEY="lecoookboook.st-lucia.invite.v1";
   const stLuciaTabs=[
     {hash:`${ST_LUCIA_ROOT}/favourites`,label:"Favourites"},
     {hash:ST_LUCIA_ROOT,label:"St Lucia recipes"}
@@ -43,7 +42,7 @@ const App = (() => {
   let sessionExpiryTimer=null;
   let managedAuthorization=null, managedExpired=false, managedCatalogStatus=null, managedWriteUnavailable=false;
   let leavingForGoogle=false, neonSessionReady=false;
-  let stLuciaMode=false, stLuciaKey=null, stLuciaStatus=null, stLuciaRequest=null, stLuciaSnapshot=null;
+  let stLuciaMode=false, stLuciaStatus=null, stLuciaRequest=null, stLuciaSnapshot=null;
   let stLuciaAccountFavourites=null;
 
   function neonCookbook() { return Boolean(window.LECOOOKBOOOK_CONFIG?.neonBackendUrl); }
@@ -60,11 +59,20 @@ const App = (() => {
     return [...options.values()].sort((a,b) => a.localeCompare(b));
   }
 
-  function isStLuciaRoute(hash=location.hash||"") {
+  function isStLuciaPath() {
+    return /\/stLucia(?:\.html)?$/.test(location.pathname);
+  }
+  function isStLuciaHash(hash) {
     return hash===ST_LUCIA_ROOT||hash.startsWith(`${ST_LUCIA_ROOT}/`);
   }
+  function isStLuciaRoute() {
+    return isStLuciaPath()||isStLuciaHash(location.hash);
+  }
+  function locationHash() {
+    return location.hash||(stLuciaMode?ST_LUCIA_ROOT:"#/");
+  }
   function appHash(hash) {
-    if(!stLuciaMode||isStLuciaRoute(hash)) return hash;
+    if(!stLuciaMode||isStLuciaHash(hash)) return hash;
     return hash==="#/"?ST_LUCIA_ROOT:`${ST_LUCIA_ROOT}${hash.slice(1)}`;
   }
   function stLuciaPagePath(hash) {
@@ -73,17 +81,9 @@ const App = (() => {
     try { decodeURIComponent(path); return path; }
     catch { return "/"; }
   }
-  function storeStLuciaKey(key) {
-    stLuciaKey=key;
+  async function loadStLucia() {
     try {
-      if(key) sessionStorage.setItem(ST_LUCIA_KEY,key);
-      else sessionStorage.removeItem(ST_LUCIA_KEY);
-    } catch { /* The current page can use its in-memory invite. */ }
-  }
-  async function loadStLucia(request) {
-    try {
-      const snapshot=await CookbookConnection.loadStLucia(request.key);
-      if(stLuciaRequest!==request) return;
+      const snapshot=await CookbookConnection.loadStLucia();
       const signature=JSON.stringify(snapshot);
       if(signature===stLuciaSnapshot) return;
       recipes=snapshot.recipes.map(recipe=>CookbookSettings.normalizeRecipe(recipe));
@@ -92,33 +92,20 @@ const App = (() => {
       stLuciaSnapshot=signature;
       if(managedAuthorization) retryAccountPreferences();
       if(document.getElementById("cooking-overlay")&&recipes.some(recipe=>appHash(`#/cook/${encodeURIComponent(recipe.id)}`)===location.hash)) return;
-    } catch(error) {
-      if(stLuciaRequest!==request) return;
-      stLuciaStatus=cookbookErrorStatus(error)===401?"invalid":"error";
-      if(stLuciaStatus==="invalid") storeStLuciaKey(null);
+    } catch {
+      stLuciaStatus="error";
       stLuciaSnapshot=null;
       recipes=[];
     } finally {
-      if(stLuciaRequest===request) stLuciaRequest=null;
+      stLuciaRequest=null;
     }
     route();
   }
   function refreshStLucia() {
-    if(!stLuciaKey) {
-      stLuciaRequest=null;
-      stLuciaStatus="invalid";
-      route();
-      return;
-    }
-    if(stLuciaRequest?.key===stLuciaKey) return stLuciaRequest.promise;
-    const request={key:stLuciaKey};
-    stLuciaRequest=request;
-    request.promise=loadStLucia(request);
-    return request.promise;
+    return stLuciaRequest??=loadStLucia();
   }
   function renderStLuciaStatus() {
-    const message=stLuciaStatus==="loading"?"Loading guest recipes…"
-      :stLuciaStatus==="error"?"Could not load the guest recipes.":"This guest link is missing or no longer active. Ask your host for the current link or QR code.";
+    const message=stLuciaStatus==="loading"?"Loading guest recipes…":"Could not load the guest recipes.";
     app.innerHTML=`<div class="app-shell"><main class="main">
       <section class="card recipe-save-status"><h1>St Lucia recipes</h1><p role="status">${message}</p>
         ${stLuciaStatus==="error"?'<button type="button" class="button button-ghost" id="retry-st-lucia">Retry</button>':""}
@@ -167,17 +154,16 @@ const App = (() => {
   async function initStLucia(handoff) {
     Inventory.setGuestCollection(ST_LUCIA_COLLECTION);
     ShoppingList.setGuestCollection(ST_LUCIA_COLLECTION);
-    try { stLuciaKey=sessionStorage.getItem(ST_LUCIA_KEY); } catch { /* Start without a saved invite. */ }
-    stLuciaStatus=stLuciaKey?"loading":"invalid";
+    stLuciaStatus="loading";
     route();
     const revalidate=()=>{
-      if(stLuciaKey&&!document.hidden) void refreshStLucia();
+      if(!document.hidden) void refreshStLucia();
     };
     document.addEventListener("visibilitychange",revalidate);
     window.addEventListener("pageshow",event=>{ if(event.persisted) revalidate(); });
     window.addEventListener("online",revalidate);
     window.setInterval(revalidate,60000);
-    if(stLuciaKey) await Promise.all([refreshStLucia(),connectStLuciaOnLoad(handoff)]);
+    await Promise.all([refreshStLucia(),connectStLuciaOnLoad(handoff)]);
   }
   async function init() {
     bindGlobal();
@@ -302,7 +288,7 @@ const App = (() => {
   }
   function navigate(hash) {
     hash=appHash(hash);
-    if (hash===location.hash || !canLeaveDraft()) return;
+    if (hash===locationHash() || !canLeaveDraft()) return;
     watchDraft();
     if(hash===recipeListOrigin()) history.back();
     else location.hash=hash;
@@ -362,7 +348,7 @@ const App = (() => {
     if(importButton) importButton.disabled=!canToggleFavourite();
   }
   function cookbookRecipeTabs() { return stLuciaMode?stLuciaTabs:recipeTabs; }
-  function recipeTab(hash=location.hash||"#/") {
+  function recipeTab(hash=locationHash()) {
     return cookbookRecipeTabs().find(tab=>tab.hash===hash);
   }
   function recipeListOrigin() {
@@ -420,7 +406,7 @@ const App = (() => {
     });
   }
   function isActive(path) {
-    const hash=location.hash||"#/";
+    const hash=locationHash();
     const current=(stLuciaMode?stLuciaPagePath(hash):hash.slice(1)).split("/")[1]||"";
     return path==="/"?current==="":path===`/${current}`;
   }
@@ -454,18 +440,8 @@ const App = (() => {
       }
       return;
     }
-    const joinRoute=`${ST_LUCIA_ROOT}/join`;
-    const inviteEntry=stLuciaMode&&(location.hash===joinRoute||location.hash.startsWith(`${joinRoute}/`));
-    if(inviteEntry) {
-      stLuciaRequest=null;
-      storeStLuciaKey(location.hash.slice(joinRoute.length+1));
-      stLuciaStatus=stLuciaKey?"loading":"invalid";
-      stLuciaSnapshot=null;
-      recipes=[];
-      history.replaceState({},"",ST_LUCIA_ROOT);
-    }
-    const nextHash=stLuciaMode?appHash(`#${stLuciaPagePath(location.hash)}`)
-      :location.hash==="#/import"?"#/add/import":location.hash||"#/";
+    const nextHash=stLuciaMode?appHash(`#${stLuciaPagePath(locationHash())}`)
+      :location.hash==="#/import"?"#/add/import":locationHash();
     const routeChanged=nextHash!==renderedHash;
     const nextIndex=history.state?.recipeRouteIndex;
     const hasRouteIndex=Number.isInteger(nextIndex);
@@ -490,12 +466,14 @@ const App = (() => {
     if (hasRouteIndex) routeIndex=nextIndex;
     else if (renderedHash!==null) routeIndex++;
     renderedHash=nextHash;
-    const rewriteHash=(stLuciaMode&&nextHash!==location.hash)||location.hash==="#/import";
-    history.replaceState({...history.state,recipeRouteIndex:routeIndex},"",rewriteHash?nextHash:location.href);
+    const url=new URL(location.href);
+    if(stLuciaMode||location.hash==="#/import") {
+      url.hash=isStLuciaPath()&&nextHash===ST_LUCIA_ROOT?"":nextHash;
+    }
+    history.replaceState({...history.state,recipeRouteIndex:routeIndex},"",url.href);
 
     if(stLuciaMode&&stLuciaStatus!=="available") {
       renderStLuciaStatus();
-      if(inviteEntry&&stLuciaKey) void refreshStLucia();
       return;
     }
     const hash=stLuciaMode?stLuciaPagePath(nextHash):nextHash.slice(1);
@@ -1356,7 +1334,7 @@ const App = (() => {
         const data={title:recipe.title};
         if(deviceOnly) data.text=recipeShareText(recipe);
         else {
-          const url=new URL(location.href);
+          const url=stLuciaMode?new URL(".",location.href):new URL(location.href);
           url.search="";
           url.hash=`/recipe/${encodeURIComponent(recipe.id)}`;
           data.url=url.href;
@@ -2028,28 +2006,23 @@ const App = (() => {
   function renderStLuciaSettings() {
     return `<section class="admin-section st-lucia-settings" id="st-lucia-settings" aria-labelledby="st-lucia-settings-heading">
       <h3 id="st-lucia-settings-heading">St Lucia guest cookbook</h3>
-      <p class="small">Share this invite with guests. Use the St Lucia checkbox on a recipe page to choose what they can browse.</p>
-      <div class="st-lucia-invite-details" id="st-lucia-invite-details" hidden>
+      <p class="small">Anyone with this link can browse the shared recipes. Use the St Lucia checkbox on a recipe page to include it.</p>
+      <div class="st-lucia-link-details">
         <div>
-          <div class="field st-lucia-invite-field">
-            <label for="st-lucia-invite-link">Invite link</label>
-            <input id="st-lucia-invite-link" class="input" type="url" readonly>
+          <div class="field st-lucia-link-field">
+            <label for="st-lucia-link">Permanent link</label>
+            <input id="st-lucia-link" class="input" type="url" readonly>
           </div>
-          <div class="st-lucia-invite-actions">
-            <button type="button" class="button button-primary" id="st-lucia-copy-invite">Copy link</button>
-            <button type="button" class="button button-ghost" id="st-lucia-share-invite" hidden>Share link</button>
+          <div class="st-lucia-link-actions">
+            <button type="button" class="button button-primary" id="st-lucia-copy-link">Copy link</button>
+            <button type="button" class="button button-ghost" id="st-lucia-share-link" hidden>Share link</button>
           </div>
         </div>
         <div class="st-lucia-qr">
-          <img id="st-lucia-invite-qr" width="160" height="160" alt="QR code for the St Lucia guest cookbook invite" hidden>
+          <img id="st-lucia-qr" width="160" height="160" alt="QR code for the St Lucia guest cookbook" hidden>
           <a class="button button-ghost" id="st-lucia-download-qr" download="st-lucia-guest-cookbook.png" hidden>Download QR code</a>
           <p class="small" id="st-lucia-qr-status" role="status"></p>
         </div>
-      </div>
-      <div class="st-lucia-invite-actions">
-        <button type="button" class="button button-ghost" id="st-lucia-change-invite" hidden>Create link</button>
-        <button type="button" class="button button-ghost" id="st-lucia-revoke-invite" hidden>Revoke link</button>
-        <button type="button" class="button button-ghost" id="st-lucia-settings-retry" hidden>Retry</button>
       </div>
       <p class="small" id="st-lucia-settings-status" role="status"></p>
     </section>`;
@@ -2058,121 +2031,56 @@ const App = (() => {
     const panel=document.getElementById("st-lucia-settings");
     if(!panel||!canManageContributors()) return;
     const authorization=managedAuthorization;
-    const details=document.getElementById("st-lucia-invite-details");
-    const link=document.getElementById("st-lucia-invite-link");
-    const copy=document.getElementById("st-lucia-copy-invite");
-    const share=document.getElementById("st-lucia-share-invite");
-    const qr=document.getElementById("st-lucia-invite-qr");
+    const link=document.getElementById("st-lucia-link");
+    const copy=document.getElementById("st-lucia-copy-link");
+    const share=document.getElementById("st-lucia-share-link");
+    const qr=document.getElementById("st-lucia-qr");
     const qrStatus=document.getElementById("st-lucia-qr-status");
     const download=document.getElementById("st-lucia-download-qr");
-    const change=document.getElementById("st-lucia-change-invite");
-    const revoke=document.getElementById("st-lucia-revoke-invite");
-    const retry=document.getElementById("st-lucia-settings-retry");
     const status=document.getElementById("st-lucia-settings-status");
     const isCurrent=()=>panel.isConnected&&location.hash==="#/settings"&&
       managedAuthorization?.token===authorization.token&&canManageContributors();
-    let inviteUrl="";
-    let busy=false;
+    const url=CookbookConnection.stLuciaUrl();
+    link.value=url;
     share.hidden=typeof navigator.share!=="function";
 
-    function clearInvite() {
-      inviteUrl="";
-      link.value="";
-      details.hidden=true;
-      qr.hidden=true;
-      qr.removeAttribute("src");
-      download.hidden=true;
-      download.removeAttribute("href");
-      qrStatus.textContent="";
-    }
-    async function drawQr(url) {
+    async function drawQr() {
       qrStatus.textContent="Generating QR code…";
       try {
         const image=await CookbookConnection.stLuciaQrCode(url);
-        if(!isCurrent()||inviteUrl!==url) return;
+        if(!isCurrent()) return;
         qr.src=image;
         qr.hidden=false;
         download.href=image;
         download.hidden=false;
         qrStatus.textContent="";
       } catch {
-        if(isCurrent()&&inviteUrl===url) qrStatus.textContent="Could not generate the QR code. The invite link is ready to copy.";
+        if(isCurrent()) qrStatus.textContent="Could not generate the QR code. The link is ready to copy.";
       }
     }
-    async function run(request,message,focusFrom=null,success="") {
-      if(busy||!isCurrent()) return;
-      const hadFocus=focusFrom&&document.activeElement===focusFrom;
-      busy=true;
-      clearInvite();
-      change.hidden=true;
-      revoke.hidden=true;
-      retry.hidden=true;
-      status.textContent=message;
-      try {
-        const {inviteKey}=await request();
-        if(!isCurrent()) return;
-        if(inviteKey) {
-          inviteUrl=CookbookConnection.stLuciaInviteUrl(inviteKey);
-          link.value=inviteUrl;
-          details.hidden=false;
-          void drawQr(inviteUrl);
-        }
-        change.textContent=inviteUrl?"Replace link":"Create link";
-        change.hidden=false;
-        revoke.hidden=!inviteUrl;
-        status.textContent=success||(inviteUrl?"":"No guest invite is active.");
-      } catch(error) {
-        if(!isCurrent()) return;
-        status.textContent=cookbookErrorMessage(error);
-        retry.hidden=false;
-        void reconcileContributorError(error,authorization);
-      } finally {
-        busy=false;
-        if(hadFocus&&isCurrent()&&document.activeElement===document.body) {
-          (!retry.hidden?retry:inviteUrl?copy:change).focus({preventScroll:true});
-        }
-      }
-    }
-    function load(focusFrom) {
-      return run(()=>CookbookConnection.loadStLuciaAdmin(authorization),"Loading the guest invite…",focusFrom);
-    }
-    retry.addEventListener("click",()=>load(retry));
-    change.addEventListener("click",()=>{
-      if(!isCurrent()) return;
-      const replacing=Boolean(inviteUrl);
-      if(replacing&&!confirm("Replace the invite link? The current link and printed QR codes will stop working.")) return;
-      return run(()=>CookbookConnection.updateStLuciaInvite(authorization,"rotate"),
-        "Creating guest invite…",change,replacing?"Invite link replaced.":"Invite link created.");
-    });
-    revoke.addEventListener("click",()=>{
-      if(!isCurrent()||!inviteUrl||!confirm("Revoke the invite link? The current link and printed QR codes will stop working.")) return;
-      return run(()=>CookbookConnection.updateStLuciaInvite(authorization,"revoke"),
-        "Revoking guest invite…",revoke,"Invite link revoked.");
-    });
     copy.addEventListener("click",async()=>{
-      if(!isCurrent()||!inviteUrl) return;
-      const url=inviteUrl;
+      if(!isCurrent()) return;
       try {
         await navigator.clipboard.writeText(url);
-        if(isCurrent()&&inviteUrl===url) status.textContent="Invite link copied.";
+        if(isCurrent()) status.textContent="Link copied.";
       } catch {
-        if(!isCurrent()||inviteUrl!==url) return;
+        if(!isCurrent()) return;
         link.focus();
         link.select();
         status.textContent="The link is selected. Copy it using your browser.";
       }
     });
     share.addEventListener("click",async()=>{
-      if(!isCurrent()||!inviteUrl) return;
-      const url=inviteUrl;
+      if(!isCurrent()) return;
       try {
         await navigator.share({title:"St Lucia guest cookbook",url});
       } catch(error) {
-        if(error?.name!=="AbortError"&&isCurrent()&&inviteUrl===url) status.textContent="Could not share the invite. Use Copy link.";
+        if(error?.name!=="AbortError"&&isCurrent()) status.textContent="Could not share the link. Use Copy link.";
       }
     });
-    void load();
+    void drawQr();
   }
+
   function renderContributorSettings() {
     return `<details class="admin-disclosure" id="contributor-settings">
       <summary>Contributors and signed-in readers</summary>

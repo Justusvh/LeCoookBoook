@@ -15,6 +15,10 @@ const origin = `http://${host}:${port}`;
 const previewKeys = new Set([
   "COOKBOOK_NEON_USAGE_PROJECT_ID", "COOKBOOK_NEON_USAGE_API_KEY"
 ]);
+const pageFiles = new Map([
+  ["/", "index.html"],
+  ["/stLucia", "stLucia.html"]
+]);
 const contentTypes = new Map([
   [".html", "text/html; charset=utf-8"],
   [".js", "text/javascript; charset=utf-8"],
@@ -100,7 +104,7 @@ async function serveFile(request, response, pathname, siteRoot) {
     response.setHeader("Allow", "GET, HEAD");
     return sendText(response, 405, "Method not allowed.");
   }
-  const resolved = resolve(siteRoot, pathname === "/" ? "index.html" : `.${decodeURIComponent(pathname)}`);
+  const resolved = resolve(siteRoot, pageFiles.get(pathname) ?? `.${decodeURIComponent(pathname)}`);
   const fromRoot = relative(siteRoot, resolved);
   if (fromRoot === ".." || fromRoot.startsWith(`..${sep}`) || isAbsolute(fromRoot)) {
     return sendText(response, 404, "File not found.");

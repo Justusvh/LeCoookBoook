@@ -59,20 +59,13 @@ function fixture({bootstrapFailure, ...overrides} = {}) {
       calls.push(["changes", since]);
       return {revision:"7", recipes:[], ratings:[], removed:["salad"]};
     },
-    async stLuciaCatalog(inviteKey) {
-      calls.push(["stLuciaCatalog", inviteKey]);
-      if (inviteKey !== "s".repeat(43)) {
-        throw Object.assign(new Error("Ask your host for the current link."), {status:401, reason:"guestInviteInvalid"});
-      }
+    async stLuciaCatalog() {
+      calls.push(["stLuciaCatalog"]);
       return {recipes:[{id:"soup", canModify:false}]};
     },
     async getStLuciaAccess(actor) {
       calls.push(["getStLuciaAccess", actor.role]);
-      return {inviteKey:null, recipeIds:["soup"]};
-    },
-    async updateStLuciaInvite(actor, action) {
-      calls.push(["updateStLuciaInvite", actor.role, action]);
-      return {inviteKey:"s".repeat(43), recipeIds:["soup"]};
+      return {recipeIds:["soup"]};
     },
     async setStLuciaRecipe(actor, id, enabled) {
       calls.push(["setStLuciaRecipe", actor.role, id, enabled]);
@@ -204,22 +197,17 @@ test("public catalog batch accepts simple cross-origin requests with all valid I
   assert.equal(oversized.status, 413);
 });
 
-test("St Lucia guests use an invite bearer without an account", async () => {
+test("St Lucia guests can read the catalog without signing in", async () => {
   const {makeHandler, calls} = fixture({googleClientId:"", googleClientSecret:"", readOnly:true});
   const handler = makeHandler();
-  const path = "/api/guest/st-lucia";
-  const inviteKey = "s".repeat(43);
-  const noBearer = await handler(request(`${path}?key=${inviteKey}`));
-  assert.equal(noBearer.status, 401);
-  assert.equal((await noBearer.json()).reason, "guestInviteInvalid");
-  const response = await handler(request(path, {token:inviteKey}));
+  const response = await handler(request("/api/guest/st-lucia"));
   assert.equal(response.status, 200);
   assert.equal(response.headers.get("cache-control"), "no-store");
   assert.deepEqual(await response.json(), {recipes:[{id:"soup", canModify:false}]});
-  assert.deepEqual(calls, [["stLuciaCatalog", undefined], ["stLuciaCatalog", inviteKey]]);
+  assert.deepEqual(calls, [["stLuciaCatalog"]]);
 });
 
-test("St Lucia invite and recipe access actions require an administrator and a writable backend", async () => {
+test("St Lucia recipe sharing requires an administrator and a writable backend", async () => {
   const {makeHandler, calls, contributors} = fixture();
   const handler = makeHandler();
   const {code, verifier} = await handoff(makeHandler);
@@ -228,26 +216,24 @@ test("St Lucia invite and recipe access actions require an administrator and a w
   const path = "/api/admin/st-lucia";
   const recipe = "soup/1";
   const read = () => request(path, {token});
-  const rotate = () => request(path, {method:"PUT", token, body:{action:"rotate"}});
   const share = () => request(`${path}/recipes/${encodeURIComponent(recipe)}`, {method:"PUT", token, body:{enabled:true}});
-  assert.equal((await handler(request(path, {token:"s".repeat(43)}))).status, 401);
+  assert.equal((await handler(request(path))).status, 401);
+  assert.equal((await handler(request(`${path}/recipes/soup`, {method:"PUT", body:{enabled:true}}))).status, 401);
   assert.equal((await handler(read())).status, 403);
   contributors.add(actor.sub);
-  assert.equal((await handler(rotate())).status, 403);
+  assert.equal((await handler(read())).status, 403);
   assert.equal((await handler(share())).status, 403);
   assert.deepEqual(calls.map(([name]) => name), ["google"]);
 
   const adminSubjects = [actor.sub];
   const preview = makeHandler({adminSubjects, readOnly:true});
-  assert.deepEqual(await (await preview(read())).json(), {inviteKey:null, recipeIds:["soup"]});
-  assert.equal((await preview(rotate())).status, 503);
+  assert.deepEqual(await (await preview(read())).json(), {recipeIds:["soup"]});
   assert.equal((await preview(share())).status, 503);
 
   const admin = makeHandler({adminSubjects});
-  assert.deepEqual(await (await admin(rotate())).json(), {inviteKey:"s".repeat(43), recipeIds:["soup"]});
   assert.deepEqual(await (await admin(share())).json(), {enabled:true});
   assert.deepEqual(calls.slice(1), [
-    ["getStLuciaAccess", "admin"], ["updateStLuciaInvite", "admin", "rotate"],
+    ["getStLuciaAccess", "admin"],
     ["setStLuciaRecipe", "admin", recipe, true]
   ]);
 });

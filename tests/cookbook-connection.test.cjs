@@ -16,14 +16,14 @@ function storage() {
   return {getItem:key=>entries.get(key)??null,setItem:(key,value)=>entries.set(key,String(value)),removeItem:key=>entries.delete(key)};
 }
 
-function page({hash="#/recipe/a%20b", neonBackendUrl="", legacyGuestFavouritesScope="", sessionStorage=storage(), localStorage=storage(), render, settingsPage=false, now=Date.now, navigationType="navigate",
+function page({path="", hash="#/recipe/a%20b", neonBackendUrl="", legacyGuestFavouritesScope="", sessionStorage=storage(), localStorage=storage(), render, settingsPage=false, now=Date.now, navigationType="navigate",
   recordVisitor=async()=>response({recorded:true}), fetchImpl=async()=>{throw new Error("Unexpected request");}, navigator={onLine:true}}={}) {
   const navigations = [];
-  const location = new URL(frontend+hash);
+  const location = new URL(frontend+path+hash);
   location.assign = url => navigations.push(url);
   const window = Object.assign(new EventTarget(),{LECOOOKBOOOK_CONFIG:{neonBackendUrl,legacyGuestFavouritesScope},isSecureContext:true,navigator,setInterval(){}});
   const scripts = ["inventory.js","cookbookSettings.js","cookbookConnection.js","recipeSchedule.js","recipeService.js"].map(source);
-  const browser = {document:new EventTarget()};
+  const browser = {document:Object.assign(new EventTarget(),{baseURI:location.href})};
   if(render) {
     scripts.push(source("recipeUnits.js"),source("forms.js"),source("app.js").replace("  function route() {",`  function route() {
     ${settingsPage ? "renderSettings();" : ""}
@@ -35,7 +35,6 @@ function page({hash="#/recipe/a%20b", neonBackendUrl="", legacyGuestFavouritesSc
     browser.matchMedia = ()=>({matches:false});
     browser.ShoppingList = {setGuestCollection(){},setGuestRecipes(){}};
     Object.assign(browser.document,{
-      baseURI:location.href,
       getElementById:id=>id==="toast-region"?{appendChild(){}}:null,
       querySelectorAll:()=>[],
       createElement:()=>({}),
@@ -82,23 +81,21 @@ const showManifest = (revision,recipes) => ({revision,entries:recipes.map(
 const legacyPalette = {schema_version:1,meatTypeColors:{Fish:"#123456"}};
 const nextTurn = () => new Promise(resolve=>setImmediate(resolve));
 
-test("the St Lucia invite loads a scoped catalog without touching the public cache",async()=>{
+test("St Lucia loads its scoped catalog anonymously without touching the family cache",async()=>{
   const localStorage=storage();
   const requests=[];
   let guestResponse=response({recipes:[neonSoup],settings:legacyPalette});
   const {connection}=page({neonBackendUrl,localStorage,fetchImpl:async(url,options)=>{
-    requests.push({url,headers:options.headers,cache:options.cache});
+    requests.push({url,headers:options.headers,cache:options.cache,credentials:options.credentials});
     return guestResponse;
   }});
-  await assert.rejects(connection.loadStLucia("bad-link"),{status:401,reason:"guestInviteInvalid"});
-  assert.equal(requests.length,0);
-  assert.deepEqual(plain(await connection.loadStLucia(code)),{recipes:[neonSoup]});
-  assert.deepEqual(plain(requests),[{url:`${neonBackendUrl}/api/guest/st-lucia`,headers:{Authorization:`Bearer ${code}`},cache:"no-store"}]);
+  assert.deepEqual(plain(await connection.loadStLucia()),{recipes:[neonSoup]});
+  assert.deepEqual(plain(requests),[{url:`${neonBackendUrl}/api/guest/st-lucia`,headers:{},cache:"no-store",credentials:"omit"}]);
   assert.equal(connection.cachedPublicCatalog(),null);
   guestResponse=response({recipes:[{...neonSoup,canModify:true}]});
-  await assert.rejects(connection.loadStLucia(code),/invalid format/);
-  guestResponse=new Response(JSON.stringify({reason:"guestInviteInvalid"}),{status:401});
-  await assert.rejects(connection.loadStLucia(code),{status:401,reason:"guestInviteInvalid"});
+  await assert.rejects(connection.loadStLucia(),/invalid format/);
+  guestResponse=new Response(JSON.stringify({reason:"cookbookUnavailable"}),{status:503});
+  await assert.rejects(connection.loadStLucia(),{status:503,reason:"cookbookUnavailable"});
 });
 
 test("opening St Lucia skips a warm family catalog and the normal administrator session",async()=>{
@@ -109,14 +106,13 @@ test("opening St Lucia skips a warm family catalog and the normal administrator 
   localStorage.setItem("lecoookboook.neon-public-catalog.v1",JSON.stringify({
     origin:neonBackendUrl,...showManifest("1",[neonSalad]),recipes:[neonSalad],settings:legacyPalette
   }));
-  sessionStorage.setItem("lecoookboook.st-lucia.invite.v1",code);
   const visits=[],requests=[],renders=[];
-  const {app,connection}=page({hash:"#/guest/st-lucia",neonBackendUrl,localStorage,sessionStorage,
+  const {app,connection}=page({path:"stLucia",hash:"",neonBackendUrl,localStorage,sessionStorage,
     render:view=>renders.push({ids:[...view.recipes].map(recipe=>recipe.id),canAdd:view.canAdd}),
     recordVisitor:async(...args)=>{visits.push(args);return response({recorded:true});},
     fetchImpl:async(url,options)=>{
       requests.push(new URL(url).pathname);
-      assert.equal(options.headers.Authorization,`Bearer ${code}`);
+      assert.equal(options.headers.Authorization,undefined);
       return response({recipes:[neonSoup]});
     }
   });
@@ -129,22 +125,19 @@ test("opening St Lucia skips a warm family catalog and the normal administrator 
   assert.equal(Object.hasOwn(connection.cachedPublicCatalog(),"settings"),false);
 });
 
-test("the St Lucia admin controls use the account token and share a fragment URL",async()=>{
+test("St Lucia shares a stable path and only sends credentials for admin recipe controls",async()=>{
   const requests=[];
-  const state={inviteKey:code,recipeIds:["soup & pasta"]};
-  const {connection,location}=page({neonBackendUrl,hash:"#/settings",fetchImpl:async(url,options)=>{
+  const state={recipeIds:["soup & pasta"]};
+  const {connection}=page({neonBackendUrl,path:"?preview=1",hash:"#/settings",fetchImpl:async(url,options)=>{
     requests.push({path:new URL(url).pathname,method:options.method,authorization:options.headers.Authorization,
       body:options.body && JSON.parse(options.body)});
-    return response(requests.length < 3 ? state : {enabled:true});
+    return response(options.method==="GET" ? state : {enabled:true});
   }});
-  location.search="?preview=1";
-  assert.equal(connection.stLuciaInviteUrl(code),`${frontend}#/guest/st-lucia/join/${code}`);
+  assert.equal(connection.stLuciaUrl(),`${frontend}stLucia`);
   assert.deepEqual(plain(await connection.loadStLuciaAdmin({token})),state);
-  await connection.updateStLuciaInvite({token},"rotate");
   await connection.setStLuciaRecipe({token},"soup & pasta",true);
   assert.deepEqual(requests,[
     {path:"/api/admin/st-lucia",method:"GET",authorization:`Bearer ${token}`,body:undefined},
-    {path:"/api/admin/st-lucia",method:"PUT",authorization:`Bearer ${token}`,body:{action:"rotate"}},
     {path:"/api/admin/st-lucia/recipes/soup%20%26%20pasta",method:"PUT",authorization:`Bearer ${token}`,body:{enabled:true}}
   ]);
 });

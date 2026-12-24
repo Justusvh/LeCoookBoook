@@ -1,4 +1,4 @@
-import {createHash, randomBytes} from "node:crypto";
+import {createHash} from "node:crypto";
 import {isDeepStrictEqual} from "node:util";
 import CookbookSettings from "../frontend/cookbookSettings.js";
 import RecipeSchedule from "../frontend/recipeSchedule.js";
@@ -13,8 +13,6 @@ const recipeVersionSql = "GREATEST(content_version, catalog_version)";
 const publicRecipeVersion = `${recipeVersionSql}::text`;
 const publicRecipeColumns = `id, content_version::text, ${publicRecipeVersion} AS catalog_version,
   content, legacy_rating, legacy_rating_count, vote_sum, vote_count`;
-const stLuciaRecipeIds = `(SELECT COALESCE(jsonb_agg(id ORDER BY id), '[]'::jsonb) FROM cookbook_recipes WHERE st_lucia)`;
-const stLuciaKeyPattern = /^[A-Za-z0-9_-]{43}$/;
 const maximumContributors = 100;
 const digest = value => createHash("sha256").update(value).digest("base64url");
 const json = JSON.stringify;
@@ -388,37 +386,17 @@ function importRecipe(input) {
 }
 
 export function createNeonStore(pool) {
-  async function stLuciaCatalog(inviteKey) {
-    const invalidInvite = () => failure(401, "guestInviteInvalid", "This St Lucia link is no longer valid. Ask your host for the current link.");
-    if (typeof inviteKey !== "string" || !stLuciaKeyPattern.test(inviteKey)) throw invalidInvite();
-    const {rows: [row]} = await pool.query(
-      `SELECT (SELECT COALESCE(jsonb_agg(to_jsonb(r) ORDER BY r.id), '[]'::jsonb)
-               FROM (SELECT ${publicRecipeColumns} FROM cookbook_recipes WHERE st_lucia) r) AS recipes
-       FROM cookbook_st_lucia WHERE singleton AND invite_key = $1`,
-      [inviteKey]
+  async function stLuciaCatalog() {
+    const {rows} = await pool.query(
+      `SELECT ${publicRecipeColumns} FROM cookbook_recipes WHERE st_lucia ORDER BY id`
     );
-    if (!row) throw invalidInvite();
-    return {recipes:row.recipes.map(recipe => viewRecipe(recipe))};
+    return {recipes:rows.map(recipe => viewRecipe(recipe))};
   }
 
   async function getStLuciaAccess(actor) {
     requireAdmin(actor);
     const {rows: [row]} = await pool.query(
-      `SELECT invite_key AS "inviteKey", ${stLuciaRecipeIds} AS "recipeIds" FROM cookbook_st_lucia WHERE singleton`
-    );
-    return row;
-  }
-
-  async function updateStLuciaInvite(actor, action) {
-    requireAdmin(actor);
-    if (action !== "rotate" && action !== "revoke") {
-      throw failure(400, "invalidGuestInviteAction", "Choose whether to replace or revoke the St Lucia link.");
-    }
-    const inviteKey = action === "rotate" ? randomBytes(32).toString("base64url") : null;
-    const {rows: [row]} = await pool.query(
-      `UPDATE cookbook_st_lucia SET invite_key = $1 WHERE singleton
-       RETURNING invite_key AS "inviteKey", ${stLuciaRecipeIds} AS "recipeIds"`,
-      [inviteKey]
+      `SELECT COALESCE(jsonb_agg(id ORDER BY id), '[]'::jsonb) AS "recipeIds" FROM cookbook_recipes WHERE st_lucia`
     );
     return row;
   }
@@ -977,7 +955,7 @@ export function createNeonStore(pool) {
 
   return {
     manifest, batch, changes, overlay, bootstrap, getPreferences, savePreferences,
-    stLuciaCatalog, getStLuciaAccess, updateStLuciaInvite, setStLuciaRecipe,
+    stLuciaCatalog, getStLuciaAccess, setStLuciaRecipe,
     assertRecipeWritable, createRecipe, updateRecipe, removeRecipe, confirmSave, rateRecipe,
     putAuthRecord, getAuthRecord, getSessionIdentity, consumeAuthRecord, deleteAuthRecord, isContributor, listContributors, setContributor,
     recordVisitor, visitorStats, databaseUsage, importCatalog

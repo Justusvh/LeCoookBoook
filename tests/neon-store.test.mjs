@@ -79,7 +79,6 @@ test("St Lucia guests see only admin-tagged recipes while the normal catalog is 
   const store = createNeonStore({query, connect:async () => ({query, release(){}})});
   const admin = {sub:"admin", email:"admin@example.com", role:"admin", authoritative:true};
   const writer = {sub:"writer", email:"writer@example.com", role:"writer", authoritative:true};
-  const invalidInvite = {status:401, reason:"guestInviteInvalid"};
   const adminRequired = {status:403, reason:"cookbookAdminRequired"};
 
   try {
@@ -91,45 +90,35 @@ test("St Lucia guests see only admin-tagged recipes while the normal catalog is 
     await store.createRecipe(writer, {id:"salad", title:"Salad", stLucia:true});
     const normal = await store.manifest(null, {includeRecipes:true});
     assert.deepEqual(normal.recipes.map(recipe => recipe.id), ["salad", "soup"]);
-    assert.deepEqual(await store.getStLuciaAccess(admin), {inviteKey:null, recipeIds:[]});
-    await assert.rejects(() => store.stLuciaCatalog("invalid"), invalidInvite);
+    assert.deepEqual(await store.getStLuciaAccess(admin), {recipeIds:[]});
+    assert.deepEqual(await store.stLuciaCatalog(), {recipes:[]});
     await assert.rejects(() => store.getStLuciaAccess(writer), adminRequired);
-    await assert.rejects(() => store.updateStLuciaInvite(writer, "rotate"), adminRequired);
     await assert.rejects(() => store.setStLuciaRecipe(writer, "soup", true), adminRequired);
-    await assert.rejects(() => store.updateStLuciaInvite(admin, "invalid"), {status:400, reason:"invalidGuestInviteAction"});
     await assert.rejects(() => store.setStLuciaRecipe(admin, "soup", "true"), {status:400, reason:"invalidGuestRecipeAccess"});
     await assert.rejects(() => store.setStLuciaRecipe(admin, "missing", true), {status:404, reason:"recipeNotFound"});
 
-    const first = await store.updateStLuciaInvite(admin, "rotate");
-    assert.match(first.inviteKey, /^[A-Za-z0-9_-]{43}$/);
-    assert.deepEqual(first.recipeIds, []);
-    assert.deepEqual(await store.stLuciaCatalog(first.inviteKey), {recipes:[]});
     assert.deepEqual(await store.setStLuciaRecipe(admin, "soup", true), {enabled:true});
     assert.deepEqual(await store.setStLuciaRecipe(admin, "soup", true), {enabled:true});
     const onlySoup = {recipes:[normal.recipes[1]]};
-    assert.deepEqual(await store.stLuciaCatalog(first.inviteKey), onlySoup);
+    assert.deepEqual(await store.stLuciaCatalog(), onlySoup);
     assert.deepEqual(await store.manifest(null, {includeRecipes:true}), normal);
 
     await db.exec(schema);
-    assert.deepEqual(await store.getStLuciaAccess(admin), {inviteKey:first.inviteKey, recipeIds:["soup"]});
-    const second = await store.updateStLuciaInvite(admin, "rotate");
-    assert.notEqual(second.inviteKey, first.inviteKey);
-    assert.deepEqual(second.recipeIds, ["soup"]);
-    await assert.rejects(() => store.stLuciaCatalog(first.inviteKey), invalidInvite);
-    assert.deepEqual(await store.stLuciaCatalog(second.inviteKey), onlySoup);
+    assert.deepEqual(await store.getStLuciaAccess(admin), {recipeIds:["soup"]});
+    assert.deepEqual(await store.stLuciaCatalog(), onlySoup);
 
     const {recipe:updated} = await store.updateRecipe(writer, "soup", {...soup, title:"Cook-up soup"},
       {contentVersion:normal.recipes[1].contentVersion});
-    assert.equal((await store.stLuciaCatalog(second.inviteKey)).recipes[0].title, "Cook-up soup");
+    assert.equal((await store.stLuciaCatalog()).recipes[0].title, "Cook-up soup");
     assert.deepEqual(await store.setStLuciaRecipe(admin, "soup", false), {enabled:false});
-    assert.deepEqual((await store.stLuciaCatalog(second.inviteKey)).recipes, []);
+    assert.deepEqual((await store.stLuciaCatalog()).recipes, []);
     await store.setStLuciaRecipe(admin, "soup", true);
     await store.removeRecipe(admin, "soup", {contentVersion:updated.contentVersion});
     await store.createRecipe(writer, soup);
-    assert.deepEqual((await store.stLuciaCatalog(second.inviteKey)).recipes, []);
+    assert.deepEqual((await store.stLuciaCatalog()).recipes, []);
     await store.setStLuciaRecipe(admin, "salad", true);
-    assert.deepEqual(await store.updateStLuciaInvite(admin, "revoke"), {inviteKey:null, recipeIds:["salad"]});
-    await assert.rejects(() => store.stLuciaCatalog(second.inviteKey), invalidInvite);
+    assert.deepEqual(await store.getStLuciaAccess(admin), {recipeIds:["salad"]});
+    assert.deepEqual(await store.stLuciaCatalog(), {recipes:[normal.recipes[0]]});
   } finally {
     await db.close();
   }

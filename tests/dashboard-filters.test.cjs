@@ -218,11 +218,11 @@ test("a device-only recipe offers sign-in or upload according to contributor acc
   assert.doesNotMatch(page.detail(shared.id),/Only on this device|Retry upload/);
 });
 
-test("sharing a guest recipe sends its public detail link without the invite or query",async()=>{
+test("sharing a guest recipe sends its family cookbook detail link",async()=>{
   const shared=recipe("sauce / limón%",{title:"Lemon & pepper sauce"});
   const shares=[];
   const page=dashboard([shared],{neonBackendUrl:"https://cookbook-api.neon.example"},{
-    href:"https://cook.example/LeCoookBoook/?preview=1#/guest/st-lucia/join/invite-key",
+    href:"https://cook.example/LeCoookBoook/stLucia?preview=1#/guest/st-lucia/recipe/sauce",
     navigator:{async share(data){shares.push(plain(data));}}
   });
   page.api.setGuestMode();

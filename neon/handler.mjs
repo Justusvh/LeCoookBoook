@@ -185,8 +185,7 @@ export function createNeonHandler({frontendURL, backendOrigin, googleClientId, g
       if (!pathname.startsWith("/api/")) throw notFound();
 
       if (method === "GET" && pathname === "/api/guest/st-lucia") {
-        const inviteKey = /^Bearer (\S+)$/i.exec(authorization || "")?.[1];
-        return send(200, await store.stLuciaCatalog(inviteKey));
+        return send(200, await store.stLuciaCatalog());
       }
       if (method === "GET" && pathname === "/api/catalog/manifest") {
         const catalog = await store.manifest(searchParams.get("revision") ?? undefined, {
@@ -232,12 +231,6 @@ export function createNeonHandler({frontendURL, backendOrigin, googleClientId, g
       if (method === "GET" && pathname === "/api/admin/st-lucia") {
         requireAdmin(actor);
         return send(200, await store.getStLuciaAccess(actor));
-      }
-      if (method === "PUT" && pathname === "/api/admin/st-lucia") {
-        requireWritable();
-        requireAdmin(actor);
-        const {action} = await readJson(request);
-        return send(200, await store.updateStLuciaInvite(actor, action));
       }
       const stLuciaRecipe = stLuciaRecipePath.exec(pathname);
       if (method === "PUT" && stLuciaRecipe) {

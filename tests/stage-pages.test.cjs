@@ -90,6 +90,17 @@ test("preview changes only the staged config and excludes unlisted files from pu
   for (const file of extras) assert.equal(existsSync(join(output, file)), false, `published ${file}`);
 });
 
+test("the St Lucia permalink serves the staged app with assets relative to the cookbook", t => {
+  const output = stagePages({output:join(fixture(t), "site"), neonBackendURL:"https://preview.example.com"});
+  const html = readFileSync(join(output, "stLucia.html"), "utf8");
+  assert.equal(html, readFileSync(join(output, "index.html"), "utf8"));
+
+  const guestURL = new URL("https://example.test/LeCoookBoook/stLucia");
+  const appScript = html.match(/<script src="(frontend\/app\.js\?v=[a-f0-9]{16})"/)?.[1];
+  assert.ok(appScript, "missing fingerprinted app script");
+  assert.equal(new URL(appScript, guestURL).pathname, "/LeCoookBoook/frontend/app.js");
+});
+
 test("Pages fingerprints final script and stylesheet bytes independently", t => {
   const folder = fixture(t);
   const source = stagePages({output:join(folder, "source")});

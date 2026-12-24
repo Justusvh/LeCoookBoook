@@ -550,9 +550,9 @@ textarea { min-height:96px; padding:12px; resize:vertical; }
 .admin-disclosure summary:hover { background:var(--surface-raised); }
 .admin-disclosure summary:focus-visible { outline-offset:-2px; }
 .admin-disclosure-body { padding:4px 16px 16px; }
-.st-lucia-invite-details { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr)); align-items:start; gap:16px; margin:0 0 16px; }
-.st-lucia-invite-field { margin-bottom:12px; }
-.st-lucia-invite-actions { display:flex; flex-wrap:wrap; gap:8px; }
+.st-lucia-link-details { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr)); align-items:start; gap:16px; margin:0 0 16px; }
+.st-lucia-link-field { margin-bottom:12px; }
+.st-lucia-link-actions { display:flex; flex-wrap:wrap; gap:8px; }
 .st-lucia-qr { display:grid; justify-items:start; gap:8px; }
 .st-lucia-qr img { display:block; width:160px; max-width:100%; height:auto; border:1px solid var(--border); border-radius:var(--radius-md); background:white; }
 .st-lucia-qr a { text-decoration:none; }
