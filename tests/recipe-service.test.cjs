@@ -1,5 +1,5 @@
 const assert = require("node:assert/strict");
-const {createHash,webcrypto} = require("node:crypto");
+const {webcrypto} = require("node:crypto");
 const {readFileSync} = require("node:fs");
 const {test} = require("node:test");
 const vm = require("node:vm");
@@ -8,6 +8,7 @@ const path = require("node:path");
 const source = readFileSync(path.join(__dirname, "..", "frontend", "recipeService.js"), "utf8");
 const inventorySource = readFileSync(path.join(__dirname, "..", "frontend", "inventory.js"), "utf8");
 const cookbookSettingsSource = readFileSync(path.join(__dirname, "..", "frontend", "cookbookSettings.js"), "utf8");
+const recipeScheduleSource = readFileSync(path.join(__dirname, "..", "frontend", "recipeSchedule.js"), "utf8");
 const cacheKey = "lecoookboook.recipes.v1";
 
 function recipe(id, fields = {}) {
@@ -17,23 +18,15 @@ function recipe(id, fields = {}) {
   };
 }
 
-function recipeClient(config = {}) {
-  const storage = new Map();
-  const revokedURLs = [];
-  class FixtureURL extends URL {
-    static revokeObjectURL(url) {
-      revokedURLs.push(url);
-      URL.revokeObjectURL(url);
-    }
-  }
+function recipeClient(config = {}, storage = new Map()) {
   const context = vm.createContext({
     window:{LECOOOKBOOOK_CONFIG:config},
     localStorage:{getItem:key=>storage.get(key)??null,setItem:(key,value)=>storage.set(key,value)},
     fetch:async url=>assert.fail(`Unexpected request: ${url}`),
-    Blob,URL:FixtureURL,URLSearchParams,crypto:webcrypto,TextEncoder,btoa,atob
+    URLSearchParams,crypto:webcrypto
   });
-  vm.runInContext(`${inventorySource}\n${cookbookSettingsSource}\n${source}\nglobalThis.testService = RecipeService;`,context,{filename:"recipeService.js"});
-  return {service:context.testService,context,storage,revokedURLs};
+  vm.runInContext(`${inventorySource}\n${cookbookSettingsSource}\n${recipeScheduleSource}\n${source}\nglobalThis.testService = RecipeService;`,context,{filename:"recipeService.js"});
+  return {service:context.testService,context,storage};
 }
 
 test("local-only storage failures retain their cause without reporting a shared save",async()=>{
@@ -130,14 +123,14 @@ test("Neon device-only upload checks contributor access and preserves the local 
   assert.equal(service.isDeviceOnlyRecipe(local.id),true);
   assert.equal(service.isDeviceOnlyRecipe("unmarked-cache"),false);
   await assert.rejects(service.uploadDeviceOnlyRecipe(local.id),{reason:"recipeUploadPermissionRequired"});
-  await service.initManaged({token:"writer-session",actor:{role:"reader"}},{publicCatalog:catalog,overlay});
+  await service.init({token:"writer-session",actor:{role:"reader"}},{publicCatalog:catalog,overlay});
   assert.equal(service.isDeviceOnlyRecipe(shared.id),false);
   assert.equal(service.isDeviceOnlyRecipe(pending.id),false);
   assert.equal(service.canUploadDeviceOnlyRecipe(local.id),false);
   await assert.rejects(service.uploadDeviceOnlyRecipe(local.id),{reason:"recipeUploadPermissionRequired"});
   assert.equal(uploads.length,0);
 
-  await service.initManaged({token:"writer-session",actor:{role:"writer"}},{publicCatalog:catalog,overlay});
+  await service.init({token:"writer-session",actor:{role:"writer"}},{publicCatalog:catalog,overlay});
   assert.equal(service.canUploadDeviceOnlyRecipe(local.id),true);
   await assert.rejects(service.uploadDeviceOnlyRecipe(local.id),uploadError);
   assert.equal(service.isDeviceOnlyRecipe(local.id),true);
@@ -159,7 +152,7 @@ test("a confirmed Neon upload leaves the shared recipe visible when local storag
   const localKey = "lecoookboook.managed-local-recipes.v1";
   storage.set(localKey,JSON.stringify([local]));
   const catalog = {catalogRevision:"1",recipes:[],settings:{},assets:[]};
-  const overlay = {catalogRevision:"1",editableIds:[],drafts:[],ratings:{}};
+  const overlay = {catalogRevision:"1",editableIds:[],ratings:{}};
   context.CookbookConnection = {
     rememberNeonRecipe() {},
     async request(path,{method,body}) {
@@ -168,7 +161,7 @@ test("a confirmed Neon upload leaves the shared recipe visible when local storag
       return {...body,canModify:true,version:"2",contentVersion:"2"};
     }
   };
-  await service.initManaged({token:"writer-session",actor:{role:"writer"}},{publicCatalog:catalog,overlay});
+  await service.init({token:"writer-session",actor:{role:"writer"}},{publicCatalog:catalog,overlay});
   const cause = new Error("Storage blocked");
   context.localStorage.setItem = () => { throw cause; };
 
@@ -180,51 +173,55 @@ test("a confirmed Neon upload leaves the shared recipe visible when local storag
   assert.deepEqual(JSON.parse(storage.get(localKey)),[local]);
 });
 
-test("an Apps Script save reuses confirmed upload bytes until the next catalog version", async () => {
-  const {service,context,revokedURLs} = recipeClient({appsScriptUrl:"https://script.google.com/macros/s/test/exec"});
-  const bytes=Buffer.from([1,2,3]);
-  const base64=bytes.toString("base64");
-  const uploadedName=`image-${createHash("sha256").update(base64).digest("base64url")}.jpg`;
-  const draft=recipe("saved-photo",{image_paths:[`data:image/jpeg;base64,${base64}`,"data:image/webp;base64,BAUG"]});
-  const saved=recipe(draft.id,{canModify:true,image_paths:["existing.webp",uploadedName]});
-  const asset={recipeId:saved.id,name:uploadedName,key:"k".repeat(43),mimeType:"image/jpeg"};
-  let catalog={recipes:[],settings:{},assets:[]};
-  let reads=0;
+test("legacy device drafts keep their fields and photos after an edit and reload",async()=>{
+  const config={neonBackendUrl:"https://neon.example"};
+  const {service,storage}=recipeClient(config);
+  const legacy=recipe("old-local-draft",{image_paths:["data:image/webp;base64,AQID"],advance_prep:true,
+    advance_prep_note:"Rest overnight.",myRating:4,rating:4,ratingCount:1});
+  storage.set(cacheKey,JSON.stringify([legacy,recipe("old-shared-cache")]));
+  storage.set("lecoookboook.local-recipes.v1",JSON.stringify({ids:[legacy.id],reconciled:true}));
+
+  const updated=await service.save({id:legacy.id,title:"Edited local draft"});
+  const reloaded=recipeClient(config,storage).service;
+  assert.deepEqual(JSON.parse(JSON.stringify(reloaded.getCache())),[JSON.parse(JSON.stringify(updated))]);
+  assert.deepEqual(Array.from(updated.image_paths),legacy.image_paths);
+  assert.equal(updated.advance_prep_note,legacy.advance_prep_note);
+  assert.equal(updated.myRating,legacy.myRating);
+  assert.equal(reloaded.isDeviceOnlyRecipe(legacy.id),true);
+
+  await reloaded.remove(legacy.id);
+  assert.equal(recipeClient(config,storage).service.getCache().length,0);
+});
+
+test("retrying a Neon recipe save reuses the receipt before uploading photos again",async()=>{
+  const {service,context}=recipeClient({neonBackendUrl:"https://neon.example"});
+  const draft=recipe("local-potato",{image_paths:["data:image/webp;base64,AQID"]});
+  const committed={...draft,canModify:true,version:"2",contentVersion:"2",image_paths:["https://photos.example/local-potato.webp"]};
+  const requests=[];
+  let photoRequestId;
+  let receipt=null;
   context.CookbookConnection={
-    loadPublicCatalog:async()=>catalog,
-    async request(path,{method,body}) {
-      if(path==="/api/cookbook") return catalog;
-      assert.equal(path,"/api/recipes");
-      assert.equal(method,"POST");
-      assert.deepEqual(Array.from(body.image_paths),draft.image_paths);
-      return saved;
-    },
-    async loadPublicPhoto(photo) {
-      assert.equal(photo,asset);
-      reads++;
-      return new Blob(["changed in Drive"],{type:asset.mimeType});
+    rememberNeonRecipe() {},
+    async request(path,options) {
+      requests.push(path);
+      if(path==="/api/recipes") {
+        photoRequestId=options.saveId;
+        throw Object.assign(new Error("Response not received"),{reason:"cookbookRequestTimeout"});
+      }
+      assert.equal(path,`/api/recipes/local-potato/save-status?saveId=${photoRequestId}`);
+      return receipt;
     }
   };
-  await service.initManaged({token:"writer-session",actor:{role:"writer"}});
-  await service.save(draft);
-
-  const preview=service.imageSource(saved.id,uploadedName);
-  assert.match(preview,/^blob:/);
-  assert.deepEqual(Buffer.from(await (await fetch(preview)).arrayBuffer()),bytes);
-  assert.equal(await service.loadRecipeImage(saved.id,uploadedName),preview);
-  assert.equal(service.imageSource(saved.id,"existing.webp"),"");
-  assert.equal(reads,0);
-
-  catalog={...catalog,recipes:[saved],assets:[asset]};
-  await service.list();
-  assert.equal(service.imageSource(saved.id,uploadedName),"");
-  assert.ok(revokedURLs.includes(preview));
-  const current=await service.loadRecipeImage(saved.id,uploadedName);
-  assert.notEqual(current,preview);
-  assert.equal(await (await fetch(current)).text(),"changed in Drive");
-  service.disconnectDrive();
-  assert.ok(revokedURLs.includes(current));
-  assert.equal(service.imageSource(saved.id,uploadedName),"");
+  await service.init({token:"writer-session",actor:{role:"writer"}},{
+    publicCatalog:{catalogRevision:"1",recipes:[],settings:{}},
+    overlay:{catalogRevision:"1",editableIds:[],ratings:{}}
+  });
+  await assert.rejects(service.save(draft),error=>error.reason==="cookbookRequestTimeout"&&error.saveId===photoRequestId);
+  receipt=committed;
+  const saved=await service.save(draft,{saveId:photoRequestId});
+  assert.deepEqual(Array.from(saved.image_paths),committed.image_paths);
+  const confirmation=`/api/recipes/local-potato/save-status?saveId=${photoRequestId}`;
+  assert.deepEqual(requests,["/api/recipes",confirmation,confirmation]);
 });
 
 test("device saves preserve cached Human markers and reject effective changes without an owner",async()=>{

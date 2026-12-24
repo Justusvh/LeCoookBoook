@@ -9,7 +9,6 @@ const source = name => readFileSync(join(__dirname,"..","frontend",name),"utf8")
 const code = "c".repeat(43), token = "t".repeat(43);
 const frontend = "https://justusvh.github.io/LeCoookBoook/";
 const response = data => new Response(JSON.stringify(data),{headers:{"Content-Type":"application/json"}});
-const ok = data => response({ok:true,data});
 const plain = value => JSON.parse(JSON.stringify(value));
 
 function storage() {
@@ -17,17 +16,18 @@ function storage() {
   return {getItem:key=>entries.get(key)??null,setItem:(key,value)=>entries.set(key,String(value)),removeItem:key=>entries.delete(key)};
 }
 
-function page({search="", hash="#/recipe/a%20b", appsScriptUrl="", neonBackendUrl="", sessionStorage=storage(), localStorage=storage(), caches, render, now=Date.now, navigationType="navigate",
-  recordVisitor=async()=>ok({recorded:true}), fetchImpl=async()=>{throw new Error("Unexpected request");}, setTimeoutImpl=setTimeout}={}) {
+function page({hash="#/recipe/a%20b", neonBackendUrl="", legacyGuestFavouritesScope="", sessionStorage=storage(), localStorage=storage(), render, settingsPage=false, now=Date.now, navigationType="navigate",
+  recordVisitor=async()=>response({recorded:true}), fetchImpl=async()=>{throw new Error("Unexpected request");}, navigator={onLine:true}}={}) {
   const navigations = [];
-  const location = new URL(frontend+search+hash);
+  const location = new URL(frontend+hash);
   location.assign = url => navigations.push(url);
-  const window = Object.assign(new EventTarget(),{LECOOOKBOOOK_CONFIG:{appsScriptUrl,neonBackendUrl},caches,isSecureContext:true});
-  const scripts = ["inventory.js","cookbookSettings.js","cookbookConnection.js","recipeService.js"].map(source);
+  const window = Object.assign(new EventTarget(),{LECOOOKBOOOK_CONFIG:{neonBackendUrl,legacyGuestFavouritesScope},isSecureContext:true,navigator});
+  const scripts = ["inventory.js","cookbookSettings.js","cookbookConnection.js","recipeSchedule.js","recipeService.js"].map(source);
   const browser = {document:new EventTarget()};
   if(render) {
-    scripts.push(source("driveOAuthCache.js"),source("recipeUnits.js"),source("forms.js"),source("app.js").replace("  function route() {",`  function route() {
-    render({recipes,canAdd:canAddRecipe(),signInLabel:driveButtonLabel()});
+    scripts.push(source("recipeUnits.js"),source("forms.js"),source("app.js").replace("  function route() {",`  function route() {
+    ${settingsPage ? "renderSettings();" : ""}
+    render({recipes,canAdd:canAddRecipe(),signInLabel:connectionButtonLabel()});
   }
   function browserRoute() {`).replace("return {init,toast};","return {init,toast,connectManaged,queueAccountPreferences,favouriteRecipes,saveFavourite};"));
     browser.render = render;
@@ -40,88 +40,67 @@ function page({search="", hash="#/recipe/a%20b", appsScriptUrl="", neonBackendUr
       createElement:()=>({}),
       documentElement:{dataset:{},style:{setProperty(){},removeProperty(){}}}
     });
+    if(settingsPage) {
+      const elements=new Map();
+      const lookup=browser.document.getElementById;
+      const app={set innerHTML(markup) {
+        elements.clear();
+        for(const [,id,attributes] of markup.matchAll(/\bid="([^"]+)"([^>]*)>/g)) {
+          elements.set(id,Object.assign(new EventTarget(),{
+            dataset:{},hidden:/\bhidden\b/.test(attributes),disabled:/\bdisabled\b/.test(attributes)
+          }));
+        }
+      }};
+      browser.document.getElementById=id=>id==="app"?app:elements.get(id)??lookup(id);
+      browser.getComputedStyle=()=>({getPropertyValue:()=>""});
+    }
   }
   const context = runInNewContext(`${scripts.join("\n")}\n({connection:CookbookConnection,recipes:RecipeService,inventory:Inventory,app:typeof App==="undefined"?null:App})`,{
-    window,location,history:{state:{},replaceState(_state,_title,url){ location.href=new URL(url,location).href; }},
+    window,location,navigator,history:{state:{},replaceState(_state,_title,url){ location.href=new URL(url,location).href; }},
     performance:{getEntriesByType:type=>type==="navigation"?[{type:navigationType}]:[]},
     Date:class extends Date { static now() { return now(); } },
-    crypto:webcrypto,btoa,atob,Blob,Response,TextEncoder,URL,URLSearchParams,AbortController,AbortSignal,setTimeout:setTimeoutImpl,clearTimeout,sessionStorage,localStorage,
+    crypto:webcrypto,btoa,atob,Blob,Response,TextEncoder,URL,URLSearchParams,AbortController,AbortSignal,setTimeout,clearTimeout,sessionStorage,localStorage,
     fetch:(url,options)=>{
-      const request=options.body && JSON.parse(options.body);
-      return request?.action==="recordVisitor" ? recordVisitor(url,options,request) : fetchImpl(url,options);
+      if (new URL(url).pathname==="/api/visitors" && options.method==="POST") {
+        return recordVisitor(url,options,JSON.parse(options.body));
+      }
+      return fetchImpl(url,options);
     },
     ...browser
   });
-  return {...context,location,navigations,sessionStorage,localStorage,document:browser.document};
+  return {...context,location,navigations,sessionStorage,localStorage,document:browser.document,window};
 }
 
-const appsScriptUrl = "https://script.google.com/macros/s/fixture-deployment/exec";
-const googleState = "s".repeat(43), googleCode = "4/fixture-google-code";
-const scriptLoginURL = redirect_uri => `https://accounts.google.com/o/oauth2/v2/auth?${new URLSearchParams({
-  redirect_uri,scope:"openid email profile",response_type:"code",state:googleState
-})}`;
-const soup = {id:"soup",title:"Public soup",canModify:false,image_paths:["soup.png"]};
-const soupPhoto = {recipeId:"soup",name:"soup.png",key:"p".repeat(43),mimeType:"image/png"};
-const photoBytes = {mimeType:"image/png",base64:"AQID"};
-const publicCatalog = (recipes=[soup],assets=[soupPhoto]) => ({recipes,settings:{},assets});
-
-function contributorStartup(preferencesReply={ok:true,data:{preferences:null}},localStorage=storage(),cachedRole="writer") {
-  const actor = {sub:"contributor-account",email:"writer@example.org",role:"writer"};
-  localStorage.setItem("lecoookboook.apps-script-session.v1",JSON.stringify({
-    token,origin:appsScriptUrl,expiresAt:Date.now()+60000,actor:{...actor,role:cachedRole}
-  }));
-  const requests = [], renders = [];
-  const catalog = Promise.withResolvers(), session = Promise.withResolvers();
-  const list = Promise.withResolvers(), image = Promise.withResolvers();
-  const ui = page({hash:"#/",appsScriptUrl,localStorage,render:view=>renders.push(plain(view)),fetchImpl:async(url,options)=>{
-    assert.equal(url,appsScriptUrl);
-    assert.equal(options.credentials,"omit");
-    const request = JSON.parse(options.body);
-    requests.push(request.action);
-    if(request.action==="publicCatalog") {
-      assert.deepEqual(request,{action:"publicCatalog",snapshotVersion:null});
-      return catalog.promise;
-    }
-    if(request.action==="publicImage") {
-      assert.deepEqual(request,{action:"publicImage",recipeId:soup.id,name:soupPhoto.name,key:soupPhoto.key});
-      return ok(photoBytes);
-    }
-    assert.equal(request.token,token);
-    if(request.action==="session") return session.promise;
-    if(request.action==="getPreferences") return response(preferencesReply);
-    if(request.action==="list") return list.promise;
-    if(request.action==="image") {
-      assert.deepEqual(request,{action:"image",token,id:"soup",name:"draft.png"});
-      return image.promise;
-    }
-    if(request.action==="background") return response({ok:false,status:404});
-    assert.fail(`Unexpected operation ${request.action}`);
-  }});
-  return {...ui,actor,requests,renders,catalog,session,list,image,startup:ui.app.init()};
-}
-
+const legacyGuestFavouritesScope = "https://script.google.com/macros/s/fixture-deployment/exec";
+const neonBackendUrl = "https://cookbook-api.neon.example";
+const neonSoup = {id:"soup",title:"Public soup",canModify:false,contentVersion:"1",
+  image_paths:["https://photos.example/soup.webp"],coverThumbnail:"https://photos.example/soup-cover.webp"};
+const neonSalad = {id:"salad",title:"Salad",canModify:false,contentVersion:"1"};
+const showManifest = (revision,recipes) => ({revision,settings:{},entries:recipes.map(
+  ({id,contentVersion:version})=>({id,version}))});
 const nextTurn = () => new Promise(resolve=>setImmediate(resolve));
 
 test("a guest visit is recorded in the background and acknowledged across app reloads",async()=>{
   const pending=Promise.withResolvers();
   const visits=[];
   const localStorage=storage();
-  const setup={appsScriptUrl,localStorage,render:()=>{},recordVisitor:async(url,options,request)=>{
-    assert.equal(url,appsScriptUrl);
+  const setup={neonBackendUrl,localStorage,render:()=>{},recordVisitor:async(url,options,visit)=>{
+    assert.equal(url,`${neonBackendUrl}/api/visitors`);
     assert.equal(options.credentials,"omit");
-    visits.push(request);
+    visits.push(visit);
     return pending.promise;
-  },fetchImpl:async(_url,options)=>{
-    assert.deepEqual(JSON.parse(options.body),{action:"publicCatalog",snapshotVersion:null});
-    return ok(publicCatalog());
+  },fetchImpl:async(url,options)=>{
+    assert.equal(new URL(url).pathname,"/api/catalog/manifest");
+    assert.equal(options.headers.Authorization,undefined);
+    return response({...showManifest("1",[neonSoup]),recipes:[neonSoup]});
   }};
 
   const guest=page(setup);
   await guest.app.init();
   assert.equal(visits.length,1);
   assert.match(visits[0].visitorId,/^[0-9a-f-]{36}$/);
-  assert.deepEqual(Object.keys(visits[0]),["action","visitorId"]);
-  pending.resolve(ok({recorded:true}));
+  assert.deepEqual(Object.keys(visits[0]),["visitorId"]);
+  pending.resolve(response({recorded:true}));
   await guest.connection.recordVisit();
 
   await page(setup).app.init();
@@ -131,9 +110,9 @@ test("a guest visit is recorded in the background and acknowledged across app re
 test("an unconfirmed visit retries with the same ID and storage-free browsers skip registration",async()=>{
   const localStorage=storage();
   const ids=[];
-  const setup={appsScriptUrl,localStorage,recordVisitor:async(_url,_options,{visitorId})=>{
+  const setup={neonBackendUrl,localStorage,recordVisitor:async(_url,_options,{visitorId})=>{
     ids.push(visitorId);
-    return response(ids.length===1 ? {ok:false,status:503} : {ok:true,data:{recorded:true}});
+    return ids.length===1 ? new Response("",{status:503}) : response({recorded:true});
   }};
   await page(setup).connection.recordVisit();
   await page(setup).connection.recordVisit();
@@ -142,664 +121,49 @@ test("an unconfirmed visit retries with the same ID and storage-free browsers sk
 
   const blockedStorage={...localStorage,getItem:()=>null,setItem(){ throw new Error("Storage blocked"); }};
   await page({...setup,localStorage:blockedStorage}).connection.recordVisit();
-  await page({...setup,appsScriptUrl:""}).connection.recordVisit();
+  await page({...setup,neonBackendUrl:""}).connection.recordVisit();
   assert.equal(ids.length,2);
 });
 
 test("the visitor total is requested with the admin session and checked before display",async()=>{
   const admin={token,expiresAt:Date.now()+60000,actor:{email:"admin@example.org",role:"admin"}};
   let result={uniqueVisitors:0};
-  const {connection}=page({appsScriptUrl,fetchImpl:async(url,options)=>{
-    assert.equal(url,appsScriptUrl);
-    assert.deepEqual(JSON.parse(options.body),{action:"visitorStats",token});
-    return ok(result);
+  const {connection}=page({neonBackendUrl,fetchImpl:async(url,options)=>{
+    assert.equal(url,`${neonBackendUrl}/api/visitors`);
+    assert.equal(options.headers.Authorization,`Bearer ${token}`);
+    assert.equal(options.method,"GET");
+    return response(result);
   }});
   assert.deepEqual(plain(await connection.loadVisitorStats(admin)),result);
   result={uniqueVisitors:null};
   await assert.rejects(connection.loadVisitorStats(admin),/invalid visitor count/);
 });
 
-test("a signed-in refresh renders public recipes first and restores contributor tools in one request",async()=>{
-  const {actor,recipes,requests,renders,catalog,session,image,startup} = contributorStartup();
-  await nextTurn();
-  assert.deepEqual([...requests].sort(),["publicCatalog","session"]);
-
-  catalog.resolve(ok({...publicCatalog(),catalogRevision:"public-revision"}));
-  await nextTurn();
-  assert.deepEqual(renders.at(-1).recipes.map(recipe=>recipe.title),[soup.title]);
-  assert.equal(renders.at(-1).canAdd,false);
-  assert.equal(recipes.canCreateRecipe(),false);
-  assert.equal(recipes.imageSource(soup.id,soupPhoto.name),"");
-  assert.equal(recipes.canLoadRecipeImage(soup.id,soupPhoto.name),true);
-  const publicSource=await recipes.loadRecipeImage(soup.id,soupPhoto.name);
-  assert.match(publicSource,/^blob:/);
-
-  assert.equal(recipes.canModifyRecipe(soup),false);
-  session.resolve(ok({actor,preferences:{preferences:null},overlay:{
-    catalogRevision:"public-revision",
-    recipes:[],
-    drafts:[{id:soup.id,title:"Soup draft",pending:true,canModify:true,image_paths:["draft.png"]}]
-  }}));
-  await startup;
-  assert.deepEqual([...requests].sort(),["background","publicCatalog","publicImage","session"]);
-  const view = renders.at(-1);
-  assert.deepEqual(view.recipes.map(recipe=>[recipe.title,recipe.pending]),[["Soup draft",true]]);
-  assert.equal(view.canAdd,true);
-  assert.equal(recipes.canModifyRecipe(view.recipes[0]),true);
-  assert.equal(recipes.imageSource(soup.id,soupPhoto.name),"");
-  assert.equal(recipes.imageSource(soup.id,"draft.png"),"");
-  assert.equal(requests.includes("image"),false);
-  const draftPhoto=recipes.loadRecipeImage(soup.id,"draft.png");
-  assert.equal(requests.at(-1),"image");
-  image.resolve(ok(photoBytes));
-  assert.match(await draftPhoto,/^blob:/);
-  assert.equal(requests.filter(action=>action==="publicCatalog").length,1);
-  recipes.disconnectDrive();
-});
-
-test("a save between the catalog and session responses does not mix photo paths from different revisions",async()=>{
-  const {actor, requests, renders, catalog, session, list, startup} = contributorStartup();
-  catalog.resolve(ok({...publicCatalog(),catalogRevision:"latest"}));
-  session.resolve(ok({actor,preferences:{preferences:null},overlay:{catalogRevision:"previous",
-    recipes:[{id:soup.id,canModify:true,image_paths:["deleted.png"]}],drafts:[]}}));
-  list.resolve(ok({recipes:[{...soup,canModify:true}],settings:{}}));
-  await startup;
-  assert.ok(requests.includes("list"));
-  assert.deepEqual(renders.at(-1).recipes[0].image_paths,[soupPhoto.name]);
-});
-
-test("a session rejected on refresh leaves the live public cookbook open",async()=>{
-  const {connection,recipes,requests,renders,catalog,session,startup} = contributorStartup();
-  catalog.resolve(ok(publicCatalog()));
-  await nextTurn();
-  assert.deepEqual(renders.at(-1).recipes.map(recipe=>recipe.title),[soup.title]);
-
-  session.resolve(response({ok:false,status:401,reason:"sessionExpired"}));
-  await startup;
-  assert.equal(connection.load(),null);
-  assert.equal(renders.at(-1).signInLabel,"Sign in again");
-  assert.equal(recipes.canCreateRecipe(),false);
-  assert.deepEqual(renders.at(-1).recipes.map(recipe=>recipe.title),[soup.title]);
-  assert.deepEqual([...requests].sort(),["publicCatalog","session"]);
-});
-
-test("a signed-in refresh applies cached preferences before Google loads and then applies the latest preferences",async()=>{
-  const first=contributorStartup({ok:true,data:{preferences:{theme:"dark",backgroundFile:"easter.png",defaultServings:4,favouriteRecipes:{soup:true}}}});
-  first.catalog.resolve(ok(publicCatalog()));
-  first.session.resolve(ok({actor:first.actor}));
-  first.list.resolve(ok({recipes:[soup],settings:{}}));
-  await first.startup;
-
-  const refreshed=contributorStartup({ok:true,data:{preferences:{theme:"light"}}},first.localStorage);
-  assert.equal(refreshed.document.documentElement.dataset.theme,"dark");
-  assert.equal(refreshed.inventory.getSettings().backgroundFile,"easter.png");
-  assert.equal(refreshed.inventory.getSettings().defaultServings,4);
-  assert.equal(refreshed.app.favouriteRecipes().soup,true);
-  assert.equal(refreshed.recipes.canCreateRecipe(),false);
-  assert.equal(refreshed.requests.includes("getPreferences"),false);
-
-  refreshed.session.resolve(ok({actor:refreshed.actor}));
-  await nextTurn();
-  assert.equal(refreshed.document.documentElement.dataset.theme,"light");
-  assert.equal(refreshed.inventory.getSettings().backgroundFile,undefined);
-  assert.equal(refreshed.inventory.getSettings().defaultServings,undefined);
-  assert.equal(refreshed.app.favouriteRecipes().soup,undefined);
-  refreshed.catalog.resolve(ok(publicCatalog()));
-  refreshed.list.resolve(ok({recipes:[soup],settings:{}}));
-  await refreshed.startup;
-});
-
-test("a signed-in reader becomes a contributor on refresh after an administrator grants contributor access",async()=>{
-  const {actor,connection,requests,renders,catalog,session,list,startup} = contributorStartup(undefined,undefined,"reader");
-  assert.equal(connection.load().actor.role,"reader");
-  catalog.resolve(ok(publicCatalog()));
-  await nextTurn();
-  assert.deepEqual([...requests].sort(),["publicCatalog","session"]);
-  assert.deepEqual(renders.at(-1).recipes.map(recipe=>recipe.title),[soup.title]);
-  assert.equal(renders.at(-1).canAdd,false);
-
-  session.resolve(ok({actor}));
-  list.resolve(ok({recipes:[soup],settings:{}}));
-  await startup;
-  assert.equal(connection.load().actor.role,"writer");
-  assert.equal(renders.at(-1).canAdd,true);
-});
-
-test("an expired preferences session removes contributor recipes even if their load succeeded",async()=>{
-  const {actor,connection,recipes,renders,catalog,session,list,startup}=contributorStartup({ok:false,status:401,reason:"sessionExpired"});
-  catalog.resolve(ok(publicCatalog()));
-  session.resolve(response({ok:true,data:{actor}}));
-  list.resolve(response({ok:true,data:{recipes:[{id:"soup",title:"Private soup draft",pending:true,canModify:true}],settings:{}}}));
-  await startup;
-  assert.equal(connection.load(),null);
-  assert.equal(recipes.canCreateRecipe(),false);
-  assert.equal(renders.at(-1).signInLabel,"Sign in again");
-  assert.deepEqual(renders.at(-1).recipes.map(recipe=>recipe.title),[soup.title]);
-});
-
-test("an Apps Script reader loads saved account preferences across browsers without overwriting device settings",async()=>{
-  const reader={sub:"reader-account",email:"reader@example.org",role:"reader"};
-  const secondSessionToken="u".repeat(43);
-  const otherAccountToken="v".repeat(43);
-  const preferences={theme:"dark",defaultUnitSystem:"metric",permanentIngredients:[],favouriteRecipes:{soup:true}};
-  const storedPreferences=new Map([[token,preferences],[secondSessionToken,preferences],[otherAccountToken,{theme:"system"}]]);
-  const otherActor={...reader,sub:"other-account",email:"other@example.org"};
-  const requests=[];
-  const fetchImpl=async(url,options)=>{
-    assert.equal(url,appsScriptUrl);
-    const request=JSON.parse(options.body);
-    if(request.action==="publicCatalog") return ok(publicCatalog());
-    assert.ok(storedPreferences.has(request.token));
-    requests.push(request);
-    if(request.action==="logout") return response({ok:true});
-    if(request.action==="session") return ok({actor:request.token===otherAccountToken?otherActor:reader});
-    assert.equal(request.action,"getPreferences");
-    return response({ok:true,data:{preferences:storedPreferences.get(request.token)}});
-  };
-  const settingsKey="lecoookboook.settings.v1";
-  function signIn(localStorage,sessionToken,actor=reader) {
-    localStorage.setItem("lecoookboook.apps-script-session.v1",JSON.stringify({
-      token:sessionToken,origin:appsScriptUrl,expiresAt:Date.now()+60000,actor
-    }));
-    return page({hash:"#/",appsScriptUrl,localStorage,render:()=>{},fetchImpl});
-  }
-
-  const deviceStorage=storage();
-  const deviceSettings={theme:"light",backgroundFile:"easter.png",recipeServingCounts:{soup:6}};
-  deviceStorage.setItem(settingsKey,JSON.stringify(deviceSettings));
-  const firstBrowser=signIn(deviceStorage,token);
-  firstBrowser.app.saveFavourite("toast",true);
-  await firstBrowser.app.init();
-  const signedIn=firstBrowser.inventory.getSettings();
-  assert.equal(signedIn.theme,"dark");
-  assert.equal(signedIn.defaultUnitSystem,"metric");
-  assert.deepEqual(plain(signedIn.permanentIngredients),[]);
-  assert.equal(signedIn.backgroundFile,undefined);
-  assert.equal(signedIn.recipeServingCounts.soup,6);
-  assert.equal(firstBrowser.recipes.canCreateRecipe(),false);
-  assert.deepEqual(plain(firstBrowser.app.favouriteRecipes()),{soup:true});
-  assert.deepEqual(JSON.parse(deviceStorage.getItem(settingsKey)),deviceSettings);
-
-  const secondBrowser=signIn(storage(),secondSessionToken);
-  await secondBrowser.app.init();
-  const onNewDevice=secondBrowser.inventory.getSettings();
-  assert.equal(onNewDevice.theme,"dark");
-  assert.equal(onNewDevice.defaultUnitSystem,"metric");
-  assert.equal(onNewDevice.recipeServingCounts,undefined);
-  assert.deepEqual(plain(secondBrowser.app.favouriteRecipes()),{soup:true});
-  assert.equal(secondBrowser.localStorage.getItem(settingsKey),null);
-
-  await firstBrowser.app.connectManaged();
-  assert.equal(firstBrowser.connection.load(),null);
-  assert.equal(firstBrowser.inventory.getSettings().theme,"light");
-  assert.equal(firstBrowser.inventory.getSettings().backgroundFile,"easter.png");
-  assert.equal(firstBrowser.inventory.getSettings().defaultUnitSystem,undefined);
-  assert.deepEqual(plain(firstBrowser.app.favouriteRecipes()),{toast:true});
-
-  const otherAccount=signIn(deviceStorage,otherAccountToken,otherActor);
-  const otherStartup=otherAccount.app.init();
-  assert.equal(otherAccount.document.documentElement.dataset.theme,"light");
-  assert.equal(otherAccount.inventory.getSettings().backgroundFile,"easter.png");
-  await otherStartup;
-  assert.equal(otherAccount.inventory.getSettings().theme,"system");
-  assert.equal(otherAccount.inventory.getSettings().defaultUnitSystem,undefined);
-  assert.deepEqual(plain(otherAccount.app.favouriteRecipes()),{});
-  assert.deepEqual(requests,[
-    {action:"session",token,bootstrap:true},
-    {action:"getPreferences",token},
-    {action:"session",token:secondSessionToken,bootstrap:true},
-    {action:"getPreferences",token:secondSessionToken},
-    {action:"logout",token},
-    {action:"session",token:otherAccountToken,bootstrap:true},
-    {action:"getPreferences",token:otherAccountToken}
-  ]);
-});
-
-test("preference autosave carries over browser defaults once and queues edits during a save",async()=>{
+test("a rejected session leaves the public catalog open",async()=>{
+  const actor={sub:"writer-account",email:"writer@example.org",role:"writer"};
   const localStorage=storage();
-  const settingsKey="lecoookboook.settings.v1";
-  const deviceSettings={theme:"light",permanentIngredients:["Salt","Paprika"],recipeServingCounts:{soup:6}};
-  const actor={sub:"reader-account",email:"reader@example.org",role:"reader"};
-  localStorage.setItem(settingsKey,JSON.stringify(deviceSettings));
-  localStorage.setItem("lecoookboook.apps-script-session.v1",JSON.stringify({
-    token,origin:appsScriptUrl,expiresAt:Date.now()+60000,actor
+  localStorage.setItem("lecoookboook.neon-session.v1",JSON.stringify({
+    token,origin:neonBackendUrl,expiresAt:Date.now()+60000,actor
   }));
-  const firstSave=Promise.withResolvers();
-  const saves=[];
-  let preferences=null;
-  const setup={hash:"#/settings",appsScriptUrl,localStorage,render:()=>{},fetchImpl:async(url,options)=>{
-    assert.equal(url,appsScriptUrl);
-    const request=JSON.parse(options.body);
-    if(request.action==="publicCatalog") return ok(publicCatalog([],[]));
-    if(request.action==="session") return ok({actor});
-    if(request.action==="getPreferences") return ok({preferences});
-    assert.equal(request.action,"savePreferences");
-    saves.push(request);
-    if(saves.length===1) return firstSave.promise;
-    preferences={theme:"dark",permanentIngredients:["Salt","Paprika"],...request.preferences};
-    preferences.favouriteRecipes=Object.fromEntries(Object.entries(preferences.favouriteRecipes).filter(([,saved])=>saved));
-    return ok({preferences});
-  }};
-  const {app,inventory}=page(setup);
-  app.saveFavourite("browser-only",true);
+  const requests=[];
+  const renders=[];
+  const {app,connection,recipes}=page({neonBackendUrl,localStorage,render:view=>renders.push(plain(view)),
+    fetchImpl:async(url,options)=>{
+      const {pathname}=new URL(url);
+      requests.push(pathname);
+      if(pathname==="/api/catalog/manifest") return response({...showManifest("1",[neonSoup]),recipes:[neonSoup]});
+      assert.equal(pathname,"/api/session");
+      assert.equal(options.headers.Authorization,`Bearer ${token}`);
+      return new Response(JSON.stringify({reason:"sessionExpired"}),{status:401});
+    }});
   await app.init();
-  app.queueAccountPreferences({theme:"dark"});
-  app.queueAccountPreferences({backgroundOpacity:50});
-  app.queueAccountPreferences({defaultServings:3});
-  app.saveFavourite("soup",true);
-  app.saveFavourite("rice",true);
-  app.saveFavourite("soup",false);
-  assert.equal(saves.length,1);
-  assert.deepEqual(saves[0].preferences,{theme:"dark"});
-  assert.deepEqual(saves[0].initialPreferences.permanentIngredients,["Salt","Paprika"]);
-  assert.equal(Object.hasOwn(saves[0].initialPreferences,"recipeServingCounts"),false);
-  assert.equal(Object.hasOwn(saves[0].initialPreferences,"favouriteRecipes"),false);
-  assert.deepEqual(plain(app.favouriteRecipes()),{soup:false,rice:true});
 
-  firstSave.resolve(response({ok:true,data:{preferences:{theme:"dark",permanentIngredients:["Salt","Paprika"]}}}));
-  await nextTurn();
-  assert.deepEqual(saves[1],{action:"savePreferences",token,preferences:{backgroundOpacity:50,defaultServings:3,favouriteRecipes:{soup:false,rice:true}}});
-  assert.equal(inventory.getSettings().theme,"dark");
-  assert.equal(inventory.getSettings().defaultServings,3);
-  assert.equal(inventory.getSettings().recipeServingCounts.soup,6);
-  assert.deepEqual(JSON.parse(localStorage.getItem(settingsKey)),deviceSettings);
-  assert.deepEqual(plain(app.favouriteRecipes()),{rice:true});
-
-  const refreshed=page(setup);
-  const startup=refreshed.app.init();
-  assert.equal(refreshed.document.documentElement.dataset.theme,"dark");
-  assert.equal(refreshed.inventory.getSettings().defaultServings,3);
-  assert.deepEqual(plain(refreshed.app.favouriteRecipes()),{rice:true});
-  await startup;
-});
-
-test("account preferences use signed-in Apps Script actions for reads and writes",async()=>{
-  const calls=[];
-  const {connection}=page({appsScriptUrl,fetchImpl:async(url,options)=>{
-    assert.equal(url,appsScriptUrl);
-    const request=JSON.parse(options.body);
-    calls.push(request);
-    return response({ok:true,data:{preferences:request.preferences??null}});
-  }});
-  const preferences={theme:"dark",backgroundFile:null};
-  const initialPreferences={theme:"light",defaultUnitSystem:"metric"};
-  await assert.rejects(connection.request("/api/preferences"),{status:401});
-  assert.deepEqual(plain(await connection.request("/api/preferences",{token})),{preferences:null});
-  const result=await connection.request("/api/preferences",{token,method:"PUT",body:{preferences,initialPreferences}});
-  assert.deepEqual(plain(result),{preferences});
-  assert.deepEqual(calls,[{action:"getPreferences",token},{action:"savePreferences",token,preferences,initialPreferences}]);
-});
-
-test("a remembered contributor role can be downgraded authoritatively without changing the saved expiry",async()=>{
-  const localStorage=storage();
-  const actor={sub:"same-account",email:"writer@example.org",role:"writer"};
-  const session={token,origin:appsScriptUrl,expiresAt:Date.now()+60000,actor};
-  localStorage.setItem("lecoookboook.apps-script-session.v1",JSON.stringify(session));
-  const {connection}=page({appsScriptUrl,localStorage,fetchImpl:async(url,options)=>{
-    assert.equal(url,appsScriptUrl);
-    assert.deepEqual(JSON.parse(options.body),{action:"session",token,bootstrap:true});
-    return response({ok:true,data:{actor:{...actor,role:"reader"}}});
-  }});
-  const {authorization:verified}=await connection.restoreContributor(connection.load());
-  assert.equal(verified.actor.role,"reader");
-  assert.equal(verified.expiresAt,session.expiresAt);
-  assert.equal(connection.load().actor.role,"reader");
-});
-
-test("Apps Script guests refresh the live catalog and reuse the browser's last public recipes while it loads",async()=>{
-  const localStorage=storage(), renders=[];
-  const live=Promise.withResolvers();
-  const requests=[];
-  const fetchCatalog=(result)=>async(url,options)=>{
-    assert.equal(url,appsScriptUrl);
-    assert.equal(options.method,"POST");
-    assert.equal(options.credentials,"omit");
-    const request=JSON.parse(options.body);
-    assert.deepEqual(request,{action:"publicCatalog",snapshotVersion:null});
-    requests.push(request);
-    return result;
-  };
-  const initial=page({appsScriptUrl,localStorage,fetchImpl:fetchCatalog(ok(publicCatalog()))});
-  await initial.connection.loadPublicCatalog();
-  const refreshed=page({appsScriptUrl,localStorage,render:view=>renders.push(plain(view)),fetchImpl:fetchCatalog(live.promise)});
-  const startup=refreshed.app.init();
-  assert.deepEqual(renders.at(-1).recipes.map(recipe=>recipe.title),[soup.title]);
-  assert.equal(renders.at(-1).canAdd,false);
-
-  const latest={...soup,title:"Today's soup"};
-  live.resolve(ok(publicCatalog([latest])));
-  await startup;
-  const [recipe]=refreshed.recipes.getCache();
-  assert.equal(recipe.title,latest.title);
-  assert.deepEqual(renders.at(-1).recipes.map(item=>item.title),[latest.title]);
-  assert.equal(refreshed.connection.cachedPublicCatalog().recipes[0].title,latest.title);
-  assert.equal(refreshed.recipes.canCreateRecipe(),false);
-  assert.equal(refreshed.recipes.canModifyRecipe(recipe),false);
-  assert.equal(refreshed.recipes.canRateRecipe(recipe),false);
-  await assert.rejects(refreshed.recipes.save({id:"new",title:"New recipe"}),{status:403});
-  await assert.rejects(refreshed.recipes.save({...recipe,title:"Guess"}),{status:403});
-  await assert.rejects(refreshed.recipes.remove(recipe.id),{status:403});
-  assert.equal(requests.length,2);
-});
-
-test("the public catalog cache rejects private data and a different Apps Script deployment",async()=>{
-  const localStorage=storage();
-  const privateData=[
-    {...soup,pending:true},
-    {...soup,author:"author@example.test"},
-    {...soup,creatorSub:"private-account-id"},
-    {...soup,canModify:true}
-  ];
-  let catalog=publicCatalog();
-  const {connection}=page({appsScriptUrl,localStorage,fetchImpl:async()=>ok(catalog)});
-  await connection.loadPublicCatalog();
-  for(const recipe of privateData) {
-    catalog=publicCatalog([recipe]);
-    await assert.rejects(connection.loadPublicCatalog(),/public cookbook has an invalid format/);
-    assert.deepEqual(plain(connection.cachedPublicCatalog()),publicCatalog());
-  }
-  const differentDeployment=page({appsScriptUrl:appsScriptUrl.replace("fixture","other"),localStorage});
-  assert.equal(differentDeployment.connection.cachedPublicCatalog(),null);
-});
-
-test("an unchanged public catalog reuses a complete cached snapshot for the same deployment",async()=>{
-  const localStorage=storage(), snapshotVersion="v".repeat(43), requests=[];
-  const snapshot={...publicCatalog(),snapshotVersion};
-  const full=page({appsScriptUrl,localStorage,fetchImpl:async(_url,options)=>{
-    requests.push(JSON.parse(options.body));
-    return ok(snapshot);
-  }}).connection;
-  assert.deepEqual(plain(await full.loadPublicCatalog()),snapshot);
-  const originalSet=localStorage.setItem;
-  const writes=[];
-  localStorage.setItem=(key,value)=>{writes.push(key); originalSet(key,value);};
-
-  const pending=Promise.withResolvers();
-  const refreshed=page({appsScriptUrl,localStorage,fetchImpl:async(_url,options)=>{
-    requests.push(JSON.parse(options.body));
-    return pending.promise;
-  }}).connection;
-  const loading=refreshed.loadPublicCatalog();
-  assert.equal(refreshed.loadPublicCatalog(),loading);
-  pending.resolve(ok({unchanged:true,snapshotVersion}));
-  assert.deepEqual(plain(await loading),{...snapshot,unchanged:true});
-  assert.deepEqual(plain(refreshed.cachedPublicCatalog()),snapshot);
-  assert.deepEqual(writes,[]);
-  assert.deepEqual(requests,[{action:"publicCatalog",snapshotVersion:null},{action:"publicCatalog",snapshotVersion}]);
-
-  const differentDeployment=page({appsScriptUrl:appsScriptUrl.replace("fixture","other"),localStorage,fetchImpl:async(_url,options)=>{
-    assert.deepEqual(JSON.parse(options.body),{action:"publicCatalog",snapshotVersion:null});
-    return ok({unchanged:true,snapshotVersion});
-  }}).connection;
-  await assert.rejects(differentDeployment.loadPublicCatalog(),/public cookbook has an invalid format/);
-});
-
-test("uncached public photos wait for the in-flight catalog even when the catalog fails",async()=>{
-  const pending=Promise.withResolvers(), requests=[];
-  const cachedPhoto={...soupPhoto,key:"b".repeat(43)};
-  const caches={open:async()=>({
-    match:async address=>address.endsWith(cachedPhoto.key) ? new Response(new Blob(["cached"])) : null
-  })};
-  const {connection}=page({appsScriptUrl,caches,fetchImpl:async(_url,options)=>{
-    const {action}=JSON.parse(options.body);
-    requests.push(action);
-    return action==="publicCatalog" ? pending.promise : ok(photoBytes);
-  }});
-  const catalog=connection.loadPublicCatalog();
-  const uncached=connection.loadPublicPhoto(soupPhoto);
-  assert.equal(await (await connection.loadPublicPhoto(cachedPhoto)).text(),"cached");
-  assert.deepEqual(requests,["publicCatalog"]);
-  pending.resolve(response({ok:false,status:503,reason:"driveUnavailable"}));
-  await assert.rejects(catalog,{reason:"driveUnavailable"});
-  assert.equal((await uncached).size,3);
-  assert.deepEqual(requests,["publicCatalog","publicImage"]);
-});
-
-test("guest photos are lazy, deduplicated and reused after a refresh, and only cataloged assets are requested",async()=>{
-  const requests=[], stored=new Map([
-    [`${frontend}?public-recipe-photo=${soupPhoto.key}`, new Response(new Blob(["old original"]))]
-  ]);
-  const caches={open:async()=>({
-    match:async key=>stored.get(key)?.clone(),
-    put:async (key,photo)=>{stored.set(key,photo);},
-    keys:async()=>[...stored.keys()]
-  })};
-  const setup={appsScriptUrl,caches,fetchImpl:async(url,options)=>{
-    assert.equal(url,appsScriptUrl);
-    assert.equal(options.credentials,"omit");
-    const request=JSON.parse(options.body);
-    requests.push(request);
-    if(request.action==="publicCatalog") {
-      return ok(publicCatalog([{...soup,image_paths:[soupPhoto.name,"unlisted.png","../private.png"]}]));
-    }
-    assert.deepEqual(request,{action:"publicImage",recipeId:soup.id,name:soupPhoto.name,key:soupPhoto.key});
-    return ok(photoBytes);
-  }};
-  const {recipes}=page(setup);
-  await recipes.initManaged();
-  assert.deepEqual(requests,[{action:"publicCatalog",snapshotVersion:null}]);
-  assert.equal(recipes.canLoadRecipeImage(soup.id,soupPhoto.name),true);
-  assert.equal(recipes.canLoadRecipeImage(soup.id,"unlisted.png"),false);
-  assert.equal(await recipes.loadRecipeImage(soup.id,"unlisted.png"),"");
-  assert.equal(await recipes.loadRecipeImage(soup.id,"../private.png"),"");
-  const [first,second]=await Promise.all([
-    recipes.loadRecipeImage(soup.id,soupPhoto.name),
-    recipes.loadRecipeImage(soup.id,soupPhoto.name)
-  ]);
-  assert.match(first,/^blob:/);
-  assert.equal(second,first);
-  assert.equal(recipes.imageSource(soup.id,soupPhoto.name),first);
-  recipes.disconnectDrive();
-  const refreshed=page(setup);
-  await refreshed.recipes.initManaged();
-  assert.match(await refreshed.recipes.loadRecipeImage(soup.id,soupPhoto.name),/^blob:/);
-  assert.deepEqual(requests.map(request=>request.action),["publicCatalog","publicImage","publicCatalog"]);
-  refreshed.recipes.disconnectDrive();
-});
-
-test("the Google redirect signs in on the original cookbook route and saves the session across tabs",async()=>{
-  const calls=[];
-  const expiresAt=Date.now()+60000;
-  const setup={appsScriptUrl,fetchImpl:async(url,options)=>{
-    assert.equal(url,appsScriptUrl);
-    assert.equal(options.method,"POST");
-    assert.equal(options.headers["Content-Type"],"text/plain;charset=UTF-8");
-    assert.equal(options.redirect,"follow");
-    assert.equal(options.credentials,"omit");
-    const data=JSON.parse(options.body);
-    calls.push(data);
-    if(data.action==="start") return ok({url:scriptLoginURL(frontend)});
-    if(data.action==="exchange") return ok({token,expiresAt,actor:{sub:"contributor-account",email:"contributor@example.com",role:"writer"},
-      preferences:{preferences:null},overlay:{recipes:[{id:soup.id,canModify:true}],drafts:[]}});
-    if(data.action==="publicCatalog") return ok(publicCatalog());
-    if(data.action==="background") return response({ok:false,status:404});
-    assert.equal(data.action,"logout");
-    return response({ok:true});
-  }};
-  const initial=page({...setup,hash:"#/add/import"});
-  await initial.connection.start();
-  const authorization=new URL(initial.navigations[0]);
-  assert.equal(authorization.origin,"https://accounts.google.com");
-  assert.equal(authorization.searchParams.get("redirect_uri"),frontend);
-  const search=`?${new URLSearchParams({code:googleCode,state:googleState,scope:"openid email profile"})}`;
-  const views=[];
-  const callback=page({...setup,search,hash:"",sessionStorage:initial.sessionStorage,localStorage:initial.localStorage,
-    render:view=>views.push(view)});
-  await callback.app.init();
-  assert.equal(callback.location.href,`${frontend}#/add/import`);
-  assert.equal(views.at(-1).canAdd,true);
-  const exchange=calls.find(call=>call.action==="exchange");
-  assert.deepEqual(exchange,{action:"exchange",state:googleState,code:googleCode,verifier:exchange.verifier,bootstrap:true});
-  assert.equal(calls[0].challenge,createHash("sha256").update(exchange.verifier).digest("base64url"));
-  assert.equal(callback.connection.takeHandoff(),null);
-  const newTab=page({...setup,localStorage:initial.localStorage});
-  assert.equal(newTab.connection.load().token,token);
-  assert.equal(newTab.connection.load().expiresAt,expiresAt);
-  assert.equal(page({sessionStorage:initial.sessionStorage,localStorage:initial.localStorage}).connection.load(),null);
-  await newTab.connection.logout(token);
-  assert.equal(callback.connection.load(),null);
-  assert.deepEqual(calls.map(call=>call.action).sort(),["background","exchange","logout","publicCatalog","start"]);
-});
-
-test("Apps Script sign-in requires Google to return to the cookbook homepage",async()=>{
-  const {connection,navigations}=page({appsScriptUrl,fetchImpl:async()=>ok({url:scriptLoginURL(appsScriptUrl)})});
-  await assert.rejects(connection.start(),/open the hosted cookbook/i);
-  assert.deepEqual(navigations,[]);
-});
-
-test("the Apps Script callback clears the query on cancelled or invalid sign-in",async()=>{
-  const setup={appsScriptUrl,fetchImpl:async(_url,options)=>{
-    assert.equal(JSON.parse(options.body).action,"start");
-    return ok({url:scriptLoginURL(frontend)});
-  }};
-  const cases=[
-    {query:{state:googleState,error:"access_denied"},message:/declined|cancelled/i},
-    {query:{state:"w".repeat(43),code:googleCode},message:/expired/i},
-    {query:[["state",googleState],["code",googleCode],["code",googleCode]],message:/expired/i},
-    {query:{state:googleState,code:googleCode},message:/expired/i,newTab:true}
-  ];
-  for(const {query,message,newTab} of cases) {
-    const initial=page({...setup,hash:"#/settings"});
-    await initial.connection.start();
-    const callback=page({...setup,search:`?${new URLSearchParams(query)}`,hash:"",
-      sessionStorage:newTab?storage():initial.sessionStorage});
-    assert.match(callback.connection.takeHandoff().error,message);
-    assert.equal(callback.location.href,`${frontend}${newTab?"#/":"#/settings"}`);
-    assert.equal(callback.connection.takeHandoff(),null);
-    assert.equal(callback.connection.load(),null);
-  }
-});
-
-test("Apps Script writers publish new recipes directly and admins send the reviewed revision for legacy drafts",async()=>{
-  const calls=[];
-  const draft={id:"stew",title:"Stew",pending:true,pendingRevision:"reviewed-revision",canModify:true};
-  const {recipes}=page({appsScriptUrl,fetchImpl:async(url,options)=>{
-    assert.equal(url,appsScriptUrl);
-    const data=JSON.parse(options.body);
-    if(data.action==="publicCatalog") return ok(publicCatalog([],[]));
-    assert.equal(data.token,token);
-    calls.push(data);
-    if(data.action==="list") return response({ok:true,data:{recipes:[draft],settings:{}}});
-    if(data.action==="update") return response({ok:true,data:{...draft,title:data.recipe.title}});
-    if(data.action==="create") return ok({...data.recipe,canModify:true});
-    if(data.action==="publish") return ok({id:draft.id,title:draft.title,canModify:true});
-    if(data.action==="remove") return response({ok:true,data:{publishedChanged:false,recipe:{id:draft.id,title:"Published stew",canModify:true}}});
-    assert.fail(`Unexpected operation ${data.action}`);
-  }});
-  const [loaded]=await recipes.initManaged({token,actor:{role:"writer"}});
-  const created=await recipes.save({id:"new",title:"New public recipe"});
-  assert.equal(created.pending,undefined);
-  assert.equal(recipes.canModifyRecipe(created),true);
-  await assert.rejects(recipes.publishRecipe(loaded),{status:403});
-  const updated=await recipes.save({...loaded,title:"My latest stew"});
-  assert.equal(updated.pending,true);
-  const restored=await recipes.remove(loaded.id);
-  assert.equal(restored.title,"Published stew");
-  assert.deepEqual(calls.at(-1),{action:"remove",token,id:draft.id,pendingRevision:draft.pendingRevision});
-  assert.equal(recipes.getCache().find(recipe=>recipe.id===loaded.id).pending,undefined);
-  const [reviewed]=await recipes.initManaged({token,actor:{role:"admin"}});
-  assert.equal((await recipes.publishRecipe(reviewed)).pending,undefined);
-  assert.equal(calls.at(-1).revision,reviewed.pendingRevision);
-  assert.equal(recipes.getCache().find(recipe=>recipe.id===reviewed.id).pending,undefined);
-});
-
-test("a published deletion removes the recipe and its photos from the next cached view",async()=>{
-  const second={...soup,id:"stew",title:"Stew"};
-  const secondPhoto={...soupPhoto,recipeId:second.id};
-  const snapshot={...publicCatalog([soup,second],[soupPhoto,secondPhoto]),snapshotVersion:"v".repeat(43),catalogRevision:"a:before"};
-  const updated=publicCatalog([second],[secondPhoto]);
-  let published=snapshot;
-  const setup={appsScriptUrl,localStorage:storage(),fetchImpl:async(_url,options)=>{
-    const request=JSON.parse(options.body);
-    if(request.action==="publicCatalog") {
-      assert.equal(request.snapshotVersion,null);
-      return ok(published);
-    }
-    if(request.action==="list") return ok({recipes:[{...soup,canModify:true},second],settings:{}});
-    assert.deepEqual(request,{action:"remove",token,id:soup.id,pendingRevision:null});
-    published=updated;
-    return ok({publishedChanged:true,recipe:null});
-  }};
-  const {connection,recipes}=page(setup);
-  await recipes.initManaged({token,actor:{role:"writer"}});
-  await recipes.remove(soup.id);
-  assert.deepEqual(Array.from(recipes.getCache(),recipe=>recipe.id),[second.id]);
-  assert.deepEqual(plain(connection.cachedPublicCatalog()),updated);
-  const refreshed=page(setup).recipes;
-  const loading=refreshed.initManaged();
-  assert.deepEqual(Array.from(refreshed.getCache(),recipe=>recipe.id),[second.id]);
-  assert.deepEqual(Array.from(await loading,recipe=>recipe.id),[second.id]);
-});
-
-test("an interrupted deletion requires a retry and confirms that a missing Drive recipe is gone from public view",async()=>{
-  let attempts=0, published=true;
-  const requests=[];
-  const {recipes}=page({appsScriptUrl,fetchImpl:async(_url,options)=>{
-    const {action}=JSON.parse(options.body);
-    requests.push(action);
-    if(action==="publicCatalog") return ok(published?publicCatalog():publicCatalog([],[]));
-    if(action==="list") return ok({recipes:[{...soup,canModify:true}],settings:{}});
-    assert.equal(action,"remove");
-    if(++attempts===1) return new Response(null,{status:502});
-    return response({ok:false,status:404,reason:"recipeNotFound"});
-  }});
-  await recipes.initManaged({token,actor:{role:"writer"}});
-  await assert.rejects(recipes.remove(soup.id),{reason:"recipeRemovalUnconfirmed"});
-  assert.deepEqual(requests,["publicCatalog","list","remove"]);
-  await assert.rejects(recipes.remove(soup.id),{reason:"recipeNotFound"});
-  assert.equal(recipes.getCache()[0].id,soup.id);
-  published=false;
-  await recipes.remove(soup.id);
-  assert.deepEqual(requests.slice(3),["remove","publicCatalog","remove","publicCatalog"]);
-  assert.equal(recipes.getCache().length,0);
-});
-
-test("Apps Script contributors request public photos without credentials and legacy draft photos with credentials",async()=>{
-  const actions=[];
-  const {name,key}=soupPhoto;
-  const {recipes}=page({appsScriptUrl,fetchImpl:async(url,options)=>{
-    assert.equal(url,appsScriptUrl);
-    const data=JSON.parse(options.body);
-    actions.push(data);
-    if(data.action==="publicCatalog") return ok(publicCatalog());
-    if(data.action==="list") return ok({recipes:[
-      {...soup,canModify:true},
-      {id:"draft",title:"Salad",pending:true,image_paths:[name]}
-    ],settings:{}});
-    return ok(photoBytes);
-  }});
-  await recipes.initManaged({token,actor:{role:"writer"}});
-  assert.deepEqual(actions,[{action:"publicCatalog",snapshotVersion:null},{action:"list",token}]);
-  assert.match(await recipes.loadRecipeImage(soup.id,name),/^blob:/);
-  assert.match(await recipes.loadRecipeImage("draft",name),/^blob:/);
-  assert.deepEqual(actions.slice(2),[
-    {action:"publicImage",recipeId:soup.id,name,key},
-    {action:"image",token,id:"draft",name}
-  ]);
-  recipes.disconnectDrive();
-});
-
-test("Apps Script contributors can rate a shared recipe they cannot edit or remove",async()=>{
-  const actions=[];
-  const {recipes}=page({appsScriptUrl,fetchImpl:async(_url,options)=>{
-    const request=JSON.parse(options.body);
-    if(request.action==="publicCatalog") return ok(publicCatalog());
-    if(request.action==="list") return ok({recipes:[soup],settings:{}});
-    actions.push(request);
-    return ok({...soup,rating:4.5,ratingCount:2,myRating:request.rating});
-  }});
-  const [shared]=await recipes.initManaged({token,actor:{role:"writer"}});
-  assert.equal(recipes.canModifyRecipe(shared),false);
-  assert.equal(recipes.canRateRecipe(shared),true);
-  await assert.rejects(recipes.save({...shared,canModify:true,title:"Changed"}),{status:403});
-  await assert.rejects(recipes.remove(shared.id),{status:403});
-  const rated=await recipes.rate(shared.id,5);
-  assert.equal(rated.rating,4.5);
-  assert.equal(rated.ratingCount,2);
-  assert.equal(rated.myRating,5);
-  assert.equal(recipes.getCache().find(recipe=>recipe.id===shared.id).myRating,5);
-  assert.equal(recipes.canModifyRecipe(rated),false);
-  assert.deepEqual(actions,[{action:"rate",token,id:shared.id,rating:5}]);
+  assert.equal(connection.load(),null);
+  assert.equal(renders.at(-1).signInLabel,"Sign in again");
+  assert.equal(recipes.canCreateRecipe(),false);
+  assert.deepEqual(renders.at(-1).recipes.map(recipe=>recipe.title),[neonSoup.title]);
+  assert.equal(requests.filter(path=>path==="/api/session").length,1);
+  assert.ok(requests.every(path=>["/api/catalog/manifest","/api/session"].includes(path)));
 });
 
 test("Neon sign-in returns to recipe import with browser cookies disabled",async()=>{
@@ -840,210 +204,42 @@ test("Neon clears the handoff fragment after denied consent or a return in anoth
 
 const recipeSaveIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
-test("an interrupted recipe save confirms its Drive commit while another recipe saves independently",async()=>{
-  let time=Date.now(), saved, writeSignal, saveId, receiptChecks=0;
-  const requests=[];
-  const retryDelays=[];
-  const setTimeoutImpl=(callback,delay)=>{
-    if(delay!==1000) return setTimeout(callback,delay);
-    retryDelays.push(delay);
-    return setTimeout(callback,0);
-  };
-  const firstWrite=Promise.withResolvers();
-  const originalSoup={...soup,schema_version:3,category:"Uncategorized",canModify:true};
-  const photo="AQID";
-  const {recipes,document}=page({appsScriptUrl,now:()=>time,setTimeoutImpl,fetchImpl:async(_url,options)=>{
-    const request=JSON.parse(options.body);
-    requests.push(request);
-    if(request.action==="publicCatalog") return ok(publicCatalog([],[]));
-    assert.equal(request.token,token);
-    if(request.action==="list") return ok(publicCatalog([originalSoup],[]));
-    if(request.action==="confirmSave") {
-      assert.deepEqual(request,{action:"confirmSave",token,id:"tagine",saveId});
-      if(++receiptChecks===1) return response({ok:false,status:503,reason:"busy",message:"The recipe is still saving."});
-      return ok(saved);
-    }
-    assert.match(request.saveId,recipeSaveIdPattern);
-    if(request.action==="update") {
-      assert.equal(request.id,originalSoup.id);
-      assert.notEqual(request.saveId,saveId);
-      return ok(request.recipe);
-    }
-    assert.equal(request.action,"create");
-    saveId=request.saveId;
-    const {pot_count,...content}=request.recipe;
-    saved={...content,title:content.title.trim(),canModify:true,rating:5,
-      ingredients:[{name:"Lamb",quantity:"500 g",tags:["Meat"]}],
-      image_paths:[`image-${createHash("sha256").update(photo).digest("base64url")}.jpg`]};
-    assert.equal(pot_count,null);
-    writeSignal=options.signal;
-    return new Promise((_resolve,reject)=>{
-      writeSignal.addEventListener("abort",()=>reject(writeSignal.reason),{once:true});
-      firstWrite.resolve();
-    });
-  }});
-  await recipes.initManaged({token,actor:{role:"writer"}});
-  requests.length=0;
-  const draft={id:"tagine",title:" Tagine ",pot_count:null,ingredients:[{name:"Lamb",quantity:"500 g",ingredient:{tags:["Meat"]}}],
-    steps:[{action:"Brown the lamb"}],image_paths:[`data:image/jpeg;base64,${photo}`]};
-  let checks=0;
-  const saving=recipes.save(draft,{onConfirming:()=>checks++});
-  await Promise.race([firstWrite.promise,saving]);
-  const editedSoup=plain(await recipes.save({...originalSoup,title:"Edited soup"}));
-  assert.equal(editedSoup.title,"Edited soup");
-  assert.deepEqual(plain(recipes.getCache()),[editedSoup]);
-  time+=60000;
-  document.dispatchEvent(new Event("visibilitychange"));
-  assert.equal(writeSignal.aborted,false);
-  time+=31000;
-  document.dispatchEvent(new Event("visibilitychange"));
-  assert.equal(writeSignal.aborted,true);
-  assert.deepEqual(plain(await saving),saved);
-  assert.deepEqual(plain(recipes.getCache()),[saved,editedSoup]);
-  assert.deepEqual(requests.map(request=>request.action),["create","update","confirmSave","confirmSave"]);
-  assert.deepEqual(retryDelays,[1000]);
-  assert.equal(checks,1);
-});
-
-test("publication retry checks the original save receipt without resending the recipe",async()=>{
-  const draft={id:"tagine",title:"Tagine",ingredients:[],steps:[{action:"Brown the lamb"}],image_paths:[]};
-  for(const interrupted of [false,true]) {
-    let saveId,saved;
-    let confirmation="failed";
-    const calls=[];
-    const publicationFailure=()=>response({ok:false,status:503,reason:"catalogRefreshFailed",savedRecipe:saved});
-    const {recipes}=page({appsScriptUrl,fetchImpl:async(_url,options)=>{
-      const request=JSON.parse(options.body);
-      if(request.action==="publicCatalog"||request.action==="list") return ok(publicCatalog([],[]));
-      calls.push(request.action);
-      if(request.action==="confirmSave") {
-        assert.deepEqual(request,{action:"confirmSave",token,id:draft.id,saveId});
-        if(confirmation==="failed") return publicationFailure();
-        return ok(confirmation==="missing"?null:saved);
-      }
-      assert.equal(request.action,"create");
-      assert.equal(saveId,undefined,"Publication retry must not upload again.");
-      assert.match(request.saveId,recipeSaveIdPattern);
-      saveId=request.saveId;
-      saved={...request.recipe,canModify:true};
-      return interrupted?new Response("Connection lost before the recipe result arrived"):publicationFailure();
-    }});
-    await recipes.initManaged({token,actor:{role:"writer"}});
-    await assert.rejects(recipes.save(draft),error=>
-      error.reason==="catalogRefreshFailed"&&error.saveId===saveId&&error.savedRecipe.id===draft.id);
-    assert.deepEqual(plain(recipes.getCache()),[]);
-
-    confirmation="missing";
-    const retry={saveId,publicationRetry:true};
-    await assert.rejects(recipes.save(draft,retry),{reason:"publicationRecipeMissing",saveId});
-    confirmation="ready";
-    assert.equal((await recipes.save(draft,retry)).id,draft.id);
-    assert.deepEqual(calls,interrupted?["create","confirmSave","confirmSave","confirmSave"]:["create","confirmSave","confirmSave"]);
-  }
-});
-
-test("retrying an unconfirmed save checks the same operation before uploading again",async()=>{
+test("retrying an unconfirmed save checks the same receipt before uploading again",async()=>{
   let saveId, saved, commitVisible=false;
   const requests=[];
   const draft={id:"tagine",title:"Tagine",ingredients:[],steps:[{action:"Brown the lamb"}],image_paths:[]};
-  const {recipes}=page({appsScriptUrl,fetchImpl:async(_url,options)=>{
-    const request=JSON.parse(options.body);
-    requests.push(request);
-    if(request.action==="publicCatalog"||request.action==="list") return ok(publicCatalog([],[]));
-    if(request.action==="confirmSave") {
-      assert.deepEqual(request,{action:"confirmSave",token,id:draft.id,saveId});
-      return ok(commitVisible?saved:null);
+  const {recipes}=page({neonBackendUrl,fetchImpl:async(url,options)=>{
+    const {pathname,searchParams}=new URL(url);
+    if(pathname==="/api/catalog/manifest") return response({...showManifest("1",[]),recipes:[]});
+    if(pathname==="/api/overlay") return response({catalogRevision:"1",editableIds:[],ratings:{}});
+    assert.equal(options.headers.Authorization,`Bearer ${token}`);
+    requests.push([options.method,pathname]);
+    if(pathname==="/api/recipes/tagine/save-status") {
+      assert.equal(searchParams.get("saveId"),saveId);
+      return response(commitVisible?saved:null);
     }
-    assert.equal(request.action,"create");
-    assert.equal(saveId,undefined,"A retry of the same confirmed operation must not upload again");
-    assert.match(request.saveId,recipeSaveIdPattern);
-    saveId=request.saveId;
-    saved={...request.recipe,canModify:true};
+    assert.equal(pathname,"/api/recipes");
+    assert.equal(options.method,"POST");
+    assert.equal(saveId,undefined,"A retry of a confirmed operation must not upload again");
+    const {saveId:id,...content}=JSON.parse(options.body);
+    assert.match(id,recipeSaveIdPattern);
+    saveId=id;
+    saved={...content,contentVersion:"2",version:"2",canModify:true};
     return new Response("Connection lost before the recipe result arrived");
   }});
-  await recipes.initManaged({token,actor:{role:"writer"}});
-  requests.length=0;
-  let firstError;
-  await assert.rejects(recipes.save(draft),error=>{
-    firstError=error;
-    assert.equal(error.reason,"recipeSaveUnconfirmed");
-    assert.equal(error.saveId,saveId);
-    return true;
-  });
+  await recipes.init({token,actor:{role:"writer"}});
+  await assert.rejects(recipes.save(draft),error=>
+    error.reason==="recipeSaveUnconfirmed"&&Boolean(saveId)&&error.saveId===saveId);
   assert.deepEqual(plain(recipes.getCache()),[]);
-  assert.deepEqual(requests.map(request=>request.action),["create","confirmSave"]);
+  assert.deepEqual(requests,[["POST","/api/recipes"],["GET","/api/recipes/tagine/save-status"]]);
 
   commitVisible=true;
-  assert.deepEqual(plain(await recipes.save(draft,{saveId:firstError.saveId})),saved);
-  assert.deepEqual(plain(recipes.getCache()),[saved]);
-  assert.deepEqual(requests.map(request=>request.action),["create","confirmSave","confirmSave"]);
+  const recovered=await recipes.save(draft,{saveId});
+  assert.equal(recovered.id,draft.id);
+  assert.equal(recovered.contentVersion,"2");
+  assert.equal(recipes.getCache()[0].title,draft.title);
+  assert.deepEqual(requests,[["POST","/api/recipes"],["GET","/api/recipes/tagine/save-status"],["GET","/api/recipes/tagine/save-status"]]);
 });
-
-test("retrying a save after an Apps Script error resends the same operation when no commit is found",async()=>{
-  let saveId, saved;
-  const activity=[];
-  const draft={id:"tagine",title:"Tagine",ingredients:[],steps:[{action:"Brown the lamb"}],image_paths:[]};
-  const {recipes}=page({appsScriptUrl,fetchImpl:async(_url,options)=>{
-    const request=JSON.parse(options.body);
-    if(request.action==="publicCatalog"||request.action==="list") return ok(publicCatalog([],[]));
-    activity.push(request.action);
-    if(request.action==="confirmSave") {
-      assert.deepEqual(request,{action:"confirmSave",token,id:draft.id,saveId});
-      return ok(null);
-    }
-    assert.equal(request.action,"create");
-    if(saveId===undefined) {
-      assert.match(request.saveId,recipeSaveIdPattern);
-      saveId=request.saveId;
-      return response({ok:false,status:500,reason:"cookbookUnavailable",message:"The cookbook could not complete this request."});
-    }
-    assert.equal(request.saveId,saveId);
-    saved={...request.recipe,canModify:true};
-    return ok(saved);
-  }});
-  await recipes.initManaged({token,actor:{role:"writer"}});
-  await assert.rejects(recipes.save(draft),error=>{
-    assert.equal(error.reason,"cookbookUnavailable");
-    assert.equal(error.saveId,saveId);
-    return true;
-  });
-  assert.deepEqual(activity,["create","confirmSave"]);
-
-  const result=await recipes.save(draft,{saveId,onWriting:()=>activity.push("uploading")});
-  assert.deepEqual(plain(result),saved);
-  assert.deepEqual(activity,["create","confirmSave","confirmSave","uploading","create"]);
-});
-
-test("an ID conflict without a matching save operation stays a conflict",async()=>{
-  let saveId;
-  const requests=[];
-  const draft={id:"tagine",title:"Tagine",ingredients:[],steps:[{action:"Brown the lamb"}],image_paths:[]};
-  const {recipes}=page({appsScriptUrl,fetchImpl:async(_url,options)=>{
-    const request=JSON.parse(options.body);
-    requests.push(request);
-    if(request.action==="publicCatalog"||request.action==="list") return ok(publicCatalog([],[]));
-    if(request.action==="confirmSave") {
-      assert.deepEqual(request,{action:"confirmSave",token,id:draft.id,saveId});
-      return ok(null);
-    }
-    assert.equal(request.action,"create");
-    assert.match(request.saveId,recipeSaveIdPattern);
-    saveId=request.saveId;
-    return response({ok:false,status:409,reason:"recipeAlreadyExists",message:"A recipe with this ID already exists."});
-  }});
-  await recipes.initManaged({token,actor:{role:"writer"}});
-  requests.length=0;
-  await assert.rejects(recipes.save(draft),{status:409,reason:"recipeAlreadyExists"});
-  assert.deepEqual(plain(recipes.getCache()),[]);
-  assert.deepEqual(requests.map(request=>request.action),["create","confirmSave"]);
-});
-
-const neonBackendUrl = "https://cookbook-api.neon.example";
-const neonSoup = {...soup,contentVersion:"1",image_paths:["https://photos.example/soup.webp"],
-  coverThumbnail:"https://photos.example/soup-cover.webp"};
-const neonSalad = {id:"salad",title:"Salad",canModify:false,contentVersion:"1"};
-const showManifest = (revision,recipes) => ({revision,settings:{},entries:recipes.map(
-  ({id,contentVersion:version})=>({id,version}))});
 
 test("Neon signs out without retaining account permissions or losing device recipes",async()=>{
   const localStorage = storage();
@@ -1059,11 +255,11 @@ test("Neon signs out without retaining account permissions or losing device reci
     return response({...showManifest("1",[neonSoup]),recipes:[neonSoup]});
   }});
   const cachedRecipe = id => recipes.getCache().find(recipe=>recipe.id===id);
-  await recipes.initManaged({token,actor:{role:"writer"}});
+  await recipes.init({token,actor:{role:"writer"}});
   assert.equal(cachedRecipe("soup").myRating,5);
   assert.equal(recipes.canModifyRecipe(cachedRecipe("soup")),true);
 
-  const guest = recipes.initManaged();
+  const guest = recipes.init();
   assert.equal(cachedRecipe("soup").myRating,undefined);
   assert.equal(recipes.canCreateRecipe(),false);
   await guest;
@@ -1097,9 +293,9 @@ test("Neon hydrates changed recipes once, removes only published deletions, and 
     return response({revision,recipes:published.filter(recipe=>body.ids.includes(recipe.id))});
   }});
 
-  assert.deepEqual((await recipes.initManaged()).map(r=>r.id).join(","),"my-copy,soup,salad");
+  assert.deepEqual((await recipes.init()).map(r=>r.id).join(","),"my-copy,soup,salad");
   assert.equal(connection.cachedPublicCatalog().recipes[0].coverThumbnail,neonSoup.coverThumbnail);
-  await recipes.initManaged(null,{publicCatalog:connection.loadPublicCatalog({force:true})});
+  await recipes.init(null,{publicCatalog:connection.loadPublicCatalog({force:true})});
   assert.deepEqual(requests.splice(0),[
     ["/api/catalog/manifest",null,undefined],
     ["/api/catalog/batch",null,{revision:"1",ids:["soup","salad"]}],
@@ -1108,7 +304,7 @@ test("Neon hydrates changed recipes once, removes only published deletions, and 
 
   revision="2";
   published=[{...neonSoup,title:"Updated soup",contentVersion:"2"}];
-  const updated=await recipes.initManaged(null,{publicCatalog:connection.loadPublicCatalog({force:true})});
+  const updated=await recipes.init(null,{publicCatalog:connection.loadPublicCatalog({force:true})});
   assert.deepEqual(updated.map(r=>r.title).join(","),"Device recipe,Updated soup");
   assert.deepEqual(requests,[
     ["/api/catalog/manifest","1",undefined],
@@ -1133,18 +329,18 @@ test("Neon refresh retries a publication race and keeps a complete snapshot when
     }
     return response({revision:body.revision,recipes:corrupt?[]:[{...neonSoup,contentVersion:revision}]});
   }});
-  await recipes.initManaged(null,{publicCatalog:connection.loadPublicCatalog({force:true})});
+  await recipes.init(null,{publicCatalog:connection.loadPublicCatalog({force:true})});
 
   revision="2";
   race=true;
-  await recipes.initManaged(null,{publicCatalog:connection.loadPublicCatalog({force:true})});
+  await recipes.init(null,{publicCatalog:connection.loadPublicCatalog({force:true})});
   assert.equal(connection.cachedPublicCatalog().catalogRevision,"3");
   assert.deepEqual(requests.slice(-4),["/api/catalog/manifest?changes=1&revision=1","/api/catalog/batch",
     "/api/catalog/manifest?changes=1","/api/catalog/batch"]);
 
   revision="4";
   corrupt=true;
-  await assert.rejects(recipes.initManaged(null,{publicCatalog:connection.loadPublicCatalog({force:true})}), /invalid format/);
+  await assert.rejects(recipes.init(null,{publicCatalog:connection.loadPublicCatalog({force:true})}), /invalid format/);
   assert.equal(connection.cachedPublicCatalog().catalogRevision,"3");
   assert.equal(recipes.getCache()[0].contentVersion,"3");
 });
@@ -1305,12 +501,12 @@ test("Neon only retries the catalog or overlay that is behind",async()=>{
   }});
   const authorization={token,actor:{role:"writer"}};
   const staleOverlay={catalogRevision:"1",editableIds:[],drafts:[],ratings:{}};
-  await recipes.initManaged(authorization,{publicCatalog:connection.loadPublicCatalog(),overlay:staleOverlay});
+  await recipes.init(authorization,{publicCatalog:connection.loadPublicCatalog(),overlay:staleOverlay});
   assert.deepEqual(requests,["/api/catalog/manifest","/api/overlay"]);
   assert.equal(recipes.getCache()[0].myRating,5);
 
   const staleCatalog={catalogRevision:"1",recipes:[neonSoup],settings:{}};
-  await recipes.initManaged(authorization,{publicCatalog:Promise.resolve(staleCatalog)});
+  await recipes.init(authorization,{publicCatalog:Promise.resolve(staleCatalog)});
   assert.deepEqual(requests.slice(2),["/api/overlay","/api/catalog/manifest"]);
   assert.equal(recipes.getCache()[0].myRating,5);
 });
@@ -1330,8 +526,8 @@ test("a stale Neon refresh leaves a rating that finished during the refresh visi
     return response({...neonSoup,version:"2",canModify:true,rating:5,myRating:5});
   }});
   const authorization={token,actor:{role:"writer"}};
-  await recipes.initManaged(authorization,{overlay});
-  const refreshing=recipes.initManaged(authorization,{publicCatalog:connection.loadPublicCatalog({force:true})});
+  await recipes.init(authorization,{overlay});
+  const refreshing=recipes.init(authorization,{publicCatalog:connection.loadPublicCatalog({force:true})});
   await recipes.rate("soup",5);
   pendingOverlay.resolve(response(overlay));
   await refreshing;
@@ -1389,7 +585,7 @@ test("Neon restores a session separately and applies account permissions without
   const signInButton = {};
   const status = {};
   const defaultElement = document.getElementById;
-  document.getElementById = id => id === "drive-auth" ? signInButton : id === "drive-status" ? status : defaultElement(id);
+  document.getElementById = id => id === "cookbook-auth" ? signInButton : id === "cookbook-connection-status" ? status : defaultElement(id);
   const startup = app.init();
   await nextTurn();
   assert.equal(signInButton.textContent, "Signed in");
@@ -1437,6 +633,214 @@ test("Neon session bootstrap validates a warm public catalog in the same request
   assert.equal(recipes.canModifyRecipe({id:"soup"}),true);
 });
 
+const favouriteReader={sub:"reader-account",email:"reader@example.org",role:"reader"};
+
+function neonFavouriteSession({localStorage,origin=neonBackendUrl,actor=favouriteReader,sessionToken=token,
+  legacyGuestFavouritesScope="",settingsPage=false,preferences,navigator,verifiedActor=actor,write=async()=>{}}) {
+  const published=[neonSoup,neonSalad,{id:"toast",title:"Toast",contentVersion:"1"}];
+  const requests=[];
+  localStorage.setItem("lecoookboook.neon-session.v1",JSON.stringify({
+    token:sessionToken,origin,expiresAt:Date.now()+60000,actor
+  }));
+  const ui=page({neonBackendUrl:origin,legacyGuestFavouritesScope,localStorage,settingsPage,navigator,hash:settingsPage?"#/settings":"#/",render:()=>{},
+    fetchImpl:async(url,options)=>{
+      const {pathname,search}=new URL(url);
+      if(pathname==="/api/visitors") return response({recorded:true});
+      if(pathname==="/api/catalog/manifest") return response({...showManifest("1",published),recipes:published});
+      assert.equal(options.headers.Authorization,`Bearer ${sessionToken}`);
+      requests.push([pathname+search,options.method,options.body&&JSON.parse(options.body)]);
+      if(pathname==="/api/session") return response({actor:verifiedActor,preferences:{preferences},
+        overlay:{catalogRevision:"1",editableIds:[],drafts:[],ratings:{}}});
+      assert.equal(pathname,"/api/preferences");
+      assert.equal(options.method,"PUT");
+      const {preferences:patch,initialPreferences}=JSON.parse(options.body);
+      await write(patch);
+      const previous=preferences??initialPreferences??{};
+      const favouriteRecipes={...previous.favouriteRecipes,...patch.favouriteRecipes};
+      preferences={...previous,...patch,favouriteRecipes:Object.fromEntries(
+        Object.entries(favouriteRecipes).filter(([,selected])=>selected===true)
+      )};
+      return response({preferences});
+    }});
+  return {...ui,requests};
+}
+
+test("importing existing guest favourites from Settings sends only missing hearts in one preferences patch",async()=>{
+  const localStorage=storage();
+  const guestKey=`lecoookboook.favourites.v1.${JSON.stringify([legacyGuestFavouritesScope,null])}`;
+  localStorage.setItem(guestKey,JSON.stringify({soup:true,salad:true}));
+  const guest=page({neonBackendUrl,legacyGuestFavouritesScope,localStorage,render:()=>{}});
+  assert.deepEqual(plain(guest.app.favouriteRecipes()),{soup:true,salad:true});
+  guest.app.saveFavourite("toast",true);
+  const {app,document,requests}=neonFavouriteSession({localStorage,legacyGuestFavouritesScope,settingsPage:true,
+    preferences:{theme:"dark",favouriteRecipes:{soup:true,bread:true}}});
+  await app.init();
+  const bootstrap=["/api/session?bootstrap=1","GET",undefined];
+  assert.deepEqual(requests,[bootstrap]);
+  assert.deepEqual(plain(app.favouriteRecipes()),{soup:true,bread:true});
+
+  const importButton=document.getElementById("import-guest-favourites");
+  assert.ok(importButton);
+  assert.equal(importButton.hidden,false);
+  assert.equal(importButton.disabled,false);
+  importButton.dispatchEvent(new Event("click"));
+  await nextTurn();
+  assert.deepEqual(requests,[bootstrap,["/api/preferences","PUT",{preferences:{favouriteRecipes:{salad:true,toast:true}}}]]);
+  assert.deepEqual(plain(app.favouriteRecipes()),{soup:true,bread:true,salad:true,toast:true});
+  assert.deepEqual(plain(guest.app.favouriteRecipes()),{soup:true,salad:true,toast:true});
+
+  const remainingImportButton=document.getElementById("import-guest-favourites");
+  assert.ok(!remainingImportButton||remainingImportButton.disabled||remainingImportButton.hidden);
+  remainingImportButton?.dispatchEvent(new Event("click"));
+  await nextTurn();
+  assert.equal(requests.length,2);
+  assert.deepEqual(JSON.parse(localStorage.getItem(guestKey)),{soup:true,salad:true,toast:true});
+});
+
+test("a failed favourite save replays the latest patch once for the same account and cookbook after reload",async()=>{
+  const localStorage=storage();
+  const request=Promise.withResolvers();
+  const initial=neonFavouriteSession({localStorage,preferences:{favouriteRecipes:{soup:true}},write:()=>request.promise});
+  await initial.app.init();
+  initial.app.saveFavourite("salad",true);
+  initial.app.saveFavourite("salad",false);
+  initial.app.saveFavourite("soup",false);
+  initial.app.saveFavourite("toast",true);
+  request.reject(new Error("The network dropped before the save was confirmed."));
+  await nextTurn();
+  const bootstrap=["/api/session?bootstrap=1","GET",undefined];
+  assert.deepEqual(initial.requests,[bootstrap,["/api/preferences","PUT",{preferences:{favouriteRecipes:{salad:true}}}]]);
+  assert.deepEqual(plain(initial.app.favouriteRecipes()),{soup:false,salad:false,toast:true});
+
+  const otherAccount=neonFavouriteSession({localStorage,actor:{...favouriteReader,sub:"other-account"},preferences:{}});
+  await otherAccount.app.init();
+  assert.deepEqual(otherAccount.requests,[bootstrap]);
+  assert.deepEqual(plain(otherAccount.app.favouriteRecipes()),{});
+
+  const otherCookbook=neonFavouriteSession({localStorage,origin:"https://other.neon.example",preferences:{}});
+  await otherCookbook.app.init();
+  assert.deepEqual(otherCookbook.requests,[bootstrap]);
+  assert.deepEqual(plain(otherCookbook.app.favouriteRecipes()),{});
+
+  const restored=neonFavouriteSession({localStorage,sessionToken:"u".repeat(43),preferences:{favouriteRecipes:{salad:true,soup:true,bread:true}}});
+  await restored.app.init();
+  await nextTurn();
+  assert.deepEqual(restored.requests,[bootstrap,["/api/preferences","PUT",{preferences:{favouriteRecipes:{salad:false,soup:false,toast:true}}}]]);
+  assert.deepEqual(plain(restored.app.favouriteRecipes()),{bread:true,toast:true});
+
+  const confirmed=neonFavouriteSession({localStorage,preferences:{favouriteRecipes:{bread:true,toast:true}}});
+  await confirmed.app.init();
+  await nextTurn();
+  assert.deepEqual(confirmed.requests,[bootstrap]);
+});
+
+test("the first account save carries browser defaults and batches subsequent preference edits",async()=>{
+  const localStorage=storage();
+  const settingsKey="lecoookboook.settings.v1";
+  const settings={theme:"light",permanentIngredients:["Salt"],recipeServingCounts:{soup:6}};
+  localStorage.setItem(settingsKey,JSON.stringify(settings));
+  const firstWrite=Promise.withResolvers();
+  const {app,inventory,requests}=neonFavouriteSession({localStorage,preferences:null,
+    write:patch=>patch.theme==="dark"?firstWrite.promise:undefined});
+  await app.init();
+  app.queueAccountPreferences({theme:"dark"});
+  app.queueAccountPreferences({defaultServings:3});
+  app.saveFavourite("soup",true);
+  app.saveFavourite("salad",true);
+
+  assert.equal(requests.length,2);
+  const firstBody=requests[1][2];
+  assert.deepEqual(firstBody.preferences,{theme:"dark"});
+  assert.deepEqual(firstBody.initialPreferences.permanentIngredients,["Salt"]);
+  assert.equal(Object.hasOwn(firstBody.initialPreferences,"recipeServingCounts"),false);
+  assert.equal(Object.hasOwn(firstBody.initialPreferences,"favouriteRecipes"),false);
+  firstWrite.resolve();
+  await nextTurn();
+
+  assert.deepEqual(requests[2],["/api/preferences","PUT",{preferences:{
+    defaultServings:3,favouriteRecipes:{soup:true,salad:true}
+  }}]);
+  assert.equal(inventory.getSettings().theme,"dark");
+  assert.equal(inventory.getSettings().recipeServingCounts.soup,6);
+  assert.deepEqual(JSON.parse(localStorage.getItem(settingsKey)),settings);
+  assert.deepEqual(plain(app.favouriteRecipes()),{soup:true,salad:true});
+});
+
+test("offline hearts wait and send one batch per reconnect until acknowledged",async()=>{
+  const navigator={onLine:true};
+  let attempts=0;
+  const {app,window,requests}=neonFavouriteSession({localStorage:storage(),navigator,
+    preferences:{favouriteRecipes:{salad:true}},write:async()=>{
+      if(++attempts===1) throw new Error("The network is still unavailable.");
+    }});
+  await app.init();
+  navigator.onLine=false;
+  app.saveFavourite("salad",false);
+  app.saveFavourite("toast",true);
+  await nextTurn();
+  const bootstrap=["/api/session?bootstrap=1","GET",undefined];
+  assert.deepEqual(requests,[bootstrap]);
+  assert.deepEqual(plain(app.favouriteRecipes()),{salad:false,toast:true});
+  assert.equal(window.dispatchEvent(new Event("beforeunload",{cancelable:true})),true);
+
+  navigator.onLine=true;
+  window.dispatchEvent(new Event("online"));
+  await nextTurn();
+  const put=["/api/preferences","PUT",{preferences:{favouriteRecipes:{salad:false,toast:true}}}];
+  assert.deepEqual(requests,[bootstrap,put]);
+
+  window.dispatchEvent(new Event("online"));
+  await nextTurn();
+  assert.deepEqual(requests,[bootstrap,put,put]);
+  assert.deepEqual(plain(app.favouriteRecipes()),{toast:true});
+  window.dispatchEvent(new Event("online"));
+  await nextTurn();
+  assert.equal(requests.length,3);
+});
+
+test("a favourite acknowledgement skips repeated values and keeps newer changes queued",async()=>{
+  const navigator={onLine:true};
+  const firstWrite=Promise.withResolvers(), secondWrite=Promise.withResolvers();
+  let attempts=0;
+  const {app,window,requests,inventory,connection}=neonFavouriteSession({localStorage:storage(),navigator,preferences:{},
+    write:()=>++attempts===1?firstWrite.promise:secondWrite.promise});
+  await app.init();
+  navigator.onLine=false;
+  app.saveFavourite("salad",true);
+  app.saveFavourite("soup",true);
+  navigator.onLine=true;
+  window.dispatchEvent(new Event("online"));
+  app.saveFavourite("salad",false);
+  app.saveFavourite("salad",true);
+  app.saveFavourite("soup",false);
+  firstWrite.resolve();
+  await nextTurn();
+
+  assert.deepEqual(requests,[
+    ["/api/session?bootstrap=1","GET",undefined],
+    ["/api/preferences","PUT",{preferences:{favouriteRecipes:{salad:true,soup:true}}}],
+    ["/api/preferences","PUT",{preferences:{favouriteRecipes:{soup:false}}}]
+  ]);
+  assert.deepEqual(plain(inventory.pendingFavouriteChanges(connection.load())),{soup:false});
+  secondWrite.resolve();
+  await nextTurn();
+  assert.deepEqual(plain(inventory.pendingFavouriteChanges(connection.load())),{});
+  assert.deepEqual(plain(app.favouriteRecipes()),{salad:true});
+});
+
+test("an account mismatch during session restore leaves queued hearts with the original account",async()=>{
+  const wrongAccount=neonFavouriteSession({localStorage:storage(),preferences:{},
+    verifiedActor:{...favouriteReader,sub:"other-account"}});
+  const cached=wrongAccount.connection.load();
+  wrongAccount.inventory.savePendingFavouriteChanges(cached,{soup:true});
+  await wrongAccount.app.init();
+  wrongAccount.window.dispatchEvent(new Event("online"));
+  await nextTurn();
+  assert.deepEqual(wrongAccount.requests,[["/api/session?bootstrap=1","GET",undefined]]);
+  assert.equal(wrongAccount.connection.load(),null);
+  assert.deepEqual(plain(wrongAccount.inventory.pendingFavouriteChanges(cached)),{soup:true});
+});
+
 test("Neon sends the editor's version on update and deletion", async()=>{
   const requests = [];
   const {recipes} = page({neonBackendUrl,fetchImpl:async(url,options)=>{
@@ -1453,7 +857,7 @@ test("Neon sends the editor's version on update and deletion", async()=>{
     if(requests.length===2) return new Response("Connection lost before the removal receipt arrived");
     return response({publishedChanged:true,recipe:null});
   }});
-  await recipes.initManaged({token,actor:{role:"writer"}});
+  await recipes.init({token,actor:{role:"writer"}});
   await assert.rejects(recipes.save({...neonSoup,title:"Unsynced edit"}),{status:409,reason:"recipeConflict"});
   assert.equal(recipes.getCache()[0].title,neonSoup.title);
   await assert.rejects(recipes.remove("soup",{contentVersion:"2",pendingRevision:null}),{reason:"recipeRemovalUnconfirmed"});
@@ -1476,7 +880,7 @@ test("Neon does not turn a new recipe into an edit or check a definitive create 
     writes.push([pathname,options.method]);
     return new Response(JSON.stringify({reason:"recipeAlreadyExists"}),{status:409});
   }});
-  await recipes.initManaged({token,actor:{role:"writer"}});
+  await recipes.init({token,actor:{role:"writer"}});
   await assert.rejects(recipes.save({id:"soup",title:"New soup"}),{status:409,reason:"recipeAlreadyExists"});
   assert.deepEqual(writes,[["/api/recipes","POST"]]);
   assert.equal(recipes.getCache()[0].title,neonSoup.title);
@@ -1485,9 +889,9 @@ test("Neon does not turn a new recipe into an edit or check a definitive create 
 test("Neon sign-in persists across tabs without using the Apps Script session",async()=>{
   const localStorage=storage();
   const actor={sub:"google-user",email:"writer@example.org",role:"writer"};
-  const scriptToken="s".repeat(43);
   const expiresAt=Date.now()+60_000;
-  localStorage.setItem("lecoookboook.apps-script-session.v1",JSON.stringify({token:scriptToken,expiresAt,actor,origin:appsScriptUrl}));
+  const previousSession=JSON.stringify({token:"s".repeat(43),expiresAt,actor,origin:legacyGuestFavouritesScope});
+  localStorage.setItem("lecoookboook.apps-script-session.v1",previousSession);
   const connected=page({neonBackendUrl,localStorage,fetchImpl:async(url,options)=>{
     assert.equal(url,`${neonBackendUrl}/auth/exchange`);
     assert.equal(options.method,"POST");
@@ -1498,11 +902,9 @@ test("Neon sign-in persists across tabs without using the Apps Script session",a
   const newTab=page({neonBackendUrl,localStorage});
   assert.equal(newTab.connection.load().token,token);
   assert.equal(page({neonBackendUrl:"https://another-project.example",localStorage}).connection.load(),null);
-  const appsScript=page({appsScriptUrl,localStorage});
-  assert.equal(appsScript.connection.load().token,scriptToken);
   newTab.connection.clear(token);
   assert.equal(newTab.connection.load(),null);
-  assert.equal(appsScript.connection.load().token,scriptToken);
+  assert.equal(localStorage.getItem("lecoookboook.apps-script-session.v1"),previousSession);
 });
 
 test("an expired remembered Neon session is cleared on open",()=>{

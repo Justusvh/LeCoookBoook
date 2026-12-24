@@ -1,9 +1,6 @@
 const CookbookConnection = (() => {
   const HANDOFF_KEY = "lecoookboook.google-handoff.v1";
-  const SESSION_KEY = "lecoookboook.cookbook-session.v1";
-  const SCRIPT_SESSION_KEY = "lecoookboook.apps-script-session.v1";
   const NEON_SESSION_KEY = "lecoookboook.neon-session.v1";
-  const PUBLIC_CATALOG_KEY = "lecoookboook.live-public-catalog.v1";
   const NEON_CATALOG_KEY = "lecoookboook.neon-public-catalog.v1";
   const NEON_VALIDATION_KEY = "lecoookboook.neon-public-validation.v1";
   const NEON_CATALOG_FRESH_MS = 60_000;
@@ -27,26 +24,13 @@ const CookbookConnection = (() => {
     unavailable:"The cookbook could not complete Google sign-in. Try again or contact the cookbook administrator."
   };
 
-  function appsScriptMode() { return Boolean(window.LECOOOKBOOOK_CONFIG?.appsScriptUrl); }
-  function neonMode() { return !appsScriptMode() && Boolean(window.LECOOOKBOOOK_CONFIG?.neonBackendUrl); }
-
-  function scriptURL() {
-    const url = window.LECOOOKBOOOK_CONFIG.appsScriptUrl;
-    if (!/^https:\/\/script\.google\.com\/macros\/s\/[A-Za-z0-9_-]+\/exec$/.test(url)) {
-      throw new Error("The cookbook Apps Script deployment URL is invalid.");
-    }
-    return url;
-  }
-
   function backend() {
-    const config = window.LECOOOKBOOOK_CONFIG;
-    const neon = neonMode();
-    const url = new URL(neon ? config.neonBackendUrl : config.googleAuthBackendUrl);
+    const url = new URL(window.LECOOOKBOOOK_CONFIG?.neonBackendUrl);
     const local = url.protocol === "http:" && ["localhost", "127.0.0.1"].includes(url.hostname);
-    if ((!local && url.protocol !== "https:") || url.username || url.password || (!neon && url.pathname !== "/") || url.search || url.hash) {
+    if ((!local && url.protocol !== "https:") || url.username || url.password || url.search || url.hash) {
       throw new Error("The cookbook sign-in server URL is invalid.");
     }
-    return neon ? url.origin + url.pathname.replace(/\/+$/, "") : url.origin;
+    return url.origin + url.pathname.replace(/\/+$/, "");
   }
 
   function base64url(bytes) {
@@ -58,61 +42,29 @@ const CookbookConnection = (() => {
   }
 
   async function start() {
-    const script = appsScriptMode();
-    const target = script ? scriptURL() : backend();
+    const target = backend();
     if (!window.isSecureContext || !crypto.subtle) throw new Error("Open the hosted HTTPS cookbook to sign in with Google.");
     const verifier = base64url(crypto.getRandomValues(new Uint8Array(32)));
     const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier));
     const challenge = base64url(new Uint8Array(digest));
     const pending = {verifier, route:route(location.hash), target};
-    let authorizationURL;
-    if (script) {
-      const {url} = await scriptRequest("start", {challenge});
-      const google = new URL(url);
-      const params = google.searchParams;
-      const state = params.get("state");
-      if (google.origin !== "https://accounts.google.com" || google.pathname !== "/o/oauth2/v2/auth" ||
-          google.username || google.password || !TOKEN.test(state || "") ||
-          params.get("response_type") !== "code" || params.get("scope")?.split(/\s+/).sort().join(" ") !== "email openid profile") {
-        throw new Error("The cookbook returned an invalid Google sign-in link.");
-      }
-      if (params.get("redirect_uri") !== new URL("./", location.href).href) {
-        throw new Error("Open the hosted cookbook to sign in with Google.");
-      }
-      pending.state = state;
-      authorizationURL = google.href;
-    } else {
-      authorizationURL = `${target}/auth/start?${new URLSearchParams({challenge})}`;
-    }
     try { sessionStorage.setItem(HANDOFF_KEY, JSON.stringify(pending)); }
     catch { throw new Error("Safari could not keep this sign-in attempt. Allow site storage and try again in this tab."); }
-    location.assign(authorizationURL);
+    location.assign(`${target}/auth/start?${new URLSearchParams({challenge})}`);
   }
 
   function takeHandoff() {
-    const script = appsScriptMode();
-    const response = new URLSearchParams(script ? location.search : location.hash.slice(1));
-    const keys = script ? ["state", "code", "error"] : ["auth", "auth_error"];
-    if (!keys.some(key => response.has(key))) return null;
+    const response = new URLSearchParams(location.hash.slice(1));
+    if (!response.has("auth") && !response.has("auth_error")) return null;
     let pending;
     try {
       pending = JSON.parse(sessionStorage.getItem(HANDOFF_KEY));
       sessionStorage.removeItem(HANDOFF_KEY);
     } catch { /* Remove the one-time callback from the address bar even without storage. */ }
-    history.replaceState(history.state, "", (script ? location.pathname : "") + route(pending?.route));
-    if (script) {
-      const state = response.get("state");
-      const code = response.get("code");
-      if (!TOKEN.test(pending?.verifier || "") || pending.target !== scriptURL() || !TOKEN.test(state || "") ||
-          state !== pending.state || keys.some(key => response.getAll(key).length > 1) ||
-          (response.has("error") && response.has("code"))) return {error:errors.invalid_state};
-      if (response.has("error")) return {error:response.get("error") === "access_denied" ? errors.denied : errors.google_error};
-      if (!code || code.length > 2048) return {error:errors.invalid_state};
-      return {code, state, verifier:pending.verifier};
-    }
+    history.replaceState(history.state, "", route(pending?.route));
     if (response.has("auth_error")) return {error:errors[response.get("auth_error")] || errors.unavailable};
     const code = response.get("auth");
-    if (!TOKEN.test(pending?.verifier || "") || !TOKEN.test(code || "") || (neonMode() && pending.target !== backend())) {
+    if (!TOKEN.test(pending?.verifier || "") || !TOKEN.test(code || "") || pending.target !== backend()) {
       return {error:errors.invalid_state};
     }
     return {code, verifier:pending.verifier};
@@ -120,11 +72,10 @@ const CookbookConnection = (() => {
 
   function load() {
     try {
-      const {key, storage, persistent} = sessionSlot();
-      const saved = JSON.parse(storage.getItem(key));
-      if (saved?.origin !== sessionBackend() || !validSession(saved)) return null;
-      if (persistent && saved.expiresAt <= Date.now()) {
-        storage.removeItem(key);
+      const saved = JSON.parse(localStorage.getItem(NEON_SESSION_KEY));
+      if (saved?.origin !== backend() || !validSession(saved)) return null;
+      if (saved.expiresAt <= Date.now()) {
+        localStorage.removeItem(NEON_SESSION_KEY);
         return null;
       }
       return saved;
@@ -133,68 +84,21 @@ const CookbookConnection = (() => {
 
   function clear(token) {
     if (token && load()?.token !== token) return;
-    try {
-      const {key, storage} = sessionSlot();
-      storage.removeItem(key);
-    } catch {}
-  }
-
-  function sessionBackend() { return appsScriptMode() ? scriptURL() : backend(); }
-
-  function sessionSlot() {
-    const key = appsScriptMode() ? SCRIPT_SESSION_KEY : neonMode() ? NEON_SESSION_KEY : SESSION_KEY;
-    const persistent = key !== SESSION_KEY;
-    return {key, persistent, storage:persistent ? localStorage : sessionStorage};
+    try { localStorage.removeItem(NEON_SESSION_KEY); }
+    catch { /* The active tab can still clear its in-memory session. */ }
   }
 
   function endpoint(path) {
     return `${backend()}${path}`;
   }
 
-  function validatePublicCatalog({recipes,settings,assets,snapshotVersion,catalogRevision} = {}) {
-    if (!Array.isArray(recipes) || !settings || typeof settings !== "object" || Array.isArray(settings) || !Array.isArray(assets) ||
-        (snapshotVersion !== undefined && (typeof snapshotVersion !== "string" || !TOKEN.test(snapshotVersion))) ||
-        recipes.some(recipe => typeof recipe?.id !== "string" || recipe.pending || recipe.canModify !== false ||
-          Object.hasOwn(recipe,"author") || Object.hasOwn(recipe,"creatorSub"))) {
-      throw new Error("The public cookbook has an invalid format.");
-    }
-    return {recipes,settings,assets,...(snapshotVersion && {snapshotVersion}),
-      ...(typeof catalogRevision === "string" && {catalogRevision})};
-  }
-
-  function cachedPublicCatalog() {
-    if (neonMode()) return cachedNeonCatalog();
-    try {
-      const saved = JSON.parse(localStorage.getItem(PUBLIC_CATALOG_KEY));
-      return saved?.origin === scriptURL() ? validatePublicCatalog(saved.catalog) : null;
-    } catch { return null; }
-  }
-
-  function cachePublicCatalog(catalog) {
-    try { localStorage.setItem(PUBLIC_CATALOG_KEY, JSON.stringify({origin:scriptURL(), catalog})); }
-    catch { /* The live cookbook is still usable without browser storage. */ }
-  }
-
-  async function revalidatePublicCatalog() {
-    const cached = cachedPublicCatalog();
-    const snapshotVersion = cached?.snapshotVersion ?? null;
-    const result = await scriptRequest("publicCatalog", {snapshotVersion}, {timeout:45000});
-    if (result?.unchanged === true && snapshotVersion && result.snapshotVersion === snapshotVersion) {
-      return {...cached, unchanged:true, catalogRevision:result.catalogRevision ?? cached.catalogRevision};
-    }
-    const catalog = validatePublicCatalog(result);
-    cachePublicCatalog(catalog);
-    return catalog;
-  }
-
   function loadPublicCatalog({force=false} = {}) {
     if (publicCatalogLoad) return publicCatalogLoad;
-    if (neonMode() && !force) {
-      const cached = cachedNeonCatalog();
+    if (!force) {
+      const cached = cachedPublicCatalog();
       if (freshNeonCatalog(cached)) return Promise.resolve(cached);
     }
-    const load = neonMode() ? revalidateNeonCatalog : revalidatePublicCatalog;
-    publicCatalogLoad ??= load().finally(() => { publicCatalogLoad = null; });
+    publicCatalogLoad = revalidateNeonCatalog().finally(() => { publicCatalogLoad = null; });
     return publicCatalogLoad;
   }
 
@@ -214,17 +118,20 @@ const CookbookConnection = (() => {
   function invalidPublicCatalog() { return new Error("The public cookbook has an invalid format."); }
 
   function neonRecipeMap(recipes, entries) {
-    validatePublicCatalog({recipes,settings:{},assets:[]});
+    if (!Array.isArray(recipes) || recipes.some(recipe => typeof recipe?.id !== "string" ||
+      recipe.pending || recipe.canModify !== false ||
+      ["author","creatorSub","ratings","myRating","pendingRevision","saveReceipts"].some(field => Object.hasOwn(recipe,field)))) {
+      throw invalidPublicCatalog();
+    }
     const versions = new Map(entries.map(({id,version}) => [id,version]));
     const byId = new Map(recipes.map(recipe => [recipe.id,recipe]));
     if (recipes.length !== entries.length || recipes.length !== byId.size || recipes.some(recipe =>
       !versions.has(recipe.id) || typeof recipe.title !== "string" || !recipe.title.trim() || !validCatalogVersion(recipe.contentVersion) ||
-      (recipe.version === undefined ? recipe.contentVersion : recipe.version) !== versions.get(recipe.id) ||
-      ["ratings","myRating","pendingRevision","saveReceipts"].some(field => Object.hasOwn(recipe,field)))) throw invalidPublicCatalog();
+      (recipe.version === undefined ? recipe.contentVersion : recipe.version) !== versions.get(recipe.id))) throw invalidPublicCatalog();
     return byId;
   }
 
-  function cachedNeonCatalog() {
+  function cachedPublicCatalog() {
     const origin = backend();
     const current = neonCatalogCache?.origin === origin ? neonCatalogCache.catalog : null;
     try {
@@ -240,7 +147,7 @@ const CookbookConnection = (() => {
       if (current && BigInt(current.catalogRevision) > BigInt(revision)) return current;
       if (current?.catalogRevision === revision && (current.needsManifest ||
         (!needsManifest && Boolean(current.changesSupported) === changesSupported))) return current;
-      const catalog = {recipes:saved.recipes,settings,entries,catalogRevision:revision,assets:[],needsManifest,changesSupported};
+      const catalog = {recipes:saved.recipes,settings,entries,catalogRevision:revision,needsManifest,changesSupported};
       neonCatalogCache = {origin,catalog};
       return catalog;
     } catch { return current; }
@@ -260,8 +167,7 @@ const CookbookConnection = (() => {
   }
 
   function cachedNeonCatalogAt(revision) {
-    if (!neonMode()) return null;
-    const cached = cachedNeonCatalog();
+    const cached = cachedPublicCatalog();
     return cached && cached.catalogRevision === revision && !cached.needsManifest ? cached : null;
   }
 
@@ -297,7 +203,6 @@ const CookbookConnection = (() => {
   }
 
   function invalidateNeonCatalog() {
-    if (!neonMode()) return;
     neonCatalogMutation++;
     try {
       localStorage.setItem(NEON_VALIDATION_KEY, JSON.stringify({origin:backend(),invalidated:Math.random()}));
@@ -305,7 +210,6 @@ const CookbookConnection = (() => {
   }
 
   function rememberNeonRecipe(result) {
-    if (!neonMode()) return;
     const {author,creatorSub,myRating,ratings,saveReceipts,...receipt} = result;
     const recipe = {...receipt,canModify:false};
     const version = recipe.version === undefined ? recipe.contentVersion : recipe.version;
@@ -372,7 +276,7 @@ const CookbookConnection = (() => {
 
   async function revalidateNeonCatalog() {
     for (let attempt = 0; attempt < 2; attempt++) {
-      const cached = cachedNeonCatalog();
+      const cached = cachedPublicCatalog();
       const mutation = neonCatalogMutation;
       const validation = readNeonValidation();
       const requestedRevision = attempt === 0 && !cached?.needsManifest ? cached?.catalogRevision : undefined;
@@ -386,7 +290,7 @@ const CookbookConnection = (() => {
         }
       }
       if (!catalog || mutation !== neonCatalogMutation) continue;
-      const latest = cachedNeonCatalog();
+      const latest = cachedPublicCatalog();
       if (latest && latest !== cached && BigInt(latest.catalogRevision) >= BigInt(catalog.catalogRevision)) {
         if (!latest.needsManifest) return latest;
         continue;
@@ -413,7 +317,7 @@ const CookbookConnection = (() => {
     }
     const {revision,settings,entries} = validateNeonManifest(manifest);
     const updated = manifest.recipes === undefined ? await loadNeonRecipeBatch(manifest, cached) : neonRecipeMap(manifest.recipes,entries);
-    return {settings,entries,catalogRevision:revision,assets:[],changesSupported,recipes:entries.map(({id}) => updated.get(id))};
+    return {settings,entries,catalogRevision:revision,changesSupported,recipes:entries.map(({id}) => updated.get(id))};
   }
 
   async function loadNeonRecipeBatch({revision,entries,batchContentType}, cached) {
@@ -438,27 +342,14 @@ const CookbookConnection = (() => {
     return updated;
   }
 
-  async function confirmPublicRemoval(id) {
-    // A request already in flight could have started before the removal.
-    const catalog = await revalidatePublicCatalog();
-    return !catalog.recipes.some(recipe => recipe.id === id);
-  }
-
   function forgetPublicRecipe(id) {
     const catalog = cachedPublicCatalog();
-    if (neonMode()) {
-      invalidateNeonCatalog();
-      neonRecipeReceipts.delete(id);
-      if (catalog?.recipes.some(recipe => recipe.id === id)) {
-        storeNeonCatalog({...catalog,recipes:catalog.recipes.filter(recipe => recipe.id !== id),
-          entries:catalog.entries.filter(entry => entry.id !== id),needsManifest:true});
-      }
-      return;
+    invalidateNeonCatalog();
+    neonRecipeReceipts.delete(id);
+    if (catalog?.recipes.some(recipe => recipe.id === id)) {
+      storeNeonCatalog({...catalog,recipes:catalog.recipes.filter(recipe => recipe.id !== id),
+        entries:catalog.entries.filter(entry => entry.id !== id),needsManifest:true});
     }
-    if (!catalog?.recipes.some(recipe => recipe.id === id)) return;
-    cachePublicCatalog({settings:catalog.settings,
-      recipes:catalog.recipes.filter(recipe => recipe.id !== id),
-      assets:catalog.assets.filter(asset => asset.recipeId !== id)});
   }
 
   function readVisitor() {
@@ -476,14 +367,13 @@ const CookbookConnection = (() => {
 
   async function registerVisit() {
     try {
-      const target = neonMode() ? backend() : scriptURL();
+      const target = backend();
       const locks = window.navigator?.locks;
       // Share the initial ID across tabs and let the server deduplicate concurrent requests.
       const visitor = locks ? await locks.request(VISITOR_KEY, getVisitor) : getVisitor();
       if (visitor.recordedFor === target) return;
       const body = {visitorId:visitor.id};
-      const result = neonMode() ? await request("/api/visitors", {method:"POST",body,timeout:15000})
-        : await scriptRequest("recordVisitor", body, {timeout:15000});
+      const result = await request("/api/visitors", {method:"POST",body,timeout:15000});
       if (result?.recorded === true && readVisitor()?.id === visitor.id) {
         localStorage.setItem(VISITOR_KEY, JSON.stringify({...visitor, recordedFor:target}));
       }
@@ -491,42 +381,17 @@ const CookbookConnection = (() => {
   }
 
   function recordVisit() {
-    if (appsScriptMode() || neonMode()) visitRegistration ??= registerVisit();
+    if (window.LECOOOKBOOOK_CONFIG?.neonBackendUrl) visitRegistration ??= registerVisit();
     return visitRegistration;
   }
 
   async function loadVisitorStats(session) {
     await visitRegistration;
-    const stats = neonMode() ? await request("/api/visitors", {token:session.token}) : await contributorRequest("visitorStats", session);
+    const stats = await request("/api/visitors", {token:session.token});
     if (!Number.isSafeInteger(stats?.uniqueVisitors) || stats.uniqueVisitors < 0) {
       throw new Error("The cookbook returned an invalid visitor count.");
     }
     return stats;
-  }
-
-  async function loadPublicPhoto({recipeId,name,key}) {
-    const address = new URL(location.pathname, location.origin);
-    address.searchParams.set("public-recipe-photo-v2", key);
-    let cache;
-    try {
-      cache = await window.caches?.open("lecoookboook.public-recipe-photos.v1");
-      const hit = await cache?.match(address.href);
-      if (hit) return await hit.blob();
-    } catch { /* Private browsing can disable the photo cache. */ }
-
-    // Let recipes reach the page before requesting photos that need the network.
-    if (publicCatalogLoad) await publicCatalogLoad.catch(() => null);
-    const photo = await scriptRequest("publicImage", {recipeId,name,key}, {binary:true,timeout:20000});
-    if (cache && photo.size <= 2 * 1024 * 1024) void cachePublicPhoto(cache,address.href,photo);
-    return photo;
-  }
-
-  async function cachePublicPhoto(cache,address,photo) {
-    try {
-      await cache.put(address, new Response(photo));
-      const keys = await cache.keys();
-      await Promise.all(keys.slice(0, Math.max(0, keys.length - 40)).map(key => cache.delete(key)));
-    } catch { /* The requested photo can be displayed without caching it. */ }
   }
 
   function responseError(status, detail) {
@@ -534,95 +399,8 @@ const CookbookConnection = (() => {
     return Object.assign(error, {status, reason:detail.reason, savedRecipe:detail.savedRecipe, recipeSaved:Boolean(detail.savedRecipe)});
   }
 
-  async function scriptRequest(action, fields, {binary=false,timeout=90000}={}) {
-    const removing = action === "remove";
-    const unconfirmed = removing ? "recipeRemovalUnconfirmed"
-      : action === "create" || action === "update" ? "recipeSaveUnconfirmed" : undefined;
-    const recipeWrite = Boolean(unconfirmed);
-    const controller = recipeWrite ? new AbortController() : null;
-    const signal = controller?.signal ?? AbortSignal.timeout(timeout);
-    const deadline = Date.now() + timeout;
-    const abortWhenOverdue = () => {
-      if (Date.now() >= deadline) controller.abort();
-    };
-    let timer;
-    if (recipeWrite) {
-      timer = setTimeout(() => controller.abort(), timeout);
-      // The active-time timeout can pause while the phone or browser tab is suspended.
-      window.addEventListener("pageshow", abortWhenOverdue);
-      document.addEventListener("visibilitychange", abortWhenOverdue);
-    }
-    try {
-      // A simple POST can follow the ContentService redirect without cookies or a preflight.
-      const response = await fetch(scriptURL(), {
-        method:"POST", headers:{"Content-Type":"text/plain;charset=UTF-8"},
-        body:JSON.stringify({action,...fields}), credentials:"omit", redirect:"follow", cache:"no-store", signal
-      });
-      if (!response.ok) {
-        const reason = response.status >= 500 ? unconfirmed : undefined;
-        throw responseError(response.status, {reason});
-      }
-      const result = await response.json().catch(() => {
-        const error = new Error("Apps Script did not return cookbook data. Check the deployment and try again.");
-        if (unconfirmed) error.reason = unconfirmed;
-        throw error;
-      });
-      if (result?.ok !== true) throw responseError(result?.status || 500, result || {});
-      if (!binary) return result.data;
-      const {mimeType,base64} = result.data || {};
-      if (!/^image\/(?:png|jpeg|webp|gif|avif)$/.test(mimeType || "") || typeof base64 !== "string") {
-        throw new Error("Apps Script did not return a supported image.");
-      }
-      return new Blob([Uint8Array.from(atob(base64), character => character.charCodeAt(0))], {type:mimeType});
-    } catch (error) {
-      if (signal.aborted) {
-        const message = removing ? "The cookbook took too long to confirm this removal."
-          : action === "confirmSave" ? "The cookbook took too long to check this save."
-          : timeout < 90000 ? "The public cookbook took too long to respond."
-          : "Apps Script took too long to respond. Check whether your change was saved before retrying.";
-        throw Object.assign(new Error(message), {reason:removing ? unconfirmed : "driveRequestTimeout"});
-      }
-      if (error instanceof TypeError) {
-        const unavailable = new Error("Could not reach Apps Script. Check your connection and try again.");
-        if (unconfirmed) unavailable.reason = unconfirmed;
-        throw unavailable;
-      }
-      throw error;
-    } finally {
-      if (recipeWrite) {
-        clearTimeout(timer);
-        window.removeEventListener("pageshow", abortWhenOverdue);
-        document.removeEventListener("visibilitychange", abortWhenOverdue);
-      }
-    }
-  }
-
-  function routeScriptRequest(path, {token, method, body, binary, timeout, saveId}) {
-    const send = (action, fields) => scriptRequest(action, {token,...fields}, {binary,timeout});
-    if (path === "/auth/exchange") return scriptRequest("exchange", body);
-    if (path === "/auth/logout") return send("logout");
-    if (path === "/api/cookbook") return token ? send("list") : loadPublicCatalog();
-    if (!token) throw responseError(401, {reason:"sessionRequired", message:"Sign in to change the cookbook."});
-    if (path === "/api/preferences") return method === "PUT" ? send("savePreferences", body) : send("getPreferences");
-    if (path === "/api/settings") return method === "PUT" ? send("settings", body) : send("getSettings");
-    if (path === "/api/recipes" && method === "POST") return send("create", {recipe:body,saveId});
-    const {pathname,searchParams} = new URL(path,"https://cookbook.invalid");
-    const name = searchParams.get("name");
-    if (pathname === "/api/background") return send("background", {name});
-    const recipe = /^\/api\/recipes\/([^/]+)(?:\/(image|rating|publish|save-status))?$/.exec(pathname);
-    if (!recipe) throw new Error("Unknown Apps Script cookbook action.");
-    const id = decodeURIComponent(recipe[1]);
-    if (recipe[2] === "image") return send("image", {id,name});
-    if (recipe[2] === "rating") return send("rate", {id,rating:body.rating});
-    if (recipe[2] === "publish") return send("publish", {id,revision:body.revision});
-    if (recipe[2] === "save-status") return send("confirmSave", {id,saveId:searchParams.get("saveId")});
-    return method === "DELETE" ? send("remove", {id,pendingRevision:body?.pendingRevision}) : send("update", {id,recipe:body,saveId});
-  }
-
-  async function request(path, {token, method="GET", body, binary=false, timeout=90000, saveId, contentType="application/json"}={}) {
-    if (appsScriptMode()) return routeScriptRequest(path, {token,method,body,binary,timeout,saveId});
-    const neonWrite = neonMode() && saveId;
-    if (neonWrite) body = {...body,saveId};
+  async function request(path, {token, method="GET", body, timeout=90000, saveId, contentType="application/json"}={}) {
+    if (saveId) body = {...body,saveId};
     const url = endpoint(path);
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeout);
@@ -634,19 +412,19 @@ const CookbookConnection = (() => {
       });
       if (!response.ok) {
         const detail = await response.json().catch(() => ({}));
-        if (neonWrite && response.status >= 500 && !detail.reason) detail.reason = "cookbookUnavailable";
+        if (saveId && response.status >= 500 && !detail.reason) detail.reason = "cookbookUnavailable";
         throw responseError(response.status, detail);
       }
       if (response.status === 204) return;
-      return await (binary ? response.blob() : response.json());
+      return await response.json();
     } catch (error) {
-      if (controller.signal.aborted) throw Object.assign(new Error("The cookbook server took too long to respond. Check whether your change was saved before retrying."), {reason:"driveRequestTimeout"});
-      if (neonWrite && error?.name === "SyntaxError") {
+      if (controller.signal.aborted) throw Object.assign(new Error("The cookbook server took too long to respond. Check whether your change was saved before retrying."), {reason:"cookbookRequestTimeout"});
+      if (saveId && error?.name === "SyntaxError") {
         const reason = method === "DELETE" ? "recipeRemovalUnconfirmed" : "recipeSaveUnconfirmed";
         throw Object.assign(new Error("The cookbook server did not confirm the change."), {reason});
       }
       if (error instanceof TypeError) throw Object.assign(new Error("Could not reach the cookbook server. Check your connection and try again."),
-        neonMode() ? {reason:"cookbookUnavailable"} : {});
+        {reason:"cookbookUnavailable"});
       throw error;
     } finally { clearTimeout(timer); }
   }
@@ -660,31 +438,26 @@ const CookbookConnection = (() => {
     if (!validSession(session) || session.expiresAt <= Date.now()) {
       throw new Error("The cookbook server did not establish a sign-in session. Try again.");
     }
-    const saved = {...session, origin:sessionBackend()};
-    try {
-      const {key, storage} = sessionSlot();
-      storage.setItem(key, JSON.stringify(saved));
-    }
+    const saved = {...session, origin:backend()};
+    try { localStorage.setItem(NEON_SESSION_KEY, JSON.stringify(saved)); }
     catch { /* The active tab can still use the in-memory session. */ }
     return saved;
   }
 
   async function exchange(handoff, {bootstrap=false} = {}) {
     const body = bootstrap ? {...handoff, bootstrap:true} : handoff;
-    const validation = bootstrap && neonMode() ? readNeonValidation() : null;
+    const validation = bootstrap ? readNeonValidation() : null;
     const {preferences, overlay, ...session} = await request("/auth/exchange", {method:"POST", body});
     const authorization = rememberSession(session);
-    if (bootstrap && neonMode()) confirmCachedNeonCatalog(overlay, validation);
+    if (bootstrap) confirmCachedNeonCatalog(overlay, validation);
     return bootstrap ? {authorization, preferences, overlay} : authorization;
   }
 
   async function contributorRequest(action, session, fields={}) {
-    if (!appsScriptMode() && !neonMode()) throw responseError(403, {reason:"contributionsUnavailable", message:"Contributor management is unavailable."});
     if (!validSession(session) || session.expiresAt <= Date.now()) {
       throw responseError(401, {reason:"sessionExpired", message:"Sign in to the cookbook again to continue."});
     }
     const token = session.token;
-    if (!neonMode()) return scriptRequest(action, {...fields,token});
     if (action === "contributors") return request("/api/contributors", {token});
     if (action === "addContributor") return request("/api/contributors", {token,method:"POST",body:fields});
     if (action === "removeContributor") return request(`/api/contributors/${encodeURIComponent(fields.id)}`, {token,method:"DELETE"});
@@ -692,17 +465,14 @@ const CookbookConnection = (() => {
   }
 
   async function restoreContributor(session) {
-    const neon = neonMode();
-    const validation = neon ? readNeonValidation() : null;
-    const {actor, preferences, overlay} = neon
-      ? await request("/api/session?bootstrap=1", {token:session.token})
-      : await contributorRequest("session", session, {bootstrap:true});
+    const validation = readNeonValidation();
+    const {actor, preferences, overlay} = await request("/api/session?bootstrap=1", {token:session.token});
     const updated = {...session, actor};
     if (!validSession(updated) || typeof actor.sub !== "string" || (session.actor.sub && actor.sub !== session.actor.sub)) {
-      throw new Error("The cookbook did not return this Google account. Sign in again to continue.");
+      throw responseError(401, {message:"The cookbook did not return this Google account. Sign in again to continue."});
     }
     const authorization = load()?.token === session.token ? rememberSession(updated) : updated;
-    if (neon) confirmCachedNeonCatalog(overlay, validation);
+    confirmCachedNeonCatalog(overlay, validation);
     return {authorization, preferences, overlay};
   }
 
@@ -711,7 +481,7 @@ const CookbookConnection = (() => {
     if (token) await request("/auth/logout", {token, method:"POST"});
   }
 
-  return {start, takeHandoff, load, clear, exchange, endpoint, request, logout, cachedPublicCatalog, loadPublicCatalog, loadPublicPhoto,
-    cachedNeonCatalogAt, invalidateNeonCatalog, confirmPublicRemoval, forgetPublicRecipe, rememberNeonRecipe,
+  return {start, takeHandoff, load, clear, exchange, request, logout, cachedPublicCatalog, loadPublicCatalog,
+    cachedNeonCatalogAt, invalidateNeonCatalog, forgetPublicRecipe, rememberNeonRecipe,
     recordVisit, loadVisitorStats, contributorRequest, restoreContributor};
 })();

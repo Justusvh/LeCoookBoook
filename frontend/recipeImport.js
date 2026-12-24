@@ -1,35 +1,34 @@
 const RecipeImport = (() => {
   const stages = ["prep", "cook", "finish"];
   const heatLevels = ["none", "low", "medium", "high"];
-  const schemaVersion = 4;
+  const secondsVersion = 4;
+  const schemaVersion = RecipeSchedule.scheduleVersion;
   const identifierPattern = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
   const example = {
     schema_version: schemaVersion,
-    title: "Lemon Chickpeas with Rice",
+    title: "Pasta with Fried Onions",
     category: "Dinner",
-    cuisine: "Mediterranean",
-    cook_time: 30,
+    cuisine: "Italian",
+    cook_time: 20,
     servings: 2,
     meat_type: "Vegan",
     pot_count: 2,
     spicy: false,
-    imageEmoji: "🍋",
+    imageEmoji: "🍝",
     advance_prep: false,
     ingredients: [
-      {id: "rice", name: "Rice", quantity: "150 g", prep: "Rinse under cold water.", section: "Rice"},
-      {id: "water", name: "Water", quantity: "300 mL", section: "Rice"},
-      {id: "onion", name: "Onion", quantity: "1", prep: "Finely dice.", section: "Chickpeas"},
-      {id: "chickpeas", name: "Chickpeas", quantity: "1 can (400 g)", prep: "Drain and rinse.", section: "Chickpeas", tags: ["garbanzo beans"]},
-      {id: "olive-oil", name: "Olive oil", quantity: "1 tbsp", section: "Chickpeas"},
-      {id: "lemon", name: "Lemon", quantity: "1", prep: "Juice the lemon.", section: "Chickpeas"}
+      {id: "dried-spaghetti", name: "Dried spaghetti", quantity: "180 g", section: "Pasta", tags: ["pasta", "spaghetti"]},
+      {id: "water", name: "Water", quantity: "2 L", section: "Pasta"},
+      {id: "onion", name: "Onion", quantity: "1", prep: "Finely dice.", section: "Topping"},
+      {id: "olive-oil", name: "Olive oil", quantity: "1 tbsp", section: "Topping"}
     ],
     steps: [
-      {section: "Cooking", stage: "cook", action: "Bring the rice and water to a boil, then cover and simmer on low for about 15 minutes.", ingredient_ids: ["rice", "water"], duration_seconds: 0},
-      {section: "Cooking", stage: "prep", action: "While the rice cooks, preheat the oven to 200°C conventional or 180°C fan.", ingredient_ids: [], duration_seconds: 0},
-      {section: "Cooking", stage: "cook", action: "Warm the olive oil in an ovenproof skillet over medium heat for 30 seconds.", ingredient_ids: ["olive-oil"], duration_seconds: 30},
-      {section: "Cooking", stage: "cook", action: "Sauté the onion in the olive oil over medium heat until softened, then stir in the garbanzo beans.", ingredient_ids: ["olive-oil", "onion", "chickpeas"], produces: {id: "chickpea-mixture", name: "Chickpea mixture"}, duration_seconds: 0},
-      {section: "Cooking", stage: "cook", action: "Transfer the skillet to the oven and roast the chickpea mixture for 15–18 minutes until crisp. Check that the rice is tender before plating.", ingredient_ids: ["rice"], prepared_ids: ["chickpea-mixture"], duration_seconds: 0},
-      {section: "Serving", stage: "finish", action: "Fluff the cooked rice, spoon the roasted chickpea mixture over it, and finish with lemon juice.", ingredient_ids: ["rice", "lemon"], prepared_ids: ["chickpea-mixture"], duration_seconds: 0}
+      {id: "heat-water", section: "Cooking", stage: "prep", action: "Bring the water to a boil.", ingredient_ids: ["water"], duration_seconds: 0},
+      {id: "start-pasta", section: "Cooking", stage: "cook", action: "Add the spaghetti, stir, and adjust the heat to maintain a steady boil.", ingredient_ids: ["dried-spaghetti"], duration_seconds: 0},
+      {id: "boil-pasta", section: "Cooking", stage: "cook", action: "Cook the spaghetti at a steady boil for 10 minutes. Keep the pot in view.", ingredient_ids: ["dried-spaghetti"], duration_seconds: 600, timing: "hands-off"},
+      {id: "drain-pasta", section: "Cooking", stage: "cook", action: "Check the spaghetti for doneness and drain it.", ingredient_ids: ["dried-spaghetti"], duration_seconds: 0},
+      {id: "fry-onions", section: "Cooking", stage: "cook", action: "Heat the olive oil in a skillet over medium heat, then fry the onion for 2 minutes, stirring.", ingredient_ids: ["olive-oil", "onion"], produces: {id: "fried-onions", name: "Fried onions"}, duration_seconds: 120, after: ["start-pasta"], meanwhile: {step_id: "boil-pasta", minimum_seconds: 240}},
+      {id: "serve", section: "Serving", stage: "finish", action: "Toss the drained spaghetti with the fried onions and serve.", ingredient_ids: ["dried-spaghetti"], prepared_ids: ["fried-onions"], duration_seconds: 0, after: ["drain-pasta", "fry-onions"]}
     ]
   };
   function getPrompt(recipes = []) {
@@ -49,7 +48,7 @@ Source fidelity
 - Include every ingredient explicitly named in the recipe's ingredient list or method, subject to my explicit changes. Never add, infer, substitute, or replace ingredients on your own. This applies to every field, including prep notes and step instructions. Salt, pepper, oil, water, garnishes, and sides are included only when the recipe explicitly calls for them as ingredients. Keep water used only for rinsing or similar prep in the relevant instruction.
 - Translate every ingredient name into English, including ingredients mentioned only in the method. Write ingredient section titles, quantity descriptions, ingredient tags, prep notes, advance prep notes, and step instructions in English. For example, use "Unsalted butter" for "beurre non salé".
 - Remove retailer names and product branding from ingredient names and references throughout the recipe. Use the generic English ingredient name, such as "Chicken breast" for "Waitrose chicken breast". If the ingredient cannot be identified from the source, ask me to clarify.
-- Preserve the ingredient's exact identity, including significant qualifiers like "unsalted" or "self-rising". Preserve source amounts, optional ingredients, and explicit either/or choices in the recipe itself. For an explicitly unmeasured ingredient, use the equivalent English wording, such as "to taste" or "as needed", or use an empty quantity string if the recipe supplies no amount for it. Never guess a quantity. Keep the recipe's ingredients and instructions in their source order. The examples below show the format only. Never copy example ingredients, amounts, or instructions into the imported recipe.
+- Preserve the ingredient's exact identity, including significant qualifiers like "unsalted" or "self-rising". Preserve source amounts, optional ingredients, and explicit either/or choices in the recipe itself. For an explicitly unmeasured ingredient, use the equivalent English wording, such as "to taste" or "as needed", or use an empty quantity string if the recipe supplies no amount for it. Never guess a quantity. Keep the ingredient rows in source order and preserve the method's dependencies. The examples below show the format only. Never copy example ingredients, amounts, or instructions into the imported recipe.
 - For a website link, use the specific recipe card's ingredient list, quantities, servings, and method. Use recipe notes only to clarify directions already present in the recipe. Ignore suggested substitutions, variations, serving suggestions, ads, comments, and other recipes unless I explicitly ask to use them. If you cannot open the link or the full card is missing, ask me to paste the ingredient list and method or attach screenshots. Do not invent missing details from the URL or page title.
 - Leave out recipe ratings and review counts.
 
@@ -58,26 +57,25 @@ Fields
 - title: a nonempty string for the recipe name.
 - category: exactly one of ${categories.map(name=>JSON.stringify(name)).join(", ")}. Choose the best fit, or "Uncategorized" when it is unclear.
 - cuisine: the full English name of the country or region whose cuisine the recipe represents, such as "United States", "South Korea", or "Mediterranean". Use standard capitalization and country names, including "United States" for USA, US, and United States of America.${cuisineContext} Use "Unspecified" if the cuisine is unknown.
-- cook_time: total elapsed minutes as a positive integer. Count hands-on advance prep and the time spent prepping, cooking, and resting during the cooking session. Exclude passive advance prep waits, such as overnight marinating. Account for work done in parallel. Use 90 for 1 hour 30 minutes.
+- cook_time: total elapsed minutes as a positive integer. Count hands-on advance prep, prep checklist work, and the time spent cooking and resting during the cooking session. Exclude passive advance prep waits, such as overnight marinating. Count overlapping time once and include work that has no timer. Round up to whole minutes and make sure the total covers the longest countdown. Use 90 for 1 hour 30 minutes. Use a total supported by the source or confirmed by me. If the total cannot be determined from those details, ask me for an elapsed-time estimate before returning JSON. Adding countdowns alone cannot give the recipe time.
 - servings: optional positive whole number. Use the number of people the amounts in the source recipe serve. Omit servings if the source gives only a range such as "serves 4–6", only a yield such as "makes 12 cookies", or no serving count.
 - meat_type: one of ${Forms.meatTypes.join(", ")}.
 - spicy: optional boolean. Set true if the source describes the dish as spicy. Set false if the source describes the flavor as mild. Omit the field when the spice level is unclear.
 - pot_count: a nonnegative whole number. Count the pots and pans needed for the source method. Use 0 if no pots or pans are needed.
 - imageEmoji: optional string containing one emoji. Leave out the recipe's top-level id and image_paths. The app creates the recipe ID and lets the user attach photos before saving.
 - advance_prep: a boolean. Set true only when the source requires work several hours or a day before cooking, such as an overnight marinade or dough rest. Otherwise use false. A section title alone does not imply advance prep.
-- advance_prep_note: optional string describing the source's required lead time and task, for example "Marinate overnight" or "Chill at least 4 hours before cooking". Include a nonblank note only with advance_prep true. Do not invent a waiting time or convert a required advance task into an optional suggestion.
-- cook_time_excludes_advance_wait: set true with advance_prep true after confirming cook_time excludes the advance wait. Omit this field otherwise.
+- advance_prep_note: optional string describing the source's required lead time and task, for example "Marinate overnight" or "Chill at least 4 hours before cooking". Include a nonblank note only with advance_prep true. Require the note when steps include an advance wait. Do not invent a waiting time or convert a required advance task into an optional suggestion.
 - ingredients: a nonempty array of objects with id (a unique string), name (a nonempty string), quantity (a string with the amount or measurement description, or an empty string for an explicitly unmeasured ingredient), optional section (the source component title), and optional prep (source preparation, optional-use notes, or a reference cup measure). Keep the ingredient identity in name and put its preparation in prep only if the source calls for it. If the recipe marks the ingredient optional, say so in prep and retain that qualification in any step that uses it. Leave section out for an unsectioned recipe.
 - Give every ingredient row an explicit id based on its generic English name, using lowercase ASCII letters (a–z), digits (0–9), and single separating hyphens. For "Jalapeño", use an id such as "jalapeno" and keep "Jalapeño" as the ingredient name. When an ingredient has separate amounts in different sections, retain those rows with unique explicit IDs, such as "oil-marinade" and "oil-topping". Copy each ingredient's id verbatim into ingredient_ids.
 - Automatically add a tags array of useful alternate names for each ingredient so those names highlight in the instructions. Include shorter names used in the instructions and common aliases, such as ["chicken"] for "Chicken thighs" or ["sugar", "superfine sugar"] for "Caster sugar". Omit tags only when the ingredient has no useful alternate name. Each tag refers to the existing ingredient. Preserve the full ingredient name and use its ID in ingredient_ids even when the instruction uses a tag. Use the specific ingredient name in instructions where a shorter name would be ambiguous.
-- steps: an array in execution order, or [] if the prep checklist covers the entire recipe. Each step has optional section (a short title such as "Day before", "Cooking", or "Assembly"), optional stage ("prep", "cook", or "finish"), action (one clear, complete instruction), ingredient_ids (an array of matching ingredient IDs, or [] if none), and duration_seconds (the exact timer in nonnegative whole seconds, with 0 when there is no useful single countdown). Use 30 for a 30-second whisk and 300 for a 5-minute simmer. Include any heat level, oven temperature, or appliance power from the recipe in action. The stage label describes the individual step. Keep steps in the source's execution order, even when stage labels alternate or repeat within a section.
+- steps: an array in written execution order, or [] if the prep checklist covers the entire recipe. Each step has a unique, descriptive id using lowercase ASCII letters, digits, and single separating hyphens, optional section (a short title such as "Day before", "Cooking", or "Assembly"), optional stage ("prep", "cook", or "finish"), action (one clear, complete instruction), ingredient_ids (an array of matching ingredient IDs, or [] if none), and duration_seconds (the exact timer in nonnegative whole seconds, with 0 when there is no useful single countdown). Use 30 for a 30-second whisk and 300 for a 5-minute simmer. Include any heat level, oven temperature, or appliance power from the recipe in action. The stage label describes the individual step.
 - When a step makes a sauce, dressing, or other component that a later step uses, give the making step an optional produces object with id and name. Use a short name consistent with the source and an ID unique among the prepared components, using lowercase ASCII letters, digits, and single separating hyphens. Link the ingredients used to make it in that step's ingredient_ids. In each later step that uses the component, mention its name in the action and add its exact produces.id to prepared_ids, an array of strings even for one component, such as ["chickpea-mixture"]. List only ingredients used directly in that later step in ingredient_ids. Do not repeat the component's ingredients unless the step adds more of them separately. Omit prepared_ids where unused and keep prepared components out of the ingredients array.
 
 Temperatures and timing
 - Write all temperatures in °C in step instructions, ingredient prep and advance prep notes. Use source Celsius values as the basis when available. Convert Fahrenheit using (°F − 32) × 5 ÷ 9. For non-oven temperatures, preserve existing Celsius values and round converted values to the nearest whole °C.
 - Give both labeled settings for every oven temperature, with fan always 20°C below conventional. Use the source conventional setting as the basis whenever it is supplied and treat an unlabeled oven temperature as conventional. Convert to Celsius first, round the conventional setting to the nearest 10°C, and subtract 20°C for fan. If the source gives only a fan setting, convert it to Celsius, round it to the nearest 10°C, and add 20°C for conventional. Apply the same rules to each end of an oven temperature range. For example, 350°F conventional becomes "180°C conventional or 160°C fan".
 - Keep concrete times and ranges in natural text even when the step has a timer. For example, write "Whisk for 30 seconds" and set duration_seconds to 30. Write "Roast for 15–18 minutes until crisp" and use duration_seconds 0 when the range has no single countdown.
-- For an advance prep step, set duration_seconds to the exact hands-on prep time given by the source, or 0 if no exact hands-on time is given. Keep the required wait in the action and advance_prep_note. For example, "Whisk the marinade for 30 seconds, then coat the meat and marinate overnight" uses duration_seconds 30.
+- Split hands-on advance work from the passive wait. For example, "Whisk the marinade for 30 seconds" uses duration_seconds 30. A separate "Marinate for 24 hours before cooking" step uses timing "advance-wait" and duration_seconds 0. Keep the required wait in the action and advance_prep_note. For 24 hours of marinating plus 2 hours of cooking, cook_time is 120 plus any hands-on prep outside those 2 hours. For a required 3-day wait plus 30 minutes of prep and cooking, cook_time is 30. Include ordinary cooking-session rests and slow cooking in cook_time even when they take several hours.
 
 Recipe quantities
 - Store one amount in quantity. The app displays it in the chosen unit system. Use a space between the number and unit, a decimal point without digit grouping, or a fraction such as "1/2 tsp" or "1 1/2 tbsp". Keep genuine source ranges with one unit, such as "2–3 g". For an upper limit, use a number first, such as "120 mL (maximum)". Do not put two equivalents such as "1 cup (250 mL)" in quantity. Put genuine either/or choices and directions like "plus extra to taste" in the relevant prep note or step, and keep the base amount in quantity.
@@ -93,7 +91,12 @@ Recipe quantities
 
 Recipe sequence
 - The app automatically starts with a checklist of only ingredients with nonblank prep notes, including their amounts. Put source directions for simple prep in this checklist only when they can happen before the recipe's steps without changing the order. Keep any prep that depends on timing, another step, or a split quantity at its original place in the instructions. Use a step section such as "Day before" for advance tasks, set advance_prep true, and summarize the source lead time in advance_prep_note.
-- Keep preheating, resting, doneness checks, parallel tasks, assembly, and serving in the order the source gives them. Put each timer on the step where its countdown starts.
+- Preserve the source's sequence and dependencies, even when stage labels alternate or repeat. For work the source allows to overlap, put the steps in a usable order for someone following them one at a time. Put time-sensitive return actions, such as checking and draining pasta, before optional side work when following that work first would delay the return.
+- after: an optional array of earlier step IDs that must be completed before this step can start. Omit it to require the previous written step. Use [] only when the step needs no completed earlier step. When branches rejoin, list all required earlier steps explicitly. A step using a prepared component also requires its producer to be complete.
+- timing: omit this field for hands-on work, including timed frying or stirring. Use "hands-off" only for an exact, positive countdown that can run while the cook focuses on another task nearby. Keep hands-on setup, the hands-off countdown, and the return or doneness check in separate steps. Put each timer where its countdown starts. Use "advance-wait" for passive advance prep waits with duration_seconds 0. Advance waits cannot host Meanwhile work.
+- meanwhile: optional on a hands-on step. Give it a step_id naming an earlier "hands-off" countdown and minimum_seconds for the time that must remain before the side task starts. Allow enough time for setup, the work, and a margin to finish and return. While that timer is running, the step can be offered once its after dependencies are complete. Do not list the running host in after on a step that should start before the host finishes. The written sequence must also work if the cook skips the Meanwhile opportunity.
+- Plan for one cook doing one focused task alongside a single hands-off wait. Keep work sequential if either task needs continuous attention, the instructions or equipment conflict, or there is too little time to switch and return comfortably. Keep the source's monitoring and doneness checks. Use Meanwhile only when the source's timings or timings I confirm establish that the work fits. Do not guess missing durations or turn a range into an exact countdown.
+- In the example, the 10-minute pasta timer opens a window for frying the onions for 2 minutes, with 4 minutes required for setup, frying, and returning to the pot. The written fallback drains the pasta before frying the onions. Serving waits for both tasks to finish.
 
 Before responding, check every ingredient row, prep note, and step against the source. Verify that every cup measure has a metric quantity and a cup reference in prep. Remove anything unsupported by the recipe or my explicit changes and check that all stated ingredients are accounted for. Check that all ingredient names and references are in English and free of branding. Verify that every tag and step link refers to the intended ingredient, all temperatures use °C, and every fan setting is 20°C below its conventional setting.
 
@@ -198,14 +201,19 @@ Recipe to convert:
     if (!data || typeof data !== "object" || Array.isArray(data)) {
       throw new Error("Import one recipe at a time as a JSON object.");
     }
-    if(data.schema_version!==undefined && ![1,2,3,schemaVersion].includes(data.schema_version)) {
-      throw new Error(`Unsupported schema_version. Import a recipe using schema version 1, 2, 3, or ${schemaVersion}.`);
+    if(data.schema_version!==undefined && ![1,2,3,secondsVersion,schemaVersion].includes(data.schema_version)) {
+      throw new Error(`Unsupported schema_version. Import a recipe using schema version 1 through ${schemaVersion}.`);
+    }
+    const scheduled = data.schema_version === schemaVersion;
+    if (!scheduled && Array.isArray(data.steps) && data.steps.some(step => step != null &&
+        ["after", "timing", "meanwhile"].some(field => Object.hasOwn(step, field)))) {
+      throw new Error(`Use "schema_version": ${schemaVersion} for steps with after, timing, or meanwhile.`);
     }
     if (data.schema_version === undefined && Array.isArray(data.steps)
         && data.steps.some(step => step != null && Object.hasOwn(step, "duration_seconds"))) {
-      throw new Error(`Missing schema_version. Add "schema_version": ${schemaVersion} to the recipe JSON when steps use duration_seconds.`);
+      throw new Error(`Missing schema_version. Add "schema_version": ${secondsVersion} to the recipe JSON when steps use duration_seconds.`);
     }
-    const usesSeconds = data.schema_version === schemaVersion;
+    const usesSeconds = scheduled || data.schema_version === secondsVersion;
 
     const title = requiredText(data.title, "title");
     const category = data.category===undefined ? "Uncategorized" : CookbookSettings.categoryName(requiredText(data.category,"category"));
@@ -223,7 +231,7 @@ Recipe to convert:
     if(data.advance_prep!==undefined && typeof data.advance_prep!=="boolean") {
       throw new Error("advance_prep must be a boolean when provided.");
     }
-    if(data.cook_time_excludes_advance_wait!==undefined && typeof data.cook_time_excludes_advance_wait!=="boolean") {
+    if(!scheduled && data.cook_time_excludes_advance_wait!==undefined && typeof data.cook_time_excludes_advance_wait!=="boolean") {
       throw new Error("cook_time_excludes_advance_wait must be a boolean when provided.");
     }
     const advance_prep = data.advance_prep === true;
@@ -277,6 +285,17 @@ Recipe to convert:
         : {heat: step.heat, duration: integer(step.duration, `${field} duration`, 0)};
       const section = optionalText(step.section,`${field} section`,true);
       const result = {action, ingredient_ids: [...new Set(step.ingredient_ids)], ...timing, ...(section ? {section} : {})};
+      if (scheduled) {
+        result.id = step.id;
+        if (Object.hasOwn(step, "after")) result.after = step.after;
+        if (Object.hasOwn(step, "timing")) result.timing = step.timing;
+        if (Object.hasOwn(step, "meanwhile")) {
+          const window = step.meanwhile;
+          result.meanwhile = window && typeof window === "object" && !Array.isArray(window)
+            ? {step_id: window.step_id, minimum_seconds: window.minimum_seconds}
+            : window;
+        }
+      }
       if (step.prepared_ids !== undefined) {
         if (!Array.isArray(step.prepared_ids) || !step.prepared_ids.every(id => preparedIds.has(id))) {
           throw new Error(`${field} prepared_ids must be an array of IDs from components made in earlier steps.`);
@@ -301,15 +320,18 @@ Recipe to convert:
     if (data.imageEmoji !== undefined && typeof data.imageEmoji !== "string") {
       throw new Error("imageEmoji must be a string.");
     }
-    const cookingMinutes = Forms.recipeCookMinutes({cook_time,advance_prep,advance_prep_note,steps,
-      cook_time_excludes_advance_wait:data.cook_time_excludes_advance_wait});
-    return {
-      schema_version: usesSeconds ? schemaVersion : 3, id: Forms.recipeId(title), title, category, origin, cook_time:cookingMinutes, meat_type: data.meat_type, pot_count,
+    const recipe = {
+      schema_version: usesSeconds ? data.schema_version : 3, id: Forms.recipeId(title), title, category, origin, cook_time, meat_type: data.meat_type, pot_count,
       ...(servings !== undefined ? {servings} : {}),
       ...(data.spicy !== undefined ? {spicy:data.spicy} : {}),
-      advance_prep, ...(advance_prep ? {cook_time_excludes_advance_wait:true} : {}), ...(advance_prep_note ? {advance_prep_note} : {}),
+      advance_prep, ...(advance_prep_note ? {advance_prep_note} : {}),
       ingredients, steps, image_paths: [], imageEmoji: data.imageEmoji?.trim() || ""
     };
+    if (scheduled) RecipeSchedule.validate(recipe);
+    else if (advance_prep && data.cook_time_excludes_advance_wait !== undefined) {
+      recipe.cook_time_excludes_advance_wait = data.cook_time_excludes_advance_wait;
+    }
+    return recipe;
   }
 
   function render(recipes) {

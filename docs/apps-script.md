@@ -1,6 +1,6 @@
 # Drive fallback with Apps Script
 
-See the [Neon guide](neon.md) for the production cookbook. This guide applies to the preserved Apps Script deployment and an authorized rollback to Drive.
+This guide covers the preserved Apps Script deployment and authorized rollback to Drive. Use a checkout of the approved Drive revision for recovery builds and release commands. [Production Neon guide](neon.md)
 
 When Pages is configured for Drive, Apps Script serves public recipes and photos from the private Drive cookbook folder. In a writable Drive deployment, publishing a recipe or approving a previously submitted draft updates what visitors see on their next refresh. Recipe updates take effect independently of Pages deployments.
 
@@ -20,7 +20,7 @@ Signed-in readers and contributors can sync **Your preferences** across devices.
 
 ## Audit published recipes without the UI
 
-Read the Apps Script catalog directly over HTTP when checking the Drive fallback. Set `COOKBOOK_APPS_SCRIPT_URL` to the intended deployment's `/exec` URL. Without that override, the command reads `appsScriptUrl` when Drive serves Pages or `previousAppsScript` when Pages records the preserved endpoint for signed-out favourites. [Deployed Pages configuration](https://justusvh.github.io/LeCoookBoook/frontend/config.js)
+Read the Apps Script catalog directly over HTTP when checking the Drive fallback. Set `COOKBOOK_APPS_SCRIPT_URL` to the intended deployment's `/exec` URL. Without an override, the command checks the deployed Pages configuration for `appsScriptUrl`, then for a saved guest favourites scope under `legacyGuestFavouritesScope` or the older `previousAppsScript` name. [Deployed Pages configuration](https://justusvh.github.io/LeCoookBoook/frontend/config.js)
 
 Run this in Bash with `curl` and `jq`. The output is the public catalog's `data` object.
 
@@ -32,6 +32,9 @@ Run this in Bash with `curl` and `jq`. The output is the public catalog's `data`
     config=$(curl --fail --silent --show-error --location \
       'https://justusvh.github.io/LeCoookBoook/frontend/config.js')
     cookbook_url=$(sed -nE 's/^[[:space:]]*appsScriptUrl:[[:space:]]*"([^"]+)".*/\1/p' <<< "$config")
+    if [[ -z "$cookbook_url" ]]; then
+      cookbook_url=$(sed -nE 's/^[[:space:]]*legacyGuestFavouritesScope:[[:space:]]*"([^"]+)".*/\1/p' <<< "$config")
+    fi
     if [[ -z "$cookbook_url" ]]; then
       cookbook_url=$(sed -nE 's/^[[:space:]]*previousAppsScript:[[:space:]]*"([^"]+)".*/\1/p' <<< "$config")
     fi
@@ -87,7 +90,7 @@ node -e 'console.log(require("node:crypto").randomBytes(32).toString("base64url"
 
 Identify the exact Apps Script deployment as described in the [public catalog audit](#audit-published-recipes-without-the-ui). In the Apps Script editor, confirm the matching `/exec` URL and deployed version under **Deploy → Manage deployments**. Use the version's source or recorded commit as the baseline.
 
-Use the commit that matches the active Apps Script version as the deployed revision. From the repository root, compare it with the release commit using the [release preparation script](../scripts/prepare-apps-script-release.cjs). Omit `RELEASE_COMMIT` to use `HEAD`.
+Use the commit that matches the active Apps Script version as the deployed revision. In the Drive recovery worktree, compare it with the release commit using the [release preparation script](../scripts/prepare-apps-script-release.cjs). Omit `RELEASE_COMMIT` to use `HEAD`.
 
 ```sh
 node scripts/prepare-apps-script-release.cjs DEPLOYED_COMMIT RELEASE_COMMIT
@@ -101,15 +104,15 @@ If the runtime matches, skip the Apps Script rollout. When it changes, the scrip
 
 ## Switch Pages back to Drive
 
-Follow the [Neon rollback procedure](neon.md#drive-migration-and-rollback) to account for writes made since the original cutover. Use a release that stages Pages with `--apps-script-url`, such as the preserved Drive rollout workflow. The current [production Pages workflow](../.github/workflows/static.yml) defaults to Neon and uses `COOKBOOK_CONTRIBUTOR_SCRIPT_URL` only for `previousAppsScript`.
+Reconcile writes made since the original cutover. Build the recovery artifact with the staging script or workflow from the approved Drive revision. The `main` workflow uses `COOKBOOK_CONTRIBUTOR_SCRIPT_URL` as `legacyGuestFavouritesScope` for the Neon frontend. [Neon rollback procedure](neon.md#drive-migration-and-rollback)
 
 1. In GitHub **Settings → Secrets and variables → Actions**, set `COOKBOOK_CONTRIBUTOR_SCRIPT_URL` to the verified Drive `/exec` URL. Set `COOKBOOK_PRIVACY_POLICY_URL` if a published policy is configured. [Google OAuth branding](https://developers.google.com/identity/verification/authentication-verification)
-2. Deploy the approved rollback revision on `main` and check its Pages run and full commit in `version.js`. Verify that the deployed configuration sets `appsScriptUrl` to the intended endpoint and has no configured `neonBackendUrl`. Reload existing tabs before signing in. Check anonymous browsing, photos, and cooking steps from a private window.
+2. Deploy the approved Drive recovery release and check its Pages run and full commit in `version.js`. Verify that the deployed configuration sets `appsScriptUrl` to the intended endpoint. Reload existing tabs before signing in. Check anonymous browsing, photos, and cooking steps from a private window.
 3. Resume Drive edits after the reconciled data is ready and Pages is serving Drive. Use the [staging checks](#check-a-test-cookbook) on a separate deployment for writes and role changes.
 
 ## Check a test cookbook
 
-Stage a browser preview with `node scripts/stage-pages.cjs <new-output-directory> --apps-script-url <exec-url>` and serve it at the homepage configured for the test deployment. Use isolated Drive folders for write tests.
+From the Drive recovery worktree, stage a browser preview with `node scripts/stage-pages.cjs <new-output-directory> --apps-script-url <exec-url>` and serve it at the homepage configured for the test deployment. Use isolated Drive folders for write tests.
 
 - Sign in from Home, a recipe, and Settings. Check that the original page reopens in the same tab and that the session survives a reload. Decline sign-in in a signed-out window and check that the original route reopens with a cancellation message.
 - Sign in as a reader, then have an admin grant access from **Signed-in readers**. Reload and check that the contributor can add and edit their own recipe. Check that contributor management and full roster addresses are available to admins. Verify that shared category and card color changes appear in a signed-out window.

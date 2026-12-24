@@ -4,7 +4,7 @@ const {join} = require("node:path");
 const {test} = require("node:test");
 const {runInNewContext} = require("node:vm");
 
-const source=["inventory.js","cookbookSettings.js","forms.js"].map(file=>readFileSync(join(__dirname,"..","frontend",file),"utf8")).join("\n");
+const source=["inventory.js","cookbookSettings.js","recipeSchedule.js","forms.js"].map(file=>readFileSync(join(__dirname,"..","frontend",file),"utf8")).join("\n");
 const plain=value=>JSON.parse(JSON.stringify(value));
 
 function node(value="",selectors={}) {
@@ -74,6 +74,14 @@ function stepRow(step) {
     ".step-action":node(step.action),
     ".step-duration-minutes":node(Math.floor(duration/60)),
     ".step-duration-seconds":node(duration%60),
+    ".step-timing":node(),
+    ".step-timing-kind":node(step.timing),
+    ".step-after-mode":node(Array.isArray(step.after)?"select":""),
+    ".step-after-field":node(),
+    ".step-after-options":node(),
+    ".step-meanwhile":node(step.meanwhile?.step_id),
+    ".step-meanwhile-minimum":node(step.meanwhile?.minimum_seconds),
+    ".step-meanwhile-minimum-field":node(),
     ".step-ingredients":node(),
     ".step-prepares":node(step.produces?.name),
     ".step-disclosure-summary":node(),
@@ -86,10 +94,16 @@ function stepRow(step) {
   const row=node("",fields);
   row.open=false;
   row.dataset.stage=step.stage||"";
+  row.dataset.stepId=step.id||"";
   row.matches=selector=>selector===".step-row";
-  for(const field of [".step-action",".step-section",".step-prepares",".step-duration-minutes",".step-duration-seconds"]) {
+  for(const field of [".step-action",".step-section",".step-prepares",".step-duration-minutes",".step-duration-seconds",".step-timing-kind",".step-after-mode",".step-meanwhile",".step-meanwhile-minimum"]) {
     fields[field].matches=selector=>selector.split(",").includes(field);
     fields[field].closest=selector=>row.matches(selector)?row:null;
+  }
+  for(const direction of ["up","down"]) {
+    const control=rowControl(row,"[data-step-move]",".step-row");
+    control.dataset.stepMove=direction;
+    fields[`[data-step-move="${direction}"]`]=control;
   }
   fields["[data-remove-row]"]=rowControl(row,"[data-remove-row]",".step-row");
   return {row,fields};
@@ -130,6 +144,7 @@ function editor(recipe,config={},options={}) {
     ["cook-time",recipe.cook_time],["servings",recipe.servings],
     ["meat-type",recipe.meat_type],["pot-count",recipe.pot_count],["emoji",recipe.imageEmoji],
     ["advance-prep",""],["advance-prep-note",recipe.advance_prep_note],["recipe-section-titles",""],
+    ["review-recipe-time",""],["review-recipe-time-label",""],
     ["spicy",""]
   ].map(([key,value])=>[key,node(value)]));
   fields["advance-prep"].checked=recipe.advance_prep===true;
@@ -153,13 +168,16 @@ function editor(recipe,config={},options={}) {
   Object.assign(selectors,{
     "#ingredient-editor":ingredientEditor,"#ingredient-manager":ingredientManager,"#step-builder":stepBuilder,
     "#steps-editor":stepsEditor,"#ingredient-reorder-status":reorderStatus,
+    "#step-reorder-status":node(),
     "#choose-emoji":emojiTrigger,
     "[data-add-ingredient]":node(),"[data-add-step]":node()
   });
   const form=node("",selectors);
   form.closest=()=>page;
-  form.reportValidity=()=>!fields["pot-count"].validationMessage&&!steps.some(({fields})=>
-    fields[".step-duration-seconds"].validationMessage||fields[".step-action"].validationMessage
+  form.reportValidity=()=>!fields["pot-count"].validationMessage&&!fields["cook-time"].validationMessage&&
+    !fields["review-recipe-time"].validationMessage&&!steps.some(({fields})=>
+    fields[".step-duration-seconds"].validationMessage||fields[".step-action"].validationMessage||
+    fields[".step-timing-kind"].validationMessage
   );
   const modalRoot=node();
   let modal,modalOptions,modalMarkup="";
@@ -207,6 +225,7 @@ function editor(recipe,config={},options={}) {
     get modalMarkup(){return modalMarkup;},
     get modalOptionsMarkup(){return modalOptions.innerHTML;},
     moveIngredient:(index,key)=>ingredientManager.fire("keydown",{target:ingredients[index].fields["[data-ingredient-drag]"],key}),
+    moveStep:(index,direction)=>form.fire("click",{target:steps[index].fields[`[data-step-move="${direction}"]`]}),
     removeRow:(item)=>form.fire("click",{target:item.fields["[data-remove-row]"]}),
     openStepPicker:index=>stepBuilder.fire("click",{target:{closest:()=>steps[index].fields[".step-ingredients"]}}),
     async chooseIngredient(id,{prepared=false}={}) {
@@ -826,35 +845,31 @@ test("step summaries show the stored timer and reflect changes to either timer f
   assert.equal(summary.hidden,false);
 });
 
-test("the recipe creator totals live step timers in whole minutes and updates after removal",async()=>{
+test("the recipe creator requires an explicit recipe time independent of timers",async()=>{
   const {api,fields,form,steps,saved,removeRow}=editor(recipe({steps:[
     {action:"Whisk",duration_seconds:600},
     {action:"Fold",duration_seconds:0}
   ]}),{},{creating:true});
   const total=fields["cook-time"];
-  assert.match(api.renderEditor(),/<input id="cook-time"[^>]*value="10"/);
-  assert.equal(total.value,"10");
-  steps[0].fields[".step-duration-minutes"].value="0";
-  steps[0].fields[".step-duration-seconds"].value="31";
-  await form.fire("input",{target:steps[0].fields[".step-duration-seconds"]});
-  assert.equal(total.value,"1");
-  steps[1].fields[".step-duration-seconds"].value="32";
-  await form.fire("input",{target:steps[1].fields[".step-duration-seconds"]});
-  assert.equal(total.value,"2");
-  await removeRow(steps[1]);
-  assert.equal(total.value,"1");
-  const timer=steps[0].fields[".step-duration-seconds"];
-  timer.value="0";
-  await form.fire("input",{target:timer});
+  const html=api.renderEditor();
+  assert.match(html,/Recipe time \(minutes\)/);
+  assert.match(html,/<input id="cook-time"[^>]*value=""/);
+  assert.match(html,/Timer minutes<\/span><input[^>]*value="0"/);
   assert.equal(total.value,"");
-  timer.value="31";
-  await form.fire("input",{target:timer});
   await form.fire("submit");
-  assert.equal(saved[0].cook_time,1);
-  assert.equal(Object.hasOwn(saved[0],"cook_time_excludes_advance_wait"),false);
-  timer.value="0";
+  assert.equal(saved.length,0);
+  total.value="12";
+  await form.fire("input",{target:total});
+  const timer=steps[0].fields[".step-duration-minutes"];
+  timer.value="8";
   await form.fire("input",{target:timer});
-  assert.equal(total.value,"1");
+  await removeRow(steps[1]);
+  assert.equal(total.value,"12");
+  await form.fire("submit");
+  assert.equal(saved[0].cook_time,12);
+  assert.equal(saved[0].schema_version,5);
+  assert.deepEqual(saved[0].steps,[{id:"step-1",action:"Whisk",ingredient_ids:[],duration_seconds:480}]);
+  assert.equal(Object.hasOwn(saved[0],"cook_time_excludes_advance_wait"),false);
 });
 
 test("adding an overlapping timer preserves the stored cooking time even when it matched the previous timers",async()=>{
@@ -873,23 +888,7 @@ test("adding an overlapping timer preserves the stored cooking time even when it
   assert.equal(saved[0].steps[1].duration_seconds,600);
 });
 
-test("an entered cooking time overrides the timer estimate for a new recipe",async()=>{
-  const {fields,form,steps,saved}=editor(recipe({
-    steps:[{action:"Simmer",duration:15},{action:"Plate",duration:0}]
-  }),{},{creating:true});
-  const total=fields["cook-time"];
-  assert.equal(total.value,"15");
-  total.value="31";
-  await form.fire("input",{target:total});
-  const timer=steps[0].fields[".step-duration-minutes"];
-  timer.value="20";
-  await form.fire("input",{target:timer});
-  assert.equal(total.value,"31");
-  await form.fire("submit");
-  assert.equal(saved[0].cook_time,31);
-});
-
-test("recipe totals include hands-on advance prep and exclude a stored advance wait",async()=>{
+test("ordinary edits preserve unreviewed recipe times and can explicitly classify a start-ahead wait",async()=>{
   const original=recipe({
     cook_time:1500,advance_prep:true,advance_prep_note:"Marinate for 24 hours.",
     steps:[
@@ -899,16 +898,93 @@ test("recipe totals include hands-on advance prep and exclude a stored advance w
     ]
   });
   const {api,fields,form,steps,saved}=editor(original);
-  assert.match(api.renderEditor(original),/<input id="cook-time"[^>]*value="60"/);
-  assert.equal(fields["cook-time"].value,"60");
+  assert.match(api.renderEditor(original),/<input id="cook-time"[^>]*value="1500"/);
+  assert.equal(fields["cook-time"].value,"1500");
   const timer=steps[2].fields[".step-duration-minutes"];
   timer.value="58";
   await form.fire("input",{target:timer});
-  assert.equal(fields["cook-time"].value,"60");
   await form.fire("submit");
-  assert.equal(saved[0].cook_time,60);
-  assert.equal(saved[0].cook_time_excludes_advance_wait,true);
+  assert.equal(saved[0].cook_time,1500);
+  assert.equal(saved[0].schema_version,4);
+  assert.equal(Object.hasOwn(saved[0],"cook_time_excludes_advance_wait"),false);
   assert.equal(saved[0].advance_prep_note,"Marinate for 24 hours.");
+
+  const timing=steps[1].fields[".step-timing-kind"];
+  timing.value="advance-wait";
+  await form.fire("change",{target:timing});
+  assert.equal(steps[1].fields[".step-duration-minutes"].disabled,true);
+  await form.fire("submit");
+  assert.equal(saved.length,1);
+  assert.match(fields["review-recipe-time"].validationMessage,/review the recipe time/i);
+  fields["cook-time"].value="61";
+  await form.fire("input",{target:fields["cook-time"]});
+  await form.fire("submit");
+  assert.equal(saved[1].cook_time,61);
+  assert.equal(saved[1].schema_version,5);
+  assert.equal(saved[1].steps[0].duration_seconds,180);
+  assert.equal(saved[1].steps[1].duration_seconds,0);
+  assert.equal(saved[1].steps[1].timing,"advance-wait");
+});
+
+test("the editor links a hands-on Meanwhile step to a timer and keeps exact times and links through reordering",async()=>{
+  const {fields,form,steps,saved,moveStep}=editor(recipe({cook_time:13,schema_version:3,steps:[
+    {action:"Boil the pasta.",duration:10},
+    {action:"Fry the onions.",duration:2},
+    {action:"Drain and combine.",duration:1.75}
+  ]}));
+  const [pasta,onions,drain]=steps;
+  const timing=pasta.fields[".step-timing-kind"];
+  timing.value="hands-off";
+  await form.fire("change",{target:timing});
+  const meanwhile=onions.fields[".step-meanwhile"];
+  assert.match(meanwhile.innerHTML,/<option value="step-1">Step 1 · Boil the pasta\.<\/option>/);
+  meanwhile.value="step-1";
+  await form.fire("change",{target:meanwhile});
+  assert.equal(onions.fields[".step-after-mode"].value,"select");
+  assert.equal(onions.fields[".step-after-field"].hidden,false);
+  assert.equal(onions.fields[".step-meanwhile-minimum-field"].hidden,false);
+  const minimum=onions.fields[".step-meanwhile-minimum"];
+  minimum.value="120";
+  await form.fire("input",{target:minimum});
+  assert.match(onions.fields[".step-timing-kind"].validationMessage,/needs a minimum time/);
+  minimum.value="180";
+  await form.fire("input",{target:minimum});
+
+  const afterMode=drain.fields[".step-after-mode"];
+  afterMode.value="select";
+  await form.fire("change",{target:afterMode});
+  assert.match(drain.fields[".step-after-options"].innerHTML,/data-prerequisite="step-1".*Boil the pasta/);
+  for(const id of ["step-1","step-2"]) {
+    const prerequisite=node();
+    prerequisite.checked=true;
+    prerequisite.dataset.prerequisite=id;
+    prerequisite.matches=selector=>selector==="[data-prerequisite]";
+    prerequisite.closest=()=>drain.row;
+    await form.fire("change",{target:prerequisite});
+  }
+  fields["review-recipe-time"].checked=true;
+  await form.fire("change",{target:fields["review-recipe-time"]});
+  await form.fire("submit");
+  assert.equal(saved[0].schema_version,5);
+  assert.equal(saved[0].cook_time,13);
+  assert.equal(saved[0].steps[0].timing,"hands-off");
+  assert.equal(saved[0].steps[0].duration_seconds,600);
+  assert.deepEqual(saved[0].steps[1].meanwhile,{step_id:"step-1",minimum_seconds:180});
+  assert.deepEqual(saved[0].steps[1].after,[]);
+  assert.deepEqual(saved[0].steps[2].after,["step-1","step-2"]);
+  assert.equal(saved[0].steps[2].duration_seconds,105);
+
+  await moveStep(1,"up");
+  assert.match(onions.fields[".step-timing-kind"].validationMessage,/earlier hands-off wait/);
+  assert.equal(onions.row.dataset.stepId,"step-2");
+  assert.equal(pasta.row.dataset.stepId,"step-1");
+  assert.match(meanwhile.innerHTML,/Unavailable/);
+  await form.fire("submit");
+  assert.equal(saved.length,1);
+  await moveStep(0,"down");
+  assert.equal(onions.fields[".step-timing-kind"].validationMessage,"");
+  await form.fire("submit");
+  assert.deepEqual(saved[1].steps,saved[0].steps);
 });
 
 test("legacy fractional minutes open as minutes and seconds and survive ordinary edits",async()=>{
@@ -955,15 +1031,15 @@ test("editing a timer migrates every step to seconds and keeps that schema durin
 });
 
 test("a new step uses exact seconds without introducing heat metadata or lowering a newer schema",async()=>{
-  const original=recipe({schema_version:5});
+  const original=recipe({schema_version:5,steps:[{id:"simmer",action:"Simmer",ingredient_ids:["rice"],duration_seconds:900}]});
   const {api,steps,form,saved}=editor(original);
   const html=api.renderEditor();
-  assert.match(html,/Timer minutes<\/span><input[^>]*value="10"/);
+  assert.match(html,/Timer minutes<\/span><input[^>]*value="0"/);
   assert.match(html,/Timer seconds<\/span><input[^>]*value="0"/);
   steps.push(stepRow({action:"Whisk",duration_seconds:90}));
   await form.fire("submit");
   assert.equal(saved[0].schema_version,5);
-  assert.deepEqual(saved[0].steps[1],{action:"Whisk",ingredient_ids:[],duration_seconds:90});
+  assert.deepEqual(saved[0].steps[1],{id:"step-1",action:"Whisk",ingredient_ids:[],duration_seconds:90});
   assert.equal(saved[0].steps[0].duration_seconds,900);
 });
 
@@ -1060,7 +1136,8 @@ test("creating or editing an unrated recipe leaves it unrated",async()=>{
   for(const creating of [true,false]) {
     const unrated=recipe();
     delete unrated.rating;
-    const {form,saved}=editor(unrated,{},{creating});
+    const {fields,form,saved}=editor(unrated,{},{creating});
+    fields["cook-time"].value="30";
     await form.fire("submit");
     assert.equal(Object.hasOwn(saved[0],"rating"),false);
   }
@@ -1184,6 +1261,7 @@ test("a background save records only its snapshot and keeps the actual recipe ID
     }
   });
   fields.title.value="Updated curry";
+  fields["cook-time"].value="30";
   const submission=form.fire("submit");
   assert.equal(current(),true);
   photoBusy=true;

@@ -3,7 +3,7 @@ import {createNeonAuth, publicActor} from "./auth.mjs";
 const maxJsonBytes = 65_536;
 const maxCatalogBatchBytes = 768 * 1024;
 const maxRecipeBytes = 24 * 1024 * 1024;
-const recipePath = /^\/api\/recipes\/([^/]+)(?:\/(rating|publish|save-status))?$/;
+const recipePath = /^\/api\/recipes\/([^/]+)(?:\/(rating|save-status))?$/;
 const contributorPath = /^\/api\/contributors\/([^/]+)$/;
 
 const error = (status, reason, message) => Object.assign(new Error(message), {status, reason});
@@ -274,19 +274,12 @@ export function createNeonHandler({frontendURL, backendOrigin, googleClientId, g
         return send(200, result.recipe);
       }
       if (method === "DELETE" && !action) {
-        const {contentVersion, pendingRevision, saveId} = await readJson(request);
-        return send(200, await store.removeRecipe(actor, id, {contentVersion, pendingRevision, saveId}));
+        const {contentVersion, saveId} = await readJson(request);
+        return send(200, await store.removeRecipe(actor, id, {contentVersion, saveId}));
       }
       if (method === "PATCH" && action === "rating") {
         const {rating} = await readJson(request);
         const result = await store.rateRecipe(actor, id, rating);
-        return send(200, result.recipe);
-      }
-      if (method === "POST" && action === "publish") {
-        requireAdmin(actor);
-        if (!store.publishRecipe) throw notFound();
-        const {revision} = await readJson(request);
-        const result = await store.publishRecipe(actor, id, {revision});
         return send(200, result.recipe);
       }
       throw error(405, "methodNotAllowed", "This action is unavailable for the selected endpoint.");

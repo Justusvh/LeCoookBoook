@@ -4,7 +4,7 @@ const {join} = require("node:path");
 const {test} = require("node:test");
 const {runInNewContext} = require("node:vm");
 
-const source=["inventory.js","cookbookSettings.js","forms.js","recipeImport.js"].map(file=>readFileSync(join(__dirname,"..","frontend",file),"utf8")).join("\n");
+const source=["inventory.js","cookbookSettings.js","recipeSchedule.js","forms.js","recipeImport.js"].map(file=>readFileSync(join(__dirname,"..","frontend",file),"utf8")).join("\n");
 
 function node(text="",selectors={}) {
   const listeners=new Map(),attributes=new Map(),classes=new Set();
@@ -116,6 +116,17 @@ test("import submits interleaved steps and second-resolution timers from schema 
   assert.equal(saves.length,1);
   assert.equal(saves[0].schema_version,4);
   assert.deepEqual(saves[0].steps,steps);
+});
+
+test("import submits the prompt's Meanwhile steps and reviewed time for saving",async()=>{
+  const {api,form,json,saves}=importer();
+  json.value=/Example:\s*\n(\x60{3}json\n[\s\S]*?\n\x60{3})/.exec(api.getPrompt())[1];
+  const example=JSON.parse(json.value.split("\n").slice(1,-1).join("\n"));
+  await form.fire("submit");
+  assert.equal(saves.length,1);
+  assert.equal(saves[0].schema_version,5);
+  assert.equal(saves[0].cook_time,example.cook_time);
+  assert.deepEqual(saves[0].steps,example.steps);
 });
 
 test("import shows saving progress and blocks duplicate submissions while inputs stay editable",async()=>{

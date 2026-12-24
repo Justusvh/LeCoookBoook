@@ -1,6 +1,6 @@
 # Regression tests
 
-Run `npm ci` from the repository root with Node.js 22 or newer, then run `node --test`. Tests use fake browser or service dependencies where needed. GitHub Actions runs the suite in the [test](../.github/workflows/test.yml) and [Pages](../.github/workflows/static.yml) workflows.
+Run `npm ci` from the repository root with Node.js 22 or newer, then run `npm test`. The suite includes the Neon store SQL tests, which use the pinned PGlite package and an embedded Postgres database. GitHub Actions runs the same suite in the [test](../.github/workflows/test.yml) and [Pages](../.github/workflows/static.yml) workflows.
 
 For compact logs, use `node --test --test-reporter=dot`. To run one suite, pass its path, for example `node --test tests/recipe-service.test.cjs`.
 

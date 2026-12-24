@@ -3,7 +3,7 @@ const Forms = (() => {
   const deleteIcon = `<svg class="delete-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M4 7h16M9 7V4h6v3m3 0-1 13H7L6 7m4 4v5m4-5v5"/></svg>`;
   const stepStages = new Map([["prep","Prep"],["cook","Cook"],["finish","Finish"]]);
   const maxStepMinutes = Math.floor(Number.MAX_SAFE_INTEGER/60);
-  const defaultStep = {action:"Cook",ingredient_ids:[],duration_seconds:600};
+  const defaultStep = {action:"Cook",ingredient_ids:[],duration_seconds:0};
   const horizontalSpace = String.raw`[^\S\r\n]`;
   const decimalNumber = String.raw`(?:\d+(?:[.,]\d+)?|[.,]\d+)`;
   const temperatureNumber = String.raw`[-+\u2212]?${decimalNumber}`;
@@ -29,11 +29,6 @@ const Forms = (() => {
   const recipeTextPattern = new RegExp(
     String.raw`${temperaturePattern.source}|${phraseStart}(?:overnight|${timePart}(?:${timeSeparator}?${timePart})*)${phraseEnd}`,"giu"
   );
-  const mentionedTimePattern = new RegExp(
-    String.raw`${phraseStart}${timePart}(?:${timeSeparator}?${timePart})*${phraseEnd}`,"giu"
-  );
-  const advancePrepSection = /\b(?:day before|days? ahead|advance prep|make[ -]ahead|prep ahead|overnight)\b/i;
-  const waitingAction = /\b(?:marinat(?:e|ing)|soak(?:ing)?|brin(?:e|ing)|chill(?:ing)?|refrigerat(?:e|ing)|rest(?:ing)?|proof(?:ing)?|ris(?:e|ing)|ferment(?:ing)?|thaw(?:ing)?)\b/i;
 function recipeId(value="") {
   const slug=String(value).trim().toLowerCase().replace(/[^a-z0-9]+/g,"-").replace(/^-|-$/g,"");
   return slug || "recipe";
@@ -87,61 +82,14 @@ function recipeId(value="") {
     const seconds=Math.round(minutes*60);
     return minutes>=0&&Number.isSafeInteger(seconds)?seconds:0;
   }
-  function totalStepMinutes(steps) {
-    let minutes=0,seconds=0;
-    for(const step of steps) {
-      const duration=stepDurationSeconds(step);
-      minutes+=Math.floor(duration/60);
-      seconds+=duration%60;
-    }
-    const total=minutes+Math.ceil(seconds/60);
-    return Number.isSafeInteger(total)?total:0;
-  }
   function formatStepDuration(totalSeconds) {
     if(!Number.isSafeInteger(totalSeconds)||totalSeconds<=0) return "";
     const minutes=Math.floor(totalSeconds/60);
     const seconds=totalSeconds%60;
     return [minutes?`${minutes} min`:"",seconds?`${seconds} sec`:""].filter(Boolean).join(" ");
   }
-  function explicitWaitMinutes(text) {
-    if(typeof text!=="string") return 0;
-    const times = [...text.matchAll(mentionedTimePattern)];
-    if(times.length!==1) return 0;
-    const match = /^(\d+(?:[.,]\d+)?)\s*[-‑]?\s*(days?|hours?|hrs?|h|minutes?|mins?)$/i.exec(times[0][0]);
-    if(!match) return 0;
-    const unit = match[2][0].toLowerCase();
-    const minutes = Number(match[1].replace(",","."))*(unit==="d"?1440:unit==="h"?60:1);
-    return Number.isSafeInteger(minutes)&&minutes>0?minutes:0;
-  }
-  function isAdvanceWait(step,recipe) {
-    if(recipe.advance_prep!==true) return false;
-    const action = typeof step.action==="string"?step.action:"";
-    if(!waitingAction.test(action)) return false;
-    const minutes = stepDurationSeconds(step)/60;
-    if(minutes<=0) return false;
-    if(minutes===explicitWaitMinutes(recipe.advance_prep_note)) return true;
-    if(minutes<120) return false;
-    const writtenWait=explicitWaitMinutes(action);
-    return /\bovernight\b/i.test(action) ||
-      (advancePrepSection.test(step.section||"") && (!writtenWait||minutes===writtenWait));
-  }
-  function recipeCookMinutes(recipe) {
-    const {cook_time:stored,advance_prep,advance_prep_note,steps=[]} = recipe;
-    const total = typeof stored==="string"&&stored.trim()?Number(stored):stored;
-    if(advance_prep!==true||recipe.cook_time_excludes_advance_wait===true||!Number.isSafeInteger(total)||total<=0) return total;
-
-    let waitSeconds=0, longestCookingStep=0;
-    for(const step of Array.isArray(steps)?steps:[]) {
-      if(!step) continue;
-      const duration=stepDurationSeconds(step);
-      if(isAdvanceWait(step,recipe)) waitSeconds+=duration;
-      else longestCookingStep=Math.max(longestCookingStep,duration);
-    }
-    const wait = explicitWaitMinutes(advance_prep_note)||Math.floor(waitSeconds/60);
-    const cooking = total-wait;
-    // Older totals sometimes include the lead time. A plausible remainder
-    // must be shorter than the wait and cover each recorded cooking step.
-    return cooking>0 && cooking<wait && cooking>=Math.ceil(longestCookingStep/60) ? cooking : total;
+  function recipeCookMinutes({cook_time}) {
+    return typeof cook_time==="string"&&cook_time.trim()?Number(cook_time):cook_time;
   }
   function stepInstruction(step,ingredients,{expandShortActions=false}={}) {
     const action=String(step.action||"Cook");
@@ -451,7 +399,7 @@ function recipeId(value="") {
     const origin=Inventory.originName(r.origin,originNames);
     const category=CookbookSettings.categoryName(r.category);
     const prepared=preparedComponents(r.steps);
-    const cookMinutes=recipe?recipeCookMinutes(r):totalStepMinutes(r.steps);
+    const cookMinutes=recipeCookMinutes(r);
     return `<p class="recipe-save-status" id="recipe-save-status" role="status" aria-live="polite" aria-atomic="true" hidden></p>
       <form class="card editor-card" id="recipe-form">
         <div class="field"><label for="title">Recipe name</label><input id="title" class="input" value="${escapeHtml(r.title)}" required placeholder="Grandma's soup"></div>
@@ -459,18 +407,19 @@ function recipeId(value="") {
           <div class="field"><label for="origin">Cuisine</label><input id="origin" class="input" value="${escapeHtml(origin)}" list="origin-list" required><datalist id="origin-list">${originNames.map(name=>`<option value="${escapeHtml(name)}"></option>`).join("")}</datalist></div>
           <div class="field"><label for="category">Category</label><select id="category" class="input">${CookbookSettings.categories([r]).map(name=>`<option value="${escapeHtml(name)}" ${name===category?"selected":""}>${escapeDisplayText(name)}</option>`).join("")}</select></div>
           <div class="field"><label for="meat-type">Meat type</label><select id="meat-type" class="input">${meatTypes.map(v=>`<option ${v===r.meat_type?"selected":""}>${v}</option>`).join("")}</select></div>
-          <div class="field"><label for="cook-time">Cooking time (minutes)</label><input id="cook-time" type="number" min="1" class="input" value="${escapeHtml(cookMinutes)}" aria-describedby="cook-time-help" required><p class="section-help" id="cook-time-help">${recipe?"Enter the total elapsed time, including untimed work.":"Step timers estimate the total until you enter one."} Count overlapping time once.</p></div>
+          <div class="field"><label for="cook-time">Recipe time (minutes)</label><input id="cook-time" type="number" min="1" max="${Number.MAX_SAFE_INTEGER}" step="1" class="input" value="${escapeHtml(cookMinutes??"")}" aria-describedby="cook-time-help" required><p class="section-help" id="cook-time-help">Include hands-on advance prep and the whole cooking session, including untimed work and rests. Count overlapping time once. Put passive make-ahead waits under Start ahead.</p></div>
           <div class="field"><label for="servings">Servings (optional)</label><input id="servings" type="number" min="1" max="${Number.MAX_SAFE_INTEGER}" step="1" class="input" value="${escapeHtml(r.servings??"")}" placeholder="e.g. 4"></div>
           <div class="field"><label for="pot-count">Pot / pan count</label><input id="pot-count" type="number" min="0" step="1" class="input" value="${escapeHtml(r.pot_count)}" required></div>
           <div class="field"><label for="choose-emoji">Card emoji</label><input id="emoji" type="hidden" value="${escapeHtml(r.imageEmoji||"")}"><button type="button" class="button button-ghost emoji-picker-trigger" id="choose-emoji" aria-haspopup="dialog" aria-label="${escapeHtml(r.imageEmoji?`Choose emoji. Current: ${r.imageEmoji}`:"Choose emoji. Using default.")}"><span data-emoji-preview aria-hidden="true">${escapeHtml(r.imageEmoji||"🍽️")}</span><span>Choose emoji</span></button></div>
         </div>
+        <label id="review-recipe-time-label" class="advance-prep-toggle" hidden><input id="review-recipe-time" type="checkbox" disabled> I checked that Recipe time excludes passive make-ahead waits and counts overlap once.</label>
         <div class="recipe-marker-controls">
           <label class="recipe-marker-toggle"><input id="spicy" type="checkbox" ${r.spicy===true?"checked":""}><span>Spicy</span></label>
         </div>
         <div class="advance-prep-settings">
           <label class="advance-prep-toggle" for="advance-prep"><input id="advance-prep" type="checkbox" ${r.advance_prep===true?"checked":""}><span>Requires advance prep</span></label>
-          <p class="section-help" id="advance-prep-help">Record advance waits here. For a make-ahead step, set the timer to the hands-on prep time.</p>
-          <div class="field advance-prep-note-field"><label for="advance-prep-note">Advance prep timing (optional)</label><input id="advance-prep-note" class="input" value="${escapeHtml(typeof r.advance_prep_note==="string"?normalizeTemperatures(r.advance_prep_note):"")}" placeholder="e.g. Marinate overnight" aria-describedby="advance-prep-help" ${r.advance_prep===true?"":"disabled"}></div>
+          <p class="section-help" id="advance-prep-help">Give the lead time and the task to do ahead.</p>
+          <div class="field advance-prep-note-field"><label for="advance-prep-note">Start ahead (optional)</label><input id="advance-prep-note" class="input" value="${escapeHtml(typeof r.advance_prep_note==="string"?normalizeTemperatures(r.advance_prep_note):"")}" placeholder="e.g. Marinate overnight" aria-describedby="advance-prep-help" ${r.advance_prep===true?"":"disabled"}></div>
         </div>
         <datalist id="recipe-section-titles">${sectionOptions([...r.ingredients,...r.steps])}</datalist>
         <details class="section-builder ingredient-builder" id="ingredient-editor" open>
@@ -482,8 +431,9 @@ function recipeId(value="") {
         </details>
         <details class="section-builder step-builder" id="steps-editor" open>
           <summary class="step-builder-summary"><h2>Coooking steps</h2></summary>
-          <p class="section-help">Give adjacent steps the same section title, such as Day before or Coooking. Steps stay in the order shown.</p>
+          <p class="section-help">List steps in their usual order. Use Meanwhile for work that fits while an earlier hands-off timer runs.</p>
           <div id="step-builder">${r.steps.map((step,index)=>stepRow(step,r.ingredients,!recipe,stepPreparedInputs(step,prepared,index))).join("")}</div>
+          <p class="sr-only" id="step-reorder-status" role="status"></p>
           <button type="button" class="button button-ghost" data-add-step>＋ Add step</button>
         </details>
         <div class="section-builder"><h2>Photos</h2>${RecipePhotos.render("image-input")}</div>
@@ -621,7 +571,8 @@ function recipeId(value="") {
     const selected=stepIngredientSummary(ingredients,ids,prepared);
     const seconds=stepDurationSeconds(s);
     const time=formatStepDuration(seconds);
-    return `<details class="step-row" data-stage="${escapeHtml(s.stage||"")}"${open?" open":""}>
+    const advanceWait=s.timing==="advance-wait";
+    return `<details class="step-row" data-stage="${escapeHtml(s.stage||"")}"${s.id?` data-step-id="${escapeHtml(s.id)}"`:""}${open?" open":""}>
       <summary class="step-disclosure-summary"><span class="step-summary-content">
         <span class="step-summary-action">${stepPreview(s.action)}</span>
         <span class="step-summary-duration"${time?"":" hidden"}>${time}</span>
@@ -630,19 +581,44 @@ function recipeId(value="") {
         <label class="field step-instructions"><span>Instructions</span><textarea class="step-action" rows="5" required>${escapeHtml(normalizeTemperatures(s.action))}</textarea></label>
         <div class="field"><span>Ingredients</span><button type="button" class="button button-ghost step-ingredients" data-ids="${escapeHtml(ids.join(","))}" data-prepared-ids="${escapeHtml(JSON.stringify(prepared.map(item=>item.id)))}" title="Choose ingredients" aria-haspopup="dialog">${escapeDisplayText(selected)}</button></div>
         <label class="field"><span>Prepares (optional)</span><input class="input step-prepares" value="${escapeHtml(s.produces?.name||"")}" placeholder="e.g. Lemon sauce"></label>
-        <div class="step-timing">
-          <label class="field"><span>Timer minutes</span><input class="input step-duration-minutes" type="number" min="0" max="${maxStepMinutes}" step="1" value="${Math.floor(seconds/60)}"></label>
-          <label class="field"><span>Timer seconds</span><input class="input step-duration-seconds" type="number" min="0" max="59" step="1" value="${seconds%60}"></label>
+        <label class="field"><span>Step timing</span><select class="input step-timing-kind">
+          <option value="">Hands-on or monitored</option>
+          <option value="hands-off"${s.timing==="hands-off"?" selected":""}>Hands-off timer</option>
+          <option value="advance-wait"${advanceWait?" selected":""}>Start-ahead wait</option>
+        </select></label>
+        <div class="step-timing"${advanceWait?" hidden":""}>
+          <label class="field"><span>Timer minutes</span><input class="input step-duration-minutes" type="number" min="0" max="${maxStepMinutes}" step="1" value="${Math.floor(seconds/60)}"${advanceWait?" disabled":""}></label>
+          <label class="field"><span>Timer seconds</span><input class="input step-duration-seconds" type="number" min="0" max="59" step="1" value="${seconds%60}"${advanceWait?" disabled":""}></label>
         </div>
+        <label class="field"><span>Can start after</span><select class="input step-after-mode">
+          <option value="">Previous step is complete</option>
+          <option value="select"${Array.isArray(s.after)?" selected":""}>Choose prerequisites</option>
+        </select></label>
+        <fieldset class="field step-after-field"${Array.isArray(s.after)?"":" hidden"}><legend>Steps that must finish first</legend>
+          <p class="section-help">Leave all unchecked if none are required.</p><div class="step-after-options"></div>
+        </fieldset>
+        <label class="field"><span>Meanwhile (optional)</span><select class="input step-meanwhile">
+          <option value="">No overlapping timer</option>
+          ${s.meanwhile?`<option value="${escapeHtml(s.meanwhile.step_id)}" selected>Selected timer</option>`:""}
+        </select></label>
+        <label class="field step-meanwhile-minimum-field"${s.meanwhile?"":" hidden"}><span>Minimum time left (seconds)</span>
+          <input class="input step-meanwhile-minimum" type="number" min="1" max="${Number.MAX_SAFE_INTEGER}" step="1" value="${escapeHtml(s.meanwhile?.minimum_seconds??"")}">
+          <span class="section-help">Allow time to get ready, do this step, and return to the timer.</span>
+        </label>
         <label class="field section-field"><span>Section (optional)</span><input class="input step-section" value="${escapeHtml(sectionName(s.section))}" list="recipe-section-titles" placeholder="e.g. Day before"></label>
+        <div class="field step-order"><button type="button" class="button button-ghost" data-step-move="up">Move step up</button><button type="button" class="button button-ghost" data-step-move="down">Move step down</button></div>
         <button type="button" class="icon-button remove-button" data-remove-row aria-label="Remove step">${deleteIcon}</button>
       </div>
     </details>`;
   }
   function readStepTimer(row) {
-    const minutes=Number(row.querySelector(".step-duration-minutes").value);
+    const minutesInput=row.querySelector(".step-duration-minutes");
     const secondsInput=row.querySelector(".step-duration-seconds");
-    const duration=minutes*60+Number(secondsInput.value);
+    const advanceWait=row.querySelector(".step-timing-kind").value==="advance-wait";
+    row.querySelector(".step-timing").hidden=advanceWait;
+    minutesInput.disabled=advanceWait;
+    secondsInput.disabled=advanceWait;
+    const duration=advanceWait?0:Number(minutesInput.value)*60+Number(secondsInput.value);
     secondsInput.setCustomValidity(duration>Number.MAX_SAFE_INTEGER?"Enter a shorter timer.":"");
     return duration;
   }
@@ -696,7 +672,23 @@ function recipeId(value="") {
       const originalId=ingredient.id??ingredientId(ingredient.name);
       originalIngredientIds.set(originalId,(originalIngredientIds.get(originalId)||0)+1);
     }
-    const stepSources=new WeakMap([...stepBuilder.querySelectorAll(".step-row")].map((row,index)=>[row,recipe?.steps?.[index]]));
+    const initialStepRows=[...stepBuilder.querySelectorAll(".step-row")];
+    const stepSources=new WeakMap(initialStepRows.map((row,index)=>[row,recipe?.steps?.[index]]));
+    const afterSelections=new WeakMap(initialStepRows.map((row,index)=>{
+      const after=recipe?.steps?.[index]?.after;
+      return [row,new Set(Array.isArray(after)?after:[])];
+    }));
+    const afterOptionKeys=new WeakMap();
+    const stepIds=new Set(initialStepRows.map(row=>row.dataset.stepId).filter(Boolean));
+    let nextStepNumber=1;
+    function assignStepId(row) {
+      if(row.dataset.stepId) return row.dataset.stepId;
+      let stepId;
+      do { stepId=`step-${nextStepNumber++}`; } while(stepIds.has(stepId));
+      stepIds.add(stepId);
+      row.dataset.stepId=stepId;
+      return stepId;
+    }
     const preparedIds=new Set(preparedComponents(recipe?.steps).keys());
     let nextPreparedNumber=1;
     function newPreparedId() {
@@ -705,15 +697,18 @@ function recipeId(value="") {
       preparedIds.add(id);
       return id;
     }
-    let savedSeconds=recipe?.schema_version===4;
+    let savedSchedule=!recipe||recipe.schema_version===RecipeSchedule.scheduleVersion;
+    let savedSeconds=recipe?.schema_version>=4;
     const sectionEdits=new WeakSet();
     const sectionTitles=form.querySelector("#recipe-section-titles");
     const advancePrep=form.querySelector("#advance-prep");
     const advancePrepNote=form.querySelector("#advance-prep-note");
     const cookTime=form.querySelector("#cook-time");
-    const storedCookMinutes=recipe?recipeCookMinutes(recipe):0;
-    let estimateCookTime=!Number.isSafeInteger(storedCookMinutes)||storedCookMinutes<1;
-    if(!estimateCookTime) cookTime.value=String(storedCookMinutes);
+    cookTime.value=String(recipeCookMinutes(recipe||{})??"");
+    const initialCookTime=cookTime.value;
+    const reviewRecipeTime=form.querySelector("#review-recipe-time");
+    const reviewRecipeTimeLabel=form.querySelector("#review-recipe-time-label");
+    const stepReorderStatus=form.querySelector("#step-reorder-status");
     const spicy=form.querySelector("#spicy");
     let savedSpicy=savedRecipe?.spicy===true;
     function updateSectionTitles() {
@@ -729,7 +724,6 @@ function recipeId(value="") {
       if(title) item.section=title;
       else if(typeof item.section==="string"||sectionEdits.has(input)) delete item.section;
     }
-    advancePrep.addEventListener("change",()=>{advancePrepNote.disabled=!advancePrep.checked;});
     const potInput=form.querySelector("#pot-count");
     function validatePotCount() {
       const value=Number(potInput.value);
@@ -746,6 +740,57 @@ function recipeId(value="") {
       saveButton.disabled=saving||photos.isBusy();
       updateDraftState();
     });
+
+    function updateScheduleOptions(stepDrafts) {
+      const options=stepDrafts.map(({stepId,step},index)=>({
+        id:stepId,
+        label:`Step ${index+1} · ${step.action.replace(/\s+/g," ").slice(0,72)||"New step"}`
+      }));
+      const byId=new Map(options.map(option=>[option.id,option]));
+      const unavailable=id=>({id,label:`Unavailable · ${byId.get(id)?.label||id}`});
+      stepDrafts.forEach(({row,schedule},index)=>{
+        const earlier=options.slice(0,index);
+        const afterList=earlier.concat((schedule.after||[]).filter(id=>!earlier.some(option=>option.id===id)).map(unavailable));
+        row.querySelector(".step-after-field").hidden=!schedule.after;
+        const afterOptions=row.querySelector(".step-after-options");
+        const key=JSON.stringify(afterList);
+        if(afterOptionKeys.get(row)!==key) {
+          afterOptions.innerHTML=afterList.map(({id,label})=>`<label><input type="checkbox" data-prerequisite="${escapeHtml(id)}"${schedule.after?.includes(id)?" checked":""}> ${escapeDisplayText(label)}</label>`).join("");
+          afterOptionKeys.set(row,key);
+        }
+        const hostId=schedule.meanwhile?.step_id||"";
+        const hosts=earlier.filter((_,position)=>stepDrafts[position].schedule.timing==="hands-off"&&stepDrafts[position].duration>0);
+        if(hostId&&!hosts.some(option=>option.id===hostId)) hosts.push(unavailable(hostId));
+        const host=row.querySelector(".step-meanwhile");
+        const hostMarkup='<option value="">No overlapping timer</option>'+
+          hosts.map(({id,label})=>`<option value="${escapeHtml(id)}">${escapeDisplayText(label)}</option>`).join("");
+        if(host.innerHTML!==hostMarkup) {
+          host.innerHTML=hostMarkup;
+          host.value=hostId;
+        }
+        row.querySelector(".step-meanwhile-minimum-field").hidden=!hostId;
+        row.querySelector(".step-meanwhile-minimum").disabled=!hostId;
+        row.querySelector('[data-step-move="up"]').disabled=index===0;
+        row.querySelector('[data-step-move="down"]').disabled=index===stepDrafts.length-1;
+      });
+    }
+
+    function validateTiming(draft,stepDrafts,usesSchedule) {
+      const reviewedTime=usesSchedule&&!savedSchedule&&cookTime.value===initialCookTime;
+      reviewRecipeTimeLabel.hidden=!reviewedTime;
+      reviewRecipeTime.disabled=!reviewedTime;
+      reviewRecipeTime.setCustomValidity(reviewedTime&&!reviewRecipeTime.checked?"Review the recipe time before enabling the step schedule.":"");
+      cookTime.setCustomValidity(Number.isSafeInteger(draft.cook_time)&&draft.cook_time>0
+        ? "" : "Enter a recipe time in whole minutes greater than zero.");
+      const timingFields=stepDrafts.map(({row})=>row.querySelector(".step-timing-kind"));
+      for(const field of timingFields) field.setCustomValidity("");
+      if(!usesSchedule) return;
+      try { RecipeSchedule.validate(draft); }
+      catch(error) {
+        const field=timingFields[error.stepIndex]||cookTime;
+        field.setCustomValidity(error.message);
+      }
+    }
 
     function readIngredients() {
       const rows=[...ingredientManager.querySelectorAll(".ingredient-manager")];
@@ -795,6 +840,7 @@ function recipeId(value="") {
       const field=key=>form.querySelector(`#${key}`).value;
       const ingredients=readIngredients();
       const stepDrafts=[...stepBuilder.querySelectorAll(".step-row")].map(row=>{
+        const stepId=assignStepId(row);
         const button=row.querySelector(".step-ingredients");
         const ids=(button.dataset.ids||"").split(",").filter(Boolean);
         const source=stepSources.get(row);
@@ -811,26 +857,43 @@ function recipeId(value="") {
         step.prepared_ids=JSON.parse(button.dataset.preparedIds||"[]");
         if(row.dataset.stage) step.stage=row.dataset.stage;
         applySection(step,row,".step-section");
-        return {step,button,duration,changed:!source||duration!==stepDurationSeconds(source)};
+        const timing=row.querySelector(".step-timing-kind").value;
+        const selectAfter=row.querySelector(".step-after-mode").value==="select";
+        const hostId=row.querySelector(".step-meanwhile").value;
+        const schedule={
+          ...(timing&&{timing}),
+          ...(selectAfter&&{after:[...afterSelections.get(row)||[]]}),
+          ...(hostId&&{meanwhile:{step_id:hostId,minimum_seconds:Number(row.querySelector(".step-meanwhile-minimum").value)}})
+        };
+        const time=formatStepDuration(duration);
+        const summary=row.querySelector(".step-summary-duration");
+        summary.textContent=time;
+        summary.hidden=!time;
+        return {row,stepId,step,button,duration,schedule,changed:!source||duration!==stepDurationSeconds(source)};
       });
       const prepared=preparedComponents(stepDrafts.map(({step})=>step));
-      const usesSeconds=savedSeconds||stepDrafts.some(({step,changed})=>changed||hasExactStepDuration(step));
-      const steps=stepDrafts.map(({step,button,duration},index)=>{
+      const usesSchedule=savedSchedule||stepDrafts.some(({schedule})=>Object.keys(schedule).length);
+      const usesSeconds=usesSchedule||savedSeconds||stepDrafts.some(({step,changed})=>changed||hasExactStepDuration(step));
+      const steps=stepDrafts.map(({stepId,step,button,duration,schedule},index)=>{
         const inputs=stepPreparedInputs(step,prepared,index);
         button.textContent=displayText(stepIngredientSummary(ingredients,step.ingredient_ids,inputs));
-        if(inputs.length) step.prepared_ids=inputs.map(item=>item.id);
+        const componentIds=usesSchedule?step.prepared_ids.filter(id=>prepared.has(id)):inputs.map(item=>item.id);
+        if(componentIds.length) step.prepared_ids=componentIds;
         else delete step.prepared_ids;
         if(usesSeconds) {
           step.duration_seconds=duration;
           delete step.duration;
         }
+        if(usesSchedule) {
+          delete step.timing;
+          delete step.after;
+          delete step.meanwhile;
+          Object.assign(step,{id:stepId},schedule);
+        }
         return step;
       });
       const timing={advance_prep:advancePrep.checked,advance_prep_note:normalizeTemperatures(advancePrepNote.value.trim())};
-      if(estimateCookTime) {
-        const minutes=totalStepMinutes(steps.filter(step=>!isAdvanceWait(step,timing)));
-        cookTime.value=String(minutes||"");
-      }
+      advancePrepNote.disabled=!timing.advance_prep;
       const draft=CookbookSettings.normalizeRecipe({
         ...recipe,
         title:titleInput.value.trim(),
@@ -846,13 +909,15 @@ function recipeId(value="") {
         ingredients,
         steps
       });
-      if(usesSeconds&&draft.schema_version<4) draft.schema_version=4;
+      if(usesSchedule) draft.schema_version=RecipeSchedule.scheduleVersion;
+      else if(usesSeconds&&draft.schema_version<4) draft.schema_version=4;
       if(!field("servings")) delete draft.servings;
-      if(timing.advance_prep) draft.cook_time_excludes_advance_wait=true;
-      else delete draft.cook_time_excludes_advance_wait;
+      if(usesSchedule||!timing.advance_prep) delete draft.cook_time_excludes_advance_wait;
       if(timing.advance_prep&&timing.advance_prep_note) draft.advance_prep_note=timing.advance_prep_note;
       else delete draft.advance_prep_note;
       delete draft.human;
+      updateScheduleOptions(stepDrafts);
+      validateTiming(draft,stepDrafts,usesSchedule);
       return draft;
     }
 
@@ -896,7 +961,6 @@ function recipeId(value="") {
     form.addEventListener("input",event=>{
       const input=event.target;
       if(input===titleInput) updateEditorTitle();
-      if(input===cookTime) estimateCookTime=false;
       if(input.matches(".ingredient-section,.step-section")) {
         sectionEdits.add(input);
         updateSectionTitles();
@@ -904,13 +968,6 @@ function recipeId(value="") {
       if(input.matches(".ingredient-name,.ingredient-quantity,.ingredient-section")) updateIngredientPreview(input);
       if(input.matches(".step-action")) {
         input.closest(".step-row").querySelector(".step-summary-action").innerHTML=stepPreview(input.value);
-      }
-      if(input.matches(".step-duration-minutes,.step-duration-seconds")) {
-        const row=input.closest(".step-row");
-        const time=formatStepDuration(readStepTimer(row));
-        const duration=row.querySelector(".step-summary-duration");
-        duration.textContent=time;
-        duration.hidden=!time;
       }
       if(input.matches(".ingredient-name") && input.value.trim().toUpperCase()==="ING") {
         openSelector([],true,ids=>{
@@ -922,7 +979,26 @@ function recipeId(value="") {
       }
       updateDraftState();
     });
-    form.addEventListener("change",updateDraftState);
+    form.addEventListener("change",event=>{
+      const input=event.target;
+      if(input.matches("[data-prerequisite]")) {
+        const row=input.closest(".step-row");
+        const selections=afterSelections.get(row)||new Set();
+        if(input.checked) selections.add(input.dataset.prerequisite);
+        else selections.delete(input.dataset.prerequisite);
+        afterSelections.set(row,selections);
+      }
+      if(input.matches(".step-meanwhile")&&input.value) {
+        const row=input.closest(".step-row");
+        const afterMode=row.querySelector(".step-after-mode");
+        if(!afterMode.value&&row.previousElementSibling?.dataset.stepId===input.value) {
+          afterMode.value="select";
+          afterSelections.delete(row);
+          afterOptionKeys.delete(row);
+        }
+      }
+      updateDraftState();
+    });
     bindRowReordering(ingredientManager,{rowSelector:".ingredient-manager",handleSelector:"[data-ingredient-drag]"},row=>{
       const rows=[...ingredientManager.querySelectorAll(".ingredient-manager")];
       const name=row.querySelector(".ingredient-summary-name").textContent;
@@ -943,6 +1019,21 @@ function recipeId(value="") {
       updateDraftState();
     });
     form.addEventListener("click",event=>{
+      const move=event.target.closest("[data-step-move]");
+      if(move) {
+        const row=move.closest(".step-row");
+        const down=move.dataset.stepMove==="down";
+        const neighbor=down?row.nextElementSibling:row.previousElementSibling;
+        if(!neighbor) return;
+        if(down) neighbor.after(row);
+        else neighbor.before(row);
+        const rows=[...stepBuilder.querySelectorAll(".step-row")];
+        stepReorderStatus.textContent=`Step moved to position ${rows.indexOf(row)+1} of ${rows.length}.`;
+        updateSectionTitles();
+        updateDraftState();
+        (move.disabled?row.querySelector(".step-disclosure-summary"):move).focus();
+        return;
+      }
       const remove=event.target.closest("[data-remove-row]");
       if(!remove) return;
       const row=remove.closest(".ingredient-manager,.step-row");
@@ -1009,9 +1100,9 @@ function recipeId(value="") {
           id=saved.id||id;
           editingId=id;
           contentVersion=saved.contentVersion??contentVersion;
-          estimateCookTime=false;
           savedSpicy=draft.spicy;
-          savedSeconds=draft.schema_version===4||out.steps.some(hasExactStepDuration);
+          savedSchedule=draft.schema_version===RecipeSchedule.scheduleVersion;
+          savedSeconds=draft.schema_version>=4||out.steps.some(hasExactStepDuration);
           savedDraft=draftKey;
           savedPhotos=photoPaths;
           updateDraftState();

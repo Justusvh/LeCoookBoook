@@ -8,7 +8,7 @@ const dependencies = ["inventory.js","cookbookSettings.js","recipeUnits.js","for
   .map(file => readFileSync(join(__dirname,"..","frontend",file),"utf8")).join("\n");
 const appSource = readFileSync(join(__dirname,"..","frontend","app.js"),"utf8");
 const instrumented = appSource.replace("return {init,toast};",
-  "return {renderDashboard,renderDetail,renderHelp,card,dietaryLabels,ingredientRows,detailSteps,advancePrepNotice,updateFilterSelection,getFilter:()=>filter,setRecipes:value=>{recipes=value;},setCookbookSettings:value=>CookbookSettings.set(value),setSession:session=>{managedAuthorization=session;driveConnected=Boolean(session);}};");
+  "return {renderDashboard,renderDetail,renderHelp,card,dietaryLabels,ingredientRows,detailSteps,advancePrepNotice,updateFilterSelection,getFilter:()=>filter,setRecipes:value=>{recipes=value;},setCookbookSettings:value=>CookbookSettings.set(value),setSession:session=>{managedAuthorization=session;catalogConnected=Boolean(session);}};");
 const plain = value => JSON.parse(JSON.stringify(value));
 const cardIds = html => [...html.matchAll(/<article\b[^>]*\bdata-id="([^"]*)"/g)].map(match=>match[1]);
 
@@ -53,9 +53,9 @@ function dashboard(recipes = samples(), config, {deviceOnlyIds = [],storage = ne
   const api = runInNewContext(`${dependencies}\n${instrumented}\nApp;`,{
     document,window:{LECOOOKBOOOK_CONFIG:config,addEventListener(){}},location:{hash:"#/"},history:{state:null},Intl,
     localStorage:{getItem:key=>storage.get(key)??null,setItem:(key,value)=>storage.set(key,value)},
-    RecipePhotos:{cover:recipe=>recipe.image_paths?.[0]||"",thumbnail:recipe=>recipe.coverThumbnail||"",deferredCover:()=>"",bindArtwork(){}},
+    RecipePhotos:{cover:recipe=>recipe.image_paths?.[0]||"",thumbnail:recipe=>recipe.coverThumbnail||""},
     RecipeService:{
-      canModifyRecipe:recipe=>!config?.appsScriptUrl||(canCreateRecipe()&&recipe.canModify===true),
+      canModifyRecipe:recipe=>!config?.neonBackendUrl||(canCreateRecipe()&&recipe.canModify===true),
       canRateRecipe:canCreateRecipe,canCreateRecipe,canManageCookbook:()=>session?.actor.role==="admin",
       isDeviceOnlyRecipe:id=>deviceOnly.has(id),
       canUploadDeviceOnlyRecipe:id=>deviceOnly.has(id)&&canCreateRecipe()
@@ -99,7 +99,7 @@ function dashboard(recipes = samples(), config, {deviceOnlyIds = [],storage = ne
 }
 
 test("recipe creation shortcuts follow the signed-in contributor's access",()=>{
-  const page=dashboard([],{appsScriptUrl:"https://script.example.com/exec"});
+  const page=dashboard([],{neonBackendUrl:"https://cookbook-api.neon.example"});
   const actions=/id="(?:add-recipe|empty-add)"/;
   const creationHelp=/Add Recipe|Import a recipe with AI|Add a recipe manually|Copy prompt|href="#\/add(?:\/manual)?"/;
 
@@ -131,7 +131,7 @@ test("recipe creation shortcuts follow the signed-in contributor's access",()=>{
 });
 
 test("Help opens over the rendered recipe with recipe-specific guidance",()=>{
-  const page=dashboard(samples(),{appsScriptUrl:"https://script.example.com/exec"});
+  const page=dashboard(samples(),{neonBackendUrl:"https://cookbook-api.neon.example"});
   const detail=page.detail("vegetarian-dinner");
   const help=page.openHelp();
   assert.equal(page.element("help-dialog").open,true);
@@ -146,7 +146,7 @@ test("recipe details show the creator only to admins and follow the recipe's edi
   const author="cook&co@example.test";
   const own=recipe("own",{canModify:true});
   const other=recipe("other",{author,canModify:false});
-  const page=dashboard([own,other],{appsScriptUrl:"https://script.example.com/exec"});
+  const page=dashboard([own,other],{neonBackendUrl:"https://cookbook-api.neon.example"});
   const editHidden=/id="edit-detail"[^>]*\bhidden\b/;
 
   assert.doesNotMatch(page.detail(other.id),/Created by|cook&amp;co/);
@@ -173,8 +173,7 @@ test("recipe details show the creator only to admins and follow the recipe's edi
 test("a device-only recipe offers sign-in or upload according to contributor access",()=>{
   const local=recipe("local-sweet-potato");
   const shared=recipe("shared-sweet-potato",{canModify:true});
-  const pending=recipe("pending-sweet-potato",{pending:true,canModify:true,pendingRevision:"test-revision"});
-  const page=dashboard([local,shared,pending],{appsScriptUrl:"https://script.example.com/exec"},{deviceOnlyIds:[local.id]});
+  const page=dashboard([local,shared],{neonBackendUrl:"https://cookbook-api.neon.example"},{deviceOnlyIds:[local.id]});
 
   const signedOut=page.detail(local.id);
   assert.match(signedOut,/<section\b[^>]*aria-labelledby="recipe-sync-heading"/);
@@ -195,9 +194,6 @@ test("a device-only recipe offers sign-in or upload according to contributor acc
   assert.match(contributor,/<button\b[^>]*id="recipe-upload"(?![^>]*\bdisabled\b)[^>]*>Retry upload<\/button>/);
   assert.doesNotMatch(contributor,/Sign in to upload/);
   assert.doesNotMatch(page.detail(shared.id),/Only on this device|Retry upload/);
-  const awaitingReview=page.detail(pending.id);
-  assert.match(awaitingReview,/Pending review/);
-  assert.doesNotMatch(awaitingReview,/Only on this device|Retry upload/);
 });
 
 test("category groups show card stripes by saved classification and keep the category in the section heading",() => {
@@ -263,39 +259,31 @@ test("recipe cards and details show total time as hours and minutes",()=>{
   assert.deepEqual(recipes,before);
 });
 
-test("advance waits stay in the notice and are excluded from cooking times and filters",()=>{
-  const legacy=recipe("marinated",{cook_time:1500,advance_prep:true,advance_prep_note:"Marinate for 24h",steps:[
-    {section:"Day before",action:"Mix the marinade.",duration_seconds:300},
-    {section:"Day before",action:"Marinate for 24 hours.",duration:1440},
-    {section:"Cooking",action:"Roast until done.",duration_seconds:3300}
+test("recipe time uses the saved estimate and displays advance waits separately",()=>{
+  const marinated=recipe("marinated",{schema_version:5,cook_time:120,advance_prep:true,advance_prep_note:"Marinate for 24 hours.",steps:[
+    {id:"marinade",action:"Mix the marinade.",duration_seconds:300},
+    {id:"marinate",action:"Marinate for 24 hours.",timing:"advance-wait",duration_seconds:0},
+    {id:"roast",action:"Roast until done.",duration_seconds:0}
   ]});
-  const overnight=recipe("overnight",{...legacy,id:"overnight",advance_prep_note:"Marinate overnight.",steps:[
-    {action:"Marinate overnight.",duration_seconds:24*3600},legacy.steps[2]
+  const multiDay=recipe("multi-day",{schema_version:5,cook_time:30,advance_prep:true,advance_prep_note:"Leave for 3 days.",steps:[
+    {id:"wait",action:"Leave for 3 days.",timing:"advance-wait",duration_seconds:0}
   ]});
-  const timedWait=recipe("timed-wait",{...legacy,id:"timed-wait",advance_prep_note:"Marinate in advance.",steps:[
-    {section:"Day before",action:"Marinate.",duration:1440},legacy.steps[2]
-  ]});
-  const noteOnly=recipe("note-only",{...legacy,id:"note-only",steps:[legacy.steps[0],legacy.steps[2]]});
-  const stored=recipe("already-adjusted",{...legacy,id:"already-adjusted",cook_time:60});
-  const slow=recipe("slow-cooked",{...legacy,id:"slow-cooked",steps:[{action:"Slow-cook for 25 hours.",duration_seconds:25*3600}]});
-  const confirmed=recipe("confirmed",{cook_time:180,advance_prep:true,advance_prep_note:"Soak for 2 hours",cook_time_excludes_advance_wait:true});
-  const range=recipe("range",{cook_time:1500,advance_prep:true,advance_prep_note:"Marinate 12–24 hours."});
-  const items=[legacy,overnight,timedWait,noteOnly,stored,slow,confirmed,range];
+  const legacy=recipe("legacy-wait",{cook_time:150,advance_prep:true,advance_prep_note:"Chill for 2 hours ahead."});
+  const items=[marinated,multiDay,legacy];
   const before=plain(items);
   const page=dashboard(items);
 
-  for(const item of [legacy,overnight,timedWait,noteOnly,stored]) {
+  for(const [item,label] of [[marinated,"2 hr"],[multiDay,"30 min"],[legacy,"2 hr 30 min"]]) {
     const card=page.api.card(item,{});
     assert.match(card,/class="advance-prep-badge"/);
-    assert.match(card,/<span class="time-mention">1 hr<\/span>/);
-    assert.match(page.detail(item.id),/<span class="tag time-mention">1 hr<\/span>/);
+    assert.ok(card.includes(`<span class="time-mention">${label}</span>`));
+    assert.ok(page.detail(item.id).includes(`<span class="tag time-mention">${label}</span>`));
   }
-  assert.match(page.api.card(legacy,{}),/title="Marinate for 24h"/);
-  assert.match(page.detail(legacy.id),/Marinate for <span class="time-mention">24h<\/span>/);
-  assert.match(page.api.card(confirmed,{}),/<span class="time-mention">3 hr<\/span>/);
-  for(const item of [slow,range]) assert.match(page.api.card(item,{}),/<span class="time-mention">25 hr<\/span>/);
+  assert.match(page.api.card(marinated,{}),/title="Marinate for 24 hours."/);
+  assert.match(page.detail(marinated.id),/Marinate for <span class="time-mention">24 hours<\/span>/);
+  assert.match(page.detail(multiDay.id),/Leave for <span class="time-mention">3 days<\/span>/);
   page.select("time",60);
-  assert.deepEqual(page.ids(),["already-adjusted","marinated","note-only","overnight","timed-wait"]);
+  assert.deepEqual(page.ids(),["multi-day"]);
   assert.deepEqual(items,before);
 });
 
@@ -315,7 +303,7 @@ test("advance-prep cards require an explicit toggle and escape their timing note
   const html=api.card(marked,{});
   assert.match(html,/class="advance-prep-badge"/);
   assert.match(html,/title="Marinate &lt;overnight&gt; &quot;covered&quot;"/);
-  assert.match(api.advancePrepNotice(marked),/Advance prep required/);
+  assert.match(api.advancePrepNotice(marked),/Start ahead/);
   assert.match(api.advancePrepNotice(marked),/Marinate &lt;<span class="time-mention">overnight<\/span>&gt;/);
   for(const advance_prep of [undefined,false,"true",1]) {
     const unmarked={...marked,advance_prep,steps:[{section:"Day before"}]};
@@ -602,7 +590,7 @@ test("recipes default to title order within each category and can sort by displa
     recipe("no-cook",{cook_time:0})
   ]);
   const alphabetical=["a-fast-dinner","invalid","marinated","no-cook","slow-dinner","untimed","z-fast-dinner","slow-starter","fast-starter"];
-  const shortestFirst=["no-cook","z-fast-dinner","a-fast-dinner","marinated","slow-dinner","untimed","invalid","fast-starter","slow-starter"];
+  const shortestFirst=["no-cook","z-fast-dinner","a-fast-dinner","slow-dinner","marinated","untimed","invalid","fast-starter","slow-starter"];
   const app=page.element("app");
   const initial=page.render();
   assert.match(initial,/<option value="title-asc" selected>Alphabetical<\/option>/);
@@ -614,7 +602,7 @@ test("recipes default to title order within each category and can sort by displa
   assert.deepEqual(cardIds(app.innerHTML),shortestFirst);
 
   page.select("time",45);
-  assert.deepEqual(cardIds(page.render()),["no-cook","z-fast-dinner","a-fast-dinner","marinated","fast-starter","slow-starter"]);
+  assert.deepEqual(cardIds(page.render()),["no-cook","z-fast-dinner","a-fast-dinner","fast-starter","slow-starter"]);
   page.click("clear-filters");
   assert.deepEqual(cardIds(app.innerHTML),shortestFirst);
 
@@ -797,20 +785,18 @@ test("Neon uses a lazy thumbnail on the dashboard and the full image on the reci
   assert.doesNotMatch(detail,/cover\.webp/);
 });
 
-test("signed-out favourites share the old cookbook scope through Neon cutover and rollback",()=>{
-  const storage=new Map();
+test("signed-out favourites keep the original browser key available to the recovery build",()=>{
+  const legacyGuestFavouritesScope="https://script.google.com/macros/s/test-deployment/exec";
+  const legacyKey=`lecoookboook.favourites.v1.${JSON.stringify([legacyGuestFavouritesScope,null])}`;
+  const storage=new Map([[legacyKey,JSON.stringify({soup:true})]]);
   const entries=[recipe("soup"),recipe("bread")];
-  const appsScriptUrl="https://script.google.com/macros/s/test-deployment/exec";
-  const previous=dashboard(entries,{appsScriptUrl},{storage});
-  previous.toggleFavourite("soup");
   const neon=dashboard(entries,{
-    neonBackendUrl:"https://cookbook-api.neon.example",previousAppsScript:appsScriptUrl
+    neonBackendUrl:"https://cookbook-api.neon.example",legacyGuestFavouritesScope
   },{storage});
   assert.match(neon.render(),/data-favourite-recipe="soup"[^>]+aria-pressed="true"/);
+  neon.toggleFavourite("soup");
   neon.toggleFavourite("bread");
-
-  const restored=dashboard(entries,{appsScriptUrl},{storage});
-  assert.match(restored.render(),/data-favourite-recipe="bread"[^>]+aria-pressed="true"/);
+  assert.deepEqual(JSON.parse(storage.get(legacyKey)),{bread:true});
   const separate=dashboard(entries,{neonBackendUrl:"https://preview-api.neon.example"},{storage});
-  assert.match(separate.render(),/data-favourite-recipe="soup"[^>]+aria-pressed="false"/);
+  assert.match(separate.render(),/data-favourite-recipe="bread"[^>]+aria-pressed="false"/);
 });

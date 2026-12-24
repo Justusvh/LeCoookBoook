@@ -7,16 +7,15 @@ const {runInNewContext}=require("node:vm");
 const source=readFileSync(join(__dirname,"..","frontend","app.js"),"utf8");
 const formsSource=readFileSync(join(__dirname,"..","frontend","forms.js"),"utf8");
 const exposed=source.replace("return {init,toast};",`return {
-  renderRecipeRating,bindRecipeRating,setRatingControls,bindDevRefresh,applyCookingTextColors,bindPermanentIngredients,bindGlobal,updateDriveButton,queueCookbookSave,
-  renderContributorSettings,bindContributorSettings,renderVisitorSettings,bindVisitorSettings,helpTopicContent,refreshViewAfterDriveConnection,
-  applyBackgroundImage,
+  renderRecipeRating,bindRecipeRating,setRatingControls,bindDevRefresh,applyCookingTextColors,bindPermanentIngredients,bindGlobal,updateConnectionControls,queueCookbookSave,
+  renderContributorSettings,bindContributorSettings,renderVisitorSettings,bindVisitorSettings,helpTopicContent,refreshViewAfterConnection,
+  applyTheme,
   configure(options) {
     if(Object.hasOwn(options,"recipes")) recipes=options.recipes;
-    if(Object.hasOwn(options,"connected")) driveConnected=options.connected;
-    if(Object.hasOwn(options,"authorization")) driveAuthorization=options.authorization;
+    if(Object.hasOwn(options,"connected")) catalogConnected=options.connected;
     if(Object.hasOwn(options,"managedAuthorization")) managedAuthorization=options.managedAuthorization;
     if(Object.hasOwn(options,"renderedHash")) renderedHash=options.renderedHash;
-    if(Object.hasOwn(options,"connecting")) connectingDrive=options.connecting;
+    if(Object.hasOwn(options,"connecting")) connectingCookbook=options.connecting;
     if(Object.hasOwn(options,"leavingForGoogle")) leavingForGoogle=options.leavingForGoogle;
     if(Object.hasOwn(options,"saving")) savingSettings=options.saving;
     if(Object.hasOwn(options,"refreshing")) refreshingApp=options.refreshing;
@@ -24,7 +23,7 @@ const exposed=source.replace("return {init,toast};",`return {
   },
   records:()=>recipes,
   state:()=>({refreshing:refreshingApp,pending:[...pendingRatings.keys()]}),
-  connecting:()=>connectingDrive
+  connecting:()=>connectingCookbook
 };`);
 assert.notEqual(exposed,source);
 const plain=value=>JSON.parse(JSON.stringify(value));
@@ -45,7 +44,7 @@ function controls(options={}) {
     querySelector:()=>null,querySelectorAll:()=>[],
     baseURI:"https://cook.example/LeCoookBoook/",
     addEventListener(){},
-    documentElement:{style:{setProperty:(name,value)=>styles.set(name,value),removeProperty:name=>styles.delete(name)}}
+    documentElement:{dataset:{},style:{setProperty:(name,value)=>styles.set(name,value),removeProperty:name=>styles.delete(name)}}
   };
   function node(id="") {
     const listeners=new Map(),attributes=new Map();
@@ -84,16 +83,15 @@ function controls(options={}) {
   const browserEvents=new Map();
   const api=runInNewContext(formsSource+"\n"+exposed+"\nApp;",{
     document,location,URL,Error,setTimeout:()=>0,window:{
-      LECOOOKBOOOK_CONFIG:options.config??(options.appsScript?{appsScriptUrl:"https://script.example/exec"}:{}),
+      LECOOOKBOOOK_CONFIG:options.config??(options.neon?{neonBackendUrl:"https://cookbook-api.neon.example"}:{}),
       addEventListener(name,listener){browserEvents.set(name,listener);},
       removeEventListener(name){browserEvents.delete(name);}
     },
-    DriveOAuthCache:{usable:authorization=>authorization.expires_at>Date.now()},
     CookbookConnection:{contributorRequest:options.contributorRequest,loadVisitorStats:options.loadVisitorStats},
     RecipeService:{
       canManageCookbook:()=>options.admin??false,
       canCreateRecipe:()=>options.connected??false,
-      canRateRecipe:()=>!options.appsScript||options.connected===true,
+      canRateRecipe:()=>!options.neon||options.connected===true,
       canModifyRecipe:()=>false,
       getCookbookSettings:()=>plain(cookbookSettings),
       async saveCookbookSettings(draft) {
@@ -134,7 +132,7 @@ function controls(options={}) {
 
 test("returning from Google through the browser back-forward cache re-enables both sign-in buttons",()=>{
   const {api,node,browserEvents}=controls();
-  const navButton=node("drive-auth"),settingsButton=node("settings-drive-auth");
+  const navButton=node("cookbook-auth"),settingsButton=node("settings-cookbook-auth");
   navButton.disabled=true;
   settingsButton.disabled=true;
   api.configure({connecting:true,leavingForGoogle:true});
@@ -160,10 +158,8 @@ test("cooking color settings apply separate overrides and reset to theme default
 
 test("the built-in background resolves from the page location on GitHub Pages",()=>{
   const {api,styles}=controls();
-  api.applyBackgroundImage("", "easter.png");
+  api.applyTheme({theme:"light",backgroundFile:"easter.png"});
   assert.equal(styles.get("--app-bg-image"), 'url("https://cook.example/LeCoookBoook/assets/backgrounds/easter.webp")');
-  api.applyBackgroundImage("blob:https://cook.example/drive-image", "easter.png");
-  assert.equal(styles.get("--app-bg-image"), 'url("blob:https://cook.example/drive-image")');
 });
 
 test("removing a permanent ingredient clears matching pending input while keeping other names",async()=>{
@@ -372,22 +368,22 @@ test("a rating write does not block or overwrite a different recipe's rating",as
   assert.equal(ui.api.records()[1].rating,4);
 });
 
-test("a changed Drive session keeps the reconnected collection and same-ID star display intact",async()=>{
+test("a changed cookbook session keeps the reconnected collection and same-ID star display intact",async()=>{
   const operation=deferred(),first=recipe(),replacement={...recipe("soup",1),title:"Soup from another collection"};
   const ui=controls({connected:true,rate:()=>operation.promise});
   const saving=ui.buttons[4].fire("click");
   await ui.buttons[3].fire("click");
   ui.api.configure({recipes:[replacement]});
   ui.mountRating(replacement);
-  operation.reject(Object.assign(new Error("The Drive connection changed. Try again."),{
-    recipeSaved:true,savedRecipe:{...first,rating:5},reason:"driveSessionChanged"
+  operation.reject(Object.assign(new Error("The cookbook connection changed. Try again."),{
+    recipeSaved:true,savedRecipe:{...first,rating:5},reason:"cookbookSessionChanged"
   }));
   await saving;
   assert.deepEqual(ui.writes,[{id:"soup",rating:5}]);
   assert.deepEqual(plain(ui.api.records()),[replacement]);
   assert.equal(ui.filled(),1);
   assert.deepEqual(ui.checked(),[1]);
-  assert.match(ui.messages.at(-1),/Drive connection changed/);
+  assert.match(ui.messages.at(-1),/cookbook connection changed/);
 });
 
 test("rating timeout stops queued writes and reports the unconfirmed save",async()=>{
@@ -395,7 +391,7 @@ test("rating timeout stops queued writes and reports the unconfirmed save",async
   const ui=controls({connected:true,rate:()=>operation.promise});
   const saving=ui.buttons[4].fire("click");
   await ui.buttons[0].fire("click");
-  operation.reject(Object.assign(new Error("Timed out waiting for Google Drive"),{reason:"driveRequestTimeout"}));
+  operation.reject(Object.assign(new Error("The cookbook server took too long to respond. Check whether your change was saved before retrying."),{reason:"cookbookRequestTimeout"}));
   await saving;
   assert.deepEqual(ui.writes,[{id:"soup",rating:5}]);
   assert.deepEqual(ui.checked(),[3]);
@@ -403,12 +399,12 @@ test("rating timeout stops queued writes and reports the unconfirmed save",async
   assert.match(ui.messages.at(-1),/check .*whether .*saved/i);
 });
 
-test("rating waits for a Drive connection and does not start during an app refresh",async()=>{
+test("rating waits for a cookbook connection and does not start during an app refresh",async()=>{
   const ui=controls();
   ui.api.configure({connecting:true});
   await ui.buttons[4].fire("click");
   assert.deepEqual(ui.writes,[]);
-  assert.match(ui.messages.at(-1),/finish connecting/);
+  assert.match(ui.messages.at(-1),/Wait for the cookbook connection/);
   ui.api.configure({connecting:false,refreshing:true});
   await ui.buttons[4].fire("click");
   assert.deepEqual(ui.writes,[]);
@@ -495,7 +491,7 @@ test("a Dev refresh does not navigate away after the route, page, or permission 
   }
 });
 
-test("Dev refresh waits for settings saves, rating writes and Drive connections",async()=>{
+test("Dev refresh waits for settings saves, rating writes and cookbook connections",async()=>{
   for(const flags of [{saving:true},{pending:[["soup",5]]},{connecting:true}]) {
     const ui=controls({hash:"#/settings",connected:true,admin:true});
     ui.api.configure(flags);
@@ -503,7 +499,7 @@ test("Dev refresh waits for settings saves, rating writes and Drive connections"
     assert.deepEqual(ui.refreshes,[]);
     assert.equal(ui.app.inert,false);
     assert.equal(ui.devButton.disabled,false);
-    assert.match(ui.messages.at(-1),/current save or Drive connection to finish/);
+    assert.match(ui.messages.at(-1),/current save or cookbook connection to finish/);
   }
 });
 
@@ -513,11 +509,11 @@ test("Developer settings and refresh require an active cookbook administrator",a
     const section=ui.node("dev-settings");
     const authorization=options.connected?{actor:{role:options.admin?"admin":"writer"},expiresAt:Date.now()+60_000}:null;
     ui.api.configure({managedAuthorization:authorization});
-    ui.api.updateDriveButton();
+    ui.api.updateConnectionControls();
     assert.equal(section.hidden,!options.admin);
     if(options.admin) {
       ui.api.configure({managedAuthorization:{...authorization,expiresAt:0}});
-      ui.api.updateDriveButton();
+      ui.api.updateConnectionControls();
       assert.equal(section.hidden,true);
     }
     await ui.devButton.fire("click");
@@ -525,9 +521,9 @@ test("Developer settings and refresh require an active cookbook administrator",a
   }
 });
 
-test("Contributors and Unique visitors require an active Apps Script administrator",()=>{
+test("Contributors and Unique visitors require an active cookbook administrator",()=>{
   const activeUntil=Date.now()+60_000;
-  for(const [role,expiresAt,appsScript,connected,visible] of [
+  for(const [role,expiresAt,neon,connected,visible] of [
     [undefined,activeUntil,true,false,false],
     ["reader",activeUntil,true,true,false],
     ["writer",activeUntil,true,true,false],
@@ -535,7 +531,7 @@ test("Contributors and Unique visitors require an active Apps Script administrat
     ["admin",activeUntil,false,true,false],
     ["admin",activeUntil,true,true,true]
   ]) {
-    const {api}=controls({appsScript,connected,admin:role==="admin"});
+    const {api}=controls({neon,connected,admin:role==="admin"});
     api.configure({managedAuthorization:role?{actor:{role},expiresAt}:null});
     assert.equal(api.renderContributorSettings().includes('id="contributor-settings"'),visible);
     assert.equal(api.renderVisitorSettings().includes('id="visitor-settings"'),visible);
@@ -545,7 +541,7 @@ test("Contributors and Unique visitors require an active Apps Script administrat
 
 test("visitor stats can refresh in place and discard results when administrator access changes",async()=>{
   const pending=deferred(), requests=[];
-  const {api,node,document}=controls({appsScript:true,connected:true,admin:true,hash:"#/settings",loadVisitorStats:async session=>{
+  const {api,node,document}=controls({neon:true,connected:true,admin:true,hash:"#/settings",loadVisitorStats:async session=>{
     requests.push(session);
     if(requests.length===1) throw new Error("Offline");
     if(requests.length===2) return {uniqueVisitors:0};
@@ -573,7 +569,7 @@ test("visitor stats can refresh in place and discard results when administrator 
 
   const reloading=refresh.fire("click");
   api.configure({managedAuthorization:{...authorization,actor:{role:"writer"}}});
-  api.refreshViewAfterDriveConnection();
+  api.refreshViewAfterConnection();
   assert.equal(panel.isConnected,false);
   pending.resolve({uniqueVisitors:300});
   await reloading;
@@ -588,7 +584,7 @@ test("the administrator roster shows full email addresses and is removed when ac
     contributors:[{id:"member",email:"member&family@example.org",role:"writer"}],
     signedInReaders:[{id:"reader",email:"reader@example.org",signedInAt:Date.now()}]
   };
-  const {api,node}=controls({appsScript:true,connected:true,admin:true,hash:"#/settings",contributorRequest:async action=>{
+  const {api,node}=controls({neon:true,connected:true,admin:true,hash:"#/settings",contributorRequest:async action=>{
     requests.push(action);
     return requests.length===1?roster:reload.promise;
   }});
@@ -607,7 +603,7 @@ test("the administrator roster shows full email addresses and is removed when ac
 
   await refresh.fire("click");
   api.configure({managedAuthorization:{...authorization,actor:{role:"writer"}}});
-  api.refreshViewAfterDriveConnection();
+  api.refreshViewAfterConnection();
   assert.equal(panel.isConnected,false);
   reload.resolve({...roster,contributors:[{id:"new",email:"new@example.org",role:"writer"}]});
   await settle();

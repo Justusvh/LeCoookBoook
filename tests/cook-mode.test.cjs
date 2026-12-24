@@ -5,16 +5,17 @@ const {test} = require("node:test");
 const {runInNewContext} = require("node:vm");
 
 const source=readFileSync(join(__dirname,"..","frontend","cookMode.js"),"utf8");
-const dependencies=["inventory.js","recipeUnits.js","forms.js"].map(file=>readFileSync(join(__dirname,"..","frontend",file),"utf8")).join("\n");
+const dependencies=["inventory.js","recipeUnits.js","recipeSchedule.js","forms.js"].map(file=>readFileSync(join(__dirname,"..","frontend",file),"utf8")).join("\n");
 
 function cooking(durations=[5,2,0],options={}) {
   const elements=new Map(),rendered=new Set(),intervals=new Map();
   const storage=new Map([["lecoookboook.settings.v1",JSON.stringify(options.settings||{})]]);
-  let intervalId=0,exits=0,markup="";
+  const documentEvents=new Map(),confirmations=[],toasts=[];
+  let intervalId=0,exits=0,markup="",now=1000;
   function node(tagName="div",attributes={},text="") {
     const listeners=new Map(),classes=new Set();
     return {
-      tagName:tagName.toUpperCase(),dataset:{},textContent:text,disabled:false,
+      tagName:tagName.toUpperCase(),dataset:{},textContent:text,disabled:false,hidden:false,
       setAttribute:(name,value)=>{attributes[name]=String(value);},
       getAttribute:name=>attributes[name]??null,
       classList:{toggle(name,force){if(force) classes.add(name);else classes.delete(name);}},
@@ -24,7 +25,7 @@ function cooking(durations=[5,2,0],options={}) {
         listeners.get(type).push(listener);
       },
       fire(type,event={}) {for(const listener of listeners.get(type)||[]) listener({target:this,...event});},
-      click(){if(!this.disabled) this.fire("click");},
+      click(){if(!this.disabled&&!this.hidden) this.fire("click");},
       remove(){for(const id of rendered) elements.delete(id);rendered.clear();}
     };
   }
@@ -42,11 +43,16 @@ function cooking(durations=[5,2,0],options={}) {
   const document={
     documentElement:{},
     getElementById:id=>elements.get(id)??null,
-    querySelector:selector=>selector===".prep-checklist"?elements.get("prep-checklist")??null:null
+    querySelector:selector=>selector===".prep-checklist"?elements.get("prep-checklist")??null:null,
+    addEventListener(type,listener){documentEvents.set(type,listener);},
+    removeEventListener(type,listener){if(documentEvents.get(type)===listener) documentEvents.delete(type);}
   };
   const {CookMode:api,Inventory}=runInNewContext(dependencies+"\n"+source+"\n({CookMode,Inventory});",{
     document,navigator:{userActivation:{isActive:false},...options.navigator},
+    Date:class extends Date {static now(){return now;}},
     AudioContext:options.AudioContext,
+    App:{toast:message=>toasts.push(message)},
+    confirm(message){confirmations.push(message);return options.confirm?.(message)??true;},
     localStorage:{getItem:key=>storage.get(key)??null,setItem:(key,value)=>storage.set(key,value)},
     setInterval(callback,delay){assert.equal(delay,1000);intervals.set(++intervalId,callback);return intervalId;},
     clearInterval:id=>intervals.delete(id)
@@ -55,13 +61,19 @@ function cooking(durations=[5,2,0],options={}) {
   api.open(recipe,()=>{exits++;});
   function element(id){const value=elements.get(id);assert.ok(value,`Expected #${id} to be rendered`);return value;}
   return {
-    api,recipe,intervals,element,
+    api,recipe,intervals,element,confirmations,documentEvents,toasts,
     get html(){return markup;},
     history:()=>Array.from(Inventory.getCookedHistory()),
     reopen:nextRecipe=>api.open(nextRecipe,()=>{exits++;}),
     click:id=>element(id).click(),
     text:()=>element("timer-text").textContent,
-    tick(seconds=1){for(let second=0;second<seconds;second++) for(const callback of [...intervals.values()]) callback();},
+    tick(seconds=1){
+      for(let second=0;second<seconds;second++) {
+        now+=1000;
+        for(const callback of [...intervals.values()]) callback();
+      }
+    },
+    returnAfter(seconds){now+=seconds*1000;documentEvents.get("visibilitychange")?.();},
     get exits(){return exits;}
   };
 }
@@ -146,7 +158,7 @@ test("cooking prep retains section order and source indices while omitting group
   const session=cooking([],{recipe});
   assert.deepEqual([...session.html.matchAll(/class="prep-section-heading"><h3>(.*?)<\/h3>/g)].map(match=>match[1]),["Sauce","Rice","Sauce"]);
   assert.deepEqual([...session.html.matchAll(/data-prep-item="(\d+)"/g)].map(match=>match[1]),["1","2","3"]);
-  assert.match(session.html,/Advance prep required/);
+  assert.match(session.html,/Start ahead/);
   assert.match(session.html,/Marinate &lt;<span class="time-mention">overnight<\/span>&gt; below <span class="temperature-mention">4°C<\/span>/);
   assert.doesNotMatch(session.html,/Chicken|Marinade/);
   session.element("prep-checklist").fire("change",{target:{dataset:{prepItem:"3"},checked:true}});
@@ -720,4 +732,186 @@ test("exiting cooking clears the active countdown",()=>{
   assert.equal(session.exits,1);
   assert.throws(()=>session.element("cooking-overlay"),/Expected #cooking-overlay/);
   session.tick(10);
+});
+
+function pastaSession(options={}) {
+  const steps=[
+    {id:"setup",action:"Set out the saucepan and skillet.",duration_seconds:0},
+    {id:"boil",action:"Boil the pasta.",timing:"hands-off",duration_seconds:600},
+    {id:"drain",action:"Check and drain the pasta.",duration_seconds:0},
+    {id:"fry",action:"Fry the onions.",duration_seconds:120,after:["setup"],
+      meanwhile:{step_id:"boil",minimum_seconds:240}},
+    {id:"combine",action:"Toss the onions and pasta.",duration_seconds:0,after:["drain","fry"]}
+  ];
+  const session=cooking([],{...options,recipe:{schema_version:5,cook_time:16,steps,...options.recipe}});
+  session.click("cook-next");
+  session.click("cook-next");
+  return session;
+}
+
+test("Meanwhile leaves the pasta timer running while onions cook and assembly waits for both paths",()=>{
+  const session=pastaSession();
+  assert.equal(session.element("cook-meanwhile").hidden,true);
+  session.click("timer-toggle");
+  assert.match(session.element("cook-meanwhile-step").textContent,/Step 4 · Fry the onions/);
+  session.tick(10);
+  session.click("cook-meanwhile");
+  assert.equal(session.element("cook-step-heading").focused,true);
+  assert.match(session.html,/Fry the onions/);
+  assert.equal(session.element("cook-meanwhile").hidden,true);
+  assert.equal(session.element("cook-timer-value-2").textContent,"09:50");
+  session.click("timer-toggle");
+  session.tick(120);
+  assert.equal(session.text(),"00:00");
+  assert.equal(session.element("timer-alarm-stop").hidden,false);
+  assert.equal(session.element("cook-timer-value-2").textContent,"07:50");
+  assert.match(session.element("cook-timer-announcement").textContent,/step 4/);
+  session.click("cook-next");
+  assert.match(session.html,/Boil the pasta/);
+  assert.equal(session.text(),"07:50");
+  assert.equal(session.element("cook-meanwhile").hidden,true);
+  assert.deepEqual(session.history(),[]);
+  session.returnAfter(470);
+  assert.equal(session.text(),"00:00");
+  assert.equal(session.element("cook-next").textContent,"Check and complete");
+  session.click("cook-next");
+  assert.match(session.html,/Check and drain the pasta/);
+  session.click("cook-next");
+  assert.match(session.html,/Toss the onions and pasta/);
+  session.click("cook-next");
+  assert.deepEqual(session.history(),["pasta"]);
+  assert.deepEqual(session.toasts,["Recipe marked as cooked!"]);
+  assert.equal(session.exits,1);
+});
+
+test("an overrun leaves the cook in control and puts an urgent untimed follow-up before the interrupted side step",()=>{
+  const session=pastaSession();
+  session.click("timer-toggle");
+  session.click("cook-meanwhile");
+  session.click("timer-toggle");
+  for(let i=0;i<9;i++) session.click("timer-plus");
+  session.returnAfter(605);
+  assert.match(session.html,/Fry the onions/);
+  assert.equal(session.text(),"00:55");
+  assert.equal(session.element("cook-timer-value-2").textContent,"Timer finished");
+  session.click("cook-timer-return-2");
+  assert.equal(session.element("timer-alarm-stop").hidden,false);
+  assert.equal(session.element("cook-timer-value-4").textContent,"00:55");
+  session.click("cook-next");
+  assert.match(session.html,/<h2[^>]+>Check and drain the pasta/);
+  session.tick(5);
+  session.click("cook-next");
+  assert.match(session.html,/<h2[^>]+>Fry the onions/);
+  assert.equal(session.text(),"00:50");
+  session.tick(50);
+  session.click("cook-next");
+  assert.match(session.html,/<h2[^>]+>Toss the onions and pasta/);
+  assert.deepEqual(session.confirmations,[]);
+});
+
+test("a short remaining window hides Meanwhile and still allows doing the recipe in written order",()=>{
+  const session=pastaSession({confirm:()=>false});
+  session.click("timer-toggle");
+  session.returnAfter(359);
+  assert.equal(session.element("cook-meanwhile").hidden,false);
+  session.tick(2);
+  assert.equal(session.element("cook-meanwhile").hidden,true);
+  session.click("cook-next");
+  assert.deepEqual(session.confirmations,["Complete this step and stop its timer?"]);
+  assert.match(session.html,/<h2[^>]+>Boil the pasta/);
+  session.returnAfter(239);
+  session.click("cook-next");
+  assert.match(session.html,/<h2[^>]+>Check and drain the pasta/);
+  session.click("cook-next");
+  assert.match(session.html,/<h2[^>]+>Fry the onions/);
+  session.click("cook-next");
+  assert.match(session.html,/<h2[^>]+>Toss the onions and pasta/);
+});
+
+test("a side step is withheld until its prepared component is ready",()=>{
+  const session=pastaSession({recipe:{steps:[
+    {id:"setup",action:"Set up the pans.",duration_seconds:0},
+    {id:"boil",action:"Boil the pasta.",timing:"hands-off",duration_seconds:600},
+    {id:"chop",action:"Chop the onions.",duration_seconds:0,after:["setup"],produces:{id:"chopped",name:"Chopped onions"},
+      meanwhile:{step_id:"boil",minimum_seconds:420}},
+    {id:"fry",action:"Fry the onions.",duration_seconds:120,after:["setup"],prepared_ids:["chopped"],
+      meanwhile:{step_id:"boil",minimum_seconds:240}}
+  ]}});
+  session.click("timer-toggle");
+  assert.match(session.element("cook-meanwhile-step").textContent,/Chop the onions/);
+  session.returnAfter(181);
+  assert.equal(session.element("cook-meanwhile").hidden,true);
+  session.click("timer-plus");
+  session.click("cook-meanwhile");
+  assert.match(session.html,/<h2[^>]+>Chop the onions/);
+  session.click("cook-next");
+  assert.match(session.element("cook-meanwhile-step").textContent,/Fry the onions/);
+  session.click("cook-meanwhile");
+  assert.match(session.html,/<h2[^>]+>Fry the onions/);
+});
+
+test("timer expiries are reconciled on return and silencing one alarm leaves the other pending",()=>{
+  const audio=timerAudio();
+  const session=pastaSession(audio);
+  session.click("timer-toggle");
+  session.click("cook-meanwhile");
+  session.click("timer-toggle");
+  session.returnAfter(660);
+  assert.equal(session.intervals.size,0);
+  assert.match(session.element("cook-timer-announcement").textContent,/step 2.*step 4/);
+  assert.deepEqual(audio.calls,["open","resume","play"]);
+  session.click("cook-timer-dismiss-2");
+  assert.equal(session.element("cook-timer-dismiss-2").hidden,true);
+  assert.equal(session.element("timer-alarm-stop").hidden,false);
+  assert.deepEqual(audio.calls,["open","resume","play"]);
+  session.click("timer-alarm-stop");
+  assert.deepEqual(audio.calls,["open","resume","play","stop","disconnect"]);
+  session.click("cook-timer-return-2");
+  assert.equal(session.text(),"00:00");
+  assert.equal(session.element("timer-alarm-stop").hidden,true);
+});
+
+test("reviewing prep preserves the timers and leaving with running timers is explicit",()=>{
+  const session=pastaSession({confirm:()=>false});
+  session.click("timer-toggle");
+  session.click("cook-meanwhile");
+  session.click("timer-toggle");
+  session.click("cook-back");
+  session.click("cook-back");
+  assert.match(session.html,/Prepare ingredients/);
+  assert.equal(session.element("cook-timers").hidden,false);
+  session.click("cook-close");
+  assert.deepEqual(session.confirmations,["Exit coooking and stop the active timers?"]);
+  assert.equal(session.exits,0);
+  session.click("cook-next");
+  assert.match(session.html,/<h2[^>]+>Fry the onions/);
+  session.api.close();
+  assert.equal(session.intervals.size,0);
+  assert.equal(session.documentEvents.size,0);
+});
+
+test("an advance wait is a separate manual checkpoint without a countdown",()=>{
+  const session=cooking([],{recipe:{
+    schema_version:5,cook_time:25,advance_prep:true,advance_prep_note:"Marinate overnight.",steps:[
+      {id:"wait",action:"Leave the meat in the fridge overnight.",timing:"advance-wait",duration_seconds:0},
+      {id:"roast",action:"Roast the meat.",duration_seconds:1500}
+    ]
+  }});
+  session.click("cook-next");
+  assert.match(session.html,/Continue when this advance wait is complete/);
+  assert.doesNotMatch(session.html,/id="timer-toggle"/);
+  assert.equal(session.element("cook-next").textContent,"Wait complete");
+  session.click("cook-next");
+  assert.equal(session.text(),"25:00");
+});
+
+test("a safe integer timer duration remains running without overflowing its deadline",()=>{
+  const session=cooking([],{recipe:{schema_version:5,cook_time:15,steps:[
+    {id:"boil",action:"Boil the pasta.",timing:"hands-off",duration_seconds:Number.MAX_SAFE_INTEGER}
+  ]}});
+  session.click("cook-next");
+  session.click("timer-toggle");
+  session.returnAfter(60);
+  assert.equal(session.intervals.size,1);
+  assert.equal(session.element("timer-action").textContent,"Pause");
 });

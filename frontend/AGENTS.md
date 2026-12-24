@@ -9,10 +9,10 @@
 | Shopping and cooking | [shoppingList.js](shoppingList.js) handles the shopping checklist. [cookMode.js](cookMode.js) handles the step view, timers, and wake lock. |
 | Preferences and settings | [inventory.js](inventory.js) stores preferences, favourites, and cooking history in the browser. [cookbookSettings.js](cookbookSettings.js) normalizes shared categories and meat colors. |
 | Recipes and service requests | [recipeService.js](recipeService.js) handles recipe data and persistence. [cookbookConnection.js](cookbookConnection.js) handles server sign-in, API calls, and public catalog caching and synchronization. |
-| Public configuration and direct Drive sign-in | [config.js](config.js) holds service URLs and appearance defaults. [driveOAuthCache.js](driveOAuthCache.js) handles the browser token cache for direct Drive. |
+| Public configuration | [config.js](config.js) holds the Neon URL, appearance defaults, privacy policy URL, and optional legacy guest favourites scope. |
 | Installation and build information | [appInstall.js](appInstall.js), [versionBadge.js](versionBadge.js), [devRefresh.js](devRefresh.js) |
 
-The production Pages build injects `neonBackendUrl` into its staged copy of `config.js`. With server URLs unset, a local preview offers browser storage and direct Drive. See the [Neon guide](../docs/neon.md) for the production API and storage and the [Apps Script folder guide](../apps-script/AGENTS.md) for the Drive fallback. The [Neon store](../neon/store.mjs) and [older managed Drive backend](../backend/catalog.mjs) also import `cookbookSettings.js`.
+The production Pages build injects `neonBackendUrl` into its staged copy of `config.js`. With the URL unset, the app uses browser storage. `legacyGuestFavouritesScope` keeps existing signed-out hearts under the same browser key when the build supplies it. The [Neon store](../neon/store.mjs) also imports `cookbookSettings.js`. Use the preserved Drive revision for fallback builds. [Neon guide](../docs/neon.md) · [Drive fallback](../docs/apps-script.md)
 
 Preserve independent public catalog loading and session restoration. See the [development guide](../docs/development.md#recipe-and-preference-behavior) for expected recipe behavior and the [test map](../tests/AGENTS.md) for regression coverage.
 

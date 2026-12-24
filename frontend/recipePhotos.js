@@ -11,15 +11,15 @@ const RecipePhotos = (() => {
     return "";
   }
 
-  function source(recipeId, path) {
+  function source(path) {
     if (typeof path !== "string") return "";
     if (/^data:image\/(?:png|jpeg|gif|webp|avif);base64,/i.test(path)) return path;
-    return imageURL(path) || RecipeService.imageSource(recipeId, path);
+    return imageURL(path);
   }
 
   function cover(recipe) {
     for (const path of recipe.image_paths || []) {
-      const src = source(recipe.id, path);
+      const src = source(path);
       if (src) return src;
     }
     return "";
@@ -27,55 +27,6 @@ const RecipePhotos = (() => {
 
   function thumbnail(recipe) {
     return typeof recipe.coverThumbnail === "string" ? imageURL(recipe.coverThumbnail) || "" : "";
-  }
-
-  function deferredCover(recipe) {
-    for (const path of recipe.image_paths || []) {
-      if (source(recipe.id,path)) return "";
-      if (RecipeService.canLoadRecipeImage(recipe.id,path)) return path;
-    }
-    return "";
-  }
-
-  let photoObserver;
-  let activePhotos = 0;
-  const queuedPhotos = [];
-
-  function loadArtwork() {
-    while (activePhotos < 4 && queuedPhotos.length) {
-      const fallback = queuedPhotos.shift();
-      if (!fallback.isConnected) continue;
-      const {photoRecipe,photoPath,photoAlt} = fallback.dataset;
-      activePhotos++;
-      void RecipeService.loadRecipeImage(photoRecipe,photoPath).then(src => {
-        if (!src || !fallback.isConnected) return;
-        const image = document.createElement("img");
-        image.alt = photoAlt;
-        image.addEventListener("load", () => fallback.replaceWith(image), {once:true});
-        image.src = src;
-      }).finally(() => {
-        activePhotos--;
-        loadArtwork();
-      });
-    }
-  }
-
-  function bindArtwork(root) {
-    photoObserver?.disconnect();
-    for (const fallback of root.querySelectorAll("[data-photo-path]")) {
-      if (fallback.hasAttribute("data-lazy-photo") && "IntersectionObserver" in window) {
-        photoObserver ||= new IntersectionObserver(entries => {
-          for (const {target,isIntersecting} of entries) {
-            if (!isIntersecting) continue;
-            photoObserver.unobserve(target);
-            queuedPhotos.push(target);
-          }
-          loadArtwork();
-        }, {rootMargin:"180px"});
-        photoObserver.observe(fallback);
-      } else queuedPhotos.unshift(fallback);
-    }
-    loadArtwork();
   }
 
   function render(fileId, {camera = false} = {}) {
@@ -287,7 +238,7 @@ const RecipePhotos = (() => {
         const fallback = document.createElement("span");
         fallback.className = "photo-preview-unavailable";
         fallback.textContent = "Preview unavailable";
-        const src = source(recipe?.id, path);
+        const src = source(path);
         image.hidden = !src;
         fallback.hidden = Boolean(src);
         image.addEventListener("error", () => {
@@ -295,14 +246,6 @@ const RecipePhotos = (() => {
           fallback.hidden = false;
         });
         if (src) image.src = src;
-        else if (RecipeService.canLoadRecipeImage(recipe?.id,path)) {
-          void RecipeService.loadRecipeImage(recipe.id,path).then(loaded => {
-            if (!loaded || !row.isConnected) return;
-            image.hidden = false;
-            fallback.hidden = true;
-            image.src = loaded;
-          });
-        }
         const remove = document.createElement("button");
         remove.type = "button";
         remove.className = "icon-button photo-remove";
@@ -413,5 +356,5 @@ const RecipePhotos = (() => {
     };
   }
 
-  return {render, bind, cover, thumbnail, deferredCover, bindArtwork};
+  return {render, bind, cover, thumbnail};
 })();

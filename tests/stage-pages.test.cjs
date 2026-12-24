@@ -24,7 +24,7 @@ function config(root) {
   return context.window.LECOOOKBOOOK_CONFIG;
 }
 
-test("the Pages CLI includes local entry points and copies the production config byte for byte", t => {
+test("the Pages CLI stages browser-only preview assets and preserves default configuration", t => {
   const output = join(fixture(t), "site");
   const result = spawnSync(process.execPath, [join(root, "scripts", "stage-pages.cjs"), output], {encoding:"utf8"});
   assert.equal(result.status, 0, result.stderr);
@@ -66,7 +66,9 @@ test("the Pages CLI includes local entry points and copies the production config
   }
   assert.match(html, /<link\b(?=[^>]*\brel="apple-touch-icon")[^>]*\bhref="assets\/apple-touch-icon\.png"/);
   assert.ok(existsSync(join(output, "vendor", "emoji-picker-element-data-1.9.0", "en.json")));
-  for (const file of ["apps-script", "backend", ".env", ".github", "docs", "tests"]) assert.equal(existsSync(join(output, file)), false);
+  for (const file of ["frontend/driveOAuthCache.js", "apps-script", "backend", ".env", ".github", "docs", "tests"]) {
+    assert.equal(existsSync(join(output, file)), false, `published ${file}`);
+  }
 });
 
 test("preview changes only the staged config and excludes unlisted files from public directories", t => {
@@ -132,48 +134,41 @@ test("loopback is supported and invalid configuration and reused outputs are rej
   assert.equal(existsSync(invalid), false);
 });
 
-test("the Apps Script rollback build configures its endpoint without staging recipes or direct Drive configuration", t => {
-  const folder = fixture(t);
-  const appsScriptURL = "https://script.google.com/macros/s/test-deployment/exec";
-  const output = stagePages({output:join(folder, "site"), appsScriptURL});
-  const settings = config(output);
-  assert.equal(settings.appsScriptUrl, appsScriptURL);
-  assert.equal(existsSync(join(output, "public-cookbook")), false);
-  for (const field of ["googleAuthBackendUrl", "googleDriveFolderId", "googleOAuthClientId", "googleOAuthRedirectUri"]) {
-    assert.equal(settings[field], "");
-  }
-  assert.throws(() => stagePages({output:join(folder, "developer"), appsScriptURL:appsScriptURL.replace("/exec", "/dev")}), /ending in \/exec/);
-});
-
-test("the Neon preview uses only the configured Neon backend", t => {
+test("the Neon build publishes only Neon connection configuration", t => {
   const folder = fixture(t);
   const output = stagePages({output:join(folder,"neon"),neonBackendURL:"https://preview.example.com/"});
   const settings = config(output);
   assert.equal(settings.neonBackendUrl,"https://preview.example.com");
-  for (const field of ["appsScriptUrl","googleAuthBackendUrl","googleDriveFolderId","googleOAuthClientId","googleOAuthRedirectUri"]) {
-    assert.equal(settings[field],"");
+  assert.deepEqual(Object.keys(settings).sort(),
+    ["appBackgroundFile", "legacyGuestFavouritesScope", "neonBackendUrl", "privacyPolicyUrl"]);
+  const html = readFileSync(join(output, "index.html"), "utf8");
+  assert.doesNotMatch(html, /driveOAuthCache/);
+  assert.equal(existsSync(join(output, "frontend", "driveOAuthCache.js")), false);
+  for (const flag of ["--apps-script-url", "--backend-origin"]) {
+    const retiredOutput = join(folder, "retired");
+    const result = spawnSync(process.execPath, [join(root, "scripts", "stage-pages.cjs"), retiredOutput, flag,
+      "https://not-production.example.com"], {encoding:"utf8"});
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /Unknown option/);
+    assert.equal(existsSync(retiredOutput), false);
   }
-  assert.throws(()=>stagePages({output:join(folder,"mixed"),neonBackendURL:"https://preview.example.com",
-    appsScriptURL:"https://script.google.com/macros/s/test-deployment/exec"}),/one cookbook service/);
 });
 
 test("the Pages CLI keeps the previous Apps Script URL as a local favourite scope only", t => {
   const folder=fixture(t);
   const out=join(folder,"cutover");
-  const previousAppsScriptURL="https://script.google.com/macros/s/test-deployment/exec";
+  const legacyGuestFavouritesScope="https://script.google.com/macros/s/test-deployment/exec";
   const neonBackendURL="https://cookbook-api.neon.example";
   const result=spawnSync(process.execPath,[join(root,"scripts","stage-pages.cjs"),out,
-    "--neon-backend-url",neonBackendURL,"--previous-apps-script-url",previousAppsScriptURL],{encoding:"utf8"});
+    "--neon-backend-url",neonBackendURL,"--legacy-guest-favourites-scope",legacyGuestFavouritesScope],{encoding:"utf8"});
   assert.equal(result.status,0,result.stderr);
-  assert.equal(config(out).previousAppsScript,previousAppsScriptURL);
-  assert.equal(config(out).appsScriptUrl,"");
+  assert.equal(config(out).legacyGuestFavouritesScope,legacyGuestFavouritesScope);
   assert.equal(config(out).neonBackendUrl,neonBackendURL);
-  assert.throws(()=>stagePages({output:join(folder,"no-neon"),previousAppsScriptURL}),/requires a Neon backend/);
+  assert.throws(()=>stagePages({output:join(folder,"no-neon"),legacyGuestFavouritesScope}),/requires a Neon backend/);
   assert.throws(()=>stagePages({output:join(folder,"invalid"),neonBackendURL,
-    previousAppsScriptURL:previousAppsScriptURL.replace("/exec","/dev")}),/ending in \/exec/);
+    legacyGuestFavouritesScope:legacyGuestFavouritesScope.replace("/exec","/dev")}),/ending in \/exec/);
 
-  const rollback=stagePages({root:out,output:join(folder,"rollback"),appsScriptURL:previousAppsScriptURL});
-  assert.equal(config(rollback).previousAppsScript,"");
-  assert.equal(config(rollback).neonBackendUrl,"");
-  assert.equal(config(rollback).appsScriptUrl,previousAppsScriptURL);
+  const preview=stagePages({root:out,output:join(folder,"preview"),neonBackendURL:"http://localhost:8000/"});
+  assert.equal(config(preview).legacyGuestFavouritesScope,"");
+  assert.equal(config(preview).neonBackendUrl,"http://localhost:8000");
 });

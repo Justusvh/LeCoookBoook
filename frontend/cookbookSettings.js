@@ -13,8 +13,8 @@ const CookbookSettings = (() => {
   const nameKey = value => value.normalize("NFKC").toLocaleLowerCase("en");
   function cacheKey() {
     const config = typeof window !== "undefined" ? window.LECOOOKBOOOK_CONFIG : null;
-    const folder = (!config?.appsScriptUrl && config?.neonBackendUrl) || config?.googleDriveFolderId;
-    return `${CACHE_KEY}.${encodeURIComponent(typeof folder === "string" && folder.trim() ? folder.trim() : "local")}`;
+    const origin = config?.neonBackendUrl?.trim();
+    return `${CACHE_KEY}.${encodeURIComponent(origin || "local")}`;
   }
   function cleanCategory(value) {
     if(typeof value !== "string") throw new TypeError("Category names must be text.");

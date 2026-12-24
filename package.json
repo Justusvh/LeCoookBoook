@@ -14,5 +14,8 @@
     "@neon/config": "1.19.0",
     "pg": "8.23.1",
     "sharp": "0.35.6"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "0.3.15"
   }
 }

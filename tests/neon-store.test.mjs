@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import {createHash} from "node:crypto";
 import {readFile} from "node:fs/promises";
 import test from "node:test";
+import {PGlite} from "@electric-sql/pglite";
 import {createNeonStore} from "../neon/store.mjs";
 
 test("private import checks drafts and identity records before database writes", async () => {
@@ -23,12 +24,7 @@ test("private import checks drafts and identity records before database writes",
   }), {status:400, reason:"duplicateImportPreferences"});
 });
 
-// Set COOKBOOK_PGLITE_MODULE to a local @electric-sql/pglite module or file URL to run the SQL test.
-const postgresModule = process.env.COOKBOOK_PGLITE_MODULE;
-test("public catalog bootstraps a bounded snapshot and keeps batch revisions consistent", {
-  skip: !postgresModule && "Requires an opt-in PGlite module"
-}, async () => {
-  const {PGlite} = await import(postgresModule);
+test("public catalog bootstraps a bounded snapshot and keeps batch revisions consistent", async () => {
   const db = new PGlite();
   const store = createNeonStore(db);
   try {
@@ -77,10 +73,7 @@ test("public catalog bootstraps a bounded snapshot and keeps batch revisions con
   }
 });
 
-test("catalog deltas use a migration floor, preserve deletes, and send rating-only changes", {
-  skip: !postgresModule && "Requires an opt-in PGlite module"
-}, async () => {
-  const {PGlite} = await import(postgresModule);
+test("catalog deltas use a migration floor, preserve deletes, and send rating-only changes", async () => {
   const db = new PGlite();
   const query = (statement, values) => db.query(statement, values);
   const store = createNeonStore({query, connect:async () => ({query, release(){}})});
@@ -127,10 +120,7 @@ test("catalog deltas use a migration floor, preserve deletes, and send rating-on
   }
 });
 
-test("Neon versions ratings separately from editable content and makes recipe writes replayable", {
-  skip: !postgresModule && "Requires an opt-in PGlite module"
-}, async () => {
-  const {PGlite} = await import(postgresModule);
+test("Neon versions ratings separately from editable content and makes recipe writes replayable", async () => {
   const db = new PGlite();
   const statements = [];
   const query = (statement, values) => {
@@ -194,10 +184,57 @@ test("Neon versions ratings separately from editable content and makes recipe wr
   }
 });
 
-test("private Drive import preserves preferences, visitor IDs, and verified edit permissions", {
-  skip: !postgresModule && "Requires an opt-in PGlite module"
-}, async () => {
-  const {PGlite} = await import(postgresModule);
+test("Neon saves, edits and publishes a recipe's Meanwhile schedule and advance prep", async () => {
+  const db = new PGlite();
+  const query = (statement, values) => db.query(statement, values);
+  const store = createNeonStore({query, connect:async () => ({query, release(){}})});
+  const admin = {sub:"admin", email:"admin@example.com", role:"admin", authoritative:true};
+  const recipe = {
+    id:"marinated-pasta", title:"Marinated pasta topping", schema_version:5, cook_time:20,
+    advance_prep:true, advance_prep_note:"Marinate the topping for 24 hours.",
+    steps:[
+      {id:"marinate", action:"Marinate the topping for 24 hours.", timing:"advance-wait", duration_seconds:0},
+      {id:"boil", action:"Boil the pasta for 10 minutes.", timing:"hands-off", duration_seconds:600},
+      {id:"drain", action:"Check and drain the pasta.", duration_seconds:0},
+      {id:"fry", action:"Fry the topping for 2 minutes.", duration_seconds:120, after:["marinate"],
+        meanwhile:{step_id:"boil", minimum_seconds:240}, produces:{id:"topping", name:"Fried topping"}},
+      {id:"plate", action:"Serve with the fried topping.", duration_seconds:0, after:["drain"], prepared_ids:["topping"]}
+    ]
+  };
+  try {
+    await db.exec(await readFile(new URL("../neon/schema.sql", import.meta.url), "utf8"));
+    const {recipe:created} = await store.createRecipe(admin, recipe);
+    assert.deepEqual(created.steps, recipe.steps);
+
+    const changed = structuredClone(created);
+    changed.cook_time = 22;
+    changed.steps[3].meanwhile.minimum_seconds = 300;
+    const {recipe:updated} = await store.updateRecipe(admin, recipe.id, changed);
+    const {revision} = await store.manifest();
+    const {recipes:[published]} = await store.batch({revision, ids:[recipe.id]});
+    assert.deepEqual(published.steps, changed.steps);
+    assert.equal(published.cook_time, 22);
+    assert.equal(published.advance_prep_note, recipe.advance_prep_note);
+
+    const blocked = structuredClone(updated);
+    blocked.steps[3].after = ["boil"];
+    await assert.rejects(() => store.updateRecipe(admin, recipe.id, blocked),
+      {status:400, reason:"invalidRecipe", message:/depends on the hands-off wait finishing/});
+    blocked.steps[2].after = [];
+    blocked.steps[3].after = ["drain"];
+    await assert.rejects(() => store.updateRecipe(admin, recipe.id, blocked),
+      {status:400, reason:"invalidRecipe", message:/cannot run before or during this hands-off wait/});
+    await assert.rejects(() => store.updateRecipe(admin, recipe.id, {...updated, cook_time:1}),
+      {status:400, reason:"invalidRecipe", message:/cover the longest step countdown/});
+    await assert.rejects(() => store.updateRecipe(admin, recipe.id, {...updated, schema_version:4}),
+      {status:400, reason:"invalidRecipe"});
+    assert.deepEqual(await store.manifest(revision), {revision, unchanged:true});
+  } finally {
+    await db.close();
+  }
+});
+
+test("private Drive import preserves preferences, visitor IDs, and verified edit permissions", async () => {
   const db = new PGlite();
   const query = async (statement, values) => {
     const result = await db.query(statement, values);

@@ -53,13 +53,13 @@ The final request should return `unchanged: true` if the catalog stays at the sa
 
 ## Drive migration and rollback
 
-Keep the Drive deployment and rollback branch available. In a Neon build, `previousAppsScript` in the staged browser config identifies the previous local storage scope for signed-out favourites.
+Keep the Drive deployment and rollback branch available. On `main`, Pages serves the Neon frontend. Its `legacyGuestFavouritesScope` retains the Apps Script URL solely as the existing browser storage key component for signed-out favourites.
 
-The [Drive importer](../neon/import-public.mjs) discovers its source from `appsScriptUrl` in the production Pages config. That field is populated while Pages serves Drive. While Neon serves production, the importer exits without a source. The public import copies recipes, published photos, aggregate ratings, and public settings. Use `--dry-run` to inspect counts without writing. Repeated public imports skip existing recipe IDs unless `--replace` is set. The importer checks that the source revision stays consistent before publishing rows.
+The historical [Drive importer](../neon/import-public.mjs) requires an active Drive Pages release. It discovers its source from `appsScriptUrl` in the production Pages config and exits when Neon serves production. The public import copies recipes, published photos, aggregate ratings, and public settings. Use `--dry-run` to inspect counts without writing. Repeated public imports skip existing recipe IDs unless `--replace` is set. The importer checks that the source revision stays consistent before publishing rows.
 
 For an authorized Drive-to-Neon cutover, prepare images with `neon/import-public.mjs --prepare-photos --photo-cache <local-file>`. Pause Drive recipe and account changes with `COOKBOOK_CUTOVER_READ_ONLY=true` on an Apps Script deployment that includes the write guard. The public catalog and image endpoints remain available. Add [export-private.gs](../neon/export-private.gs) temporarily in the Apps Script editor and run `exportCookbookForNeon` as the private contributions folder owner. Pass the private archive to `neon/import-public.mjs --owner-export <private-file> --photo-cache <local-file>` with the target Neon branch's environment. Keep the archive private. Resolve pending approval drafts before importing. The owner import preserves recorded ownership, individual ratings, and preferences, including preferences for accounts outside the current contributor roster. Check the published source version before enabling Neon writes. Users sign in again on Neon.
 
-Leave Drive edits paused after switching to Neon so old browser tabs cannot keep saving there. For an authorized rollback, follow the [Apps Script rollout guide](apps-script.md#switch-pages-back-to-drive) and serve Pages from a release whose workflow selects Drive. Reconcile all writes made since the original cutover before resuming Drive edits.
+Leave Drive edits paused after switching to Neon so old browser tabs cannot keep saving there. For an authorized rollback, serve Pages from the approved Drive recovery revision. Reconcile all writes made since the original cutover before resuming Drive edits. [Apps Script rollout guide](apps-script.md#switch-pages-back-to-drive)
 
 ## Where work happens
 

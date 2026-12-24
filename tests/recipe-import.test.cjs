@@ -4,7 +4,7 @@ const {join} = require("node:path");
 const {test} = require("node:test");
 const {runInNewContext} = require("node:vm");
 
-const source=["inventory.js","cookbookSettings.js","forms.js","recipeImport.js"].map(file=>readFileSync(join(__dirname,"..","frontend",file),"utf8")).join("\n");
+const source=["inventory.js","cookbookSettings.js","recipeSchedule.js","forms.js","recipeImport.js"].map(file=>readFileSync(join(__dirname,"..","frontend",file),"utf8")).join("\n");
 
 function importer(settings={}) {
   const storage=new Map();
@@ -160,8 +160,8 @@ test("the prompt uses cuisine and imports accept both cuisine and the legacy ori
   const prompt=api.getPrompt();
   assert.match(prompt,/- cuisine: the full English name/);
   const example=JSON.parse(/Example:\s*\n\x60{3}json\n([\s\S]*?)\n\x60{3}/.exec(prompt)[1]);
-  assert.equal(example.cuisine,"Mediterranean");
-  assert.equal(parse(example).origin,"Mediterranean");
+  assert.equal(example.cuisine,"Italian");
+  assert.equal(parse(example).origin,"Italian");
   assert.equal(parse(recipe()).origin,"France");
   assert.equal(parse(recipe({cuisine:"US"})).origin,"United States");
   for(const cuisine of [null,7," "]) {
@@ -239,7 +239,7 @@ test("imports use Celsius in notes and instructions without changing elapsed tim
 test("unsupported categories and schema versions fail with actionable errors",()=>{
   const {parse}=importer();
   assert.throws(()=>parse(recipe({category:"Brunch"})),/category must be one of.*Ask the cookbook owner to add a new category in Settings/);
-  for(const schema_version of [0,5,"3","4",null]) {
+  for(const schema_version of [0,6,"3","4","5",null]) {
     assert.throws(()=>parse(recipe({schema_version,category:"Dinner"})),/Unsupported schema_version/);
   }
   assert.throws(()=>parse(recipe({category:7})),/category must be a nonempty string/);
@@ -259,14 +259,14 @@ test("the copied prompt and its valid example reflect changed cookbook settings"
   const {api,settings,parse}=importer();
   settings.set({...settings.get(),categories:["Picnic"],maxPotCount:1});
   const prompt=api.getPrompt();
-  assert.match(prompt,/- schema_version: 4\./);
+  assert.match(prompt,/- schema_version: 5\./);
   assert.match(prompt,/- category: exactly one of "Picnic", "Uncategorized"/);
   assert.match(prompt,/- pot_count: a nonnegative whole number/);
   assert.doesNotMatch(prompt,/maximum pot count/);
   const example=JSON.parse(/Example:\s*\n\x60{3}json\n([\s\S]*?)\n\x60{3}/.exec(prompt)[1]);
   assert.equal(example.category,"Picnic");
   assert.equal(example.pot_count,2);
-  assert.equal(parse(example).title,"Lemon Chickpeas with Rice");
+  assert.equal(parse(example).title,"Pasta with Fried Onions");
   assert.equal(example.ingredients.find(ingredient=>ingredient.name==="Olive oil").quantity,"1 tbsp");
 });
 
@@ -306,8 +306,8 @@ test("the prompt limits ingredients and instructions to the supplied recipe",()=
   assert.match(prompt,/Preserve the ingredient's exact identity, including significant qualifiers/);
   assert.match(prompt,/Ignore suggested substitutions, variations, serving suggestions/);
   assert.match(prompt,/Never copy example ingredients, amounts, or instructions/);
-  assert.match(prompt,/Keep the recipe's ingredients and instructions in their source order/);
-  assert.match(prompt,/Keep steps in the source's execution order, even when stage labels alternate or repeat/);
+  assert.match(prompt,/Keep the ingredient rows in source order/);
+  assert.match(prompt,/Preserve the source's sequence and dependencies, even when stage labels alternate or repeat/);
   assert.match(prompt,/check every ingredient row, prep note, and step against the source/);
 });
 
@@ -339,7 +339,7 @@ test("the prompt preserves practical spoon measures for solids and liquids",()=>
   assert.match(prompt,/Do not invent spoon equivalents when the source supplies only a weight or metric volume/);
 });
 
-test("the prompt example keeps counts, metric package sizes and practical spoon measures",()=>{
+test("the prompt keeps counts, metric package sizes and practical spoon measures",()=>{
   const {api,parse}=importer();
   const prompt=api.getPrompt();
   assert.match(prompt,/Preserve useful counts such as eggs, onions, cloves, cans, and pinches/);
@@ -351,7 +351,7 @@ test("the prompt example keeps counts, metric package sizes and practical spoon 
   assert.match(prompt,/For "juice of 1\/2 lemon", use name "Lemon", quantity "1\/2"/);
   const example=JSON.parse(/Example:\s*\n\x60{3}json\n([\s\S]*?)\n\x60{3}/.exec(prompt)[1]);
   assert.doesNotThrow(()=>parse(example));
-  assert.equal(example.ingredients.find(ingredient=>ingredient.name==="Chickpeas").quantity,"1 can (400 g)");
+  assert.equal(example.ingredients.find(ingredient=>ingredient.name==="Onion").quantity,"1");
   assert.equal(example.ingredients.find(ingredient=>ingredient.name==="Olive oil").quantity,"1 tbsp");
   for(const ingredient of example.ingredients) assert.doesNotMatch(ingredient.quantity,/\b(?:cups?|oz|lb)\b/i);
 });
@@ -364,10 +364,10 @@ test("the prompt models reusable components without adding them to the ingredien
   const example=JSON.parse(/Example:\s*\n\x60{3}json\n([\s\S]*?)\n\x60{3}/.exec(prompt)[1]);
   const result=parse(example);
   const maker=result.steps.find(step=>step.produces);
-  assert.deepEqual(Array.from(maker.ingredient_ids),["olive-oil","onion","chickpeas"]);
+  assert.deepEqual(Array.from(maker.ingredient_ids),["olive-oil","onion"]);
   assert.equal(result.ingredients.some(ingredient=>ingredient.id===maker.produces.id),false);
   const consumers=result.steps.filter(step=>step.prepared_ids?.includes(maker.produces.id));
-  assert.equal(consumers.length,2);
+  assert.equal(consumers.length,1);
   assert.ok(consumers.every(step=>step.ingredient_ids.every(id=>!maker.ingredient_ids.includes(id))));
 });
 
@@ -531,22 +531,47 @@ test("advance-prep imports use strict booleans and do not silently discard timin
   assert.equal(parse(recipe({steps:[{...recipe().steps[0],section:"Day before"}]})).advance_prep,false);
 });
 
-test("imports separate a legacy advance wait from cooking time and retain confirmed totals",()=>{
+test("legacy imports preserve recorded totals and only retain an explicit advance-wait confirmation",()=>{
   const {parse}=importer();
   const legacy=recipe({advance_prep:true,advance_prep_note:"Soak for 1 day before cooking.",cook_time:1500});
-  const converted=parse(legacy);
-  assert.equal(converted.cook_time,60);
-  assert.equal(converted.advance_prep_note,legacy.advance_prep_note);
-  assert.equal(converted.cook_time_excludes_advance_wait,true);
-  assert.equal(parse({...legacy,cook_time_excludes_advance_wait:true}).cook_time,1500);
+  const imported=parse(legacy);
+  assert.equal(imported.cook_time,1500);
+  assert.equal(imported.advance_prep_note,legacy.advance_prep_note);
+  assert.equal(Object.hasOwn(imported,"cook_time_excludes_advance_wait"),false);
+  for (const confirmed of [false,true]) {
+    const result=parse({...legacy,cook_time_excludes_advance_wait:confirmed});
+    assert.equal(result.cook_time,1500);
+    assert.equal(result.cook_time_excludes_advance_wait,confirmed);
+  }
+  assert.equal(Object.hasOwn(parse(recipe({cook_time_excludes_advance_wait:true})),"cook_time_excludes_advance_wait"),false);
 });
 
-test("the schema 4 prompt describes sections, ingredient tags, Celsius and natural timing",()=>{
+test("schema 5 imports keep advance waits separate from the reviewed elapsed time",()=>{
+  const {parse}=importer();
+  for (const [wait,cook_time] of [["24 hours",120],["3 days",30]]) {
+    const note=`Marinate for ${wait} before cooking.`;
+    const steps=[
+      {id:"prepare-marinade",action:"Mix the marinade.",ingredient_ids:[],duration_seconds:0},
+      {id:"marinate",action:note,ingredient_ids:["mushrooms"],duration_seconds:0,timing:"advance-wait"},
+      {id:"cook",action:"Cook the mushrooms.",ingredient_ids:["mushrooms"],duration_seconds:0}
+    ];
+    const data=recipe({schema_version:5,cook_time,advance_prep:true,advance_prep_note:note,steps});
+    const result=parse(data);
+    assert.equal(result.cook_time,cook_time);
+    assert.deepEqual(JSON.parse(JSON.stringify(result.steps)),steps);
+    assert.equal(Object.hasOwn(result,"cook_time_excludes_advance_wait"),false);
+    assert.throws(()=>parse({...data,cook_time:undefined}),/cook_time must be a whole number 1 or greater/);
+    assert.throws(()=>parse({...data,advance_prep_note:undefined}),/Start ahead note for the advance wait/);
+    assert.throws(()=>parse({...data,steps:[steps[0],{...steps[1],duration_seconds:86400},steps[2]]}),/leave its timer at zero/);
+  }
+});
+
+test("the schema 5 prompt describes sections, ingredient tags, Celsius and natural timing",()=>{
   const {api,parse}=importer();
   const prompt=api.getPrompt();
   assert.match(prompt,/- advance_prep: a boolean/);
   assert.match(prompt,/- advance_prep_note: optional string/);
-  assert.match(prompt,/- cook_time_excludes_advance_wait: set true with advance_prep true/);
+  assert.doesNotMatch(prompt,/cook_time_excludes_advance_wait/);
   assert.match(prompt,/A section title alone does not imply advance prep/);
   assert.match(prompt,/separate amounts in different sections[^\n]*unique[^\n]*IDs/i);
   assert.match(prompt,/Automatically add a tags array of useful alternate names for each ingredient/);
@@ -566,21 +591,38 @@ test("the schema 4 prompt describes sections, ingredient tags, Celsius and natur
   assert.match(prompt,/If the source gives only a fan setting, convert it to Celsius, round it to the nearest 10°C, and add 20°C for conventional/);
   assert.match(prompt,/350°F conventional becomes "180°C conventional or 160°C fan"/);
   assert.match(prompt,/Keep concrete times and ranges in natural text even when the step has a timer/);
-  assert.match(prompt,/For an advance prep step, set duration_seconds to the exact hands-on prep time given by the source, or 0 if no exact hands-on time is given/);
+  assert.match(prompt,/For 24 hours of marinating plus 2 hours of cooking, cook_time is 120/);
+  assert.match(prompt,/For a required 3-day wait plus 30 minutes of prep and cooking, cook_time is 30/);
   assert.match(prompt,/Keep the required wait in the action and advance_prep_note/);
+  assert.match(prompt,/one cook doing one focused task alongside a single hands-off wait/);
+  assert.match(prompt,/ask me for an elapsed-time estimate before returning JSON/);
   const sample=JSON.parse(/Example:\s*\n\x60{3}json\n([\s\S]*?)\n\x60{3}/.exec(prompt)[1]);
-  assert.equal(sample.schema_version,4);
+  assert.equal(sample.schema_version,5);
   assert.equal(sample.advance_prep,false);
   assert.ok(sample.ingredients.every(item=>item.section));
-  assert.deepEqual(sample.ingredients.find(item=>item.name==="Chickpeas").tags,["garbanzo beans"]);
-  assert.ok(sample.steps.some(step=>step.action.includes("garbanzo beans")&&step.ingredient_ids.includes("chickpeas")));
+  assert.deepEqual(sample.ingredients.find(item=>item.name==="Dried spaghetti").tags,["pasta","spaghetti"]);
+  assert.ok(sample.steps.some(step=>step.action.includes("spaghetti")&&step.ingredient_ids.includes("dried-spaghetti")));
   assert.ok(sample.steps.every(item=>item.section));
   assert.deepEqual(sample.steps.slice(0,3).map(step=>[step.section,step.stage]),[
-    ["Cooking","cook"],["Cooking","prep"],["Cooking","cook"]
+    ["Cooking","prep"],["Cooking","cook"],["Cooking","cook"]
   ]);
   assert.ok(sample.steps.every(item=>!Object.hasOwn(item,"duration")&&!Object.hasOwn(item,"heat")));
-  assert.match(sample.steps.find(item=>item.duration_seconds===30).action,/medium heat for 30 seconds/);
-  assert.ok(sample.steps.some(step=>step.action.includes("200°C conventional or 180°C fan")));
-  assert.ok(sample.steps.some(step=>step.action.includes("15–18 minutes")&&step.duration_seconds===0));
-  assert.doesNotThrow(()=>parse(sample));
+  assert.deepEqual(JSON.parse(JSON.stringify(parse(sample).steps)),sample.steps);
+});
+
+test("the example joins the Meanwhile task to the main recipe and rejects a conflicting link",()=>{
+  const {api,parse}=importer();
+  const sample=JSON.parse(/Example:\s*\n\x60{3}json\n([\s\S]*?)\n\x60{3}/.exec(api.getPrompt())[1]);
+  const {steps}=sample;
+  const host=steps.find(step=>step.id==="boil-pasta");
+  const side=steps.find(step=>step.id==="fry-onions");
+  assert.equal(host.timing,"hands-off");
+  assert.equal(host.duration_seconds,600);
+  assert.equal(side.duration_seconds,120);
+  assert.deepEqual(side.meanwhile,{step_id:host.id,minimum_seconds:240});
+  assert.deepEqual(side.after,["start-pasta"]);
+  assert.ok(steps.findIndex(step=>step.id==="drain-pasta")<steps.indexOf(side));
+  assert.deepEqual(steps.at(-1).after,["drain-pasta",side.id]);
+  assert.throws(()=>parse({...sample,schema_version:4}),/Use "schema_version": 5/);
+  assert.throws(()=>parse({...sample,steps:steps.map(step=>step===side?{...side,after:[host.id]}:step)}),/depends on the hands-off wait finishing/);
 });

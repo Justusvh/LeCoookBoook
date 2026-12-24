@@ -4,6 +4,7 @@ const Inventory = (() => {
   const SETTINGS_KEY = "lecoookboook.settings.v1";
   const ACCOUNT_PREFERENCES_KEY = "lecoookboook.account-preferences.v1";
   const FAVOURITES_KEY = "lecoookboook.favourites.v1";
+  const PENDING_FAVOURITES_KEY = "lecoookboook.pending-favourites.v1";
   const preferenceKeys = ["theme","backgroundFile","backgroundSaturation","backgroundOpacity","cookingTextColors",
     "permanentIngredients","defaultUnitSystem","defaultServings","favouriteRecipes"];
   let accountPreferences = null;
@@ -170,14 +171,35 @@ const Inventory = (() => {
   function accountFavouriteRecipes() {
     return accountPreferences === null ? null : accountPreferences.favouriteRecipes ?? {};
   }
+  function pendingFavouritesKey(session) {
+    const sub = session?.actor?.sub;
+    const origin = session?.origin;
+    if (typeof sub !== "string" || !sub || typeof origin !== "string" || !origin) return null;
+    return `${PENDING_FAVOURITES_KEY}.${JSON.stringify([origin,sub])}`;
+  }
+  function readFavourites(key) {
+    if (!key) return {};
+    try {
+      const saved = JSON.parse(localStorage.getItem(key));
+      if (!saved || typeof saved !== "object" || Array.isArray(saved)) return {};
+      return Object.fromEntries(Object.entries(saved).filter(([id,selected]) =>
+        typeof selected === "boolean" && id.length <= 512 && id.trim() && !/[\x00-\x1f\x7f]/.test(id)));
+    } catch { return {}; }
+  }
+  function pendingFavouriteChanges(session) {
+    return readFavourites(pendingFavouritesKey(session));
+  }
+  function savePendingFavouriteChanges(session, changes) {
+    const key = pendingFavouritesKey(session);
+    if (!key) throw new TypeError("A cookbook account is required to save pending favourites.");
+    if (Object.keys(changes).length) localStorage.setItem(key,JSON.stringify(changes));
+    else localStorage.removeItem(key);
+  }
   function deviceFavouritesKey(cookbook, subject) {
     return `${FAVOURITES_KEY}.${JSON.stringify([cookbook,subject])}`;
   }
   function deviceFavouriteRecipes(cookbook, subject) {
-    try {
-      const saved = JSON.parse(localStorage.getItem(deviceFavouritesKey(cookbook, subject)));
-      return saved && typeof saved === "object" && !Array.isArray(saved) ? saved : {};
-    } catch { return {}; }
+    return readFavourites(deviceFavouritesKey(cookbook, subject));
   }
   function saveDeviceFavourite(cookbook, subject, id, favourite) {
     const updated = {...deviceFavouriteRecipes(cookbook, subject),[id]:true};
@@ -225,6 +247,7 @@ const Inventory = (() => {
   return {
     ingredients,categories,ingredientInfo,getCookedHistory,completeCooking,removeCookedRecipe,
     getSettings,saveSettings,cachedAccountPreferences,setAccountPreferences,accountFavouriteRecipes,
+    pendingFavouriteChanges,savePendingFavouriteChanges,
     deviceFavouriteRecipes,saveDeviceFavourite,originKey,originName,cuisineNames
   };
 })();

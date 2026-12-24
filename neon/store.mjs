@@ -1,6 +1,7 @@
 import {createHash} from "node:crypto";
 import {isDeepStrictEqual} from "node:util";
 import CookbookSettings from "../frontend/cookbookSettings.js";
+import RecipeSchedule from "../frontend/recipeSchedule.js";
 
 const maximumRecipeBytes = 512 * 1024;
 const maximumPreferencesBytes = 64 * 1024;
@@ -119,12 +120,22 @@ function ingredientFields(ingredient) {
   };
 }
 
-function stepFields(step, prepared, importing) {
+function stepFields(step, prepared, {importing, scheduled}) {
   const row = {
     ...pickFields(step, ["action", "stage", "heat", "section"], text),
     ...pickFields(step, ["duration", "duration_seconds"], numeric),
     ...pickFields(step, ["ingredient_ids", "prepared_ids"], textList)
   };
+  if (scheduled) {
+    delete row.duration;
+    for (const field of ["id", "after", "timing"]) {
+      if (Object.hasOwn(step, field)) row[field] = step[field];
+    }
+    if (object(step.meanwhile)) {
+      const {step_id, minimum_seconds} = step.meanwhile;
+      row.meanwhile = {step_id, minimum_seconds};
+    } else if (Object.hasOwn(step, "meanwhile")) row.meanwhile = step.meanwhile;
+  }
   if (!importing && row.prepared_ids?.some(id => !prepared.has(id))) {
     throw invalidRecipe("A step can only use prepared components from earlier steps.");
   }
@@ -164,12 +175,16 @@ function recipeContent(id, input, settings, {previous = {}, importing = false, m
   if (!mayMarkHuman && Object.hasOwn(fields, "human") && fields.human !== (previous.human === true)) {
     throw failure(403, "humanMarkerOwnerRequired", "Only a cookbook admin can change the Human marker.");
   }
+  const scheduled = (fields.schema_version ?? previous.schema_version) === RecipeSchedule.scheduleVersion;
+  if (!scheduled && previous.schema_version === RecipeSchedule.scheduleVersion) {
+    throw invalidRecipe("Reload the cookbook before editing this recipe's schedule.");
+  }
   const prepared = new Set();
   const content = {
     ...previous,
     ...fields,
     ingredients: input.ingredients === undefined ? previous.ingredients ?? [] : mapRows(input.ingredients, ingredientFields),
-    steps: input.steps === undefined ? previous.steps ?? [] : mapRows(input.steps, step => stepFields(step, prepared, importing)),
+    steps: input.steps === undefined ? previous.steps ?? [] : mapRows(input.steps, step => stepFields(step, prepared, {importing, scheduled})),
     image_paths: input.image_paths === undefined ? previous.image_paths ?? [] : input.image_paths
   };
   if (!Array.isArray(content.image_paths) || !content.image_paths.every(imageURL)) {
@@ -180,10 +195,13 @@ function recipeContent(id, input, settings, {previous = {}, importing = false, m
     if (!imageURL(input.coverThumbnail)) throw invalidRecipe("Use a valid cover image URL.");
     content.coverThumbnail = input.coverThumbnail;
   } else if (previous.image_paths?.[0] !== content.image_paths[0]) delete content.coverThumbnail;
-  if (!content.advance_prep || !content.advance_prep_note?.trim()) delete content.advance_prep_note;
-  if (content.advance_prep !== true) delete content.cook_time_excludes_advance_wait;
+  if (!content.advance_prep || input.advance_prep_note === null || !content.advance_prep_note?.trim()) delete content.advance_prep_note;
+  if (scheduled || content.advance_prep !== true) delete content.cook_time_excludes_advance_wait;
   let normalized;
-  try { normalized = CookbookSettings.normalizeRecipe(content, settings); }
+  try {
+    RecipeSchedule.validate(content);
+    normalized = CookbookSettings.normalizeRecipe(content, settings);
+  }
   catch (error) { throw invalidRecipe(error.message); }
   if (Buffer.byteLength(json(normalized)) > maximumRecipeBytes) {
     throw failure(413, "recipeTooLarge", "This recipe is too large to save.");

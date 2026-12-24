@@ -1,5 +1,5 @@
 import {createHash, randomBytes} from "node:crypto";
-import {createGoogleSignIn, verifyHandoffChallenge} from "../backend/auth.mjs";
+import {createGoogleSignIn, verifyHandoffChallenge} from "./google-identity.mjs";
 
 const stateLifetime = 15 * 60_000;
 const handoffLifetime = 2 * 60_000;

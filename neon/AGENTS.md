@@ -6,6 +6,7 @@ This folder contains the production cookbook API, Postgres storage, and photo pr
 | --- | --- |
 | [function.mjs](function.mjs), [database.mjs](database.mjs) | Function entry point, runtime configuration, and Postgres connection pool |
 | [handler.mjs](handler.mjs), [auth.mjs](auth.mjs) | HTTP routes, Google sign-in, session handling, and request access checks |
+| [google-identity.mjs](google-identity.mjs) | Google identity verification and browser sign-in handoff |
 | [store.mjs](store.mjs) | Catalog reads and deltas, recipe and rating transactions, save receipts, settings, contributors, and preferences |
 | [schema.sql](schema.sql), [migrate.mjs](migrate.mjs) | Postgres schema and command that applies it to the database selected by `DATABASE_URL` |
 | [photos.mjs](photos.mjs) | WebP variants, Object Storage uploads, and public photo URLs |

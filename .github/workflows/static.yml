@@ -39,8 +39,8 @@ jobs:
           node-version: '22'
       - name: Install test dependencies
         run: npm ci
-      - name: Run tests
-        run: node --test
+      - name: Run browser and database tests
+        run: npm test
       - name: Stamp app version
         env:
           # First Pages run that uses the 0.2.01 counter.
@@ -52,14 +52,9 @@ jobs:
           COOKBOOK_NEON_BACKEND_URL: ${{ vars.COOKBOOK_NEON_BACKEND_URL || 'https://br-curly-moon-bg9khzch-cookbook.compute.c-9.eu-central-1.aws.neon.tech/' }}
           COOKBOOK_PRIVACY_POLICY_URL: ${{ vars.COOKBOOK_PRIVACY_POLICY_URL }}
         run: |
-          options=()
-          if [[ -n "$COOKBOOK_NEON_BACKEND_URL" ]]; then
-            options+=(--neon-backend-url "$COOKBOOK_NEON_BACKEND_URL")
-            if [[ -n "$COOKBOOK_CONTRIBUTOR_SCRIPT_URL" ]]; then
-              options+=(--previous-apps-script-url "$COOKBOOK_CONTRIBUTOR_SCRIPT_URL")
-            fi
-          elif [[ -n "$COOKBOOK_CONTRIBUTOR_SCRIPT_URL" ]]; then
-            options+=(--apps-script-url "$COOKBOOK_CONTRIBUTOR_SCRIPT_URL")
+          options=(--neon-backend-url "$COOKBOOK_NEON_BACKEND_URL")
+          if [[ -n "$COOKBOOK_CONTRIBUTOR_SCRIPT_URL" ]]; then
+            options+=(--legacy-guest-favourites-scope "$COOKBOOK_CONTRIBUTOR_SCRIPT_URL")
           fi
           if [[ -n "$COOKBOOK_PRIVACY_POLICY_URL" ]]; then options+=(--privacy-policy-url "$COOKBOOK_PRIVACY_POLICY_URL"); fi
           node scripts/stage-pages.cjs _site "${options[@]}"

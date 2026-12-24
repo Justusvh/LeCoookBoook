@@ -9,7 +9,7 @@ const formsSource=readFileSync(join(__dirname,"..","frontend","forms.js"),"utf8"
 const draft={id:"spinach",title:"Creamed Spinach",origin:"Unspecified",ingredients:[],steps:[]};
 const neonConfig={neonBackendUrl:"https://cookbook-api.neon.example"};
 
-function saveWorkflow({shared=false,records=[],save=async recipe=>recipe,approve=true,deviceCopy,upload=async recipe=>recipe,config}={}) {
+function saveWorkflow({shared=false,records=[],save=async recipe=>recipe,approve=true,deviceCopy,upload=async recipe=>recipe,config=shared?neonConfig:undefined}={}) {
   const messages=[],writes=[],uploads=[];
   let localRecipe=deviceCopy;
   const listeners=new Map();
@@ -17,10 +17,10 @@ function saveWorkflow({shared=false,records=[],save=async recipe=>recipe,approve
   const location={hash:"#/add"};
   const form={isConnected:true};
   const history={state:null,replaceState(state) { this.state=state; }};
-  // Exercise the real private save workflow without starting the app or Drive.
+  // Exercise the real private save workflow without starting the app or contacting the cookbook.
   const exposed=source.replace("return {init,toast};",`return {
     saveAndOpen,renderSubmittedRecipeDrafts,retryRecipeUpload,renderRecipeSyncStatus,
-    configure(connected,cached) { driveConnected=connected; recipes=cached; },
+    configure(connected,cached) { catalogConnected=connected; recipes=cached; },
     recipes:()=>recipes,
     recovery:id=>submittedRecipeDrafts.get(id)
   };`);
@@ -46,6 +46,7 @@ function saveWorkflow({shared=false,records=[],save=async recipe=>recipe,approve
         localRecipe=undefined;
         return saved;
       },
+      canCreateRecipe:()=>true,
       canModifyRecipe:()=>true
     }
   });
@@ -69,7 +70,7 @@ function deleteWorkflow(recipe,remove) {
   };
   const exposed=source.replace("return {init,toast};",`return {
     bindRecipeDelete,
-    configure(recipe) { driveConnected=true; recipes=[recipe]; },
+    configure(recipe) { catalogConnected=true; recipes=[recipe]; },
     recipes:()=>recipes
   };`);
   const api=runInNewContext(`${formsSource}\n${exposed}\nApp;`,{
@@ -79,15 +80,17 @@ function deleteWorkflow(recipe,remove) {
       createElement:()=>({remove(){}})
     },
     window:{
-      LECOOOKBOOOK_CONFIG:{appsScriptUrl:"https://cookbook.test/exec"},
+      LECOOOKBOOOK_CONFIG:neonConfig,
       addEventListener:(type,fn)=>listeners.set(type,fn),removeEventListener:type=>listeners.delete(type)
     },
     setTimeout:()=>0,
     Inventory:{removeCookedRecipe:id=>removals.push(id)},
     RecipeService:{
+      canCreateRecipe:()=>true,
       canModifyRecipe:()=>true,
-      remove(id,{pendingRevision}) {
-        requests.push({id,pendingRevision});
+      isDeviceOnlyRecipe:()=>false,
+      remove(id,{contentVersion}) {
+        requests.push({id,contentVersion});
         return remove();
       }
     }
@@ -101,8 +104,9 @@ test("deleting shows progress, guards against repeats and reload, and leaves a r
   let fail;
   const pending=new Promise((_resolve,reject)=>{fail=reject;});
   let attempts=0;
+  const recipe={...draft,contentVersion:"12"};
   const {api,click,location,status,attributes,header,form,listeners,messages,removals,requests,confirmations,focused}=
-    deleteWorkflow(draft,()=>++attempts===1?pending:Promise.resolve());
+    deleteWorkflow(recipe,()=>++attempts===1?pending:Promise.resolve());
   const deletion=click();
   assert.equal(status.hidden,false);
   assert.equal(status.textContent,"Deleting recipe…");
@@ -113,20 +117,20 @@ test("deleting shows progress, guards against repeats and reload, and leaves a r
   listeners.get("beforeunload")({preventDefault(){prevented=true;}});
   assert.equal(prevented,true);
   await click();
-  assert.deepEqual(requests,[{id:draft.id,pendingRevision:null}]);
+  assert.deepEqual(requests,[{id:recipe.id,contentVersion:"12"}]);
   assert.equal(confirmations.length,1);
-  assert.equal(api.recipes()[0],draft);
+  assert.equal(api.recipes()[0],recipe);
 
-  fail(Object.assign(new Error("Publication failed"),{reason:"catalogRefreshFailed"}));
+  fail(Object.assign(new Error("Save could not be confirmed"),{reason:"recipeRemovalUnconfirmed"}));
   await deletion;
-  assert.match(status.textContent,/removed from Google Drive.*Delete recipe again/);
+  assert.match(status.textContent,/Could not confirm the deletion.*try again/);
   assert.equal(attributes.get("role"),"alert");
   assert.equal(header.inert,false);
   assert.equal(form.inert,false);
   assert.equal(focused(),true);
   assert.equal(listeners.has("beforeunload"),false);
   assert.equal(location.hash,"#/recipe/spinach/edit");
-  assert.equal(api.recipes()[0],draft);
+  assert.equal(api.recipes()[0],recipe);
 
   await click();
   assert.equal(requests.length,2);
@@ -135,17 +139,6 @@ test("deleting shows progress, guards against repeats and reload, and leaves a r
   assert.deepEqual(removals,[draft.id]);
   assert.deepEqual(messages,["Recipe deleted"]);
   assert.equal(listeners.has("beforeunload"),false);
-});
-
-test("withdrawing a draft sends the reviewed revision and restores the published recipe",async()=>{
-  const pending={...draft,pending:true,pendingRevision:"reviewed-revision"};
-  const {api,click,location,requests,removals,messages}=deleteWorkflow(pending,async()=>draft);
-  await click();
-  assert.deepEqual(requests,[{id:draft.id,pendingRevision:pending.pendingRevision}]);
-  assert.equal(api.recipes()[0],draft);
-  assert.deepEqual(removals,[]);
-  assert.deepEqual(messages,["Draft withdrawn."]);
-  assert.equal(location.hash,"#/");
 });
 
 test("manual save opens a submitted preview before announcing success or committing the recipe",async()=>{
@@ -171,7 +164,7 @@ test("manual save opens a submitted preview before announcing success or committ
   assert.equal(api.recipes()[0],authoritative);
   assert.equal(api.recovery(draft.id),undefined);
   assert.equal(listeners.has("beforeunload"),false);
-  assert.deepEqual(messages,["Recipe saved to Google Drive."]);
+  assert.deepEqual(messages,["Recipe saved to the shared cookbook."]);
 });
 
 test("import opens a submitted preview and keeps the entry method for adding another recipe",async()=>{
@@ -192,7 +185,7 @@ test("import opens a submitted preview and keeps the entry method for adding ano
   assert.equal(history.state.recipeEntryMode,"import");
   assert.equal(api.recovery(draft.id),undefined);
   assert.equal(listeners.has("beforeunload"),false);
-  assert.deepEqual(messages,["Recipe imported to Google Drive."]);
+  assert.deepEqual(messages,["Recipe imported to the shared cookbook."]);
 });
 
 test("a submitted version saves without closing an editor containing newer edits",async()=>{
@@ -249,7 +242,7 @@ test("retrying a device-only recipe preserves its copy after failure and rejects
   assert.equal(uploads.length,2);
   assert.equal(api.recipes()[0],published);
   assert.equal(api.recipes()[1],sameTitle);
-  assert.deepEqual(messages,["Recipe uploaded to Google Drive."]);
+  assert.deepEqual(messages,["Recipe uploaded to the shared cookbook."]);
 });
 
 test("retrying a failed shared draft uploads its submitted changes and photos from the detail page",async()=>{
@@ -355,8 +348,8 @@ test("an expired session leaves the existing recipe intact and prompts the contr
   const {api,form,location,messages}=saveWorkflow({shared:true,config:neonConfig,records:[original],save:async()=>{throw failure;}});
   const saving=api.saveAndOpen(draft,"Recipe saved",form,{editingId:draft.id});
   form.isConnected=false;
-  await assert.rejects(saving,/Could not save the recipe.*Sign in to the cookbook/);
-  assert.match(api.recovery(draft.id).error,/Sign in to the cookbook/);
+  await assert.rejects(saving,/Could not save the recipe.*session expired.*Sign in again/);
+  assert.match(api.recovery(draft.id).error,/session expired.*Sign in again/);
   assert.equal(location.hash,"#/recipe/spinach");
   assert.equal(api.recipes()[0],original);
   assert.deepEqual(messages,[]);
@@ -373,15 +366,15 @@ test("local save failures explain browser storage recovery",async()=>{
 });
 
 test("timed-out saves explain that the result needs checking before retry",async()=>{
-  const failure=Object.assign(new Error("Timeout"),{reason:"driveRequestTimeout"});
+  const failure=Object.assign(new Error("The cookbook server took too long to respond. Check whether your change was saved before retrying."),{reason:"cookbookRequestTimeout"});
   const {api,form,location}=saveWorkflow({shared:true,save:async()=>{throw failure;}});
-  await assert.rejects(api.saveAndOpen(draft,"Recipe saved",form),/Could not confirm the save.*whether the recipe was saved before trying again/);
+  await assert.rejects(api.saveAndOpen(draft,"Recipe saved",form),/Could not confirm the save.*whether your change was saved before retrying/);
   assert.equal(location.hash,"#/recipe/spinach");
 });
 
 test("an unconfirmed draft offers a check and keeps its attempt ID until the recipe is confirmed",async()=>{
   const saveId="14256e4b-18d2-48f6-b620-409c48486f73";
-  const failure=Object.assign(new Error("Timeout"),{reason:"driveRequestTimeout",saveId});
+  const failure=Object.assign(new Error("Timeout"),{reason:"cookbookRequestTimeout",saveId});
   const published={...draft,canModify:true};
   const attempts=[];
   let finish;
@@ -405,7 +398,7 @@ test("an unconfirmed draft offers a check and keeps its attempt ID until the rec
   assert.equal(api.recovery(draft.id),undefined);
   assert.equal(api.renderSubmittedRecipeDrafts(),"");
   assert.equal(api.recipes()[0],published);
-  assert.deepEqual(messages,["Recipe uploaded to Google Drive."]);
+  assert.deepEqual(messages,["Recipe uploaded to the shared cookbook."]);
 });
 
 test("editing an unconfirmed draft starts a new save attempt",async()=>{
@@ -413,7 +406,7 @@ test("editing an unconfirmed draft starts a new save attempt",async()=>{
   const {api,form,location}=saveWorkflow({shared:true,save:async(recipe,options)=>{
     attempts.push(options.saveId);
     if(attempts.length===1) throw Object.assign(new Error("Timeout"),{
-      reason:"driveRequestTimeout",saveId:"14256e4b-18d2-48f6-b620-409c48486f73"
+      reason:"cookbookRequestTimeout",saveId:"14256e4b-18d2-48f6-b620-409c48486f73"
     });
     return recipe;
   }});
@@ -433,7 +426,7 @@ test("an unconfirmed device upload checks the original attempt on retry",async()
   const attempts=[];
   const {api,location}=saveWorkflow({shared:true,records:[local],deviceCopy:local,upload:async(_recipe,options)=>{
     attempts.push(options.saveId);
-    if(attempts.length===1) throw Object.assign(new Error("Timeout"),{reason:"driveRequestTimeout",saveId});
+    if(attempts.length===1) throw Object.assign(new Error("Timeout"),{reason:"cookbookRequestTimeout",saveId});
     return published;
   }});
   location.hash="#/recipe/spinach";
@@ -447,67 +440,13 @@ test("an unconfirmed device upload checks the original attempt on retry",async()
   assert.equal(api.recipes()[0],published);
 });
 
-test("an ID conflict keeps the draft and prompts the contributor to check for an earlier save",async()=>{
+test("an ID conflict keeps the submitted draft for recovery",async()=>{
   const failure=Object.assign(new Error("A recipe with this ID already exists."),{status:409,reason:"recipeAlreadyExists"});
   const {api,form,writes}=saveWorkflow({shared:true,save:async()=>{throw failure;}});
-  await assert.rejects(api.saveAndOpen(draft,"Recipe saved",form),/ID already exists.*check whether your recipe was already saved/);
+  await assert.rejects(api.saveAndOpen(draft,"Recipe saved",form),/A recipe with this ID already exists/);
   assert.equal(api.recovery(draft.id).recipe.title,draft.title);
   assert.equal(api.recipes().length,0);
   assert.equal(writes.length,1);
-});
-
-test("a recipe saved to Drive keeps a pending publication and retries the original save",async()=>{
-  const saved={...draft,image_paths:["saved-photo.webp"]};
-  const saveId="14256e4b-18d2-48f6-b620-409c48486f73";
-  const failure=Object.assign(new Error("Public catalog refresh failed"),{
-    status:503,reason:"catalogRefreshFailed",recipeSaved:true,savedRecipe:saved,saveId
-  });
-  for(const manual of [true,false]) {
-    const attempts=[];
-    const {api,form,location,messages,listeners,writes}=saveWorkflow({shared:true,save:async(_recipe,options)=>{
-      attempts.push([options.saveId,options.publicationRetry]);
-      if(attempts.length===1) throw failure;
-      return saved;
-    }});
-    if(!manual) location.hash="#/add/import";
-    await assert.rejects(api.saveAndOpen(draft,manual?"Recipe saved":"Recipe imported",form),/saved to Google Drive.*Retry publication/);
-    assert.equal(location.hash,"#/recipe/spinach");
-    assert.equal(api.recipes().length,0);
-    assert.equal(api.recovery(draft.id).attemptId,saveId);
-    assert.equal(api.recovery(draft.id).publicationPending,true);
-    assert.match(api.renderSubmittedRecipeDrafts(),/Publication pending/);
-    assert.match(api.renderRecipeSyncStatus(draft.id,false,api.recovery(draft.id)),/>Retry publication<\/button>/);
-    assert.equal(listeners.has("beforeunload"),true);
-    assert.deepEqual(messages,[]);
-
-    await api.retryRecipeUpload(draft.id);
-    assert.deepEqual(attempts,[[undefined,false],[saveId,true]]);
-    assert.equal(api.recipes()[0],saved);
-    assert.equal(api.recovery(draft.id),undefined);
-    assert.equal(listeners.has("beforeunload"),false);
-    assert.equal(writes.length,2);
-    assert.deepEqual(messages,["Recipe published."]);
-  }
-});
-
-test("a device upload whose publication failed keeps its retry action",async()=>{
-  const saveId="14256e4b-18d2-48f6-b620-409c48486f73";
-  const published={...draft,canModify:true};
-  const attempts=[];
-  const {api,location,messages}=saveWorkflow({shared:true,records:[draft],deviceCopy:draft,upload:async(_recipe,options)=>{
-    attempts.push([options.saveId,options.publicationRetry]);
-    if(attempts.length===1) throw Object.assign(new Error("Publication failed"),{
-      reason:"catalogRefreshFailed",recipeSaved:true,savedRecipe:published,saveId
-    });
-    return published;
-  }});
-  location.hash="#/recipe/spinach";
-  await api.retryRecipeUpload(draft.id);
-  assert.match(api.renderRecipeSyncStatus(draft.id,true),/Publication pending.*Retry publication/s);
-  await api.retryRecipeUpload(draft.id);
-  assert.deepEqual(attempts,[[undefined,false],[saveId,true]]);
-  assert.equal(api.recipes()[0],published);
-  assert.equal(messages.at(-1),"Recipe published.");
 });
 
 test("a confirmed shared save updates the recipe when the device copy cannot be removed",async()=>{

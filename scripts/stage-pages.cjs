@@ -9,8 +9,8 @@ const publicFiles = [
   "index.html", "manifest.webmanifest", "version.js",
   "frontend/app.js", "frontend/appInstall.js", configFile, "frontend/cookMode.js",
   "frontend/cookbookConnection.js", "frontend/cookbookSettings.js", "frontend/devRefresh.js",
-  "frontend/driveOAuthCache.js", "frontend/emojiPicker.js", "frontend/forms.js", "frontend/inventory.js",
-  "frontend/recipeImport.js", "frontend/recipePhotos.js", "frontend/recipeService.js", "frontend/recipeUnits.js",
+  "frontend/emojiPicker.js", "frontend/forms.js", "frontend/inventory.js",
+  "frontend/recipeImport.js", "frontend/recipePhotos.js", "frontend/recipeSchedule.js", "frontend/recipeService.js", "frontend/recipeUnits.js",
   "frontend/shoppingList.js", "frontend/styles.css", "frontend/versionBadge.js",
   "assets/recipes-title.webp", "assets/settings.webp", "assets/shopping-list.webp",
   "assets/app-icon-192.png", "assets/app-icon-512.png", "assets/app-icon-maskable-512.png", "assets/apple-touch-icon.png",
@@ -28,8 +28,8 @@ function parsePublicURL(value, label) {
   return url;
 }
 
-function appsScriptDeploymentURL(value) {
-  const url = parsePublicURL(value, "The Apps Script URL");
+function legacyGuestScope(value) {
+  const url = parsePublicURL(value, "The legacy guest favourites scope");
   if (!/^https:\/\/script\.google\.com\/macros\/s\/[A-Za-z0-9_-]+\/exec$/.test(url.href)) {
     throw new Error("Use the public Apps Script web app URL ending in /exec.");
   }
@@ -66,13 +66,10 @@ function fingerprintReferences(html, fingerprints) {
   });
 }
 
-function stagePages({root = projectRoot, output, backendOrigin, appsScriptURL, neonBackendURL, previousAppsScriptURL, privacyPolicyURL} = {}) {
+function stagePages({root = projectRoot, output, neonBackendURL, legacyGuestFavouritesScope, privacyPolicyURL} = {}) {
   if (typeof output !== "string" || !output.trim()) throw new Error("Specify a new Pages output directory.");
-  if ([backendOrigin, appsScriptURL, neonBackendURL].filter(value => value !== undefined).length > 1) {
-    throw new Error("Choose one cookbook service for this build.");
-  }
-  if (previousAppsScriptURL !== undefined && neonBackendURL === undefined) {
-    throw new Error("A previous Apps Script URL requires a Neon backend URL.");
+  if (legacyGuestFavouritesScope !== undefined && neonBackendURL === undefined) {
+    throw new Error("A legacy guest favourites scope requires a Neon backend URL.");
   }
   const target = resolve(output);
   const source = realpathSync(root);
@@ -82,23 +79,6 @@ function stagePages({root = projectRoot, output, backendOrigin, appsScriptURL, n
     return {path, file};
   });
   let config = readFileSync(join(source, configFile), "utf8");
-  if (backendOrigin !== undefined) {
-    const url = parsePublicURL(backendOrigin, "The backend origin");
-    const local = url.protocol === "http:" && ["localhost", "127.0.0.1"].includes(url.hostname);
-    if ((!local && url.protocol !== "https:") || url.href !== `${url.origin}/`) {
-      throw new Error("The backend origin must be HTTPS or HTTP on localhost, with no path, query or fragment.");
-    }
-    config = updateConfig(config, "googleAuthBackendUrl", url.origin);
-    config = updateConfig(config, "appsScriptUrl", "");
-    config = updateConfig(config, "neonBackendUrl", "");
-    config = updateConfig(config, "previousAppsScript", "");
-  }
-  if (appsScriptURL !== undefined) {
-    config = updateConfig(config, "appsScriptUrl", appsScriptDeploymentURL(appsScriptURL));
-    for (const field of ["googleAuthBackendUrl", "neonBackendUrl", "previousAppsScript", "googleDriveFolderId", "googleOAuthClientId", "googleOAuthRedirectUri"]) {
-      config = updateConfig(config, field, "");
-    }
-  }
   if (neonBackendURL !== undefined) {
     const url = parsePublicURL(neonBackendURL, "The Neon backend URL");
     const local = url.protocol === "http:" && ["localhost", "127.0.0.1"].includes(url.hostname);
@@ -106,10 +86,8 @@ function stagePages({root = projectRoot, output, backendOrigin, appsScriptURL, n
       throw new Error("The Neon backend URL must be HTTPS or HTTP on localhost, with no query or fragment.");
     }
     config = updateConfig(config, "neonBackendUrl", url.origin + url.pathname.replace(/\/+$/, ""));
-    config = updateConfig(config, "previousAppsScript", previousAppsScriptURL === undefined ? "" : appsScriptDeploymentURL(previousAppsScriptURL));
-    for (const field of ["appsScriptUrl", "googleAuthBackendUrl", "googleDriveFolderId", "googleOAuthClientId", "googleOAuthRedirectUri"]) {
-      config = updateConfig(config, field, "");
-    }
+    config = updateConfig(config, "legacyGuestFavouritesScope",
+      legacyGuestFavouritesScope === undefined ? "" : legacyGuestScope(legacyGuestFavouritesScope));
   }
   if (privacyPolicyURL !== undefined) {
     const url = parsePublicURL(privacyPolicyURL, "The privacy policy URL");
@@ -126,9 +104,8 @@ function stagePages({root = projectRoot, output, backendOrigin, appsScriptURL, n
     const destination = join(target, file);
     mkdirSync(dirname(destination), {recursive:true});
     if (file === "index.html") writeFileSync(destination, index, "utf8");
-    else if (file === configFile && (backendOrigin !== undefined || appsScriptURL !== undefined || neonBackendURL !== undefined || privacyPolicyURL !== undefined)) {
-      writeFileSync(destination, config, "utf8");
-    } else copyFileSync(path, destination);
+    else if (file === configFile) writeFileSync(destination, config, "utf8");
+    else copyFileSync(path, destination);
   }
   return target;
 }
@@ -136,17 +113,15 @@ function stagePages({root = projectRoot, output, backendOrigin, appsScriptURL, n
 if (require.main === module) {
   try {
     const {values, positionals} = parseArgs({allowPositionals:true, options:{
-      "backend-origin":{type:"string"}, "apps-script-url":{type:"string"}, "neon-backend-url":{type:"string"},
-      "previous-apps-script-url":{type:"string"},
+      "neon-backend-url":{type:"string"}, "legacy-guest-favourites-scope":{type:"string"},
       "privacy-policy-url":{type:"string"}, help:{type:"boolean"}
     }});
     if (values.help) {
-      console.log("Usage: node scripts/stage-pages.cjs <new-output-directory> [--backend-origin <origin> | --apps-script-url <url> | --neon-backend-url <url> [--previous-apps-script-url <url>]] [--privacy-policy-url <url>]");
+      console.log("Usage: node scripts/stage-pages.cjs <new-output-directory> [--neon-backend-url <url> [--legacy-guest-favourites-scope <url>]] [--privacy-policy-url <url>]");
     } else {
       if (positionals.length !== 1) throw new Error("Specify one new Pages output directory. Use --help for usage.");
-      const output = stagePages({output:positionals[0], backendOrigin:values["backend-origin"],
-        appsScriptURL:values["apps-script-url"], neonBackendURL:values["neon-backend-url"],
-        previousAppsScriptURL:values["previous-apps-script-url"], privacyPolicyURL:values["privacy-policy-url"]});
+      const output = stagePages({output:positionals[0], neonBackendURL:values["neon-backend-url"],
+        legacyGuestFavouritesScope:values["legacy-guest-favourites-scope"], privacyPolicyURL:values["privacy-policy-url"]});
       console.log(`Staged Pages files in ${output}`);
     }
   } catch (error) {
