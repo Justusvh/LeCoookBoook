@@ -9,7 +9,7 @@ const dependencies = ["inventory.js","cookbookSettings.js","recipeUnits.js","for
 const appSource = readFileSync(join(__dirname,"..","frontend","app.js"),"utf8");
 const instrumented = appSource.replace("return {init,toast};",
   `return {renderDashboard,renderDetail,renderHelp,card,dietaryLabels,ingredientRows,detailSteps,advancePrepNotice,updateFilterSelection,getFilter:()=>filter,setRecipes:value=>{recipes=value;},setSession:session=>{managedAuthorization=session;catalogConnected=Boolean(session);},
-    setGuestMode:()=>{stLuciaMode=true;}};`);
+    setGuestMode:()=>{stLuciaMode=true;},setDraft:recipe=>submittedRecipeDrafts.set(recipe.id,{recipe})};`);
 const plain = value => JSON.parse(JSON.stringify(value));
 const cardIds = html => [...html.matchAll(/<article\b[^>]*\bdata-id="([^"]*)"/g)].map(match=>match[1]);
 
@@ -25,8 +25,11 @@ function samples() {
     recipe("vegan-dinner",{origin:"France",meat_type:"Vegan"})
   ];
 }
-function dashboard(recipes = samples(), config, {deviceOnlyIds = [],storage = new Map()} = {}) {
+function dashboard(recipes = samples(), config, {
+  deviceOnlyIds = [],storage = new Map(),navigator = {},href = "https://cook.example/LeCoookBoook/#/"
+} = {}) {
   const nodes = new Map();
+  const messages = [];
   const deviceOnly=new Set(deviceOnlyIds);
   const instructions=[];
   const favouriteButtons=[];
@@ -35,15 +38,18 @@ function dashboard(recipes = samples(), config, {deviceOnlyIds = [],storage = ne
   const node = () => {
     const listeners = new Map();
     return {
-      innerHTML:"",dataset:{},open:false,addEventListener:(type,listener)=>listeners.set(type,listener),
-      fire(type,event={}) { return listeners.get(type)?.({target:this,...event}); },
+      innerHTML:"",dataset:{},open:false,isConnected:true,addEventListener:(type,listener)=>listeners.set(type,listener),
+      fire(type,event={}) { return listeners.get(type)?.({target:this,currentTarget:this,...event}); },
       showModal() { this.open=true; },
+      select() { this.selection=this.value; },
       classList:{toggle(){}},
       setAttribute(){},focus(){},querySelector(){return null;},querySelectorAll(){return [];}
     };
   };
+  nodes.set("toast-region",{appendChild:toast=>messages.push(toast.textContent)});
   const document = {
     getElementById(id) { if(!nodes.has(id)) nodes.set(id,node()); return nodes.get(id); },
+    createElement:()=>node(),
     querySelectorAll:selector=>{
       if(selector===".recipe-step-instruction") return instructions;
       if(selector==="[data-favourite-recipe]") return favouriteButtons;
@@ -51,10 +57,11 @@ function dashboard(recipes = samples(), config, {deviceOnlyIds = [],storage = ne
     },
     querySelector:selector => [".navbar",".detail-header"].includes(selector)?{offsetHeight:64}:null,activeElement:null
   };
-  const location={hash:"#/"};
+  const location=new URL(href);
   const history={state:null,returns:0,back(){this.returns++;}};
   const api = runInNewContext(`${dependencies}\n${instrumented}\nApp;`,{
-    document,window:{LECOOOKBOOOK_CONFIG:config,addEventListener(){},removeEventListener(){}},location,history,Intl,
+    document,window:{LECOOOKBOOOK_CONFIG:config,addEventListener(){},removeEventListener(){}},
+    location,history,Intl,URL,navigator,setTimeout:()=>0,
     localStorage:{getItem:key=>storage.get(key)??null,setItem:(key,value)=>storage.set(key,value)},
     RecipePhotos:{cover:recipe=>recipe.image_paths?.[0]||"",thumbnail:recipe=>recipe.coverThumbnail||""},
     RecipeService:{
@@ -67,13 +74,13 @@ function dashboard(recipes = samples(), config, {deviceOnlyIds = [],storage = ne
   });
   api.setRecipes(recipes);
   return {
-    api,recipes,instructions,location,history,element:id=>document.getElementById(id),
+    api,recipes,instructions,location,history,messages,element:id=>document.getElementById(id),
     signIn(role,expiresAt=Date.now()+60000) {
       session={actor:{role},expiresAt};
       api.setSession(session);
     },
     select(key,value,checked = true) { api.updateFilterSelection(key,String(value),checked); },
-    click(id) { document.getElementById(id).fire("click"); },
+    click(id) { return document.getElementById(id).fire("click"); },
     toggleFavourite(id,{detail=false}={}) {
       const button=node();
       button.dataset.favouriteRecipe=id;
@@ -209,6 +216,94 @@ test("a device-only recipe offers sign-in or upload according to contributor acc
   assert.match(contributor,/<button\b[^>]*id="recipe-upload"(?![^>]*\bdisabled\b)[^>]*>Retry upload<\/button>/);
   assert.doesNotMatch(contributor,/Sign in to upload/);
   assert.doesNotMatch(page.detail(shared.id),/Only on this device|Retry upload/);
+});
+
+test("sharing a guest recipe sends its public detail link without the invite or query",async()=>{
+  const shared=recipe("sauce / limón%",{title:"Lemon & pepper sauce"});
+  const shares=[];
+  const page=dashboard([shared],{neonBackendUrl:"https://cookbook-api.neon.example"},{
+    href:"https://cook.example/LeCoookBoook/?preview=1#/guest/st-lucia/join/invite-key",
+    navigator:{async share(data){shares.push(plain(data));}}
+  });
+  page.api.setGuestMode();
+  assert.match(page.detail(shared.id),/<button\b[^>]*id="share-recipe"/);
+  await page.click("share-recipe");
+  assert.deepEqual(shares,[{
+    title:shared.title,url:"https://cook.example/LeCoookBoook/#/recipe/sauce%20%2F%20lim%C3%B3n%25"
+  }]);
+});
+
+test("sharing an open draft uses the saved title when there is a saved recipe",async()=>{
+  const saved=recipe("soup",{title:"Tomato soup"});
+  const draft=recipe("stew",{title:"Unsubmitted stew"});
+  const shares=[];
+  const page=dashboard([saved],{neonBackendUrl:"https://cookbook-api.neon.example"},{
+    navigator:{async share(data){shares.push(plain(data));}}
+  });
+  page.api.setDraft({...saved,title:"Draft tomato soup"});
+  const detail=page.detail(saved.id);
+  assert.match(detail,/Draft tomato soup/);
+  assert.match(detail,/id="share-recipe"/);
+  await page.click("share-recipe");
+  assert.deepEqual(shares,[{title:saved.title,url:"https://cook.example/LeCoookBoook/#/recipe/soup"}]);
+
+  page.api.setDraft(draft);
+  assert.doesNotMatch(page.detail(draft.id),/id="share-recipe"/);
+});
+
+test("a failed native share copies the recipe link and a cancelled share leaves the clipboard alone",async()=>{
+  const shared=recipe("soup");
+  const copies=[];
+  let failure="AbortError";
+  const page=dashboard([shared],{neonBackendUrl:"https://cookbook-api.neon.example"},{
+    navigator:{
+      async share(){throw Object.assign(new Error(),{name:failure});},
+      clipboard:{async writeText(value){copies.push(value);}}
+    }
+  });
+  page.detail(shared.id);
+  await page.click("share-recipe");
+  assert.deepEqual(copies,[]);
+  assert.deepEqual(page.messages,[]);
+
+  failure="NotAllowedError";
+  await page.click("share-recipe");
+  assert.deepEqual(copies,["https://cook.example/LeCoookBoook/#/recipe/soup"]);
+  assert.deepEqual(page.messages,["Recipe link copied."]);
+});
+
+test("sharing a device-only recipe copies its ingredients and instructions as text",async()=>{
+  const local=recipe("soup",{
+    title:"Tomato soup",ingredients:[{name:"Tomatoes",quantity:"500 g"}],
+    steps:[{action:"Simmer until soft."}]
+  });
+  const copies=[];
+  const page=dashboard([local],{neonBackendUrl:"https://cookbook-api.neon.example"},{
+    deviceOnlyIds:[local.id],navigator:{clipboard:{async writeText(value){copies.push(value);}}}
+  });
+  assert.match(page.detail(local.id),/id="share-recipe"/);
+  await page.click("share-recipe");
+  assert.equal(copies.length,1);
+  assert.match(copies[0],/^Tomato soup/);
+  assert.match(copies[0],/500 g Tomatoes/i);
+  assert.match(copies[0],/Simmer until soft\./);
+  assert.doesNotMatch(copies[0],/https?:/);
+  assert.deepEqual(page.messages,["Recipe copied."]);
+});
+
+test("a blocked clipboard opens the share dialog with the recipe link selected",async()=>{
+  const shared=recipe("soup");
+  const page=dashboard([shared],{neonBackendUrl:"https://cookbook-api.neon.example"},{
+    navigator:{clipboard:{async writeText(){throw new Error("Clipboard denied");}}}
+  });
+  const detail=page.detail(shared.id);
+  assert.match(detail,/<dialog\b[^>]*id="recipe-share-dialog"/);
+  assert.match(detail,/<textarea\b[^>]*id="recipe-share-value"[^>]*\breadonly\b/);
+  await page.click("share-recipe");
+  assert.equal(page.element("recipe-share-dialog").open,true);
+  const value=page.element("recipe-share-value");
+  assert.equal(value.value,"https://cook.example/LeCoookBoook/#/recipe/soup");
+  assert.equal(value.selection,value.value);
 });
 
 test("category groups use fixed card stripe colors for recipe meat types",() => {

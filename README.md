@@ -18,6 +18,10 @@ On iPhone, iPad, or Android, choose **Install app** when it appears to get instr
 
 ## Share a recipe
 
+Open a recipe and select **Share**. Use your device’s share menu or paste the copied link into a message. Recipes saved only on this device are shared as text.
+
+## Add a recipe
+
 Sign in with Google and ask a cookbook admin for contributor access. In **Settings → Administration**, the admin can expand **Contributors and signed-in readers**, find your account under **Signed-in readers**, and choose **Add as contributor**. Reload after they grant access, then choose **Add Recipe** to enter a recipe by hand or use the guided JSON import.
 
 Contributors can edit or remove recipes they created and rate shared recipes. Cookbook admins can edit any recipe, manage contributor access, and update recipe card colours.

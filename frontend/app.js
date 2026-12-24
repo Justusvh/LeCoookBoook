@@ -1316,6 +1316,75 @@ const App = (() => {
     retry.addEventListener("click",()=>load(retry));
     void load();
   }
+  function recipeShareText(recipe) {
+    const ingredients=recipe.ingredients||[];
+    const servings=RecipeUnits.servingCount(recipe.servings);
+    const duration=formatRecipeLength(Forms.recipeCookMinutes(recipe));
+    const components=Forms.preparedComponents(recipe.steps);
+    const lines=[recipe.title];
+    if(servings) lines.push(`Serves ${servings}`);
+    if(duration) lines.push(`Recipe time: ${duration}`);
+    if(recipe.advance_prep&&recipe.advance_prep_note) lines.push(`Advanced prep: ${recipe.advance_prep_note}`);
+    if(ingredients.length) lines.push("","Ingredients");
+    for(const {title,items} of Forms.sectionGroups(ingredients)) {
+      if(title) lines.push(title);
+      for(const {item} of items) {
+        const ingredient=[item.quantity,item.name].filter(Boolean).join(" ");
+        lines.push(`• ${ingredient}${item.prep?` (${item.prep})`:""}`);
+      }
+    }
+    if(recipe.steps?.length) lines.push("","Steps");
+    for(const {title,items} of Forms.sectionGroups(recipe.steps)) {
+      if(title) lines.push(title);
+      for(const {item,index} of items) {
+        const linked=Forms.stepIngredients(item,ingredients);
+        const prepared=Forms.stepPreparedInputs(item,components,index);
+        const instruction=Forms.stepInstruction(item,[...linked,...prepared],{expandShortActions:true});
+        const time=Forms.formatStepDuration(Forms.stepDurationSeconds(item));
+        lines.push(`${index+1}. ${instruction}${time?` (${time})`:""}`);
+      }
+    }
+    return lines.join("\n");
+  }
+  function bindRecipeShare(recipe,deviceOnly) {
+    const button=document.getElementById("share-recipe");
+    let sharing=false;
+    button.addEventListener("click",async()=>{
+      if(sharing) return;
+      sharing=true;
+      try {
+        const data={title:recipe.title};
+        if(deviceOnly) data.text=recipeShareText(recipe);
+        else {
+          const url=new URL(location.href);
+          url.search="";
+          url.hash=`/recipe/${encodeURIComponent(recipe.id)}`;
+          data.url=url.href;
+        }
+        if(typeof navigator.share==="function") {
+          try {
+            await navigator.share(data);
+            return;
+          } catch(error) {
+            if(error?.name==="AbortError"||!button.isConnected) return;
+          }
+        }
+        const value=data.url??data.text;
+        try {
+          await navigator.clipboard.writeText(value);
+          if(button.isConnected) toast(deviceOnly?"Recipe copied.":"Recipe link copied.");
+        } catch {
+          if(!button.isConnected) return;
+          const dialog=document.getElementById("recipe-share-dialog");
+          const field=document.getElementById("recipe-share-value");
+          field.value=value;
+          dialog.showModal();
+          field.focus();
+          field.select();
+        }
+      } finally { sharing=false; }
+    });
+  }
   function renderDetail(id) {
     const saved=recipes.find(x=>x.id===id);
     const draft=stLuciaMode?null:submittedRecipeDrafts.get(id);
@@ -1341,7 +1410,10 @@ const App = (() => {
           <span aria-hidden="true">←</span><span class="recipe-back-label">Recipes</span>
         </button>
         <div class="detail-actions">
-          ${saved?favouriteButton(r,favouriteRecipes()[id]===true):""}
+          ${saved?`${favouriteButton(r,favouriteRecipes()[id]===true)}
+            <button type="button" class="button button-ghost" id="share-recipe" aria-label="Share recipe">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 16V3m-4 4 4-4 4 4M7 11H5v10h14V11h-2"/></svg>Share
+            </button>`:""}
           ${(entryMode==="manual"||entryMode==="import")&&canAddRecipe()?`<a class="button button-ghost" id="add-another-recipe" href="#/add/${entryMode}">Add another recipe</a>`:""}
           ${stLuciaMode?"":`<button class="button button-ghost" id="edit-detail" ${recipeWritePending(id)||!canModify?"hidden":""} ${pendingRatings.has(id)?"disabled":""}>${draft?.error?"Edit draft":"Edit"}</button>`}
         </div>
@@ -1384,8 +1456,15 @@ const App = (() => {
           ${steps.html}
         </section>`:""}
       </div>
+      ${saved?`<dialog class="recipe-share-dialog" id="recipe-share-dialog" aria-labelledby="recipe-share-heading" aria-describedby="recipe-share-help">
+        <h2 id="recipe-share-heading">Share recipe</h2>
+        <p id="recipe-share-help">Copy the selected ${deviceOnly?"recipe text":"link"} to share this recipe.</p>
+        <textarea id="recipe-share-value" aria-label="${deviceOnly?"Recipe text":"Recipe link"}" rows="${deviceOnly?8:2}" readonly autofocus></textarea>
+        <form method="dialog"><button type="submit" class="button button-ghost">Done</button></form>
+      </dialog>`:""}
     </main>`);
     bindShell(draft?.error?"draft":"recipe");
+    if(saved) bindRecipeShare(saved,deviceOnly);
     bindRecipeRating(id);
     bindFavouriteButtons();
     document.getElementById("recipe-approval")?.addEventListener("click",()=>void toggleRecipeExperimental(id));
