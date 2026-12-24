@@ -2,7 +2,8 @@ const CookbookSettings = (() => {
   const CACHE_KEY = "lecoookboook.cookbook-settings.v1";
   const CATEGORY_FALLBACK = "Uncategorized";
   const BREAD_CATEGORY = "Bread and Toppings";
-  const CATEGORIES = ["Dinner","Breakfast","Starter","Dessert","Drink","Sauce",BREAD_CATEGORY,CATEGORY_FALLBACK];
+  const DRINKS_CATEGORY = "Drinks";
+  const CATEGORIES = ["Dinner","Starter","Dessert","Sauce","Breakfast",BREAD_CATEGORY,DRINKS_CATEGORY,CATEGORY_FALLBACK];
   const DEFAULT_MEAT_TYPE_COLORS = {
     Poultry:"#B45309",Beef:"#B91C1C",Pork:"#BE185D",Fish:"#0369A1",Vegetarian:"#4D7C0F",Vegan:"#047857"
   };
@@ -14,6 +15,7 @@ const CookbookSettings = (() => {
   const nameKey = value => value.normalize("NFKC").toLocaleLowerCase("en");
   const categoryNames = new Map(CATEGORIES.map(name => [nameKey(name),name]));
   categoryNames.set("bread",BREAD_CATEGORY);
+  categoryNames.set("drink",DRINKS_CATEGORY);
   function cacheKey() {
     const config = typeof window !== "undefined" ? window.LECOOOKBOOOK_CONFIG : null;
     const origin = config?.neonBackendUrl?.trim();

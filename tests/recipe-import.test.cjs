@@ -238,7 +238,7 @@ test("imports use Celsius in notes and instructions without changing elapsed tim
 
 test("unsupported categories and schema versions fail with actionable errors",()=>{
   const {parse}=importer();
-  assert.throws(()=>parse(recipe({category:"Brunch"})),/category must be one of Dinner, Breakfast, Starter, Dessert, Drink, Sauce, Bread and Toppings, Uncategorized/);
+  assert.throws(()=>parse(recipe({category:"Brunch"})),/category must be one of Dinner, Starter, Dessert, Sauce, Breakfast, Bread and Toppings, Drinks, Uncategorized/);
   for(const schema_version of [0,6,"3","4","5",null]) {
     assert.throws(()=>parse(recipe({schema_version,category:"Dinner"})),/Unsupported schema_version/);
   }
@@ -255,12 +255,13 @@ test("import accepts whole pot counts without a cookbook limit",()=>{
   }
 });
 
-test("the import prompt covers bread recipes and standalone bread toppings under the renamed category",()=>{
+test("the import prompt gives bread guidance and the parser accepts old category names",()=>{
   const {api,parse}=importer();
   const prompt=api.getPrompt();
   assert.match(prompt,/Use "Bread and Toppings" for bread recipes and standalone toppings or spreads intended for bread\./);
   assert.equal(parse(recipe({category:"Bread and Toppings"})).category,"Bread and Toppings");
   assert.equal(parse(recipe({category:"Bread"})).category,"Bread and Toppings");
+  assert.equal(parse(recipe({category:"Drink"})).category,"Drinks");
 });
 
 test("the copied prompt and its valid example use the fixed cookbook categories",()=>{
@@ -268,7 +269,7 @@ test("the copied prompt and its valid example use the fixed cookbook categories"
   settings.set({...settings.get(),categories:["Picnic"],maxPotCount:1});
   const prompt=api.getPrompt();
   assert.match(prompt,/- schema_version: 5\./);
-  assert.match(prompt,/- category: exactly one of "Dinner", "Breakfast", "Starter", "Dessert", "Drink", "Sauce", "Bread and Toppings", "Uncategorized"\./);
+  assert.match(prompt,/- category: exactly one of "Dinner", "Starter", "Dessert", "Sauce", "Breakfast", "Bread and Toppings", "Drinks", "Uncategorized"\./);
   assert.doesNotMatch(prompt,/Picnic/);
   assert.match(prompt,/- pot_count: a nonnegative whole number/);
   assert.doesNotMatch(prompt,/maximum pot count/);

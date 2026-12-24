@@ -9,7 +9,7 @@ const settingsSource = readFileSync(join(__dirname,"..","frontend","cookbookSett
 const personalKey = "lecoookboook.settings.v1";
 const firstCookbook = "https://family-a.example";
 const secondCookbook = "https://family-b.example";
-const fixedCategories = ["Dinner","Breakfast","Starter","Dessert","Drink","Sauce","Bread and Toppings","Uncategorized"];
+const fixedCategories = ["Dinner","Starter","Dessert","Sauce","Breakfast","Bread and Toppings","Drinks","Uncategorized"];
 const plain = value => JSON.parse(JSON.stringify(value));
 
 function cookbook({storage = new Map(),backend = firstCookbook} = {}) {
@@ -130,10 +130,10 @@ test("the category list stays fixed and unknown recipe labels fall back to Uncat
   assert.equal(legacy.category,"Lunch");
 });
 
-test("existing recipes categorized as Bread use Bread and Toppings",() => {
+test("existing recipes use the current names for Bread and Drink",() => {
   const {settings} = cookbook();
-  const recipe = {category:"BREAD"};
-  assert.equal(settings.normalizeRecipe(recipe).category,"Bread and Toppings");
+  assert.equal(settings.normalizeRecipe({category:"BREAD"}).category,"Bread and Toppings");
+  assert.equal(settings.normalizeRecipe({category:"Drink"}).category,"Drinks");
 });
 
 test("recipe normalization keeps IDs, photos, authors and future fields across legacy upgrades",() => {
