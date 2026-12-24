@@ -638,7 +638,7 @@ const App = (() => {
     app.innerHTML=shell(`<main class="main dashboard-page">
       <header class="dashboard-head">
         <div class="dashboard-title">
-          <h1>${stLuciaMode?"St Lucia recipes":'<img src="assets/recipes-title.webp" alt="Recipes">'}</h1>
+          <h1><img src="assets/recipes-title.webp" alt="${stLuciaMode?"St Lucia recipes":"Recipes"}"></h1>
           ${recipeCount||!managedCatalogNotice()?`<p class="recipe-count">${recipeCount.toLocaleString()} ${recipeCount===1?"recipe":"recipes"} total</p>`:""}
         </div>
         ${canAdd?`<button class="button button-primary" id="add-recipe"><span aria-hidden="true">＋</span> Add Recipe</button>`:""}

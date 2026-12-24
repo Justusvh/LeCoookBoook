@@ -8,7 +8,8 @@ const dependencies = ["inventory.js","cookbookSettings.js","recipeUnits.js","for
   .map(file => readFileSync(join(__dirname,"..","frontend",file),"utf8")).join("\n");
 const appSource = readFileSync(join(__dirname,"..","frontend","app.js"),"utf8");
 const instrumented = appSource.replace("return {init,toast};",
-  "return {renderDashboard,renderDetail,renderHelp,card,dietaryLabels,ingredientRows,detailSteps,advancePrepNotice,updateFilterSelection,getFilter:()=>filter,setRecipes:value=>{recipes=value;},setSession:session=>{managedAuthorization=session;catalogConnected=Boolean(session);}};");
+  `return {renderDashboard,renderDetail,renderHelp,card,dietaryLabels,ingredientRows,detailSteps,advancePrepNotice,updateFilterSelection,getFilter:()=>filter,setRecipes:value=>{recipes=value;},setSession:session=>{managedAuthorization=session;catalogConnected=Boolean(session);},
+    setGuestMode:()=>{stLuciaMode=true;}};`);
 const plain = value => JSON.parse(JSON.stringify(value));
 const cardIds = html => [...html.matchAll(/<article\b[^>]*\bdata-id="([^"]*)"/g)].map(match=>match[1]);
 
@@ -99,6 +100,16 @@ function dashboard(recipes = samples(), config, {deviceOnlyIds = [],storage = ne
     }
   };
 }
+
+test("the St Lucia dashboard uses the Recipes artwork with a guest-specific heading name",()=>{
+  const page=dashboard();
+  assert.match(page.render(),/<h1><img src="assets\/recipes-title\.webp" alt="Recipes"><\/h1>/);
+
+  page.api.setGuestMode();
+  const guest=page.render("#/guest/st-lucia");
+  assert.match(guest,/<h1><img src="assets\/recipes-title\.webp" alt="St Lucia recipes"><\/h1>/);
+  assert.match(guest,/<p class="recipe-count">5 recipes total<\/p>/);
+});
 
 test("recipe creation shortcuts follow the signed-in contributor's access",()=>{
   const page=dashboard([],{neonBackendUrl:"https://cookbook-api.neon.example"});
