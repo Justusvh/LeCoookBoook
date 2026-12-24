@@ -1,4 +1,4 @@
-import {createHash} from "node:crypto";
+import {createHash, randomBytes} from "node:crypto";
 import {isDeepStrictEqual} from "node:util";
 import CookbookSettings from "../frontend/cookbookSettings.js";
 import RecipeSchedule from "../frontend/recipeSchedule.js";
@@ -13,6 +13,8 @@ const recipeVersionSql = "GREATEST(content_version, catalog_version)";
 const publicRecipeVersion = `${recipeVersionSql}::text`;
 const publicRecipeColumns = `id, content_version::text, ${publicRecipeVersion} AS catalog_version,
   content, legacy_rating, legacy_rating_count, vote_sum, vote_count`;
+const stLuciaRecipeIds = `(SELECT COALESCE(jsonb_agg(id ORDER BY id), '[]'::jsonb) FROM cookbook_recipes WHERE st_lucia)`;
+const stLuciaKeyPattern = /^[A-Za-z0-9_-]{43}$/;
 const maximumContributors = 100;
 const digest = value => createHash("sha256").update(value).digest("base64url");
 const json = JSON.stringify;
@@ -96,8 +98,8 @@ function checkExperimentalStatus(actor, row, input) {
 
 function normalizeSettings(input) {
   try {
-    const {schema_version, categories, meatTypeColors} = CookbookSettings.normalize(input);
-    return {schema_version, categories, meatTypeColors};
+    const {schema_version, meatTypeColors} = CookbookSettings.normalize(input);
+    return {schema_version, meatTypeColors};
   } catch (error) {
     throw failure(400, "invalidCookbookSettings", error.message);
   }
@@ -170,7 +172,7 @@ function imageURL(value) {
   }
 }
 
-function recipeContent(id, input, settings, {previous = {}, importing = false, creating = false, mayMarkHuman = true} = {}) {
+function recipeContent(id, input, {previous = {}, importing = false, creating = false, mayMarkHuman = true} = {}) {
   if (!object(input) || input.id !== id || !validId(id) || !text(input.title) || !input.title.trim()) {
     throw invalidRecipe("A recipe needs its original ID and a title.");
   }
@@ -210,7 +212,7 @@ function recipeContent(id, input, settings, {previous = {}, importing = false, c
   let normalized;
   try {
     RecipeSchedule.validate(content);
-    normalized = CookbookSettings.normalizeRecipe(content, settings);
+    normalized = CookbookSettings.normalizeRecipe(content);
   }
   catch (error) { throw invalidRecipe(error.message); }
   if (Buffer.byteLength(json(normalized)) > maximumRecipeBytes) {
@@ -384,9 +386,9 @@ async function activeReaders(queryable) {
   return rows.map(({value}) => value).filter(({identity}) => subjectId(identity?.sub) && emailAddress(identity.email));
 }
 
-function importRecipe(input, settings) {
+function importRecipe(input) {
   if (!object(input)) throw invalidRecipe("Each imported recipe needs an ID and title.");
-  const recipe = recipeContent(input.id, input, settings, {importing: true});
+  const recipe = recipeContent(input.id, input, {importing: true});
   const votes = Object.entries(object(input.ratings) ? input.ratings : {}).filter(([sub, stars]) => subjectId(sub) && star(stars));
   const score = numeric(input.rating) && Number(input.rating) >= 0 && Number(input.rating) <= 5 ? Number(input.rating) : null;
   const rawAuthor = text(input.author) ? input.author.trim().toLowerCase() : null;
@@ -406,6 +408,55 @@ function importRecipe(input, settings) {
 }
 
 export function createNeonStore(pool) {
+  async function stLuciaCatalog(inviteKey) {
+    const invalidInvite = () => failure(401, "guestInviteInvalid", "This St Lucia link is no longer valid. Ask your host for the current link.");
+    if (typeof inviteKey !== "string" || !stLuciaKeyPattern.test(inviteKey)) throw invalidInvite();
+    const {rows: [row]} = await pool.query(
+      `SELECT c.settings,
+          (SELECT COALESCE(jsonb_agg(to_jsonb(r) ORDER BY r.id), '[]'::jsonb)
+           FROM (SELECT ${publicRecipeColumns} FROM cookbook_recipes WHERE st_lucia) r) AS recipes
+       FROM cookbook_st_lucia i CROSS JOIN cookbook_catalog c
+       WHERE i.singleton AND c.singleton AND i.invite_key = $1`,
+      [inviteKey]
+    );
+    if (!row) throw invalidInvite();
+    return {recipes:row.recipes.map(recipe => viewRecipe(recipe)), settings:normalizeSettings(row.settings)};
+  }
+
+  async function getStLuciaAccess(actor) {
+    requireAdmin(actor);
+    const {rows: [row]} = await pool.query(
+      `SELECT invite_key AS "inviteKey", ${stLuciaRecipeIds} AS "recipeIds" FROM cookbook_st_lucia WHERE singleton`
+    );
+    return row;
+  }
+
+  async function updateStLuciaInvite(actor, action) {
+    requireAdmin(actor);
+    if (action !== "rotate" && action !== "revoke") {
+      throw failure(400, "invalidGuestInviteAction", "Choose whether to replace or revoke the St Lucia link.");
+    }
+    const inviteKey = action === "rotate" ? randomBytes(32).toString("base64url") : null;
+    const {rows: [row]} = await pool.query(
+      `UPDATE cookbook_st_lucia SET invite_key = $1 WHERE singleton
+       RETURNING invite_key AS "inviteKey", ${stLuciaRecipeIds} AS "recipeIds"`,
+      [inviteKey]
+    );
+    return row;
+  }
+
+  async function setStLuciaRecipe(actor, id, enabled) {
+    requireAdmin(actor);
+    if (!validId(id)) throw invalidRecipe("A recipe needs a valid ID.");
+    if (!flag(enabled)) throw failure(400, "invalidGuestRecipeAccess", "Choose whether to share this recipe with St Lucia guests.");
+    const {rows: [row]} = await pool.query(
+      "UPDATE cookbook_recipes SET st_lucia = $2 WHERE id = $1 RETURNING st_lucia AS enabled",
+      [id, enabled]
+    );
+    if (!row) throw missingRecipe();
+    return row;
+  }
+
   async function manifest(knownRevision = null, {includeRecipes = false} = {}) {
     const {rows: [row]} = await pool.query(
       `WITH catalog AS (
@@ -557,7 +608,7 @@ export function createNeonStore(pool) {
     const requestDigest = saveId ? uploadDigest ?? recipeRequestDigest(input, contentVersion) : null;
     return transaction(pool, async client => {
       // Take the catalog lock before reading recipe and receipt state from a fresh statement snapshot.
-      const {settings} = await catalogRow(client, true);
+      await catalogRow(client, true);
       const {row, receipt} = await recipeWriteContext(client, actor, id, saveId);
       if (receipt) {
         // Earlier functions recorded a digest of the recipe after photo normalization.
@@ -574,7 +625,7 @@ export function createNeonStore(pool) {
         expectVersion(row, contentVersion);
       }
       checkExperimentalStatus(actor, row, input);
-      const content = recipeContent(id, input, settings, {
+      const content = recipeContent(id, input, {
         previous: row?.content, creating: operation === "create", mayMarkHuman: actor.role === "admin"
       });
       if (row && isDeepStrictEqual(row.content, content)) {
@@ -856,7 +907,7 @@ export function createNeonStore(pool) {
       throw failure(409, "pendingDraftImportRequired", "Resolve unpublished drafts on the source cookbook before switching storage.");
     }
     const importedSettings = settings === undefined ? defaultSettings : normalizeSettings(settings);
-    const entries = recipes.map(recipe => importRecipe(recipe, importedSettings));
+    const entries = recipes.map(importRecipe);
     const ids = entries.map(({recipe}) => recipe.id);
     if (new Set(ids).size !== ids.length) throw failure(400, "duplicateRecipeId", "The import has duplicate recipe IDs.");
     for (const contributor of contributors) {
@@ -966,6 +1017,7 @@ export function createNeonStore(pool) {
 
   return {
     manifest, batch, changes, overlay, bootstrap, getSettings, saveSettings, getPreferences, savePreferences,
+    stLuciaCatalog, getStLuciaAccess, updateStLuciaInvite, setStLuciaRecipe,
     assertRecipeWritable, createRecipe, updateRecipe, removeRecipe, confirmSave, rateRecipe,
     putAuthRecord, getAuthRecord, getSessionIdentity, consumeAuthRecord, deleteAuthRecord, isContributor, listContributors, setContributor,
     recordVisitor, visitorStats, databaseUsage, importCatalog

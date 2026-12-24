@@ -1,6 +1,7 @@
 const CookbookConnection = (() => {
   const HANDOFF_KEY = "lecoookboook.google-handoff.v1";
   const NEON_SESSION_KEY = "lecoookboook.neon-session.v1";
+  const ST_LUCIA_ACCOUNT_KEY = "lecoookboook.st-lucia.account.v1";
   const NEON_CATALOG_KEY = "lecoookboook.neon-public-catalog.v1";
   const NEON_VALIDATION_KEY = "lecoookboook.neon-public-validation.v1";
   const NEON_CATALOG_FRESH_MS = 60_000;
@@ -70,26 +71,107 @@ const CookbookConnection = (() => {
     return {code, verifier:pending.verifier};
   }
 
-  function load() {
+  function accountStorage(guest) {
+    return guest ? {storage:sessionStorage,key:ST_LUCIA_ACCOUNT_KEY}
+      : {storage:localStorage,key:NEON_SESSION_KEY};
+  }
+
+  function loadAccount(guest) {
     try {
-      const saved = JSON.parse(localStorage.getItem(NEON_SESSION_KEY));
+      const {storage,key} = accountStorage(guest);
+      const saved = JSON.parse(storage.getItem(key));
       if (saved?.origin !== backend() || !validSession(saved)) return null;
       if (saved.expiresAt <= Date.now()) {
-        localStorage.removeItem(NEON_SESSION_KEY);
+        storage.removeItem(key);
         return null;
       }
       return saved;
     } catch { return null; }
   }
 
-  function clear(token) {
-    if (token && load()?.token !== token) return;
-    try { localStorage.removeItem(NEON_SESSION_KEY); }
+  function clearAccount(token, guest) {
+    if (token && loadAccount(guest)?.token !== token) return;
+    try {
+      const {storage,key} = accountStorage(guest);
+      storage.removeItem(key);
+    }
     catch { /* The active tab can still clear its in-memory session. */ }
   }
 
+  const load = () => loadAccount(false);
+  const clear = token => clearAccount(token,false);
+  const loadStLuciaAccount = () => loadAccount(true);
+  const clearStLuciaAccount = token => clearAccount(token,true);
+
   function endpoint(path) {
     return `${backend()}${path}`;
+  }
+
+  async function loadStLucia(key) {
+    if (!TOKEN.test(key || "")) {
+      throw responseError(401, {reason:"guestInviteInvalid",message:"Open the St Lucia invitation link to view the guest cookbook."});
+    }
+    const {recipes,settings} = await request("/api/guest/st-lucia", {token:key,timeout:30000});
+    if (!Array.isArray(recipes) || recipes.some(recipe => !validCatalogVersion(recipe?.version ?? recipe?.contentVersion))) {
+      throw invalidPublicCatalog();
+    }
+    neonRecipeMap(recipes,recipes.map(recipe => ({id:recipe.id,version:recipe.version ?? recipe.contentVersion})));
+    return {recipes,settings:CookbookSettings.normalize(settings)};
+  }
+
+  const stLuciaAdminPath = "/api/admin/st-lucia";
+
+  async function stLuciaAdminState(options) {
+    const state = await request(stLuciaAdminPath, options);
+    if (!state || (state.inviteKey !== null && !TOKEN.test(state.inviteKey || "")) ||
+        !Array.isArray(state.recipeIds) || state.recipeIds.some(id => typeof id !== "string" || !id)) {
+      throw new Error("The cookbook server did not return valid St Lucia settings.");
+    }
+    return state;
+  }
+
+  function loadStLuciaAdmin(session) {
+    return stLuciaAdminState({token:session.token});
+  }
+
+  async function updateStLuciaInvite(session, action) {
+    const state = await stLuciaAdminState({token:session.token,method:"PUT",body:{action}});
+    if ((state.inviteKey === null) !== (action === "revoke")) {
+      throw new Error("The cookbook server did not confirm the invitation change.");
+    }
+    return state;
+  }
+
+  async function setStLuciaRecipe(session, id, enabled) {
+    const result = await request(`${stLuciaAdminPath}/recipes/${encodeURIComponent(id)}`,
+      {token:session.token,method:"PUT",body:{enabled}});
+    if (result?.enabled !== enabled) throw new Error("The cookbook server did not confirm the St Lucia tag.");
+    return result;
+  }
+
+  function stLuciaInviteUrl(key) {
+    const invite = new URL(location.href);
+    invite.search = "";
+    invite.hash = `/guest/st-lucia/join/${key}`;
+    return invite.href;
+  }
+
+  async function stLuciaQrCode(inviteUrl) {
+    const {qrcode} = await import("../vendor/qrcode-generator-2.0.4/qrcode.mjs");
+    const code = qrcode(0,"M");
+    code.addData(inviteUrl);
+    code.make();
+
+    const cellSize = 8;
+    const margin = 4 * cellSize;
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = code.getModuleCount() * cellSize + 2 * margin;
+    const context = canvas.getContext("2d");
+    context.fillStyle = "white";
+    context.fillRect(0,0,canvas.width,canvas.height);
+    context.translate(margin,margin);
+    code.renderTo2dContext(context,cellSize);
+    return canvas.toDataURL("image/png");
   }
 
   function loadPublicCatalog({force=false} = {}) {
@@ -434,23 +516,27 @@ const CookbookConnection = (() => {
       ["reader", "writer", "admin"].includes(session.actor?.role) && typeof session.actor.email === "string";
   }
 
-  function rememberSession(session) {
+  function rememberSession(session, guest = false) {
     if (!validSession(session) || session.expiresAt <= Date.now()) {
       throw new Error("The cookbook server did not establish a sign-in session. Try again.");
     }
     const saved = {...session, origin:backend()};
-    try { localStorage.setItem(NEON_SESSION_KEY, JSON.stringify(saved)); }
+    try {
+      const {storage,key} = accountStorage(guest);
+      storage.setItem(key,JSON.stringify(saved));
+    }
     catch { /* The active tab can still use the in-memory session. */ }
     return saved;
   }
 
-  async function exchange(handoff, {bootstrap=false} = {}) {
-    const body = bootstrap ? {...handoff, bootstrap:true} : handoff;
-    const validation = bootstrap ? readNeonValidation() : null;
+  async function exchange(handoff, {bootstrap=false, guest=false} = {}) {
+    const includeBootstrap = bootstrap && !guest;
+    const body = includeBootstrap ? {...handoff, bootstrap:true} : handoff;
+    const validation = includeBootstrap ? readNeonValidation() : null;
     const {preferences, overlay, ...session} = await request("/auth/exchange", {method:"POST", body});
-    const authorization = rememberSession(session);
-    if (bootstrap) confirmCachedNeonCatalog(overlay, validation);
-    return bootstrap ? {authorization, preferences, overlay} : authorization;
+    const authorization = rememberSession(session,guest);
+    if (includeBootstrap) confirmCachedNeonCatalog(overlay, validation);
+    return includeBootstrap ? {authorization, preferences, overlay} : authorization;
   }
 
   async function contributorRequest(action, session, fields={}) {
@@ -476,12 +562,14 @@ const CookbookConnection = (() => {
     return {authorization, preferences, overlay};
   }
 
-  async function logout(token) {
-    clear(token);
+  async function logout(token, {guest=false} = {}) {
+    clearAccount(token,guest);
     if (token) await request("/auth/logout", {token, method:"POST"});
   }
 
   return {start, takeHandoff, load, clear, exchange, request, logout, cachedPublicCatalog, loadPublicCatalog,
     cachedNeonCatalogAt, invalidateNeonCatalog, forgetPublicRecipe, rememberNeonRecipe,
-    recordVisit, loadVisitorStats, contributorRequest, restoreContributor};
+    recordVisit, loadVisitorStats, contributorRequest, restoreContributor,
+    loadStLucia, loadStLuciaAccount, clearStLuciaAccount, loadStLuciaAdmin, updateStLuciaInvite,
+    setStLuciaRecipe, stLuciaInviteUrl, stLuciaQrCode};
 })();

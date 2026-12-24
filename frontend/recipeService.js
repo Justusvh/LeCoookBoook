@@ -99,8 +99,7 @@ const RecipeService = (() => {
     if(neonMode()) {
       const sharedIds=new Set(sharedRecipes.map(recipe=>recipe.id));
       const recipes=[...deviceRecipes().filter(recipe=>!sharedIds.has(recipe.id)),...sharedRecipes];
-      const settings=CookbookSettings.get();
-      return recipes.map(recipe=>CookbookSettings.normalizeRecipe(publicRecipe(recipe),settings));
+      return recipes.map(recipe=>CookbookSettings.normalizeRecipe(publicRecipe(recipe)));
     }
     const {ids}=localRecipeState();
     return (readRecipes(CACHE_KEY)||seed).map(recipe=>{
@@ -141,7 +140,7 @@ const RecipeService = (() => {
       if(cached) {
         try {
           const settings=CookbookSettings.normalize(cached.settings);
-          sharedRecipes=cached.recipes.map(recipe=>CookbookSettings.normalizeRecipe(publicRecipe(recipe),settings));
+          sharedRecipes=cached.recipes.map(recipe=>CookbookSettings.normalizeRecipe(publicRecipe(recipe)));
           applySharedSettings(settings);
           appliedCatalog=cached;
         } catch { /* A newer catalog will replace an unreadable browser copy. */ }
@@ -189,7 +188,7 @@ const RecipeService = (() => {
         if(isVote(overlay.ratings[id])) visible.myRating=overlay.ratings[id];
         if(typeof overlay.authors?.[id]==="string") visible.author=overlay.authors[id];
       }
-      return CookbookSettings.normalizeRecipe(visible,settings);
+      return CookbookSettings.normalizeRecipe(visible);
     });
     applySharedSettings(settings);
     sharedRecipes=loaded;

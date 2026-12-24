@@ -29,7 +29,7 @@ Sign-in verifies the Google identity and restores the current role through an in
 
 ## Free plan usage in Settings
 
-Cookbook admins can see the connected Postgres branch’s storage in **Settings → Neon Free plan usage**. For monthly project estimates of compute and network transfer, set `COOKBOOK_NEON_USAGE_PROJECT_ID` and `COOKBOOK_NEON_USAGE_API_KEY` in the Function environment. Use a project-scoped Neon API key and keep it in the server-side environment file passed to `neon deploy --env`. For the local launcher, use the ignored `.env.neon-preview` for these usage settings. The settings panel links to the Neon Console for project-wide storage and Object Storage. [Free plan usage metrics](https://neon.com/docs/introduction/usage-calculations#tracking-usage-on-the-free-plan) · [Object Storage usage](https://neon.com/docs/storage/overview#limits)
+Cookbook admins can see the connected Postgres branch’s storage in **Settings → Administration → Neon usage**. For monthly project estimates of compute and network transfer, set `COOKBOOK_NEON_USAGE_PROJECT_ID` and `COOKBOOK_NEON_USAGE_API_KEY` in the Function environment. Use a project-scoped Neon API key and keep it in the server-side environment file passed to `neon deploy --env`. For the local launcher, use the ignored `.env.neon-preview` for these usage settings. The settings panel links to the Neon Console for project-wide storage and Object Storage. [Free plan usage metrics](https://neon.com/docs/introduction/usage-calculations#tracking-usage-on-the-free-plan) · [Object Storage usage](https://neon.com/docs/storage/overview#limits)
 
 ## Production rollout
 

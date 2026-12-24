@@ -19,6 +19,32 @@ function shopping({storage = new Map(),failRead = false,failWrite = false} = {})
 }
 const recipe = (id,ingredients,servings = 2) => ({id,title:id,servings,ingredients:ingredients.map(([name,quantity]) => ({name,quantity}))});
 
+test("the St Lucia shopping list keeps only currently shared recipes without changing the family list",() => {
+  const storage = new Map();
+  const familyRecipe = recipe("Family casserole",[["Onion","1"]]);
+  const sharedRecipe = recipe("Guest soup",[["Carrot","2"]]);
+  const removedRecipe = recipe("Removed stew",[["Garlic","3 cloves"]]);
+  shopping({storage}).setRecipe(familyRecipe);
+
+  const guest = shopping({storage});
+  guest.setGuestCollection("st-lucia");
+  guest.setGuestRecipes([sharedRecipe,removedRecipe]);
+  guest.setRecipe(familyRecipe);
+  guest.setRecipe(sharedRecipe,4);
+  guest.setRecipe(removedRecipe);
+
+  const returningGuest = shopping({storage});
+  returningGuest.setGuestCollection("st-lucia");
+  returningGuest.setGuestRecipes([sharedRecipe]);
+  const html = returningGuest.render([sharedRecipe]);
+  assert.match(html,/Guest soup/);
+  assert.doesNotMatch(html,/Removed stew|Garlic|Family casserole/);
+  assert.equal(returningGuest.getState().selections[0].servings,4);
+  assert.doesNotMatch(returningGuest.listText(),/Garlic|Onion/);
+  assert.doesNotMatch(storage.get(`${KEY}.st-lucia`),/Removed stew/);
+  assert.match(shopping({storage}).render([familyRecipe]),/Family casserole/);
+});
+
 test("scales selected recipes and combines aliases and compatible measurements",() => {
   const list = shopping();
   const recipes = [recipe("pasta",[["Tomatoes","500 g"],["Milk","100 ml"],["Onions","1"]]),recipe("soup",[["Tomato","0.5 kg"],["Milk","0.5 l"],["Onion","2"]])];

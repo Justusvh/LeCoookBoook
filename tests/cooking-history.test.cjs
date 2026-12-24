@@ -31,6 +31,35 @@ test("finishing cooking preserves legacy history without changing saved legacy d
   assert.deepEqual(JSON.parse(data.get(historyKey)),["soup","pasta"]);
 });
 
+test("St Lucia keeps preferences and cooking history separate from the family cookbook",()=>{
+  const settingsKey="lecoookboook.settings.v1";
+  const {api,data,history}=inventory({
+    [legacyKey]:JSON.stringify({cooked_history:["family-soup"]}),
+    [settingsKey]:JSON.stringify({theme:"dark"})
+  });
+  api.setGuestCollection("st-lucia");
+  assert.deepEqual(history(),[]);
+  assert.equal(api.getSettings().theme,"system");
+  api.completeCooking("guest-soup");
+  api.saveSettings({theme:"light"});
+  assert.deepEqual(history(),["guest-soup"]);
+  assert.equal(api.getSettings().theme,"light");
+  assert.equal(data.has(historyKey),false);
+  assert.equal(JSON.parse(data.get(settingsKey)).theme,"dark");
+});
+
+test("St Lucia queues account favourites in separate browser storage",()=>{
+  const {api}=inventory();
+  const session={origin:"https://cookbook.example",actor:{sub:"account"}};
+  api.savePendingFavouriteChanges(session,{normal:true});
+  api.setGuestCollection("st-lucia");
+  assert.deepEqual(Object.keys(api.pendingFavouriteChanges(session)),[]);
+  api.savePendingFavouriteChanges(session,{guest:false});
+  assert.equal(api.pendingFavouriteChanges(session).guest,false);
+  api.setGuestCollection(null);
+  assert.equal(api.pendingFavouriteChanges(session).normal,true);
+});
+
 test("finishing the same recipe twice keeps one history entry",()=>{
   const {api,history}=inventory();
   api.completeCooking("pasta");

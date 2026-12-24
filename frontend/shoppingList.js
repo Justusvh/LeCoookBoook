@@ -5,7 +5,17 @@ const ShoppingList = (() => {
   const escape = value => Forms.escapeHtml(value);
   const defaultShoppingSystem = () => RecipeUnits.defaultSystem() === "imperial" ? "imperial" : "metric";
   const blank = (unitSystem = defaultShoppingSystem()) => ({selections:[], items:[], generated:"", unitSystem, defaultUnitSystem:RecipeUnits.defaultSystem()});
-  let memory = null, readError = false;
+  let key = KEY, guestRecipeIds = null, memory = null, readError = false;
+
+  function setGuestCollection(collection) {
+    key = `${KEY}.${collection}`;
+    guestRecipeIds = new Set();
+    memory = null;
+    readError = false;
+  }
+  function setGuestRecipes(recipes) {
+    guestRecipeIds = new Set(recipes.map(recipe => String(recipe.id)));
+  }
 
   function snapshot(recipe, servings) {
     const baseServings = RecipeUnits.servingCount(Object.hasOwn(recipe,"baseServings") ? recipe.baseServings : recipe.servings);
@@ -21,7 +31,7 @@ const ShoppingList = (() => {
     if(memory === null) {
       memory = blank();
       try {
-        const saved = JSON.parse(localStorage.getItem(KEY) || "null");
+        const saved = JSON.parse(localStorage.getItem(key) || "null");
         if(saved && Array.isArray(saved.selections)) {
           memory.unitSystem = saved.unitSystem === "imperial" ? "imperial" : "metric";
           memory.defaultUnitSystem = ["metric","imperial"].includes(saved.defaultUnitSystem) ? saved.defaultUnitSystem : "original";
@@ -35,10 +45,17 @@ const ShoppingList = (() => {
         }
       } catch { readError = true; }
     }
+    if(guestRecipeIds) {
+      const selections = memory.selections.filter(recipe => guestRecipeIds.has(recipe.id));
+      if(selections.length !== memory.selections.length) {
+        memory = generatedState([],selections,memory.items,shoppingSystem(memory));
+        try { save(memory); } catch { /* The restricted list is still available in memory. */ }
+      }
+    }
     return JSON.parse(JSON.stringify(memory));
   }
   function save(state) {
-    localStorage.setItem(KEY,JSON.stringify(state));
+    localStorage.setItem(key,JSON.stringify(state));
     memory = state;
     readError = false;
   }
@@ -105,6 +122,7 @@ const ShoppingList = (() => {
     return display(before.amount) === display(after.amount);
   }
   function setRecipe(recipe,servings = RecipeUnits.recipeServings(recipe)) {
+    if(guestRecipeIds&&!guestRecipeIds.has(String(recipe.id))) return;
     const state = getState();
     const selected = snapshot(recipe,servings);
     const index = state.selections.findIndex(item => item.id === selected.id);
@@ -333,5 +351,5 @@ const ShoppingList = (() => {
     });
     page.querySelector("#shopping-print").addEventListener("click",() => window.print());
   }
-  return {render,bind,setRecipe,hasRecipe,setUnitSystem,resetUnitsToDefault,getState,generate,listText};
+  return {render,bind,setGuestCollection,setGuestRecipes,setRecipe,hasRecipe,setUnitSystem,resetUnitsToDefault,getState,generate,listText};
 })();

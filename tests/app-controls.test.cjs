@@ -8,7 +8,7 @@ const source=readFileSync(join(__dirname,"..","frontend","app.js"),"utf8");
 const formsSource=readFileSync(join(__dirname,"..","frontend","forms.js"),"utf8");
 const exposed=source.replace("return {init,toast};",`return {
   renderRecipeRating,bindRecipeRating,setRatingControls,bindDevRefresh,applyCookingTextColors,bindPermanentIngredients,bindGlobal,updateConnectionControls,queueCookbookSave,
-  renderContributorSettings,bindContributorSettings,renderVisitorSettings,bindVisitorSettings,helpTopicContent,refreshViewAfterConnection,
+  renderAdminSettings,bindContributorSettings,bindVisitorSettings,helpTopicContent,refreshViewAfterConnection,
   applyTheme,
   configure(options) {
     if(Object.hasOwn(options,"recipes")) recipes=options.recipes;
@@ -103,7 +103,11 @@ function controls(options={}) {
     },
     DevRefresh:{async refresh(settings){refreshes.push(settings);return options.refresh?await options.refresh(settings):"https://cook.example/?_dev_reload=new#/settings";}}
   });
-  api.configure({recipes:initial,connected:options.connected??false});
+  api.configure({
+    recipes:initial,
+    connected:options.connected??false,
+    managedAuthorization:options.admin&&options.neon?{actor:{role:"admin"},token:"session",expiresAt:Date.now()+60_000}:null
+  });
   let group,buttons=[];
   function mountRating(record) {
     group?.remove();
@@ -198,24 +202,21 @@ test("removing a permanent ingredient clears matching pending input while keepin
   assert.equal(updates,3);
 });
 
-test("shared settings autosave serializes category reorders and preserves unrelated colors",async()=>{
+test("meat type colors autosave serializes changes and preserves unrelated colors",async()=>{
   const write=deferred();
-  const original={categories:["Dinner","Breakfast","Dessert"],meatTypeColors:{Pork:"#BE185D",Fish:"#0369A1"}};
-  const first={...original,categories:["Dessert","Dinner","Breakfast"]};
-  const latest={...first,categories:["Breakfast","Dessert","Dinner"],meatTypeColors:{...first.meatTypeColors,Pork:"#112233"}};
-  const ui=controls({hash:"#/settings",connected:true,admin:true,cookbookSettings:original,saveCookbookSettings:()=>write.promise});
+  const original={meatTypeColors:{Pork:"#BE185D",Fish:"#0369A1",Beef:"#B91C1C"}};
+  const first={meatTypeColors:{...original.meatTypeColors,Pork:"#112233"}};
+  const latest={meatTypeColors:{...first.meatTypeColors,Fish:"#AABBCC"}};
+  const ui=controls({hash:"#/settings",neon:true,connected:true,admin:true,cookbookSettings:original,saveCookbookSettings:()=>write.promise});
   const status=ui.node("cookbook-save-status");
   ui.node("retry-cookbook-save");
   ui.api.queueCookbookSave(original,first);
   ui.api.queueCookbookSave(first,latest);
-  assert.deepEqual(ui.cookbookWrites,[{...original,categories:first.categories}]);
+  assert.deepEqual(ui.cookbookWrites,[first]);
   assert.match(status.textContent,/Saving/);
   write.resolve();
   await settle();
-  assert.deepEqual(ui.cookbookWrites,[
-    {...original,categories:first.categories},
-    {categories:latest.categories,meatTypeColors:{Pork:"#112233",Fish:"#0369A1"}}
-  ]);
+  assert.deepEqual(ui.cookbookWrites,[first,latest]);
   assert.equal(status.textContent,"Cookbook settings saved.");
   assert.equal(ui.browserEvents.has("beforeunload"),false);
 });
@@ -436,7 +437,7 @@ test("Enter and Space keep native button activation without a duplicate keyboard
 });
 
 test("Dev refresh shows progress, makes the app inert and prevents duplicate refreshes",async()=>{
-  const operation=deferred(),ui=controls({hash:"#/settings",connected:true,admin:true,refresh:()=>operation.promise});
+  const operation=deferred(),ui=controls({hash:"#/settings",neon:true,connected:true,admin:true,refresh:()=>operation.promise});
   const refreshing=ui.devButton.fire("click");
   assert.equal(ui.refreshes.length,1);
   assert.equal(ui.devButton.disabled,true);
@@ -462,7 +463,7 @@ test("Dev refresh shows progress, makes the app inert and prevents duplicate ref
 
 test("Dev refresh errors remain visible, restore controls and allow retry",async()=>{
   let attempts=0;
-  const ui=controls({hash:"#/settings",connected:true,admin:true,refresh:async()=>{if(++attempts===1) throw new Error("Check your connection and try again.");}});
+  const ui=controls({hash:"#/settings",neon:true,connected:true,admin:true,refresh:async()=>{if(++attempts===1) throw new Error("Check your connection and try again.");}});
   await ui.devButton.fire("click");
   assert.equal(ui.devStatus.getAttribute("role"),"alert");
   assert.equal(ui.devStatus.hidden,false);
@@ -478,7 +479,7 @@ test("Dev refresh errors remain visible, restore controls and allow retry",async
 
 test("a Dev refresh does not navigate away after the route, page, or permission changes",async()=>{
   for(const change of ["route","page","permission"]) {
-    const operation=deferred(),ui=controls({hash:"#/settings",connected:true,admin:true,refresh:()=>operation.promise});
+    const operation=deferred(),ui=controls({hash:"#/settings",neon:true,connected:true,admin:true,refresh:()=>operation.promise});
     const refreshing=ui.devButton.fire("click");
     if(change==="route") ui.location.hash="#/recipe/soup";
     if(change==="page") ui.devButton.isConnected=false;
@@ -493,7 +494,7 @@ test("a Dev refresh does not navigate away after the route, page, or permission 
 
 test("Dev refresh waits for settings saves, rating writes and cookbook connections",async()=>{
   for(const flags of [{saving:true},{pending:[["soup",5]]},{connecting:true}]) {
-    const ui=controls({hash:"#/settings",connected:true,admin:true});
+    const ui=controls({hash:"#/settings",neon:true,connected:true,admin:true});
     ui.api.configure(flags);
     await ui.devButton.fire("click");
     assert.deepEqual(ui.refreshes,[]);
@@ -503,10 +504,10 @@ test("Dev refresh waits for settings saves, rating writes and cookbook connectio
   }
 });
 
-test("Developer settings and refresh require an active cookbook administrator",async()=>{
+test("the Administration panel and developer refresh require an active cookbook administrator",async()=>{
   for(const options of [{}, {connected:true}, {connected:true,admin:true}]) {
     const ui=controls({hash:"#/settings",config:{neonBackendUrl:"https://cookbook-api.neon.example"},...options});
-    const section=ui.node("dev-settings");
+    const section=ui.node("admin-settings");
     const authorization=options.connected?{actor:{role:options.admin?"admin":"writer"},expiresAt:Date.now()+60_000}:null;
     ui.api.configure({managedAuthorization:authorization});
     ui.api.updateConnectionControls();
@@ -521,7 +522,7 @@ test("Developer settings and refresh require an active cookbook administrator",a
   }
 });
 
-test("Contributors and Unique visitors require an active cookbook administrator",()=>{
+test("Administration groups tools and leaves the roster and colors collapsed",()=>{
   const activeUntil=Date.now()+60_000;
   for(const [role,expiresAt,neon,connected,visible] of [
     [undefined,activeUntil,true,false,false],
@@ -533,9 +534,20 @@ test("Contributors and Unique visitors require an active cookbook administrator"
   ]) {
     const {api}=controls({neon,connected,admin:role==="admin"});
     api.configure({managedAuthorization:role?{actor:{role},expiresAt}:null});
-    assert.equal(api.renderContributorSettings().includes('id="contributor-settings"'),visible);
-    assert.equal(api.renderVisitorSettings().includes('id="visitor-settings"'),visible);
-    assert.equal(api.helpTopicContent("settings").includes("<h2>Contributors</h2>"),visible);
+    const markup=api.renderAdminSettings({meatTypeColors:{Pork:"#BE185D"}});
+    assert.equal(api.helpTopicContent("settings").includes("<h2>Administration</h2>"),visible);
+    if(!visible) {
+      assert.equal(markup,"");
+      continue;
+    }
+    const panel=markup.indexOf('id="admin-settings"');
+    assert.ok(panel>=0);
+    for(const id of ["visitor-settings","neon-usage-settings","dev-settings","st-lucia-settings"]) {
+      assert.ok(markup.indexOf(`id="${id}"`)>panel,id);
+    }
+    assert.match(markup,/<details class="admin-disclosure" id="contributor-settings">/);
+    assert.match(markup,/<details class="admin-disclosure" id="cookbook-settings">/);
+    assert.doesNotMatch(markup,/add-category|cookbook-categories/);
   }
 });
 
@@ -549,7 +561,8 @@ test("visitor stats can refresh in place and discard results when administrator 
   }});
   const authorization={actor:{role:"admin"},token:"session",expiresAt:Date.now()+60_000};
   api.configure({managedAuthorization:authorization,renderedHash:"#/settings"});
-  const panel=node("visitor-settings"),total=node("visitor-total"),status=node("visitor-status");
+  const panel=node("admin-settings"),total=node("visitor-total"),status=node("visitor-status");
+  node("visitor-settings");
   const refresh=node("refresh-visitor-count");
   node("settings-fields").dataset.edited="true";
   api.bindVisitorSettings();
@@ -590,21 +603,30 @@ test("the administrator roster shows full email addresses and is removed when ac
   }});
   const authorization={actor:{role:"admin"},token:"session",expiresAt:Date.now()+60_000};
   api.configure({managedAuthorization:authorization,renderedHash:"#/settings"});
-  const panel=node("contributor-settings"),list=node("contributor-list"),readerList=node("signed-in-reader-list");
-  const refresh=node("refresh-contributors");
+  const adminPanel=node("admin-settings"),panel=node("contributor-settings");
+  const list=node("contributor-list"),readerList=node("signed-in-reader-list"),refresh=node("refresh-contributors");
   node("contributor-status");
   node("settings-fields").dataset.edited="true";
   api.bindContributorSettings();
+  await settle();
+  assert.deepEqual(requests,[]);
+  panel.open=true;
+  await panel.fire("toggle");
   await settle();
   assert.ok(list.innerHTML.includes('aria-label="Remove contributor member&amp;family@example.org"'));
   assert.ok(list.innerHTML.includes('<span class="contributor-email">member&amp;family@example.org</span>'));
   assert.ok(readerList.innerHTML.includes('<span class="contributor-email">reader@example.org</span>'));
   assert.ok(readerList.innerHTML.includes('aria-label="Add as contributor (reader@example.org)"'));
 
+  panel.open=false;
+  await panel.fire("toggle");
+  panel.open=true;
+  await panel.fire("toggle");
+  assert.deepEqual(requests,["contributors"]);
   await refresh.fire("click");
   api.configure({managedAuthorization:{...authorization,actor:{role:"writer"}}});
   api.refreshViewAfterConnection();
-  assert.equal(panel.isConnected,false);
+  assert.equal(adminPanel.isConnected,false);
   reload.resolve({...roster,contributors:[{id:"new",email:"new@example.org",role:"writer"}]});
   await settle();
   assert.equal(list.innerHTML.includes("new@example.org"),false);

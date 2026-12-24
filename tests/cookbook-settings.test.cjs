@@ -9,6 +9,7 @@ const settingsSource = readFileSync(join(__dirname,"..","frontend","cookbookSett
 const personalKey = "lecoookboook.settings.v1";
 const firstCookbook = "https://family-a.example";
 const secondCookbook = "https://family-b.example";
+const fixedCategories = ["Dinner","Breakfast","Starter","Dessert","Drink","Sauce","Bread and Toppings","Uncategorized"];
 const plain = value => JSON.parse(JSON.stringify(value));
 
 function cookbook({storage = new Map(),backend = firstCookbook} = {}) {
@@ -28,7 +29,8 @@ test("shared defaults use meat type colors and leave device preferences intact",
   const storage = new Map([[personalKey,personal]]);
   const {settings,inventory,writes} = cookbook({storage});
   const value = settings.get();
-  assert.deepEqual(plain(value.categories),["Dinner","Breakfast","Starter","Dessert","Drink","Sauce","Bread and Toppings"]);
+  assert.equal(Object.hasOwn(value,"categories"),false);
+  assert.deepEqual(plain(settings.categories()),fixedCategories);
   assert.equal(value.schema_version,1);
   assert.equal(value.maxPotCount,undefined);
   assert.deepEqual(plain(value.meatTypeColors),{Poultry:"#B45309",Beef:"#B91C1C",Pork:"#BE185D",Fish:"#0369A1",Vegetarian:"#4D7C0F",Vegan:"#047857"});
@@ -64,25 +66,23 @@ test("signed-out favourites survive reloads and stay separate by cookbook",() =>
 test("settings are cached independently by cookbook and returned snapshots are isolated",() => {
   const {settings,window,storage} = cookbook();
   const firstKey = settings.cacheKey();
-  settings.set({...settings.get(),categories:["Lunch"]});
+  settings.set({...settings.get(),meatTypeColors:{Poultry:"#123456"}});
   const snapshot = settings.get();
-  snapshot.categories.push("Changed outside the store");
   snapshot.meatTypeColors.Poultry = "#000000";
-  assert.deepEqual(plain(settings.get().categories),["Lunch"]);
-  assert.equal(settings.get().meatTypeColors.Poultry,"#B45309");
+  assert.equal(settings.get().meatTypeColors.Poultry,"#123456");
   window.LECOOOKBOOOK_CONFIG.neonBackendUrl = secondCookbook;
   assert.notEqual(settings.cacheKey(),firstKey);
-  assert.ok(settings.get().categories.includes("Dinner"));
-  settings.set({...settings.get(),categories:["Supper"]});
+  assert.equal(settings.get().meatTypeColors.Poultry,"#B45309");
+  settings.set({...settings.get(),meatTypeColors:{Poultry:"#654321"}});
   window.LECOOOKBOOOK_CONFIG.neonBackendUrl = firstCookbook;
-  assert.deepEqual(plain(settings.get().categories),["Lunch"]);
-  assert.deepEqual(plain(cookbook({storage,backend:secondCookbook}).settings.get().categories),["Supper"]);
+  assert.equal(settings.get().meatTypeColors.Poultry,"#123456");
+  assert.equal(cookbook({storage,backend:secondCookbook}).settings.get().meatTypeColors.Poultry,"#654321");
 });
 
 test("normalization validates shared data, preserves unknown globals, and excludes personal fields",() => {
   const {settings} = cookbook();
   const normalized = settings.normalize({schema_version:1,categories:[" dinner ","DINNER","Lunch","uncategorized"],meatTypeColors:{Fish:"#abcdef"},maxPotCount:5,futureSetting:{enabled:true},theme:"dark",recipeServingCounts:{pasta:8},backgroundSaturation:0,backgroundOpacity:0,backgroundFile:"easter.png",cookingTextColors:{dark:{ingredients:"#fefefe"}},permanentIngredients:["Salt"],favouriteRecipes:{soup:true}});
-  assert.deepEqual(plain(normalized.categories),["dinner","Lunch"]);
+  assert.equal(Object.hasOwn(normalized,"categories"),false);
   assert.equal(normalized.meatTypeColors.Fish,"#ABCDEF");
   assert.equal(normalized.meatTypeColors.Vegan,"#047857");
   assert.deepEqual(plain(normalized.futureSetting),{enabled:true});
@@ -95,9 +95,6 @@ test("normalization validates shared data, preserves unknown globals, and exclud
   assert.equal(normalized.backgroundFile,undefined);
   assert.equal(normalized.cookingTextColors,undefined);
   assert.equal(normalized.permanentIngredients,undefined);
-  for(const categories of [["A/B"],["A\\B"],["A／B"],["A＼B"],["A\nB"],[""],["a".repeat(81)],"Dinner"]) {
-    assert.throws(() => settings.normalize({categories}),/Category|categories/);
-  }
   for(const meatTypeColors of [null,[],{Beef:"red"},{Fish:"#123"},{Italy:"#123456"}]) {
     assert.throws(() => settings.normalize({meatTypeColors}),/hex color/);
   }
@@ -105,35 +102,38 @@ test("normalization validates shared data, preserves unknown globals, and exclud
   assert.throws(() => settings.normalize(null),/JSON object/);
 });
 
-test("cached cookbook settings retain categories and use the new palette with obsolete fields",() => {
+test("cached cookbook settings discard obsolete fields and still load the palette",() => {
   const {settings,storage} = cookbook();
-  storage.set(settings.cacheKey(),JSON.stringify({schema_version:1,categories:["Lunch"],originColors:{France:"#112233"},maxPotCount:"invalid"}));
+  storage.set(settings.cacheKey(),JSON.stringify({schema_version:1,categories:["Lunch"],meatTypeColors:{Fish:"#abcdef"},originColors:{France:"#112233"},maxPotCount:"invalid"}));
   const cached=settings.get();
-  assert.deepEqual(plain(cached.categories),["Lunch"]);
-  assert.deepEqual(plain(cached.meatTypeColors),plain(settings.defaults().meatTypeColors));
+  assert.equal(Object.hasOwn(cached,"categories"),false);
+  assert.equal(cached.meatTypeColors.Fish,"#ABCDEF");
+  assert.equal(cached.meatTypeColors.Beef,settings.defaults().meatTypeColors.Beef);
   assert.equal(Object.hasOwn(cached,"originColors"),false);
   assert.equal(Object.hasOwn(cached,"maxPotCount"),false);
   settings.set(cached);
   assert.equal(Object.hasOwn(JSON.parse(storage.get(settings.cacheKey())),"maxPotCount"),false);
 });
 
-test("category lists retain old custom labels and give uncategorized recipes an explicit fallback",() => {
+test("the category list stays fixed and unknown recipe labels fall back to Uncategorized",() => {
   const {settings} = cookbook();
   settings.set({...settings.get(),categories:["Dinner","Lunch"]});
+  settings.categories().push("Picnic");
+  assert.deepEqual(plain(settings.categories()),fixedCategories);
   assert.equal(settings.categoryName(" dinner "),"Dinner");
+  assert.equal(settings.categoryName(" starter "),"Starter");
   assert.equal(settings.categoryName(undefined),"Uncategorized");
   assert.equal(settings.categoryName("   "),"Uncategorized");
-  assert.equal(settings.categoryName("Family favourites"),"Family favourites");
-  assert.deepEqual(plain(settings.categories([{category:"DINNER"},{category:"Family favourites"},{category:"family favourites"},{}])),["Dinner","Lunch","Family favourites","Uncategorized"]);
+  assert.equal(settings.categoryName("Family favourites"),"Uncategorized");
+  const legacy = {category:"Lunch"};
+  assert.equal(settings.normalizeRecipe(legacy).category,"Uncategorized");
+  assert.equal(legacy.category,"Lunch");
 });
 
-test("cached Bread categories and existing recipes use Bread and Toppings",() => {
-  const {settings,storage} = cookbook();
-  storage.set(settings.cacheKey(),JSON.stringify({schema_version:1,categories:["Sauce"," bread ","Bread and Toppings","Picnic"]}));
-  assert.deepEqual(plain(settings.get().categories),["Sauce","Bread and Toppings","Picnic"]);
+test("existing recipes categorized as Bread use Bread and Toppings",() => {
+  const {settings} = cookbook();
   const recipe = {category:"BREAD"};
   assert.equal(settings.normalizeRecipe(recipe).category,"Bread and Toppings");
-  assert.deepEqual(plain(settings.categories([recipe])),["Sauce","Bread and Toppings","Picnic","Uncategorized"]);
 });
 
 test("recipe normalization keeps IDs, photos, authors and future fields across legacy upgrades",() => {
@@ -175,16 +175,16 @@ test("recipe schema upgrades preserve section and advance metadata without chang
 
 test("failed writes and unsupported cached versions do not replace saved user data",() => {
   const {settings,control,storage} = cookbook();
-  settings.set({...settings.get(),categories:["Lunch"]});
+  settings.set({...settings.get(),meatTypeColors:{Poultry:"#123456"}});
   const before = storage.get(settings.cacheKey());
   control.failWrite = true;
-  assert.throws(() => settings.set({...settings.get(),categories:["Supper"]}),/Quota exceeded/);
-  assert.deepEqual(plain(settings.get().categories),["Lunch"]);
+  assert.throws(() => settings.set({...settings.get(),meatTypeColors:{Poultry:"#654321"}}),/Quota exceeded/);
+  assert.equal(settings.get().meatTypeColors.Poultry,"#123456");
   assert.equal(storage.get(settings.cacheKey()),before);
   const future = JSON.stringify({schema_version:9,categories:["Future"]});
   storage.set(settings.cacheKey(),future);
   const loaded = cookbook({storage}).settings;
-  assert.ok(loaded.get().categories.includes("Dinner"));
+  assert.equal(loaded.get().meatTypeColors.Poultry,"#B45309");
   assert.equal(storage.get(loaded.cacheKey()),future);
   assert.throws(() => loaded.replace(JSON.parse(future)),/not supported/);
   assert.equal(storage.get(loaded.cacheKey()),future);

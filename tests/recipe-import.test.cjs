@@ -179,10 +179,10 @@ test("the prompt recommends existing cookbook cuisines and allows a new cuisine"
 });
 
 test("legacy imports retain minute timers and heat with their canonical category labels",()=>{
-  const {parse}=importer({categories:["Dinner","Picnic"]});
+  const {parse}=importer();
   for(const schema_version of [undefined,1,2,3]) {
-    const result=parse(recipe({schema_version,category:"  picnic  "}));
-    assert.equal(result.category,"Picnic");
+    const result=parse(recipe({schema_version,category:"  starter  "}));
+    assert.equal(result.category,"Starter");
     assert.equal(result.schema_version,3);
     assert.equal(result.steps[0].duration,5);
     assert.equal(result.steps[0].heat,"medium");
@@ -194,14 +194,14 @@ test("legacy imports retain minute timers and heat with their canonical category
 });
 
 test("schema version 4 uses whole seconds and keeps heat guidance in the action",()=>{
-  const {parse}=importer({categories:["Dinner","Picnic"]});
+  const {parse}=importer();
   const action="Fry the mushrooms over medium heat for 30 seconds.";
   const step={stage:"cook",action,ingredient_ids:["mushrooms"],section:"Cooking"};
-  const fromVersion4=fields=>parse(recipe({schema_version:4,category:"picnic",steps:[{...step,...fields}]}));
+  const fromVersion4=fields=>parse(recipe({schema_version:4,category:"starter",steps:[{...step,...fields}]}));
   for(const duration_seconds of [0,30,95,Number.MAX_SAFE_INTEGER]) {
     const result=fromVersion4({duration_seconds,duration:5,heat:"high"});
     assert.equal(result.schema_version,4);
-    assert.equal(result.category,"Picnic");
+    assert.equal(result.category,"Starter");
     assert.deepEqual(JSON.parse(JSON.stringify(result.steps[0])),{...step,duration_seconds});
   }
   assert.equal(fromVersion4({duration_seconds:30}).steps[0].duration_seconds,30);
@@ -238,7 +238,7 @@ test("imports use Celsius in notes and instructions without changing elapsed tim
 
 test("unsupported categories and schema versions fail with actionable errors",()=>{
   const {parse}=importer();
-  assert.throws(()=>parse(recipe({category:"Brunch"})),/category must be one of.*Ask the cookbook owner to add a new category in Settings/);
+  assert.throws(()=>parse(recipe({category:"Brunch"})),/category must be one of Dinner, Breakfast, Starter, Dessert, Drink, Sauce, Bread and Toppings, Uncategorized/);
   for(const schema_version of [0,6,"3","4","5",null]) {
     assert.throws(()=>parse(recipe({schema_version,category:"Dinner"})),/Unsupported schema_version/);
   }
@@ -256,25 +256,24 @@ test("import accepts whole pot counts without a cookbook limit",()=>{
 });
 
 test("the import prompt covers bread recipes and standalone bread toppings under the renamed category",()=>{
-  const {api,parse}=importer({categories:["Sauce","Bread"]});
+  const {api,parse}=importer();
   const prompt=api.getPrompt();
-  assert.match(prompt,/- category: exactly one of "Sauce", "Bread and Toppings", "Uncategorized"\./);
   assert.match(prompt,/Use "Bread and Toppings" for bread recipes and standalone toppings or spreads intended for bread\./);
   assert.equal(parse(recipe({category:"Bread and Toppings"})).category,"Bread and Toppings");
   assert.equal(parse(recipe({category:"Bread"})).category,"Bread and Toppings");
 });
 
-test("the copied prompt and its valid example reflect changed cookbook settings",()=>{
+test("the copied prompt and its valid example use the fixed cookbook categories",()=>{
   const {api,settings,parse}=importer();
   settings.set({...settings.get(),categories:["Picnic"],maxPotCount:1});
   const prompt=api.getPrompt();
   assert.match(prompt,/- schema_version: 5\./);
-  assert.match(prompt,/- category: exactly one of "Picnic", "Uncategorized"/);
-  assert.doesNotMatch(prompt,/Bread and Toppings/);
+  assert.match(prompt,/- category: exactly one of "Dinner", "Breakfast", "Starter", "Dessert", "Drink", "Sauce", "Bread and Toppings", "Uncategorized"\./);
+  assert.doesNotMatch(prompt,/Picnic/);
   assert.match(prompt,/- pot_count: a nonnegative whole number/);
   assert.doesNotMatch(prompt,/maximum pot count/);
   const example=JSON.parse(/Example:\s*\n\x60{3}json\n([\s\S]*?)\n\x60{3}/.exec(prompt)[1]);
-  assert.equal(example.category,"Picnic");
+  assert.equal(example.category,"Dinner");
   assert.equal(example.pot_count,2);
   assert.equal(parse(example).title,"Pasta with Fried Onions");
   assert.equal(example.ingredients.find(ingredient=>ingredient.name==="Olive oil").quantity,"1 tbsp");

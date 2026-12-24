@@ -7,7 +7,7 @@
 | Recipe editing, import, and images | [forms.js](forms.js), [recipeImport.js](recipeImport.js), [recipePhotos.js](recipePhotos.js), [emojiPicker.js](emojiPicker.js) |
 | Servings and measures | [recipeUnits.js](recipeUnits.js) scales and converts amounts. [inventory.js](inventory.js) supplies ingredient reference data. |
 | Shopping and cooking | [shoppingList.js](shoppingList.js) handles the shopping checklist. [cookMode.js](cookMode.js) handles the step view, timers, and wake lock. |
-| Preferences and settings | [inventory.js](inventory.js) stores preferences, favourites, and cooking history in the browser. [cookbookSettings.js](cookbookSettings.js) normalizes shared categories and meat colors. |
+| Preferences and settings | [inventory.js](inventory.js) stores preferences, favourites, and cooking history in the browser. [cookbookSettings.js](cookbookSettings.js) defines recipe categories and normalizes shared meat colors. |
 | Recipes and service requests | [recipeService.js](recipeService.js) handles recipe data and persistence. [cookbookConnection.js](cookbookConnection.js) handles server sign-in, API calls, and public catalog caching and synchronization. |
 | Public configuration | [config.js](config.js) holds the Neon URL, appearance defaults, privacy policy URL, and optional legacy guest favourites scope. |
 | Installation and build information | [appInstall.js](appInstall.js), [versionBadge.js](versionBadge.js), [devRefresh.js](devRefresh.js) |

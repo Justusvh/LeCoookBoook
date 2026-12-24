@@ -5,6 +5,7 @@ const maxCatalogBatchBytes = 768 * 1024;
 const maxRecipeBytes = 24 * 1024 * 1024;
 const recipePath = /^\/api\/recipes\/([^/]+)(?:\/(rating|save-status))?$/;
 const contributorPath = /^\/api\/contributors\/([^/]+)$/;
+const stLuciaRecipePath = /^\/api\/admin\/st-lucia\/recipes\/([^/]+)$/;
 
 const error = (status, reason, message) => Object.assign(new Error(message), {status, reason});
 const notFound = () => error(404, "notFound", "This cookbook endpoint does not exist.");
@@ -183,6 +184,10 @@ export function createNeonHandler({frontendURL, backendOrigin, googleClientId, g
       }
       if (!pathname.startsWith("/api/")) throw notFound();
 
+      if (method === "GET" && pathname === "/api/guest/st-lucia") {
+        const inviteKey = /^Bearer (\S+)$/i.exec(authorization || "")?.[1];
+        return send(200, await store.stLuciaCatalog(inviteKey));
+      }
       if (method === "GET" && pathname === "/api/catalog/manifest") {
         const catalog = await store.manifest(searchParams.get("revision") ?? undefined, {
           includeRecipes:searchParams.get("includeRecipes") === "1"
@@ -229,6 +234,23 @@ export function createNeonHandler({frontendURL, backendOrigin, googleClientId, g
         requireAdmin(actor);
         const [database, project] = await Promise.all([store.databaseUsage(actor), projectUsage()]);
         return send(200, {...database, ...project});
+      }
+      if (method === "GET" && pathname === "/api/admin/st-lucia") {
+        requireAdmin(actor);
+        return send(200, await store.getStLuciaAccess(actor));
+      }
+      if (method === "PUT" && pathname === "/api/admin/st-lucia") {
+        requireWritable();
+        requireAdmin(actor);
+        const {action} = await readJson(request);
+        return send(200, await store.updateStLuciaInvite(actor, action));
+      }
+      const stLuciaRecipe = stLuciaRecipePath.exec(pathname);
+      if (method === "PUT" && stLuciaRecipe) {
+        requireWritable();
+        requireAdmin(actor);
+        const {enabled} = await readJson(request);
+        return send(200, await store.setStLuciaRecipe(actor, decodeURIComponent(stLuciaRecipe[1]), enabled));
       }
       if (method === "GET" && pathname === "/api/contributors") {
         requireAdmin(actor, "contributorRosterAdminRequired");

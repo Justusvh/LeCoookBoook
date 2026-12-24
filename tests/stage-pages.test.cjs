@@ -66,6 +66,7 @@ test("the Pages CLI stages browser-only preview assets and preserves default con
   }
   assert.match(html, /<link\b(?=[^>]*\brel="apple-touch-icon")[^>]*\bhref="assets\/apple-touch-icon\.png"/);
   assert.ok(existsSync(join(output, "vendor", "emoji-picker-element-data-1.9.0", "en.json")));
+  assert.ok(existsSync(join(output, "vendor", "qrcode-generator-2.0.4", "qrcode.mjs")));
   for (const file of ["frontend/driveOAuthCache.js", "apps-script", "backend", ".env", ".github", "docs", "tests"]) {
     assert.equal(existsSync(join(output, file)), false, `published ${file}`);
   }

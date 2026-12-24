@@ -2,7 +2,7 @@ const CookbookSettings = (() => {
   const CACHE_KEY = "lecoookboook.cookbook-settings.v1";
   const CATEGORY_FALLBACK = "Uncategorized";
   const BREAD_CATEGORY = "Bread and Toppings";
-  const DEFAULT_CATEGORIES = ["Dinner","Breakfast","Starter","Dessert","Drink","Sauce",BREAD_CATEGORY];
+  const CATEGORIES = ["Dinner","Breakfast","Starter","Dessert","Drink","Sauce",BREAD_CATEGORY,CATEGORY_FALLBACK];
   const DEFAULT_MEAT_TYPE_COLORS = {
     Poultry:"#B45309",Beef:"#B91C1C",Pork:"#BE185D",Fish:"#0369A1",Vegetarian:"#4D7C0F",Vegan:"#047857"
   };
@@ -12,28 +12,12 @@ const CookbookSettings = (() => {
   const clone = value => JSON.parse(JSON.stringify(value));
   const object = value => value !== null && typeof value === "object" && !Array.isArray(value);
   const nameKey = value => value.normalize("NFKC").toLocaleLowerCase("en");
+  const categoryNames = new Map(CATEGORIES.map(name => [nameKey(name),name]));
+  categoryNames.set("bread",BREAD_CATEGORY);
   function cacheKey() {
     const config = typeof window !== "undefined" ? window.LECOOOKBOOOK_CONFIG : null;
     const origin = config?.neonBackendUrl?.trim();
     return `${CACHE_KEY}.${encodeURIComponent(origin || "local")}`;
-  }
-  function cleanCategory(value) {
-    if(typeof value !== "string") throw new TypeError("Category names must be text.");
-    const name = value.normalize("NFKC").trim().replace(/\s+/g," ");
-    if(!name || name.length > 80 || /[\/\\\u0000-\u001f\u007f]/.test(value) || /[\/\\]/.test(name)) {
-      throw new TypeError("Category names must contain 1–80 characters without slashes or control characters.");
-    }
-    return nameKey(name) === "bread" ? BREAD_CATEGORY : name;
-  }
-  function cleanCategories(values) {
-    if(!Array.isArray(values)) throw new TypeError("Cookbook categories must be a list of names.");
-    const names = new Map();
-    for(const value of values) {
-      const name = cleanCategory(value);
-      const key = nameKey(name);
-      if(key !== nameKey(CATEGORY_FALLBACK) && !names.has(key)) names.set(key,name);
-    }
-    return [...names.values()];
   }
   function cleanMeatTypeColors(values) {
     if(!object(values)) throw new TypeError("Meat type colors must be an object of names and hex colors.");
@@ -47,7 +31,7 @@ const CookbookSettings = (() => {
     return colors;
   }
   function defaults() {
-    return {schema_version:1,categories:[...DEFAULT_CATEGORIES],meatTypeColors:{...DEFAULT_MEAT_TYPE_COLORS}};
+    return {schema_version:1,meatTypeColors:{...DEFAULT_MEAT_TYPE_COLORS}};
   }
   function normalize(value,{strict = true} = {}) {
     if(!object(value)) {
@@ -58,8 +42,8 @@ const CookbookSettings = (() => {
       throw new Error("This cookbook settings version is not supported. Update the app before changing it.");
     }
     const result = {...clone(value),schema_version:1};
-    result.categories = value.categories === undefined ? [...DEFAULT_CATEGORIES] : cleanCategories(value.categories);
     result.meatTypeColors = value.meatTypeColors === undefined ? {...DEFAULT_MEAT_TYPE_COLORS} : cleanMeatTypeColors(value.meatTypeColors);
+    delete result.categories;
     delete result.originColors;
     delete result.maxPotCount;
     PERSONAL_KEYS.forEach(key => { delete result[key]; });
@@ -87,27 +71,18 @@ const CookbookSettings = (() => {
     return clone(next);
   }
   function replace(value) { return set(value); }
-  function categoryName(value,settings = get()) {
-    if(value === undefined || value === null || value === "") return CATEGORY_FALLBACK;
-    if(typeof value === "string" && !value.trim()) return CATEGORY_FALLBACK;
-    const name = cleanCategory(value);
-    const key = nameKey(name);
-    if(key === nameKey(CATEGORY_FALLBACK)) return CATEGORY_FALLBACK;
-    return settings.categories.find(label => nameKey(label) === key) || name;
+  function categoryName(value,{fallback = CATEGORY_FALLBACK} = {}) {
+    if(typeof value !== "string") return fallback;
+    const key = nameKey(value).trim().replace(/\s+/g," ");
+    return categoryNames.get(key) ?? fallback;
   }
-  function categories(recipes = []) {
-    const names = new Map(get().categories.map(name => [nameKey(name),name]));
-    for(const recipe of recipes) {
-      const name = categoryName(recipe?.category);
-      const key = nameKey(name);
-      if(key !== nameKey(CATEGORY_FALLBACK) && !names.has(key)) names.set(key,name);
-    }
-    return [...names.values(),CATEGORY_FALLBACK];
+  function categories() {
+    return [...CATEGORIES];
   }
-  function normalizeRecipe(recipe,settings) {
+  function normalizeRecipe(recipe) {
     if(!object(recipe)) throw new TypeError("A recipe must be a JSON object.");
     const version = Number.isSafeInteger(recipe.schema_version) && recipe.schema_version > 3 ? recipe.schema_version : 3;
-    return {...clone(recipe),schema_version:version,category:categoryName(recipe.category,settings)};
+    return {...clone(recipe),schema_version:version,category:categoryName(recipe.category)};
   }
   return {get,set,replace,normalize,defaults,categories,categoryName,normalizeRecipe,cacheKey};
 })();

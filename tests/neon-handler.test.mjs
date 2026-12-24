@@ -59,6 +59,25 @@ function fixture({bootstrapFailure, ...overrides} = {}) {
       calls.push(["changes", since]);
       return {revision:"7", recipes:[], ratings:[], removed:["salad"]};
     },
+    async stLuciaCatalog(inviteKey) {
+      calls.push(["stLuciaCatalog", inviteKey]);
+      if (inviteKey !== "s".repeat(43)) {
+        throw Object.assign(new Error("Ask your host for the current link."), {status:401, reason:"guestInviteInvalid"});
+      }
+      return {recipes:[{id:"soup", canModify:false}], settings:{}};
+    },
+    async getStLuciaAccess(actor) {
+      calls.push(["getStLuciaAccess", actor.role]);
+      return {inviteKey:null, recipeIds:["soup"]};
+    },
+    async updateStLuciaInvite(actor, action) {
+      calls.push(["updateStLuciaInvite", actor.role, action]);
+      return {inviteKey:"s".repeat(43), recipeIds:["soup"]};
+    },
+    async setStLuciaRecipe(actor, id, enabled) {
+      calls.push(["setStLuciaRecipe", actor.role, id, enabled]);
+      return {enabled};
+    },
     async overlay(actor) {
       calls.push(["overlay", actor.sub]);
       return {catalogRevision:"7", editableIds:[], drafts:[], ratings:{}};
@@ -183,6 +202,54 @@ test("public catalog batch accepts simple cross-origin requests with all valid I
     method:"POST", headers:{...headers, "Content-Length":String(800_000)}, body:{}
   }));
   assert.equal(oversized.status, 413);
+});
+
+test("St Lucia guests use an invite bearer without an account", async () => {
+  const {makeHandler, calls} = fixture({googleClientId:"", googleClientSecret:"", readOnly:true});
+  const handler = makeHandler();
+  const path = "/api/guest/st-lucia";
+  const inviteKey = "s".repeat(43);
+  const noBearer = await handler(request(`${path}?key=${inviteKey}`));
+  assert.equal(noBearer.status, 401);
+  assert.equal((await noBearer.json()).reason, "guestInviteInvalid");
+  const response = await handler(request(path, {token:inviteKey}));
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get("cache-control"), "no-store");
+  assert.deepEqual(await response.json(), {recipes:[{id:"soup", canModify:false}], settings:{}});
+  assert.deepEqual(calls, [["stLuciaCatalog", undefined], ["stLuciaCatalog", inviteKey]]);
+});
+
+test("St Lucia invite and recipe access actions require an administrator and a writable backend", async () => {
+  const {makeHandler, calls, contributors} = fixture();
+  const handler = makeHandler();
+  const {code, verifier} = await handoff(makeHandler);
+  const signedIn = await handler(request("/auth/exchange", {method:"POST", body:{code, verifier}}));
+  const {token, actor} = await signedIn.json();
+  const path = "/api/admin/st-lucia";
+  const recipe = "soup/1";
+  const read = () => request(path, {token});
+  const rotate = () => request(path, {method:"PUT", token, body:{action:"rotate"}});
+  const share = () => request(`${path}/recipes/${encodeURIComponent(recipe)}`, {method:"PUT", token, body:{enabled:true}});
+  assert.equal((await handler(request(path, {token:"s".repeat(43)}))).status, 401);
+  assert.equal((await handler(read())).status, 403);
+  contributors.add(actor.sub);
+  assert.equal((await handler(rotate())).status, 403);
+  assert.equal((await handler(share())).status, 403);
+  assert.deepEqual(calls.map(([name]) => name), ["google"]);
+
+  const adminSubjects = [actor.sub];
+  const preview = makeHandler({adminSubjects, readOnly:true});
+  assert.deepEqual(await (await preview(read())).json(), {inviteKey:null, recipeIds:["soup"]});
+  assert.equal((await preview(rotate())).status, 503);
+  assert.equal((await preview(share())).status, 503);
+
+  const admin = makeHandler({adminSubjects});
+  assert.deepEqual(await (await admin(rotate())).json(), {inviteKey:"s".repeat(43), recipeIds:["soup"]});
+  assert.deepEqual(await (await admin(share())).json(), {enabled:true});
+  assert.deepEqual(calls.slice(1), [
+    ["getStLuciaAccess", "admin"], ["updateStLuciaInvite", "admin", "rotate"],
+    ["setStLuciaRecipe", "admin", recipe, true]
+  ]);
 });
 
 test("Google login is single-use across handlers and checks current roles without loading a catalog", async () => {

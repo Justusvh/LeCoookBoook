@@ -478,15 +478,17 @@ test("ingredient and step removal both wait for confirmation",async()=>{
   assert.deepEqual(session.saved[0].steps,[]);
 });
 
-test("legacy category values remain selectable and survive an ordinary edit",async()=>{
+test("legacy categories use the Uncategorized editor option",async()=>{
   const original=recipe({category:"Family favourites"});
   const {api,fields,form,saved}=editor(original);
   const html=api.renderEditor(original);
   assert.match(html,/<label for="category">Category<\/label>/);
-  assert.match(html,/<option value="Family favourites" selected>Family favourites<\/option>/);
+  assert.match(html,/<option value="Uncategorized" selected>Uncategorized<\/option>/);
+  assert.doesNotMatch(html,/<option value="Family favourites"/);
+  fields.category.value="Uncategorized";
   fields.title.value="Family curry";
   await form.fire("submit");
-  assert.equal(saved[0].category,"Family favourites");
+  assert.equal(saved[0].category,"Uncategorized");
   assert.equal(saved[0].schema_version,3);
 });
 

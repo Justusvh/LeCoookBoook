@@ -18,7 +18,8 @@ const publicFiles = [
   "assets/backgrounds/christmas-preview.webp", "assets/backgrounds/default-preview.webp", "assets/backgrounds/easter-preview.webp",
   "vendor/README.md", "vendor/emoji-picker-element-1.30.0/LICENSE", "vendor/emoji-picker-element-1.30.0/database.js",
   "vendor/emoji-picker-element-1.30.0/picker.js", "vendor/emoji-picker-element-data-1.9.0/LICENSE",
-  "vendor/emoji-picker-element-data-1.9.0/en.json"
+  "vendor/emoji-picker-element-data-1.9.0/en.json",
+  "vendor/qrcode-generator-2.0.4/LICENSE", "vendor/qrcode-generator-2.0.4/qrcode.mjs"
 ];
 
 function parsePublicURL(value, label) {

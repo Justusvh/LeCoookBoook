@@ -8,6 +8,7 @@ const Inventory = (() => {
   const preferenceKeys = ["theme","backgroundFile","backgroundSaturation","backgroundOpacity","cookingTextColors",
     "permanentIngredients","defaultUnitSystem","defaultServings","favouriteRecipes"];
   let accountPreferences = null;
+  let guestCollection = null;
   const regionNames = new Intl.DisplayNames("en", {type:"region", fallback:"none"});
   const originAliases = new Map([
     ["us", "United States"], ["usa", "United States"], ["unitedstates", "United States"],
@@ -111,25 +112,31 @@ const Inventory = (() => {
     if(unit==="can" && (canTomatoNames.has(id) || info?.id==="tomato")) return ingredientNames.get("canned-tomatoes");
     return info||{id,name,category:"other",group:"Other",unit:"each",measurement:"unknown"};
   }
+  function setGuestCollection(collection) {
+    guestCollection = collection;
+  }
+  function deviceKey(key) {
+    return guestCollection ? `${key}.${guestCollection}` : key;
+  }
   function getCookedHistory() {
     try {
-      const saved=localStorage.getItem(HISTORY_KEY);
+      const saved=localStorage.getItem(deviceKey(HISTORY_KEY));
       // Preserve cooking history from older versions without altering the legacy data.
-      const history=saved===null ? JSON.parse(localStorage.getItem(LEGACY_HISTORY_KEY))?.cooked_history : JSON.parse(saved);
+      const history=saved===null&&!guestCollection ? JSON.parse(localStorage.getItem(LEGACY_HISTORY_KEY))?.cooked_history : JSON.parse(saved);
       return [...new Set((Array.isArray(history)?history:[]).filter(id=>typeof id==="string"))];
     } catch { return []; }
   }
   function completeCooking(recipeId) {
     const history=getCookedHistory();
     if(!history.includes(recipeId)) history.push(recipeId);
-    localStorage.setItem(HISTORY_KEY,JSON.stringify(history));
+    localStorage.setItem(deviceKey(HISTORY_KEY),JSON.stringify(history));
   }
   function removeCookedRecipe(recipeId) {
-    localStorage.setItem(HISTORY_KEY,JSON.stringify(getCookedHistory().filter(id=>id!==recipeId)));
+    localStorage.setItem(deviceKey(HISTORY_KEY),JSON.stringify(getCookedHistory().filter(id=>id!==recipeId)));
   }
   function getDeviceSettings() {
     const fallback = {theme:"system"};
-    try { return {...fallback,...JSON.parse(localStorage.getItem(SETTINGS_KEY))}; } catch { return fallback; }
+    try { return {...fallback,...JSON.parse(localStorage.getItem(deviceKey(SETTINGS_KEY)))}; } catch { return fallback; }
   }
   function cachedAccountPreferences(session) {
     if (!session?.actor.sub || session.expiresAt <= Date.now()) return null;
@@ -166,7 +173,7 @@ const Inventory = (() => {
         else delete settings[key];
       }
     }
-    localStorage.setItem(SETTINGS_KEY,JSON.stringify(settings));
+    localStorage.setItem(deviceKey(SETTINGS_KEY),JSON.stringify(settings));
   }
   function accountFavouriteRecipes() {
     return accountPreferences === null ? null : accountPreferences.favouriteRecipes ?? {};
@@ -175,7 +182,7 @@ const Inventory = (() => {
     const sub = session?.actor?.sub;
     const origin = session?.origin;
     if (typeof sub !== "string" || !sub || typeof origin !== "string" || !origin) return null;
-    return `${PENDING_FAVOURITES_KEY}.${JSON.stringify([origin,sub])}`;
+    return `${deviceKey(PENDING_FAVOURITES_KEY)}.${JSON.stringify([origin,sub])}`;
   }
   function readFavourites(key) {
     if (!key) return {};
@@ -245,7 +252,7 @@ const Inventory = (() => {
     return [...names.values()];
   }
   return {
-    ingredients,categories,ingredientInfo,getCookedHistory,completeCooking,removeCookedRecipe,
+    ingredients,categories,ingredientInfo,setGuestCollection,getCookedHistory,completeCooking,removeCookedRecipe,
     getSettings,saveSettings,cachedAccountPreferences,setAccountPreferences,accountFavouriteRecipes,
     pendingFavouriteChanges,savePendingFavouriteChanges,
     deviceFavouriteRecipes,saveDeviceFavourite,originKey,originName,cuisineNames

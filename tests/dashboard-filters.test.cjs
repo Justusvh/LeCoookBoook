@@ -808,17 +808,14 @@ test("back from a recipe restores its originating tab or opens its status collec
   assert.equal(page.location.hash,"#/experimental");
 });
 
-test("custom categories are escaped and uncategorized recipes remain selectable",() => {
+test("old custom categories appear with the uncategorized recipes",() => {
   const category = 'Family & "friends" <favourites>';
   const page = dashboard([recipe("custom",{category}),recipe("legacy",{category:undefined})]);
   const html = page.render();
-  assert.ok(html.includes("Family &amp; &quot;friends&quot; &lt;favourites&gt;"));
-  assert.ok(!html.includes(category));
-  page.select("category",category);
-  assert.deepEqual(page.ids(),["custom"]);
-  page.select("category",category,false);
+  assert.match(html,/<h2 class="recipe-category-heading"[^>]*>Uncategorized<\/h2>/);
+  assert.doesNotMatch(html,/Family &amp; &quot;friends&quot;/);
   page.select("category","Uncategorized");
-  assert.deepEqual(page.ids(),["legacy"]);
+  assert.deepEqual(page.ids(),["custom","legacy"]);
 });
 
 test("the dashboard and recipe page use the same cropped cover when available",()=>{

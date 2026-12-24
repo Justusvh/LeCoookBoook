@@ -34,18 +34,12 @@ const RecipeImport = (() => {
   function getPrompt(recipes = []) {
     const fence = "```";
     const categories=CookbookSettings.categories();
-    const breadCategory=CookbookSettings.categoryName("Bread and Toppings");
-    const breadGuidance=categories.includes(breadCategory)
-      ? ` Use ${JSON.stringify(breadCategory)} for bread recipes and standalone toppings or spreads intended for bread.`
-      : "";
     const cuisines = Inventory.cuisineNames(recipes)
       .filter(name => name !== "Unspecified")
       .sort((a, b) => a.localeCompare(b));
     const cuisineContext = cuisines.length
       ? ` Existing cookbook cuisines are ${cuisines.map(name => JSON.stringify(name)).join(", ")}. Reuse an existing name exactly when it fits. If none fits, use a new cuisine name that accurately describes the recipe.`
       : "";
-    const category=categories.includes("Dinner")?"Dinner":categories.find(name=>name!=="Uncategorized")||"Uncategorized";
-    const sample={...example,category};
     return `Transcribe the recipe I provide into one JSON object for Le CoookBoook. I may provide recipe website links, text, photos, screenshots, or a mix of these. Always translate the recipe into English and use generic ingredient names. Apply other content changes only when I explicitly request them. If an essential ingredient, amount, or instruction is unreadable, missing, or conflicting, ask me to clarify before generating the JSON. When you have the details, return exactly one fenced code block labeled json containing a valid JSON object with double quotes. The user will use the code block's Copy button to import it. Do not wrap the object in quotation marks, serialize it as a JSON string, or add Markdown escaping or HTML entities. Use normal JSON escapes inside string values when needed. Do not add commentary, comments, or any text outside the code block.
 
 English recipe text and ingredient names
@@ -61,7 +55,7 @@ Source fidelity
 Fields
 - schema_version: ${schemaVersion}. Include this key with its numeric value in every recipe.
 - title: a nonempty string for the recipe name.
-- category: exactly one of ${categories.map(name=>JSON.stringify(name)).join(", ")}. Choose the best fit, or "Uncategorized" when it is unclear.${breadGuidance}
+- category: exactly one of ${categories.map(name=>JSON.stringify(name)).join(", ")}. Choose the best fit, or "Uncategorized" when it is unclear. Use "Bread and Toppings" for bread recipes and standalone toppings or spreads intended for bread.
 - cuisine: the full English name of the country or region whose cuisine the recipe represents, such as "United States", "South Korea", or "Mediterranean". Use standard capitalization and country names, including "United States" for USA, US, and United States of America.${cuisineContext} Use "Unspecified" if the cuisine is unknown.
 - cook_time: total elapsed minutes as a positive integer. Count hands-on advanced prep, prep checklist work, and the time spent cooking and resting during the cooking session. Exclude passive advanced prep waits, including marinating and overnight refrigeration. Count overlapping time once and include work that has no timer. Round up to whole minutes and make sure the total covers the longest countdown. Use 90 for 1 hour 30 minutes. Use a total supported by the source or confirmed by me. If the total cannot be determined from those details, ask me for an elapsed-time estimate before returning JSON. Adding countdowns alone cannot give the recipe time.
 - servings: optional positive whole number. Use the number of people the amounts in the source recipe serve. Omit servings if the source gives only a range such as "serves 4–6", only a yield such as "makes 12 cookies", or no serving count.
@@ -108,7 +102,7 @@ Before responding, check every ingredient row, prep note, and step against the s
 
 Example:
 ${fence}json
-${JSON.stringify(sample, null, 2)}
+${JSON.stringify(example, null, 2)}
 ${fence}
 
 Recipe to convert:
@@ -222,9 +216,11 @@ Recipe to convert:
     const usesSeconds = scheduled || data.schema_version === secondsVersion;
 
     const title = requiredText(data.title, "title");
-    const category = data.category===undefined ? "Uncategorized" : CookbookSettings.categoryName(requiredText(data.category,"category"));
-    if(!CookbookSettings.categories().includes(category)) {
-      throw new Error(`category must be one of ${CookbookSettings.categories().join(", ")}. Ask the cookbook owner to add a new category in Settings.`);
+    const category = data.category === undefined
+      ? CookbookSettings.categoryName()
+      : CookbookSettings.categoryName(requiredText(data.category,"category"),{fallback:null});
+    if(category === null) {
+      throw new Error(`category must be one of ${CookbookSettings.categories().join(", ")}.`);
     }
     const origin = Inventory.originName(requiredText(Object.hasOwn(data,"cuisine") ? data.cuisine : data.origin, "cuisine"));
     if (!origin) throw new Error("cuisine must name a country or region, or be Unspecified.");
