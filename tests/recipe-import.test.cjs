@@ -255,12 +255,22 @@ test("import accepts whole pot counts without a cookbook limit",()=>{
   }
 });
 
+test("the import prompt covers bread recipes and standalone bread toppings under the renamed category",()=>{
+  const {api,parse}=importer({categories:["Sauce","Bread"]});
+  const prompt=api.getPrompt();
+  assert.match(prompt,/- category: exactly one of "Sauce", "Bread and Toppings", "Uncategorized"\./);
+  assert.match(prompt,/Use "Bread and Toppings" for bread recipes and standalone toppings or spreads intended for bread\./);
+  assert.equal(parse(recipe({category:"Bread and Toppings"})).category,"Bread and Toppings");
+  assert.equal(parse(recipe({category:"Bread"})).category,"Bread and Toppings");
+});
+
 test("the copied prompt and its valid example reflect changed cookbook settings",()=>{
   const {api,settings,parse}=importer();
   settings.set({...settings.get(),categories:["Picnic"],maxPotCount:1});
   const prompt=api.getPrompt();
   assert.match(prompt,/- schema_version: 5\./);
   assert.match(prompt,/- category: exactly one of "Picnic", "Uncategorized"/);
+  assert.doesNotMatch(prompt,/Bread and Toppings/);
   assert.match(prompt,/- pot_count: a nonnegative whole number/);
   assert.doesNotMatch(prompt,/maximum pot count/);
   const example=JSON.parse(/Example:\s*\n\x60{3}json\n([\s\S]*?)\n\x60{3}/.exec(prompt)[1]);

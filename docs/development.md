@@ -57,7 +57,7 @@ The details below describe behavior to preserve when changing the app. Signed-in
 
 ### Browsing and shared settings
 
-- Home shows recipe categories in section headings. The starting categories are Dinner, Breakfast, Starter, Dessert, Drink, Sauce, and Bread. Recipes without one appear under **Uncategorized**. Existing custom categories remain visible.
+- Home shows recipe categories in section headings. The starting categories are Dinner, Breakfast, Starter, Dessert, Drink, Sauce, and Bread and Toppings. Existing Bread recipes appear under **Bread and Toppings**. Recipes without a category appear under **Uncategorized**. Existing custom categories remain visible.
 - Use the heart on a recipe card or the **Favourite** button on its page to save it. On Home, **Favourites** shows only your saved recipes and works with search and other filters. **Favourites first** puts them at the top of each category while keeping the rest visible. Favourites sync to your private cookbook account when signed in. Signed-out favourites stay in this browser.
 - Category, Cuisine, and Meat allow multiple selections. Recipes match any selected value within a group and every active group. Time and Pot count apply one **Up to** limit each, and Rating applies one **At or above** threshold. Pot count options come from saved recipes. Each menu shows options that match the search and other filters, plus selected options so users can clear them.
 - Selecting **Vegetarian** also selects **Vegan** initially. Either checkbox can then be changed independently. Cards and recipe details display the saved classification.

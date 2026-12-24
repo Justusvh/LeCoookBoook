@@ -28,7 +28,7 @@ test("shared defaults use meat type colors and leave device preferences intact",
   const storage = new Map([[personalKey,personal]]);
   const {settings,inventory,writes} = cookbook({storage});
   const value = settings.get();
-  assert.deepEqual(plain(value.categories),["Dinner","Breakfast","Starter","Dessert","Drink","Sauce","Bread"]);
+  assert.deepEqual(plain(value.categories),["Dinner","Breakfast","Starter","Dessert","Drink","Sauce","Bread and Toppings"]);
   assert.equal(value.schema_version,1);
   assert.equal(value.maxPotCount,undefined);
   assert.deepEqual(plain(value.meatTypeColors),{Poultry:"#B45309",Beef:"#B91C1C",Pork:"#BE185D",Fish:"#0369A1",Vegetarian:"#4D7C0F",Vegan:"#047857"});
@@ -125,6 +125,15 @@ test("category lists retain old custom labels and give uncategorized recipes an 
   assert.equal(settings.categoryName("   "),"Uncategorized");
   assert.equal(settings.categoryName("Family favourites"),"Family favourites");
   assert.deepEqual(plain(settings.categories([{category:"DINNER"},{category:"Family favourites"},{category:"family favourites"},{}])),["Dinner","Lunch","Family favourites","Uncategorized"]);
+});
+
+test("cached Bread categories and existing recipes use Bread and Toppings",() => {
+  const {settings,storage} = cookbook();
+  storage.set(settings.cacheKey(),JSON.stringify({schema_version:1,categories:["Sauce"," bread ","Bread and Toppings","Picnic"]}));
+  assert.deepEqual(plain(settings.get().categories),["Sauce","Bread and Toppings","Picnic"]);
+  const recipe = {category:"BREAD"};
+  assert.equal(settings.normalizeRecipe(recipe).category,"Bread and Toppings");
+  assert.deepEqual(plain(settings.categories([recipe])),["Sauce","Bread and Toppings","Picnic","Uncategorized"]);
 });
 
 test("recipe normalization keeps IDs, photos, authors and future fields across legacy upgrades",() => {

@@ -1,7 +1,8 @@
 const CookbookSettings = (() => {
   const CACHE_KEY = "lecoookboook.cookbook-settings.v1";
   const CATEGORY_FALLBACK = "Uncategorized";
-  const DEFAULT_CATEGORIES = ["Dinner","Breakfast","Starter","Dessert","Drink","Sauce","Bread"];
+  const BREAD_CATEGORY = "Bread and Toppings";
+  const DEFAULT_CATEGORIES = ["Dinner","Breakfast","Starter","Dessert","Drink","Sauce",BREAD_CATEGORY];
   const DEFAULT_MEAT_TYPE_COLORS = {
     Poultry:"#B45309",Beef:"#B91C1C",Pork:"#BE185D",Fish:"#0369A1",Vegetarian:"#4D7C0F",Vegan:"#047857"
   };
@@ -22,7 +23,7 @@ const CookbookSettings = (() => {
     if(!name || name.length > 80 || /[\/\\\u0000-\u001f\u007f]/.test(value) || /[\/\\]/.test(name)) {
       throw new TypeError("Category names must contain 1–80 characters without slashes or control characters.");
     }
-    return name;
+    return nameKey(name) === "bread" ? BREAD_CATEGORY : name;
   }
   function cleanCategories(values) {
     if(!Array.isArray(values)) throw new TypeError("Cookbook categories must be a list of names.");

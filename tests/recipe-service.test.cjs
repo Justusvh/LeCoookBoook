@@ -51,7 +51,7 @@ test("sectioned recipe metadata survives device saves and reloads",async()=>{
   assert.equal(local.cook_time_excludes_advance_wait,true);
   await service.save({...local,category:"Bread"});
   const stored = JSON.parse(storage.get(cacheKey)).find(item=>item.id===original.id);
-  assert.equal(stored.category,"Bread");
+  assert.equal(stored.category,"Bread and Toppings");
   assert.equal(stored.advance_prep,true);
   assert.equal(stored.cook_time_excludes_advance_wait,true);
   assert.deepEqual(stored.ingredients,original.ingredients);
