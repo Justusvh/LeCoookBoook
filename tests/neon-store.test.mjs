@@ -184,6 +184,70 @@ test("Neon versions ratings separately from editable content and makes recipe wr
   }
 });
 
+test("new recipes are experimental and only an admin can change their experimental status", async () => {
+  const db = new PGlite();
+  const query = (statement, values) => db.query(statement, values);
+  const store = createNeonStore({query, connect:async () => ({query, release(){}})});
+  const admin = {sub:"admin", email:"admin@example.com", role:"admin", authoritative:true};
+  const writer = {sub:"writer", email:"writer@example.com", role:"writer", authoritative:true};
+  const soup = {id:"soup", title:"Soup"};
+  const bread = {id:"bread", title:"Bread"};
+  const approvalRequired = {status:403, reason:"recipeApprovalAdminRequired"};
+
+  try {
+    await db.exec(await readFile(new URL("../neon/schema.sql", import.meta.url), "utf8"));
+    await store.importCatalog({recipes:[
+      {...bread, creatorSub:writer.sub},
+      {id:"curry", title:"Curry", experimental:true},
+      {id:"pasta", title:"Pasta", experimental:false}
+    ], contributors:[writer]});
+    const {recipes:[legacy, importedExperimental, importedApproved]} = await store.manifest(null, {includeRecipes:true});
+    assert.deepEqual([legacy, importedExperimental, importedApproved].map(({id, experimental}) => [id, experimental]),
+      [["bread", undefined], ["curry", true], ["pasta", false]]);
+    const {recipe:editedLegacy} = await store.updateRecipe(writer, bread.id, {...bread, title:"White bread"},
+      {contentVersion:legacy.contentVersion});
+    assert.equal(editedLegacy.experimental, undefined);
+
+    const {recipe:created} = await store.createRecipe(writer, soup);
+    assert.equal(created.experimental, true);
+    const {recipe:createdByAdmin} = await store.createRecipe(admin, {id:"salad", title:"Salad", experimental:false});
+    assert.equal(createdByAdmin.experimental, true);
+    const {recipe:edited} = await store.updateRecipe(writer, soup.id, {...soup, title:"Winter soup"},
+      {contentVersion:created.contentVersion});
+    assert.equal(edited.experimental, true);
+
+    const approval = {id:edited.id, title:edited.title, experimental:false};
+    const options = {contentVersion:edited.contentVersion, saveId:"approve_winter_soup_01"};
+    await assert.rejects(() => store.updateRecipe(writer, edited.id, approval, options), approvalRequired);
+    await assert.rejects(() => store.assertRecipeWritable(writer, edited.id, {
+      ...options, requestInput:{...approval, image_paths:["data:image/webp;base64,ZW1wdHk="]}
+    }), approvalRequired);
+    await assert.rejects(() => store.updateRecipe(admin, edited.id, {...approval, experimental:"false"}, options),
+      {status:400, reason:"invalidRecipe"});
+    assert.deepEqual(await store.changes(edited.version), {revision:edited.version, unchanged:true});
+
+    const {recipe:approved} = await store.updateRecipe(admin, edited.id, approval, options);
+    assert.equal(approved.experimental, false);
+    assert.notEqual(approved.contentVersion, edited.contentVersion);
+    assert.deepEqual(await store.confirmSave(admin, edited.id, options.saveId), {recipe:approved});
+    const {recipes:[published]} = await store.changes(edited.version);
+    assert.equal(published.id, edited.id);
+    assert.equal(published.experimental, false);
+
+    const {recipe:editedApproved} = await store.updateRecipe(writer, edited.id, soup,
+      {contentVersion:approved.contentVersion});
+    assert.equal(editedApproved.experimental, false);
+    const reopen = {...soup, experimental:true};
+    await assert.rejects(() => store.updateRecipe(writer, edited.id, reopen,
+      {contentVersion:editedApproved.contentVersion}), approvalRequired);
+    const {recipe:reopened} = await store.updateRecipe(admin, edited.id, reopen,
+      {contentVersion:editedApproved.contentVersion});
+    assert.equal(reopened.experimental, true);
+  } finally {
+    await db.close();
+  }
+});
+
 test("Neon saves, edits and publishes a recipe's Meanwhile schedule and advance prep", async () => {
   const db = new PGlite();
   const query = (statement, values) => db.query(statement, values);

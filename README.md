@@ -8,7 +8,7 @@ A shared cookbook for the dishes you want to make again. Find something for dinn
 
 You can browse recipes, plan your shopping, and cook along without signing in.
 
-- **Find a recipe.** Search on **Home** or use **Filters** to narrow the recipes by category, cuisine, cooking time, or rating. Tap the heart to save a recipe to **Favourites**.
+- **Find a recipe.** Browse **Family favourites** for the approved collection and **Experimental** for recipes awaiting approval. Tap the heart on any recipe to save it to **Favourites**. Search and filters work in each tab.
 - **Plan portions and shop.** Adjust the servings on a recipe, then select **Add to shopping list** to use those amounts. The list combines ingredients from multiple recipes into one checklist you can copy or print.
 - **Cook step by step.** Select **Start coooking** to see what to prep, then follow the instructions with the ingredients and timers for each step.
 
@@ -18,9 +18,11 @@ On iPhone, iPad, or Android, choose **Install app** when it appears to get instr
 
 ## Share a recipe
 
-Sign in with Google and ask a cookbook admin for contributor access. The admin can find your account under **Settings → Contributors → Signed-in readers** and choose **Add as contributor**. Reload after they grant access, then choose **Add Recipe** on **Home** to enter a recipe by hand or use the guided JSON import.
+Sign in with Google and ask a cookbook admin for contributor access. The admin can find your account under **Settings → Contributors → Signed-in readers** and choose **Add as contributor**. Reload after they grant access, then choose **Add Recipe** to enter a recipe by hand or use the guided JSON import.
 
 Contributors can edit or remove recipes they created and rate shared recipes. Cookbook admins can edit any recipe, manage contributor access, and update shared categories and recipe card colours.
+
+New recipes appear in **Experimental**. A cookbook admin can open a recipe and choose **Approve recipe** to move it to **Family favourites**, or choose **Mark experimental** to move it back.
 
 ## Working on the project
 

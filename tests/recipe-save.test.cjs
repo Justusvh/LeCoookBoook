@@ -153,6 +153,7 @@ test("manual save opens a submitted preview before announcing success or committ
   assert.equal(form.inert,true);
   assert.equal(api.recovery(draft.id).recipe.title,draft.title);
   assert.equal(api.recovery(draft.id).recipe.image_paths[0],submitted.image_paths[0]);
+  assert.equal(api.recovery(draft.id).recipe.experimental,false);
   assert.equal(api.recipes()[0],published);
   assert.equal(listeners.has("beforeunload"),true);
   assert.match(api.renderSubmittedRecipeDrafts(),/\/recipe\/spinach.*Saving/);
@@ -177,6 +178,7 @@ test("import opens a submitted preview and keeps the entry method for adding ano
   assert.equal(history.state.recipeEntryMode,"import");
   assert.equal(form.inert,true);
   assert.equal(api.recovery(draft.id).recipe.title,draft.title);
+  assert.equal(api.recovery(draft.id).recipe.experimental,true);
   assert.equal(listeners.has("beforeunload"),true);
   assert.deepEqual(messages,[]);
   complete(draft);
@@ -282,7 +284,7 @@ test("a failed import after navigation retains its submitted draft and photos an
   reject(Object.assign(new Error("Unauthorized"),{status:401}));
   await assert.rejects(saving,error=>/session expired/.test(error.message)&&!/changes are still here/.test(error.message));
   assert.equal(location.hash,"#/help");
-  assert.match(messages[0],/Creamed Spinach.*Could not save.*session expired.*draft from Home/);
+  assert.match(messages[0],/Creamed Spinach.*Could not save.*session expired.*draft from the recipe browser/);
   assert.match(api.recovery(draft.id).error,/session expired/);
   assert.equal(api.recovery(draft.id).recipe.image_paths[0],"photo.png");
   assert.match(api.renderSubmittedRecipeDrafts(),/\/recipe\/spinach.*Save needs attention/);

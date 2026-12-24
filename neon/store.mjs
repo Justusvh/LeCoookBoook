@@ -85,6 +85,15 @@ function expectVersion(row, expected) {
   if (!version(expected) || String(row.content_version) !== expected) throw staleRecipe();
 }
 
+function checkExperimentalStatus(actor, row, input) {
+  const experimental = input?.experimental;
+  if (experimental === undefined) return;
+  if (!flag(experimental)) throw invalidRecipe("Check the value for experimental.");
+  if (row && experimental !== (row.content.experimental === true)) {
+    requireAdmin(actor, "recipeApprovalAdminRequired");
+  }
+}
+
 function normalizeSettings(input) {
   try {
     const {schema_version, categories, meatTypeColors} = CookbookSettings.normalize(input);
@@ -161,14 +170,15 @@ function imageURL(value) {
   }
 }
 
-function recipeContent(id, input, settings, {previous = {}, importing = false, mayMarkHuman = true} = {}) {
+function recipeContent(id, input, settings, {previous = {}, importing = false, creating = false, mayMarkHuman = true} = {}) {
   if (!object(input) || input.id !== id || !validId(id) || !text(input.title) || !input.title.trim()) {
     throw invalidRecipe("A recipe needs its original ID and a title.");
   }
   const fields = {
     ...pickFields(input, ["category", "cuisine", "origin", "meat_type", "imageEmoji", "advance_prep_note"], text),
     ...pickFields(input, ["schema_version", "cook_time", "servings", "pot_count"], numeric),
-    ...pickFields(input, ["advance_prep", "cook_time_excludes_advance_wait", "spicy", "human"], flag),
+    ...pickFields(input, ["advance_prep", "cook_time_excludes_advance_wait", "spicy", "human", "experimental"], flag),
+    ...(creating && {experimental: true}),
     id,
     title: input.title.trim()
   };
@@ -536,6 +546,7 @@ export function createNeonStore(pool) {
       requireOwner(actor, row);
       expectVersion(row, contentVersion);
     }
+    if (!receipt) checkExperimentalStatus(actor, row, requestInput);
     return {requestDigest: saveId ? "upload:" + recipeRequestDigest(requestInput, contentVersion) : null};
   }
 
@@ -562,7 +573,10 @@ export function createNeonStore(pool) {
         requireOwner(actor, row);
         expectVersion(row, contentVersion);
       }
-      const content = recipeContent(id, input, settings, {previous: row?.content, mayMarkHuman: actor.role === "admin"});
+      checkExperimentalStatus(actor, row, input);
+      const content = recipeContent(id, input, settings, {
+        previous: row?.content, creating: operation === "create", mayMarkHuman: actor.role === "admin"
+      });
       if (row && isDeepStrictEqual(row.content, content)) {
         await saveReceipt(client, actor, row, operation, saveId, requestDigest);
         return {recipe: viewRecipe(row, actor, row.my_rating)};

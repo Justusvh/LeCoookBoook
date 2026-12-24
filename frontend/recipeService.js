@@ -279,6 +279,9 @@ const RecipeService = (() => {
     if(changesHumanMarker(recipe.human,existing)) throw cookbookOwnerError("Only a cookbook administrator can change the Human marker.");
     const merged=mergeRecipe(existing,recipe);
     preserveHumanMarker(merged,existing);
+    if(!existing) merged.experimental=true;
+    else if(existing.experimental===undefined) delete merged.experimental;
+    else merged.experimental=existing.experimental;
     const saved=CookbookSettings.normalizeRecipe(withDeviceRating(merged,existing,vote));
     if(neonMode()) saveDeviceRecipes([saved,...deviceRecipes().filter(item=>item.id!==saved.id)]);
     else {
@@ -355,6 +358,7 @@ const RecipeService = (() => {
     else body.contentVersion=recipe.contentVersion;
     delete body.version;
     delete body.coverThumbnail;
+    delete body.experimental;
     if(recipe.advance_prep===true&&!Object.hasOwn(merged,"advance_prep_note")) body.advance_prep_note=null;
     const generation=sessionGeneration;
     const saved=await writeRecipe(path,creating?"POST":"PUT",body,options);
@@ -366,6 +370,16 @@ const RecipeService = (() => {
       catch(cause) { throw Object.assign(new Error("The recipe was saved, but its device-only copy could not be removed."),{recipeSaved:true,savedRecipe:updated,reason:"recipeCacheWriteFailed",cause}); }
     }
     return updated;
+  }
+  async function setRecipeExperimental(id,experimental,contentVersion) {
+    if(!canManageCookbook()) throw cookbookOwnerError("Only a cookbook administrator can change recipe approval status.");
+    const recipe=sharedRecipe(id);
+    if(!recipe) throw recipeNotFoundError();
+    const generation=sessionGeneration;
+    const body={id,title:recipe.title,contentVersion,experimental};
+    const saved=await writeRecipe(recipePath(id),"PUT",body,{});
+    assertSession(generation);
+    return updateSharedRecipe(saved);
   }
   async function remove(id,{contentVersion}={}) {
     const existing=getCache().find(recipe=>recipe.id===id);
@@ -397,7 +411,7 @@ const RecipeService = (() => {
   }
 
   return {
-    list,save,rate,remove,init,disconnect,getCache,
+    list,save,rate,setRecipeExperimental,remove,init,disconnect,getCache,
     isDeviceOnlyRecipe,canUploadDeviceOnlyRecipe,uploadDeviceOnlyRecipe,
     canModifyRecipe,canCreateRecipe,canRateRecipe,canManageCookbook,getCookbookSettings,saveCookbookSettings
   };

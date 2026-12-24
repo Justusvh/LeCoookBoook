@@ -50,8 +50,10 @@ function dashboard(recipes = samples(), config, {deviceOnlyIds = [],storage = ne
     },
     querySelector:selector => [".navbar",".detail-header"].includes(selector)?{offsetHeight:64}:null,activeElement:null
   };
+  const location={hash:"#/"};
+  const history={state:null,returns:0,back(){this.returns++;}};
   const api = runInNewContext(`${dependencies}\n${instrumented}\nApp;`,{
-    document,window:{LECOOOKBOOOK_CONFIG:config,addEventListener(){}},location:{hash:"#/"},history:{state:null},Intl,
+    document,window:{LECOOOKBOOOK_CONFIG:config,addEventListener(){},removeEventListener(){}},location,history,Intl,
     localStorage:{getItem:key=>storage.get(key)??null,setItem:(key,value)=>storage.set(key,value)},
     RecipePhotos:{cover:recipe=>recipe.image_paths?.[0]||"",thumbnail:recipe=>recipe.coverThumbnail||""},
     RecipeService:{
@@ -64,7 +66,7 @@ function dashboard(recipes = samples(), config, {deviceOnlyIds = [],storage = ne
   });
   api.setRecipes(recipes);
   return {
-    api,recipes,instructions,element:id=>document.getElementById(id),
+    api,recipes,instructions,location,history,element:id=>document.getElementById(id),
     signIn(role,expiresAt=Date.now()+60000) {
       session={actor:{role},expiresAt};
       api.setSession(session);
@@ -82,7 +84,7 @@ function dashboard(recipes = samples(), config, {deviceOnlyIds = [],storage = ne
       favouriteButtons.pop();
       assert.equal(stopped,true);
     },
-    render() { api.renderDashboard(); return document.getElementById("app").innerHTML; },
+    render(hash=location.hash) { location.hash=hash; api.renderDashboard(); return document.getElementById("app").innerHTML; },
     help() { api.renderHelp(); return document.getElementById("app").innerHTML; },
     openHelp() { this.click("page-help"); return document.getElementById("help-dialog-content").innerHTML; },
     detail(id) { api.renderDetail(id); return document.getElementById("app").innerHTML; },
@@ -731,26 +733,32 @@ test("the clear filters control resets all selections while retaining the search
   assert.deepEqual(page.ids(),["vegan-dinner","vegan-sauce","vegetarian-dinner"]);
 });
 
-test("favourites can be toggled from cards and details, filtered with search, and sorted first",()=>{
+test("recipe tabs group shared status and personal favourites independently",()=>{
   const page=dashboard([
     recipe("apple"),
-    recipe("bread",{category:"Bread"}),
-    recipe("carrot")
+    recipe("bread",{category:"Bread",experimental:true}),
+    recipe("carrot",{experimental:false})
   ]);
-  assert.match(page.render(),/id="favourites-only" aria-pressed="false"/);
-  page.click("favourites-only");
-  assert.match(page.render(),/Choose a heart on a recipe/);
-  page.click("favourites-only");
 
+  const family=page.render();
+  assert.match(family,/href="#\/"[^>]+aria-current="page">Family favourites<\/a>/);
+  assert.doesNotMatch(family,/favourites-only/);
+  assert.deepEqual(cardIds(family),["apple","carrot"]);
+  assert.match(family,/2 recipes total/);
+  assert.match(page.render("#/favourites"),/Choose a heart on a recipe/);
+  const experimental=page.render("#/experimental");
+  assert.match(experimental,/href="#\/experimental"[^>]+aria-current="page">Experimental<\/a>/);
+  assert.deepEqual(cardIds(experimental),["bread"]);
+
+  page.render("#/");
   page.toggleFavourite("carrot");
   assert.match(page.detail("carrot"),/data-favourite-recipe="carrot"[^>]*aria-pressed="true"/);
   page.toggleFavourite("bread",{detail:true});
-  const sort=page.element("recipe-sort");
-  sort.value="favourites-first";
-  sort.fire("change");
-  assert.deepEqual(cardIds(page.render()).filter(id=>id!=="bread"),["carrot","apple"]);
 
-  page.click("favourites-only");
+  const favourites=page.render("#/favourites");
+  assert.match(favourites,/href="#\/favourites"[^>]+aria-current="page">Favourites<\/a>/);
+  assert.match(favourites,/class="card-experimental">Experimental<\/span>/);
+  assert.doesNotMatch(favourites,/value="favourites-first"/);
   assert.deepEqual(page.ids(),["bread","carrot"]);
   const search=page.element("search");
   search.value="carrot";
@@ -758,9 +766,46 @@ test("favourites can be toggled from cards and details, filtered with search, an
   assert.deepEqual(page.ids(),["carrot"]);
   page.toggleFavourite("carrot");
   assert.match(page.render(),/No recipes match your search and filters/);
-  page.click("clear-filters");
-  assert.deepEqual(page.ids(),["carrot"]);
-  assert.match(page.render(),/data-favourite-recipe="carrot"[^>]*aria-pressed="false"/);
+  search.value="";
+  search.fire("input");
+  assert.deepEqual(page.ids(),["bread"]);
+  assert.match(page.render("#/"),/data-favourite-recipe="carrot"[^>]*aria-pressed="false"/);
+});
+
+test("Favourites first sorts both shared collections",()=>{
+  const page=dashboard([
+    recipe("apple"),recipe("carrot"),
+    recipe("bread",{experimental:true}),recipe("rice",{experimental:true})
+  ]);
+  page.toggleFavourite("carrot");
+  page.render("#/experimental");
+  page.toggleFavourite("rice");
+  const sort=page.element("recipe-sort");
+  sort.value="favourites-first";
+  sort.fire("change");
+
+  assert.deepEqual(cardIds(page.render()),["rice","bread"]);
+  assert.deepEqual(cardIds(page.render("#/")),["carrot","apple"]);
+  page.toggleFavourite("apple");
+  assert.deepEqual(cardIds(page.element("app").innerHTML),["apple","carrot"]);
+  assert.match(page.render("#/favourites"),/value="title-asc" selected/);
+  assert.match(page.render("#/"),/value="favourites-first" selected/);
+});
+
+test("back from a recipe restores its originating tab or opens its status collection",()=>{
+  const page=dashboard([recipe("bread",{experimental:true})]);
+  for(const fromRecipeList of ["#/favourites","#/experimental",true]) {
+    page.location.hash="#/recipe/bread";
+    page.history.state={fromRecipeList};
+    page.detail("bread");
+    page.click("back-detail");
+  }
+  assert.equal(page.history.returns,3);
+
+  page.history.state=null;
+  page.detail("bread");
+  page.click("back-detail");
+  assert.equal(page.location.hash,"#/experimental");
 });
 
 test("custom categories are escaped and uncategorized recipes remain selectable",() => {
@@ -776,15 +821,18 @@ test("custom categories are escaped and uncategorized recipes remain selectable"
   assert.deepEqual(page.ids(),["legacy"]);
 });
 
-test("Neon uses a lazy thumbnail on the dashboard and the full image on the recipe page",()=>{
+test("the dashboard and recipe page use the same cropped cover when available",()=>{
   const entry=recipe("soup",{coverThumbnail:"https://photos.example/cover.webp",image_paths:["https://photos.example/full.webp"]});
-  const page=dashboard([entry],{neonBackendUrl:"https://cookbook-api.neon.example"});
+  const linked=recipe("bread",{image_paths:["https://photos.example/bread.jpg"]});
+  const page=dashboard([entry,linked],{neonBackendUrl:"https://cookbook-api.neon.example"});
   const home=page.render();
   assert.match(home,/src="https:\/\/photos\.example\/cover\.webp"[^>]+width="384" height="288" loading="lazy"/);
   assert.doesNotMatch(home,/full\.webp/);
+  assert.match(home,/src="https:\/\/photos\.example\/bread\.jpg"[^>]+loading="lazy"/);
   const detail=page.detail("soup");
-  assert.match(detail,/src="https:\/\/photos\.example\/full\.webp"/);
-  assert.doesNotMatch(detail,/cover\.webp/);
+  assert.match(detail,/src="https:\/\/photos\.example\/cover\.webp"[^>]+width="384" height="288">/);
+  assert.doesNotMatch(detail,/full\.webp/);
+  assert.match(page.detail("bread"),/src="https:\/\/photos\.example\/bread\.jpg"[^>]*>/);
 });
 
 test("signed-out favourites keep the original browser key available to the recovery build",()=>{

@@ -36,6 +36,43 @@ test("local-only storage failures retain their cause without reporting a shared 
   await assert.rejects(service.save(recipe("local")),error=>error===cause&&!error.recipeSaved);
 });
 
+test("new browser recipes start experimental and local edits preserve existing approval status",async()=>{
+  const legacy=recipe("legacy");
+  const storage=new Map([[cacheKey,JSON.stringify([legacy])]]);
+  const {service}=recipeClient({},storage);
+  const saved=await service.save(recipe("trial",{experimental:false}));
+  assert.equal(saved.experimental,true);
+  assert.equal((await service.save({id:saved.id,title:"Revised trial",experimental:false})).experimental,true);
+  assert.equal((await service.save({id:legacy.id,title:"Revised legacy recipe",experimental:true})).experimental,undefined);
+  assert.equal(recipeClient({},storage).service.getCache().find(item=>item.id===saved.id).experimental,true);
+});
+
+test("recipe approval sends a versioned status-only write for an admin",async()=>{
+  const {service,context}=recipeClient({neonBackendUrl:"https://neon.example"});
+  const trial=recipe("trial",{version:"3",contentVersion:"2",experimental:true,image_paths:["https://photos.example/trial.webp"]});
+  const requests=[];
+  context.CookbookConnection={
+    rememberNeonRecipe() {},
+    async request(path,options) {
+      requests.push([path,options.method,JSON.parse(JSON.stringify(options.body))]);
+      return {...trial,version:"4",contentVersion:"4",canModify:true,experimental:false};
+    }
+  };
+  const catalog={
+    publicCatalog:{catalogRevision:"1",recipes:[trial],settings:{}},
+    overlay:{catalogRevision:"1",editableIds:[trial.id],ratings:{}}
+  };
+  await service.init({token:"writer-session",actor:{role:"writer"}},catalog);
+  await assert.rejects(service.setRecipeExperimental(trial.id,false,"2"),{status:403});
+  assert.deepEqual(requests,[]);
+  await service.init({token:"admin-session",actor:{role:"admin"}},catalog);
+  const approved=await service.setRecipeExperimental(trial.id,false,"2");
+  assert.deepEqual(requests,[["/api/recipes/trial","PUT",{id:"trial",title:"trial",contentVersion:"2",experimental:false}]]);
+  assert.equal(approved.experimental,false);
+  assert.deepEqual(Array.from(approved.image_paths),trial.image_paths);
+  assert.equal(service.getCache()[0].experimental,false);
+});
+
 test("sectioned recipe metadata survives device saves and reloads",async()=>{
   const {service,storage}=recipeClient();
   const original=recipe("overnight",{category:"Dinner",advance_prep:true,cook_time_excludes_advance_wait:true,advance_prep_note:"Rest overnight.",
