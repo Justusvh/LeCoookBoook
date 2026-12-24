@@ -28,6 +28,10 @@ Read the `AGENTS.md` in the folder you are working in and any nested guides alon
 
 Git ignores the generated `_site/` build, installed `node_modules/`, and local environment and deployment files. The [staging script](scripts/stage-pages.cjs) lists exactly what Pages publishes.
 
+## Local preview
+
+For `local preview` requests, run `node scripts/preview.mjs` from this worktree and open [the local cookbook](http://127.0.0.1:8000/). `npm run preview` starts the same launcher. It stages the current frontend and runs the current Neon backend against `cookbook-staging`. Restart it after editing to pick up the latest files. [Preview setup](docs/neon.md#stage-and-preview)
+
 ## Early development
 
 Support only the current implementation and data formats. When replacing behavior, remove the superseded paths and their tests in the affected area. Breaking changes are allowed. Destructive changes to live data require separate authorization.

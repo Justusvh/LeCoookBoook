@@ -51,8 +51,13 @@ function requireAdmin(actor, reason = "cookbookAdminRequired") {
   if (actor.role !== "admin") throw error(403, reason, "Only cookbook administrators can do this.");
 }
 
+function usageDate(value) {
+  const timestamp = typeof value === "string" ? Date.parse(value) : NaN;
+  return timestamp > 0 ? new Date(timestamp).toISOString() : undefined;
+}
+
 export function createNeonHandler({frontendURL, backendOrigin, googleClientId, googleClientSecret, store, media,
-  adminEmails = [], adminSubjects = [], readOnly = false, fetchImpl, now, logger = console}) {
+  adminEmails = [], adminSubjects = [], readOnly = false, usageProjectId, usageApiKey, fetchImpl = fetch, now, logger = console}) {
   const frontend = applicationURL(frontendURL);
   const backend = applicationURL(backendOrigin);
   if (backend.pathname !== "/") throw new TypeError("The cookbook backend URL must be an origin.");
@@ -77,6 +82,37 @@ export function createNeonHandler({frontendURL, backendOrigin, googleClientId, g
       // The session is already valid. Let the client retry the account reads separately.
       logger.error("Neon cookbook account bootstrap failed.");
       return {};
+    }
+  }
+
+  async function projectUsage() {
+    if (!usageProjectId || !/^[a-z0-9][a-z0-9-]*$/.test(usageProjectId)) return {};
+    const usage = {projectId:usageProjectId};
+    if (!usageApiKey) return usage;
+    try {
+      const response = await fetchImpl(`https://console.neon.tech/api/v2/projects/${encodeURIComponent(usageProjectId)}`, {
+        headers:{Accept:"application/json", Authorization:`Bearer ${usageApiKey}`},
+        signal:AbortSignal.timeout(3000),
+        redirect:"error"
+      });
+      if (!response.ok) {
+        await response.body?.cancel();
+        throw new Error("Neon project metrics request failed.");
+      }
+      const {project} = await response.json();
+      if (project?.id !== usageProjectId) throw new Error("Unexpected Neon project metrics.");
+      const {compute_time_seconds: compute, data_transfer_bytes: transfer} = project;
+      if (Number.isSafeInteger(compute) && compute >= 0) usage.computeSeconds = compute;
+      if (Number.isSafeInteger(transfer) && transfer >= 0) usage.transferBytes = transfer;
+      if (usage.computeSeconds === undefined && usage.transferBytes === undefined) {
+        throw new Error("Neon project metrics are missing.");
+      }
+      usage.periodStart = usageDate(project.consumption_period_start);
+      usage.periodEnd = usageDate(project.consumption_period_end);
+      return usage;
+    } catch {
+      logger.error("Neon cookbook project usage is unavailable.");
+      return {...usage, projectUsageUnavailable:true};
     }
   }
 
@@ -188,6 +224,11 @@ export function createNeonHandler({frontendURL, backendOrigin, googleClientId, g
       if (method === "GET" && pathname === "/api/visitors") {
         requireAdmin(actor);
         return send(200, await store.visitorStats(actor));
+      }
+      if (method === "GET" && pathname === "/api/admin/usage") {
+        requireAdmin(actor);
+        const [database, project] = await Promise.all([store.databaseUsage(actor), projectUsage()]);
+        return send(200, {...database, ...project});
       }
       if (method === "GET" && pathname === "/api/contributors") {
         requireAdmin(actor, "contributorRosterAdminRequired");

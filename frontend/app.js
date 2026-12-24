@@ -15,6 +15,7 @@ const App = (() => {
   const discardMessage="You have unsaved recipe changes. Leave without saving?";
   const countries=["India","France","Italy","Japan","Mexico","Spain","Thailand","United States"];
   const timeOptions=["15","30","45","60"];
+  const favouriteHeart=`<svg class="favourite-heart" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M12 20.5C9.4 18.5 3 14.4 3 9.2a4.7 4.7 0 0 1 9-1.9 4.7 4.7 0 0 1 9 1.9c0 5.2-6.4 9.3-9 11.3Z"/></svg>`;
   const thresholdFilters=new Set(["time","rating","pots"]);
   const backgrounds=[
     {file:"default.png",label:"Default",src:"assets/backgrounds/default.webp",preview:"assets/backgrounds/default-preview.webp"},
@@ -202,10 +203,12 @@ const App = (() => {
   }
   function canManageCookbook() { return driveConnected&&!driveSessionExpired()&&RecipeService.canManageCookbook(); }
   function canManageContributors() { return publicCatalogMode()&&managedAuthorization?.actor.role==="admin"&&canManageCookbook(); }
+  function canViewNeonUsage() { return neonCookbook()&&canManageContributors(); }
+  function canSignOut() { return managedDrive()&&(driveConnected||publicCatalogReader())&&!driveSessionExpired(); }
   function driveButtonLabel() {
     if(managedDrive()) {
       if(connectingDrive) return neonSessionReady?"Signed in":"Connecting…";
-      if(driveConnected||publicCatalogReader()) return "Sign out";
+      if(canSignOut()) return "Sign out";
       if(managedAuthorization&&!driveSessionExpired()) return "Retry cookbook";
       return managedExpired?"Sign in again":"Sign in with Google";
     }
@@ -237,6 +240,7 @@ const App = (() => {
       if(button) {
         button.textContent=driveButtonLabel();
         button.disabled=signInBusy();
+        if(id==="drive-auth") button.hidden=canSignOut();
       }
     }
     const addButton=document.getElementById("add-google-auth");
@@ -271,7 +275,7 @@ const App = (() => {
         <button class="nav-link ${isActive("/settings")?"active":""}" data-nav="#/settings">Settings</button>
         ${helpActive?'<span class="nav-link active help-current" aria-current="page">Help</span>':'<button type="button" class="nav-link" id="page-help" aria-haspopup="dialog">Help</button>'}
         ${appInstall?.available()?'<button class="nav-link nav-install" type="button" data-install-entry aria-haspopup="dialog">Install app</button>':""}
-        <button class="button button-ghost auth-button" id="drive-auth" ${signInBusy()?"disabled":""}>${driveButtonLabel()}</button>
+        <button class="button button-ghost auth-button" id="drive-auth" ${canSignOut()?"hidden":""} ${signInBusy()?"disabled":""}>${driveButtonLabel()}</button>
       </nav></div></header>${content}${privacy}</div>`;
   }
   function bindShell(helpTopic="home") {
@@ -480,7 +484,7 @@ const App = (() => {
           <div class="search"><span class="search-icon" aria-hidden="true">⌕</span><input id="search" class="input" aria-label="Search recipes" placeholder="Search recipes…" value="${Forms.escapeHtml(filter.search)}"></div>
           <div class="filter-actions">
             <button type="button" class="button button-ghost filter-toggle" id="toggle-filters" aria-controls="recipe-filters" aria-expanded="${filtersExpanded}">Filters${activeFilterCount ? ` (${activeFilterCount})` : ""}</button>
-            <button type="button" class="button button-ghost favourites-filter" id="favourites-only" aria-pressed="${favouritesOnly}" aria-controls="recipe-results"><span class="favourite-heart" aria-hidden="true"></span>Favourites</button>
+            <button type="button" class="button button-ghost favourites-filter" id="favourites-only" aria-pressed="${favouritesOnly}" aria-controls="recipe-results">${favouriteHeart}Favourites</button>
             <button type="button" class="button button-ghost filter-reset" id="clear-filters" ${activeFilterCount||favouritesOnly?"":"disabled"}>Clear filters</button>
           </div>
           <div class="layout-toggle"><button id="grid-layout" class="${layout==="grid"?"active":""}" aria-label="Grid view">▦</button><button id="list-layout" class="${layout==="list"?"active":""}" aria-label="List view">☷</button></div>
@@ -636,7 +640,7 @@ const App = (() => {
   function favouriteButton(recipe,selected,{card=false}={}) {
     const title=selected?"Remove from favourites":"Add to favourites";
     const placement=card?" card-favourite":"";
-    return `<button type="button" class="button button-ghost favourite-button${placement}" data-favourite-recipe="${Forms.escapeHtml(recipe.id)}" aria-label="Favourite ${Forms.escapeDisplayText(recipe.title)}" aria-pressed="${selected}" title="${title}" ${canToggleFavourite()?"":"disabled"}><span class="favourite-heart" aria-hidden="true"></span>${card?"":"Favourite"}</button>`;
+    return `<button type="button" class="button button-ghost favourite-button${placement}" data-favourite-recipe="${Forms.escapeHtml(recipe.id)}" aria-label="Favourite ${Forms.escapeDisplayText(recipe.title)}" aria-pressed="${selected}" title="${title}" ${canToggleFavourite()?"":"disabled"}>${favouriteHeart}${card?"":"Favourite"}</button>`;
   }
   function refreshFavouriteView(button=null) {
     if(isActive("/")&&(favouritesOnly||recipeSort==="favourites-first")) {
@@ -754,7 +758,7 @@ const App = (() => {
     const system=RecipeUnits.recipeSystem(recipe);
     const servings=RecipeUnits.recipeServings(recipe,settings);
     const scale=RecipeUnits.servingScale(recipe,settings);
-    const note=recipeQuantityNote(servings,scale,system);
+    const note=recipeQuantityNote(servings,system);
     const rows=ingredientRows(recipe,system,scale,ingredientSteps);
     return `<div class="card ingredients-card">
       <div class="ingredients-heading">
@@ -763,10 +767,14 @@ const App = (() => {
           <button type="button" class="button button-ghost" id="add-shopping-list" aria-live="polite" ${locked?"disabled":""}>Add to shopping list</button>
         </div>
         <div class="recipe-quantity-controls">
-          ${servings?`<label class="recipe-units-control">Servings
-            <input id="recipe-target-servings" class="input recipe-servings-input" type="number" min="1" step="1" value="${servings}" aria-describedby="recipe-units-note">
-          </label>
-          <button type="button" class="button button-ghost recipe-servings-reset" id="reset-recipe-servings" ${RecipeUnits.servingOverride(recipe.id,settings)?"":"hidden"}>Reset servings</button>`:""}
+          ${servings?`<div class="recipe-servings-controls">
+            <label class="recipe-units-control">Servings
+              <input id="recipe-target-servings" class="input recipe-servings-input" type="number" min="1" step="1" value="${servings}" aria-describedby="recipe-units-note">
+            </label>
+            <button type="button" class="button button-ghost button-icon recipe-servings-reset" id="reset-recipe-servings" aria-label="Reset servings" title="Reset servings" ${RecipeUnits.servingOverride(recipe.id,settings)?"":"hidden"}>
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4v6h6M3.5 10A9 9 0 1 1 4 16"/></svg>
+            </button>
+          </div>`:""}
           ${alternate?`<button type="button" class="button button-ghost recipe-unit-swap" id="recipe-unit-swap" aria-describedby="recipe-units-note">${unitSwapLabel(recipe)}</button>`:""}
         </div>
       </div>
@@ -774,10 +782,9 @@ const App = (() => {
       <div id="recipe-ingredient-list">${rows}</div>
     </div>`;
   }
-  function recipeQuantityNote(servings,scale,system) {
+  function recipeQuantityNote(servings,system) {
     const notes=[];
     if(!servings) notes.push("Set the recipe’s serving count in Edit to scale quantities.");
-    if(scale!==1) notes.push("Recognized amounts are scaled for the selected servings.");
     if(system!=="original") notes.push("Converted measurements are approximate.");
     return notes.join(" ");
   }
@@ -794,7 +801,7 @@ const App = (() => {
       const system=RecipeUnits.recipeSystem(recipe);
       const scale=RecipeUnits.servingScale(recipe,settings);
       const servings=RecipeUnits.recipeServings(recipe,settings);
-      note.textContent=recipeQuantityNote(servings,scale,system);
+      note.textContent=recipeQuantityNote(servings,system);
       note.hidden=!note.textContent;
       if(swap) swap.textContent=unitSwapLabel(recipe);
       if(servingInput) {
@@ -1965,6 +1972,75 @@ const App = (() => {
     refreshButton.addEventListener("click",refresh);
     void refresh();
   }
+  function renderNeonUsageMetrics({databaseBytes,databaseScope,computeSeconds,transferBytes}={}) {
+    function metric(label,usage,limit,unit) {
+      const available=Number.isFinite(usage)&&usage>=0;
+      const value=available?`${usage>0&&usage<0.01?"&lt;0.01":usage.toLocaleString(undefined,{maximumFractionDigits:2})} ${unit}`:"";
+      const allowance=limit?`${limit.toLocaleString()} ${unit}`:"";
+      return `<div>
+        <dt>${label}</dt>
+        <dd>${available?`<strong>${value}</strong>${limit?` of ${allowance}`:""}`:`${allowance} included`}
+          ${available&&limit?`<meter aria-label="${label} used" min="0" max="${limit}" low="${limit*0.8}" high="${limit*0.95}" optimum="0" value="${Math.min(usage,limit)}"></meter>`:""}
+        </dd>
+      </div>`;
+    }
+    const databaseOnly=databaseScope==="database";
+    return metric(databaseOnly?"Postgres storage · current database":"Postgres storage · current branch",databaseBytes/1024**2,databaseOnly?null:1024,"MiB")+
+      metric("Postgres compute · monthly",computeSeconds/3600,100,"CU-hours")+
+      metric("Network transfer · monthly",transferBytes/1e9,5,"GB");
+  }
+  function renderNeonUsageSettings() {
+    if(!canViewNeonUsage()) return "";
+    return `<section class="card settings-card neon-usage-settings" id="neon-usage-settings" aria-labelledby="neon-usage-heading">
+      <div class="settings-section-heading">
+        <h2 id="neon-usage-heading">Neon Free plan usage</h2>
+        <button type="button" class="button button-ghost" id="refresh-neon-usage" aria-label="Refresh Neon usage">Refresh</button>
+      </div>
+      <dl class="neon-usage-metrics" id="neon-usage-metrics">${renderNeonUsageMetrics()}</dl>
+      <p class="small" id="neon-usage-status" role="status">Loading usage…</p>
+      <p class="small">Each project includes 5 GB of Object Storage. Monthly Function allowances are 1 million invocations, 10 active capacity-hours, and 400 waiting capacity-hours.</p>
+      <a id="neon-usage-console" href="https://console.neon.tech/app/projects" target="_blank" rel="noopener">Open Neon Console</a>
+    </section>`;
+  }
+  function bindNeonUsageSettings() {
+    const panel=document.getElementById("neon-usage-settings");
+    if(!panel||!canViewNeonUsage()) return;
+    const authorization=managedAuthorization;
+    const metrics=document.getElementById("neon-usage-metrics");
+    const status=document.getElementById("neon-usage-status");
+    const refreshButton=document.getElementById("refresh-neon-usage");
+    const consoleLink=document.getElementById("neon-usage-console");
+    const isCurrent=()=>panel.isConnected&&isActive("/settings")&&managedAuthorization?.token===authorization.token&&canViewNeonUsage();
+    async function refresh() {
+      if(refreshButton.disabled||!isCurrent()) return;
+      refreshButton.disabled=true;
+      status.textContent="Loading usage…";
+      try {
+        const usage=await CookbookConnection.request("/api/admin/usage",{token:authorization.token,timeout:15000});
+        if(!isCurrent()) return;
+        if(!Number.isSafeInteger(usage?.databaseBytes)||usage.databaseBytes<0) throw new Error("Invalid Neon usage response.");
+        metrics.innerHTML=renderNeonUsageMetrics(usage);
+        if(typeof usage.projectId==="string"&&/^[a-z0-9-]+$/.test(usage.projectId)) {
+          consoleLink.href=`https://console.neon.tech/app/projects/${usage.projectId}`;
+        }
+        const dateOptions={dateStyle:"medium",timeZone:"UTC"};
+        if(usage.projectUsageUnavailable) status.textContent="Monthly usage is temporarily unavailable. Use Refresh to try again.";
+        else if(usage.periodEnd) status.textContent=`Monthly estimates reset ${new Date(usage.periodEnd).toLocaleDateString(undefined,dateOptions)} UTC.`;
+        else if(usage.periodStart) status.textContent=`Monthly estimates since ${new Date(usage.periodStart).toLocaleDateString(undefined,dateOptions)} UTC.`;
+        else if(Number.isFinite(usage.computeSeconds)||Number.isFinite(usage.transferBytes)) status.textContent="Monthly project estimates from Neon.";
+        else status.textContent="See Neon Console for monthly usage.";
+      } catch(error) {
+        if(!isCurrent()) return;
+        metrics.innerHTML=renderNeonUsageMetrics();
+        status.textContent="Could not load usage. Use Refresh to try again.";
+        void reconcileContributorError(error,authorization);
+      } finally {
+        refreshButton.disabled=false;
+      }
+    }
+    refreshButton.addEventListener("click",refresh);
+    void refresh();
+  }
   function renderSettings() {
     const settings=managedAuthorization
       ? previewPreferences(Inventory.getSettings(),mergePreferenceChanges(sendingAccountPreferences,pendingAccountPreferences))
@@ -2015,6 +2091,7 @@ const App = (() => {
         </section>
         ${renderContributorSettings()}
         ${renderVisitorSettings()}
+        ${renderNeonUsageSettings()}
         <section class="card settings-card" id="dev-settings" aria-labelledby="dev-settings-heading" ${showCookbook?"":"hidden"}>
           <h2 id="dev-settings-heading">Developer</h2>
           <p class="small">Reload the latest app files. Saved recipes, preferences, shopping lists, and your Drive sign-in are kept.</p>
@@ -2028,6 +2105,7 @@ const App = (() => {
     document.getElementById("settings-drive-auth")?.addEventListener("click",connectDrive);
     bindContributorSettings();
     bindVisitorSettings();
+    bindNeonUsageSettings();
     bindDevRefresh();
     const fields=document.getElementById("settings-fields");
     const markEdited=()=>{fields.dataset.edited="true";};
@@ -2458,6 +2536,7 @@ const App = (() => {
     if(!canManageContributors()) {
       document.getElementById("contributor-settings")?.remove();
       document.getElementById("visitor-settings")?.remove();
+      document.getElementById("neon-usage-settings")?.remove();
     }
     const settingsEdited=document.getElementById("settings-fields")?.dataset?.edited==="true";
     if(location.hash===renderedHash&&(settingsEdited||draftCheck?.())) {
@@ -2636,6 +2715,7 @@ const App = (() => {
     else if(driveErrorStatus(error)===403&&["contributorRequired","cookbookAdminRequired","contributorRosterAdminRequired"].includes(error.reason)) {
       document.getElementById("contributor-settings")?.remove();
       document.getElementById("visitor-settings")?.remove();
+      document.getElementById("neon-usage-settings")?.remove();
       await connectManagedOnLoad(null);
     }
   }
@@ -2669,7 +2749,7 @@ const App = (() => {
     }
   }
   async function connectManaged() {
-    if((driveConnected||publicCatalogReader())&&!driveSessionExpired()) {
+    if(canSignOut()) {
       if(!canLeaveDraft()) return;
       if(pendingAccountPreferences&&!confirm("Discard your unsynced preferences and sign out?")) return;
       if(submittedRecipeDrafts.size&&!confirm("Discard your unsaved recipe drafts and sign out?")) return;

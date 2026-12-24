@@ -67,6 +67,10 @@ function fixture({bootstrapFailure, ...overrides} = {}) {
       calls.push(["preferences", actor.sub]);
       return {preferences:{defaultServings:actor.sub === "google-user-42" ? 4 : 2}};
     },
+    async databaseUsage(actor) {
+      calls.push(["databaseUsage", actor.role]);
+      return {databaseBytes:32 * 1024 ** 2};
+    },
     async bootstrap(actor) {
       if (bootstrapFailure) throw bootstrapFailure;
       calls.push(["bootstrap", actor.sub]);
@@ -240,6 +244,50 @@ test("a failed account bootstrap still returns the session from a one-time excha
   assert.match(token, /^[\w-]{43}$/);
   assert.equal(preferences, undefined);
   assert.equal(overlay, undefined);
+});
+
+test("Neon usage keeps branch and monthly project metrics private to cookbook admins", async () => {
+  const {makeHandler, calls, contributors} = fixture();
+  const {code, verifier} = await handoff(makeHandler);
+  const signedIn = await makeHandler()(request("/auth/exchange", {method:"POST", body:{code, verifier}}));
+  assert.equal(signedIn.status, 200);
+  const {token, actor} = await signedIn.json();
+  contributors.add(actor.sub);
+
+  const path = "/api/admin/usage";
+  const projectId = "cookbook-fixture-123456";
+  const apiKey = "fixture-neon-api-key";
+  const projectURL = `https://console.neon.tech/api/v2/projects/${projectId}`;
+  const fetches = [];
+  const options = {
+    usageProjectId:projectId, usageApiKey:apiKey,
+    async fetchImpl(url, {headers, redirect}) {
+      fetches.push([url, headers.Authorization, redirect]);
+      return Response.json({project:{
+        id:projectId, compute_time_seconds:1800, data_transfer_bytes:12400,
+        consumption_period_start:"2026-12-01T00:00:00Z", consumption_period_end:"2027-01-01T00:00:00Z",
+        owner:{email:"owner@example.test"}
+      }});
+    }
+  };
+  const handler = makeHandler(options);
+  assert.equal((await handler(request(path))).status, 401);
+  const denied = await handler(request(path, {token}));
+  assert.equal(denied.status, 403);
+  assert.equal((await denied.json()).reason, "cookbookAdminRequired");
+  assert.deepEqual(calls.map(([name]) => name), ["google"]);
+  assert.deepEqual(fetches, []);
+
+  const admin = makeHandler({...options, adminSubjects:[actor.sub]});
+  const response = await admin(request(path, {token}));
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get("cache-control"), "no-store");
+  assert.deepEqual(await response.json(), {
+    databaseBytes:32 * 1024 ** 2, projectId, computeSeconds:1800, transferBytes:12400,
+    periodStart:"2026-12-01T00:00:00.000Z", periodEnd:"2027-01-01T00:00:00.000Z"
+  });
+  assert.deepEqual(fetches, [[projectURL, `Bearer ${apiKey}`, "error"]]);
+  assert.deepEqual(calls.at(-1), ["databaseUsage", "admin"]);
 });
 
 test("only contributors can send media writes, and ownership is checked before uploading", async () => {

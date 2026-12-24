@@ -4,13 +4,15 @@ GitHub Pages serves the static frontend from `main`. The production Neon Functio
 
 ## Local preview and tests
 
-For browser-only work with sample recipes, run the following command from the repository root with Python 3 installed.
+Run the local Neon preview from the repository root with Node.js 22 or newer and the staging environment files in place.
 
 ```sh
-python3 -m http.server 8000 --bind 127.0.0.1
+npm run preview
 ```
 
-Open the [local cookbook](http://127.0.0.1:8000/) or [shopping list](http://127.0.0.1:8000/#/shopping-list). Leave **Connect Drive** unused for the sample preview. To test Google sign-in, shared recipe saves, preference sync, or photo uploads, stage the frontend against a separate Neon branch and use test accounts and disposable recipes. [Neon staging](neon.md#stage-and-preview) · [Contributor sign-in](neon.md#contributor-sign-in)
+Run `node scripts/preview.mjs` to start the same launcher directly.
+
+Open the [local cookbook](http://127.0.0.1:8000/) or [shopping list](http://127.0.0.1:8000/#/shopping-list). The launcher builds a fresh Pages snapshot and serves the current backend. Recipe saves and preference changes use `cookbook-staging`. Stop with Ctrl+C, rerun the command, and reload the tab to pick up subsequent edits. [Neon staging](neon.md#stage-and-preview) · [Contributor sign-in](neon.md#contributor-sign-in)
 
 Run the regression tests from the repository root with Node.js 22 or newer.
 

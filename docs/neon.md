@@ -4,30 +4,32 @@ GitHub Pages serves the production frontend from `main`. Neon runs the cookbook 
 
 ## Stage and preview
 
-From the repository root, install the project's dependencies with `npm ci` on Node.js 22 or newer. Authenticate the Neon CLI with a profile that has access to the cookbook project. Set `COOKBOOK_NEON_PROJECT` and `COOKBOOK_NEON_BRANCH` to the staging project and branch IDs. The deploy uses [neon.ts](../neon.ts) to provision the Function and photo bucket. Pull that branch's connection variables into the ignored `.env.neon-staging` for the schema command. [Neon CLI setup](https://neon.com/docs/cli/install) · [Neon environment files](https://neon.com/docs/cli/env#neon-env-pull)
+From the repository root, install the project's dependencies with `npm ci` on Node.js 22 or newer. For a fresh staging setup, authenticate the Neon CLI with a profile that has access to the cookbook project. Set `COOKBOOK_NEON_PROJECT` to the project ID and `COOKBOOK_NEON_BRANCH` to the `cookbook-staging` branch ID. The deploy uses [neon.ts](../neon.ts) to provision the Function and photo bucket. Pull the branch's connection variables into the ignored `.env.local` for the schema command and the preview. [Neon CLI setup](https://neon.com/docs/cli/install) · [Neon environment files](https://neon.com/docs/cli/env#neon-env-pull)
 
 ```sh
 neon --profile cookbook-staging deploy --project-id "$COOKBOOK_NEON_PROJECT" --branch "$COOKBOOK_NEON_BRANCH" --no-env-pull
-neon --profile cookbook-staging env pull --project-id "$COOKBOOK_NEON_PROJECT" --branch "$COOKBOOK_NEON_BRANCH" --file .env.neon-staging
-node --env-file=.env.neon-staging neon/migrate.mjs
+neon --profile cookbook-staging env pull --project-id "$COOKBOOK_NEON_PROJECT" --branch "$COOKBOOK_NEON_BRANCH" --file .env.local
+node --env-file=.env.local neon/migrate.mjs
 neon --profile cookbook-staging functions get cookbook --project-id "$COOKBOOK_NEON_PROJECT" --branch "$COOKBOOK_NEON_BRANCH"
 ```
 
 The schema starts with an empty cookbook on a fresh database. Use an existing staging dataset, or enable sign-in and add test recipes. The [Drive importer](#drive-migration-and-rollback) requires the deployed cookbook to be serving Apps Script and was used during the cutover.
 
-Set `COOKBOOK_NEON_URL` to the staging Function URL printed above. Stage the browser files and open [the local preview](http://127.0.0.1:8000/). The staging script copies the browser allowlist into a new directory.
+With `.env.local` in place, start the current Pages build and local Function, then open [the local preview](http://127.0.0.1:8000/). The launcher uses a temporary directory for the staged browser files.
 
 ```sh
-preview_root=$(mktemp -d)
-node scripts/stage-pages.cjs "$preview_root/site" --neon-backend-url "$COOKBOOK_NEON_URL"
-python3 -m http.server 8000 --bind 127.0.0.1 --directory "$preview_root/site"
+npm run preview
 ```
 
 ## Contributor sign-in
 
-The default preview is read-only. To exercise writes, configure a Google web application OAuth client for staging. Add the staging Function's `/auth/callback` URL as an authorized redirect URI. In a separate ignored file such as `.env.neon-auth`, set `COOKBOOK_GOOGLE_CLIENT_ID`, `COOKBOOK_GOOGLE_CLIENT_SECRET`, and `COOKBOOK_READ_ONLY=false`. Set `COOKBOOK_FRONTEND_URL` to the exact preview homepage, such as `http://127.0.0.1:8000/`. For initial administration, set `COOKBOOK_ADMIN_SUBJECTS` to verified Google account IDs or `COOKBOOK_ADMIN_EMAILS` to Google-authoritative addresses. Use comma-separated values for multiple accounts. Re-run the staging deploy command with `--env .env.neon-auth` and the same project and branch. Keep OAuth secrets in the Function environment. Visitors can browse without an account.
+To enable sign-in and writes, configure a Google web application OAuth client for staging. Register the staging Function's `/auth/callback` URL as an authorized redirect URI. In the ignored `.env.neon-auth`, set `COOKBOOK_GOOGLE_CLIENT_ID`, `COOKBOOK_GOOGLE_CLIENT_SECRET`, `COOKBOOK_READ_ONLY=false`, and `COOKBOOK_FRONTEND_URL=http://127.0.0.1:8000/`. Keep staging's `COOKBOOK_ADMIN_SUBJECTS` and `COOKBOOK_ADMIN_EMAILS` aligned with production. Use comma-separated verified Google account IDs or Google-authoritative addresses. Apply the auth configuration on the staging Function so its OAuth callback can return to the local preview. The launcher reads the same staging auth file. Visitors can browse without an account.
 
 Sign-in verifies the Google identity and restores the current role through an indexed lookup. The private session response can also include preferences, editable recipe IDs, and personal ratings. Public catalog loading runs independently. Check sign-in, role changes, preference sync, and recipe saving in staging before releasing the Function.
+
+## Free plan usage in Settings
+
+Cookbook admins can see the connected Postgres branch’s storage in **Settings → Neon Free plan usage**. For monthly project estimates of compute and network transfer, set `COOKBOOK_NEON_USAGE_PROJECT_ID` and `COOKBOOK_NEON_USAGE_API_KEY` in the Function environment. Use a project-scoped Neon API key and keep it in the server-side environment file passed to `neon deploy --env`. For the local launcher, use the ignored `.env.neon-preview` for these usage settings. The settings panel links to the Neon Console for project-wide storage and Object Storage. [Free plan usage metrics](https://neon.com/docs/introduction/usage-calculations#tracking-usage-on-the-free-plan) · [Object Storage usage](https://neon.com/docs/storage/overview#limits)
 
 ## Production rollout
 

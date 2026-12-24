@@ -2,6 +2,7 @@
   "name": "le-coook-boook",
   "private": true,
   "scripts": {
+    "preview": "node scripts/preview.mjs",
     "test": "node --test"
   },
   "engines": {

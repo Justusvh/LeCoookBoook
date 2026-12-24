@@ -24,6 +24,8 @@ export function createCookbookFunction(env = process.env) {
     adminEmails:list("COOKBOOK_ADMIN_EMAILS"),
     adminSubjects:list("COOKBOOK_ADMIN_SUBJECTS"),
     readOnly:env.COOKBOOK_READ_ONLY === "true",
+    usageProjectId:env.COOKBOOK_NEON_USAGE_PROJECT_ID?.trim(),
+    usageApiKey:env.COOKBOOK_NEON_USAGE_API_KEY?.trim(),
     store,
     media
   });

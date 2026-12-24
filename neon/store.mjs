@@ -803,6 +803,18 @@ export function createNeonStore(pool) {
     return {uniqueVisitors: Number(row.count)};
   }
 
+  async function databaseUsage(actor) {
+    requireAdmin(actor);
+    try {
+      const {rows: [row]} = await pool.query("SELECT sum(pg_database_size(datname))::text AS bytes FROM pg_database");
+      return {databaseBytes: Number(row.bytes)};
+    } catch (error) {
+      if (error.code !== "42501") throw error;
+      const {rows: [row]} = await pool.query("SELECT pg_database_size(current_database())::text AS bytes");
+      return {databaseBytes: Number(row.bytes), databaseScope: "database"};
+    }
+  }
+
   async function importCatalog({recipes, settings, contributors = [], preferences = [],
     legacyPreferences = [], visitors = [], pendingDrafts = []}, {replace = false, dryRun = false} = {}) {
     if (![recipes, contributors, preferences, legacyPreferences, visitors, pendingDrafts].every(Array.isArray)) {
@@ -924,6 +936,6 @@ export function createNeonStore(pool) {
     manifest, batch, changes, overlay, bootstrap, getSettings, saveSettings, getPreferences, savePreferences,
     assertRecipeWritable, createRecipe, updateRecipe, removeRecipe, confirmSave, rateRecipe,
     putAuthRecord, getAuthRecord, getSessionIdentity, consumeAuthRecord, deleteAuthRecord, isContributor, listContributors, setContributor,
-    recordVisitor, visitorStats, importCatalog
+    recordVisitor, visitorStats, databaseUsage, importCatalog
   };
 }
