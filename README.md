@@ -16,13 +16,17 @@ In **Settings → Your preferences**, choose your default servings, units, and a
 
 On iPhone, iPad, or Android, choose **Install app** when it appears to get instructions for adding the cookbook to your home screen. [In-app Help](https://justusvh.github.io/LeCoookBoook/#/help)
 
-## Share a recipe
+## Share the cookbook or a recipe
 
-Open a recipe and select **Share**. Use your device’s share menu or paste the copied link into a message. Recipes saved only on this device are shared as text.
+Choose **Share cookbook** at the top of **Settings**, then select **Main cookbook** or **St Lucia**. You can copy the permanent link or download a QR code for either collection.
+
+To share one recipe, open it and choose **Share**. Use your device’s share menu or paste the copied link into a message. Recipes saved only on this device are shared as text.
 
 ## Add a recipe
 
-Sign in with Google and ask a cookbook admin for contributor access. In **Settings → Administration**, the admin can expand **Contributors and signed-in readers**, find your account under **Signed-in readers**, and choose **Add as contributor**. Reload after they grant access, then choose **Add Recipe** to enter a recipe by hand or use the guided JSON import.
+Sign in with Google and ask a cookbook admin for contributor access. In **Settings → Administration → Contributors**, the admin can open **Sign-in history**, search for your email, and choose **Add**. They can do this after you sign out. Reload after they grant access, then choose **Add Recipe** to enter a recipe by hand or use the guided JSON import.
+
+**Sign-in history** shows reader accounts. **Current access** shows administrators and contributors, with their most recent sign-in when available.
 
 Contributors can edit or remove recipes they created and rate shared recipes. Cookbook admins can edit any recipe, manage contributor access, and update recipe card colours.
 
@@ -30,7 +34,7 @@ New recipes appear in **Experimental**. A cookbook admin can open a recipe and c
 
 ## Share recipes with St Lucia guests
 
-As an admin, open a recipe and select **Show in St Lucia guest cookbook** to give it the `stLucia` tag. In **Settings → Administration → St Lucia guest cookbook**, copy the permanent link or download its QR code. The same link and QR code open the current collection as recipes are added or removed. [Open the St Lucia guest cookbook](https://justusvh.github.io/LeCoookBoook/stLucia)
+As an admin, open a recipe and select **Show in St Lucia guest cookbook** to give it the `stLucia` tag. Use **Settings → Share cookbook → St Lucia** to copy the permanent link or download its QR code. The same link and QR code open the current collection as recipes are added or removed. [Open the St Lucia guest cookbook](https://justusvh.github.io/LeCoookBoook/stLucia)
 
 Anyone with the link can browse the tagged recipes, cook, save favourites, and build a shopping list without signing in. The guest shopping list and signed-out favourites stay in their browser. Guests can use **Settings → Sync favourites** to sync their hearts with a Google account.
 

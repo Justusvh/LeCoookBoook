@@ -24,6 +24,74 @@ test("private import checks drafts and identity records before database writes",
   }), {status:400, reason:"duplicateImportPreferences"});
 });
 
+test("sign-in history backfills sessions and lets admins promote accounts after logout and expiry", async () => {
+  const db = new PGlite();
+  const query = async (statement, values) => {
+    const result = await db.query(statement, values);
+    return {...result, rowCount:result.rows.length};
+  };
+  const store = createNeonStore({query, connect:async () => ({query, release(){}})});
+  const admin = {sub:"admin", email:"admin@example.com", role:"admin", authoritative:true};
+  const otherAdmin = {sub:"other-admin", email:"other@example.com", authoritative:false};
+  const reader = {sub:"reader\\one", email:"reader@example.com", authoritative:true};
+  const legacy = {sub:"legacy", email:"legacy@example.com", authoritative:false};
+  const config = {adminSubjects:[otherAdmin.sub]};
+  const id = subject => createHash("sha256").update("cookbook-contributor:" + subject).digest("base64url");
+  const now = Date.now();
+  const recordSession = (key, identity, signedInAt) =>
+    store.putAuthRecord("session", key, {identity, signedInAt}, now + 60_000);
+
+  try {
+    const schema = await readFile(new URL("../neon/schema.sql", import.meta.url), "utf8");
+    await db.exec(schema);
+    await db.exec("DROP TRIGGER cookbook_remember_sign_in ON cookbook_auth_records");
+    await recordSession("legacy-old", {...legacy, email:"old@example.com"}, now - 7_000);
+    await recordSession("legacy-new", legacy, now - 6_000);
+    await db.exec("UPDATE cookbook_auth_records SET expires_at = now() - interval '1 minute'");
+    await db.exec(schema);
+
+    await recordSession("admin", otherAdmin, now - 3_000);
+    await recordSession("reader", reader, now - 2_000);
+    await recordSession("reader-delayed", {...reader, email:"earlier@example.com"}, now - 4_000);
+    await store.deleteAuthRecord("session", "reader");
+    await store.deleteAuthRecord("session", "reader-delayed");
+    assert.equal(await store.getSessionIdentity("reader"), null);
+    assert.equal(await store.getSessionIdentity("legacy-new"), null);
+
+    const list = await store.listContributors(admin, config);
+    assert.deepEqual(list.contributors.map(({email, role}) => [email, role]),
+      [[admin.email, "admin"], [otherAdmin.email, "admin"]]);
+    assert.deepEqual(list.signInHistory, [
+      {id:id(reader.sub), email:reader.email, role:"reader", signedInAt:now - 2_000},
+      {id:id(otherAdmin.sub), email:otherAdmin.email, role:"admin", signedInAt:now - 3_000},
+      {id:id(legacy.sub), email:legacy.email, role:"reader", signedInAt:now - 6_000}
+    ]);
+    const readerActor = {...reader, role:"reader"};
+    await assert.rejects(() => store.listContributors(readerActor), {status:403, reason:"contributorRosterAdminRequired"});
+    await assert.rejects(() => store.setContributor(readerActor, id(legacy.sub), true), {status:403});
+    await assert.rejects(() => store.setContributor(admin, id(otherAdmin.sub), true, config), {status:404});
+
+    for (const account of [reader, legacy]) {
+      assert.deepEqual(await store.setContributor(admin, id(account.sub), true, config), {added:true});
+      assert.equal(await store.isContributor(account.sub), true);
+    }
+    const updatedEmail = "updated@example.com";
+    const reusedEmail = {sub:"new-subject", email:reader.email, authoritative:false};
+    await recordSession("reader-renamed", {...reader, email:updatedEmail}, now - 1_000);
+    await recordSession("reused-email", reusedEmail, now);
+    const updated = await store.listContributors(admin, config);
+    assert.equal(updated.contributors.find(entry => entry.id === id(reader.sub)).email, reader.email);
+    assert.deepEqual(updated.signInHistory.find(entry => entry.id === id(reader.sub)),
+      {id:id(reader.sub), email:updatedEmail, role:"writer", signedInAt:now - 1_000});
+    await assert.rejects(() => store.setContributor(admin, id(reusedEmail.sub), true, config),
+      {status:409, reason:"contributorExists"});
+    assert.deepEqual(await store.setContributor(admin, id(reader.sub), false, config), {removed:true});
+    assert.equal((await store.listContributors(admin, config)).signInHistory.find(entry => entry.id === id(reader.sub)).role, "reader");
+  } finally {
+    await db.close();
+  }
+});
+
 test("public catalog bootstraps a bounded snapshot and keeps batch revisions consistent", async () => {
   const db = new PGlite();
   const store = createNeonStore(db);

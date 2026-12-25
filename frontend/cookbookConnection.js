@@ -137,7 +137,11 @@ const CookbookConnection = (() => {
     return new URL("stLucia", document.baseURI).href;
   }
 
-  async function stLuciaQrCode(shareUrl) {
+  function cookbookUrl() {
+    return new URL(".", document.baseURI).href;
+  }
+
+  async function cookbookQrCode(shareUrl) {
     const {qrcode} = await import("../vendor/qrcode-generator-2.0.4/qrcode.mjs");
     const code = qrcode(0,"M");
     code.addData(shareUrl);
@@ -523,7 +527,13 @@ const CookbookConnection = (() => {
       throw responseError(401, {reason:"sessionExpired", message:"Sign in to the cookbook again to continue."});
     }
     const token = session.token;
-    if (action === "contributors") return request("/api/contributors", {token});
+    if (action === "contributors") {
+      const roster = await request("/api/contributors", {token});
+      if (!Array.isArray(roster?.contributors) || !Array.isArray(roster.signInHistory)) {
+        throw new Error("Could not load the contributor roster and sign-in history.");
+      }
+      return roster;
+    }
     if (action === "addContributor") return request("/api/contributors", {token,method:"POST",body:fields});
     if (action === "removeContributor") return request(`/api/contributors/${encodeURIComponent(fields.id)}`, {token,method:"DELETE"});
     throw new Error("Unknown cookbook contributor action.");
@@ -550,5 +560,5 @@ const CookbookConnection = (() => {
     cachedNeonCatalogAt, invalidateNeonCatalog, forgetPublicRecipe, rememberNeonRecipe,
     recordVisit, loadVisitorStats, contributorRequest, restoreContributor,
     loadStLucia, loadStLuciaAccount, clearStLuciaAccount, loadStLuciaAdmin,
-    setStLuciaRecipe, stLuciaUrl, stLuciaQrCode};
+    setStLuciaRecipe, stLuciaUrl, cookbookUrl, cookbookQrCode};
 })();

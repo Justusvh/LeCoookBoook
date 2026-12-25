@@ -27,6 +27,8 @@ To enable sign-in and writes, configure a Google web application OAuth client fo
 
 Sign-in verifies the Google identity and restores the current role through an indexed lookup. The private session response can also include preferences, editable recipe IDs, and personal ratings. Public catalog loading runs independently. Check sign-in, role changes, preference sync, and recipe saving in staging before releasing the Function.
 
+The contributor directory in Administration keeps the latest verified Google sign-in for each account so an admin can grant contributor access after the person signs out or the session expires. The schema migration seeds the directory from session records still present in Neon. Accounts whose sessions were already deleted need to sign in again to appear in the history. Check that a test reader remains in the directory after logout and can be added as a contributor. The directory is available only to cookbook admins.
+
 ## Free plan usage in Settings
 
 Cookbook admins can see the connected Postgres branch’s storage in **Settings → Administration → Neon usage**. For monthly project estimates of compute and network transfer, set `COOKBOOK_NEON_USAGE_PROJECT_ID` and `COOKBOOK_NEON_USAGE_API_KEY` in the Function environment. Use a project-scoped Neon API key and keep it in the server-side environment file passed to `neon deploy --env`. For the local launcher, use the ignored `.env.neon-preview` for these usage settings. The settings panel links to the Neon Console for project-wide storage and Object Storage. [Free plan usage metrics](https://neon.com/docs/introduction/usage-calculations#tracking-usage-on-the-free-plan) · [Object Storage usage](https://neon.com/docs/storage/overview#limits)

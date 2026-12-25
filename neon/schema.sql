@@ -127,6 +127,49 @@ CREATE TABLE IF NOT EXISTS cookbook_auth_records (
 CREATE INDEX IF NOT EXISTS cookbook_auth_records_by_expiration
 ON cookbook_auth_records (expires_at);
 
+CREATE TABLE IF NOT EXISTS cookbook_signed_in_accounts (
+  subject text PRIMARY KEY,
+  email text NOT NULL,
+  authoritative boolean NOT NULL,
+  signed_in_at timestamptz NOT NULL
+);
+
+CREATE OR REPLACE FUNCTION cookbook_contributor_id(text) RETURNS text
+LANGUAGE sql IMMUTABLE STRICT AS $$
+  SELECT translate(encode(sha256(convert_to('cookbook-contributor:' || $1, 'UTF8')), 'base64'), '+/=', '-_');
+$$;
+
+CREATE INDEX IF NOT EXISTS cookbook_signed_in_accounts_by_contributor_id
+ON cookbook_signed_in_accounts (cookbook_contributor_id(subject));
+
+CREATE OR REPLACE FUNCTION cookbook_remember_sign_in() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  INSERT INTO cookbook_signed_in_accounts (subject, email, authoritative, signed_in_at)
+  VALUES (NEW.value->'identity'->>'sub', NEW.value->'identity'->>'email',
+          COALESCE(NEW.value->'identity'->'authoritative' = 'true'::jsonb, false),
+          to_timestamp((NEW.value->>'signedInAt')::double precision / 1000))
+  ON CONFLICT (subject) DO UPDATE SET email = EXCLUDED.email, authoritative = EXCLUDED.authoritative,
+    signed_in_at = EXCLUDED.signed_in_at
+  WHERE EXCLUDED.signed_in_at >= cookbook_signed_in_accounts.signed_in_at;
+  RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS cookbook_remember_sign_in ON cookbook_auth_records;
+CREATE TRIGGER cookbook_remember_sign_in AFTER INSERT ON cookbook_auth_records
+FOR EACH ROW WHEN (NEW.kind = 'session') EXECUTE FUNCTION cookbook_remember_sign_in();
+
+-- Backfill sign-ins from sessions that still exist when this migration runs.
+INSERT INTO cookbook_signed_in_accounts (subject, email, authoritative, signed_in_at)
+SELECT DISTINCT ON (subject) value->'identity'->>'sub' AS subject, value->'identity'->>'email',
+       COALESCE(value->'identity'->'authoritative' = 'true'::jsonb, false),
+       to_timestamp((value->>'signedInAt')::double precision / 1000) AS signed_in_at
+FROM cookbook_auth_records WHERE kind = 'session'
+ORDER BY subject, signed_in_at DESC
+ON CONFLICT (subject) DO UPDATE SET email = EXCLUDED.email, authoritative = EXCLUDED.authoritative,
+  signed_in_at = EXCLUDED.signed_in_at
+WHERE EXCLUDED.signed_in_at > cookbook_signed_in_accounts.signed_in_at;
+
 CREATE TABLE IF NOT EXISTS cookbook_contributors (
   subject text PRIMARY KEY,
   email text NOT NULL,

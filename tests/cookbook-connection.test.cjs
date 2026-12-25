@@ -142,6 +142,12 @@ test("St Lucia shares a stable path and only sends credentials for admin recipe 
   ]);
 });
 
+test("the public cookbook share URL keeps the deployment path and drops page state",()=>{
+  for (const [path,hash] of [["",""],["?refresh=1","#/experimental"],["index.html","#/recipe/a%20b"]]) {
+    assert.equal(page({path,hash}).connection.cookbookUrl(),frontend);
+  }
+});
+
 test("optional guest sign-in keeps its own tab session and skips the full-cookbook bootstrap",async()=>{
   const normalSession={token,origin:neonBackendUrl,expiresAt:Date.now()+60000,
     actor:{role:"admin",email:"admin@example.com",sub:"admin"}};

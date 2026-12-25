@@ -28,7 +28,6 @@ const version = value => typeof value === "string" && /^[1-9]\d{0,18}$/.test(val
 const token = value => typeof value === "string" && /^[\w-]{20,128}$/.test(value);
 const uuid = value => typeof value === "string" && /^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/i.test(value);
 const emailAddress = value => text(value) && value.length <= 254 && /^[^@\s]+@[^@\s]+$/.test(value);
-const memberId = subject => digest("cookbook-contributor:" + subject);
 const preferencesLookup = `COALESCE((SELECT preferences FROM cookbook_preferences WHERE subject = $1),
                                    (SELECT preferences FROM cookbook_legacy_preferences WHERE subject_digest = $2))`;
 
@@ -351,17 +350,7 @@ async function saveReceipt(client, actor, row, operation, saveId, requestDigest)
 
 function configuredAdmin(identity, {adminSubjects = [], adminEmails = []} = {}) {
   return adminSubjects.includes(identity.sub) ||
-    (identity.authoritative === true && adminEmails.some(email => email.toLowerCase() === identity.email.toLowerCase()));
-}
-
-async function activeReaders(queryable) {
-  const {rows} = await queryable.query(
-    `SELECT DISTINCT ON (value->'identity'->>'sub') value
-     FROM cookbook_auth_records
-     WHERE kind = 'session' AND expires_at > now() AND value->'identity' ? 'sub'
-     ORDER BY value->'identity'->>'sub', (value->>'signedInAt')::bigint DESC`
-  );
-  return rows.map(({value}) => value).filter(({identity}) => subjectId(identity?.sub) && emailAddress(identity.email));
+    (identity.authoritative === true && adminEmails.some(email => email.trim().toLowerCase() === identity.email.toLowerCase()));
 }
 
 function importRecipe(input) {
@@ -756,53 +745,70 @@ export function createNeonStore(pool) {
 
   async function listContributors(actor, admins = {}) {
     requireAdmin(actor, "contributorRosterAdminRequired");
-    const [{rows: members}, readers] = await Promise.all([
-      pool.query("SELECT subject, email, authoritative, joined_at FROM cookbook_contributors"),
-      activeReaders(pool)
-    ]);
-    const adminEmails = new Set([actor.email, ...(admins.adminEmails ?? [])]);
-    const contributors = members.map(({subject, email, authoritative, joined_at}) => {
-      const role = configuredAdmin({sub: subject, email, authoritative}, admins) || subject === actor.sub ? "admin" : "writer";
-      if (role === "admin") adminEmails.delete(email);
-      return {id: memberId(subject), email, joinedAt: new Date(joined_at).getTime(), role};
-    });
+    const {rows: accounts} = await pool.query(
+      `SELECT subject AS sub, cookbook_contributor_id(subject) AS id,
+         COALESCE(account.email, member.email) AS email,
+         COALESCE(account.authoritative, member.authoritative) AS authoritative,
+         account.signed_in_at, member.email AS member_email, member.joined_at
+       FROM cookbook_signed_in_accounts account FULL JOIN cookbook_contributors member USING (subject)`
+    );
+    const adminEmails = new Set([actor.email, ...(admins.adminEmails ?? [])].map(email => email.trim().toLowerCase()));
+    const contributors = [];
+    const signInHistory = [];
+    for (const account of accounts) {
+      const {sub, id, email, signed_in_at, member_email, joined_at} = account;
+      if (!subjectId(sub) || !emailAddress(email)) continue;
+      const admin = sub === actor.sub || configuredAdmin(account, admins);
+      const role = admin ? "admin" : joined_at ? "writer" : "reader";
+      const rosterEmail = member_email ?? email;
+      if (admin) {
+        adminEmails.delete(email.toLowerCase());
+        adminEmails.delete(rosterEmail.toLowerCase());
+      }
+      if (role !== "reader") {
+        contributors.push({id, email:rosterEmail, role, ...(joined_at && {joinedAt: new Date(joined_at).getTime()})});
+      }
+      if (signed_in_at) signInHistory.push({id, email, role, signedInAt: new Date(signed_in_at).getTime()});
+    }
     for (const email of adminEmails) contributors.push({email, role: "admin"});
     contributors.sort((left, right) => left.email.localeCompare(right.email));
-    const memberSubjects = new Set(members.map(({subject}) => subject));
-    const signedInReaders = readers
-      .filter(({identity}) => identity.sub !== actor.sub && !memberSubjects.has(identity.sub) && !configuredAdmin(identity, admins))
-      .map(({identity, signedInAt}) => ({id: memberId(identity.sub), email: identity.email, signedInAt}))
-      .sort((left, right) => right.signedInAt - left.signedInAt || left.email.localeCompare(right.email));
-    return {contributors, signedInReaders};
+    signInHistory.sort((left, right) => right.signedInAt - left.signedInAt || left.email.localeCompare(right.email));
+    return {contributors, signInHistory};
   }
 
   async function setContributor(actor, id, enabled, admins = {}) {
     requireAdmin(actor);
     const missing = () => enabled
-      ? failure(404, "signedInReaderMissing", "This signed-in reader is no longer available. Refresh the list.")
+      ? failure(404, "signedInAccountMissing", "This account is no longer available. Refresh the list.")
       : failure(404, "contributorMissing", "This contributor is no longer available.");
     if (!token(id)) throw missing();
     return transaction(pool, async client => {
       await client.query("LOCK TABLE cookbook_contributors IN SHARE ROW EXCLUSIVE MODE");
-      const {rows: members} = await client.query("SELECT subject, email, authoritative FROM cookbook_contributors");
-      const member = members.find(({subject}) => memberId(subject) === id);
+      const {rows: members} = await client.query(
+        "SELECT subject AS sub, email, authoritative, cookbook_contributor_id(subject) AS id FROM cookbook_contributors"
+      );
+      const member = members.find(entry => entry.id === id);
+      if (enabled && member) return {added: true};
+      if (!enabled && !member) throw missing();
+      const {rows: [account]} = await client.query(
+        "SELECT subject AS sub, email, authoritative FROM cookbook_signed_in_accounts WHERE cookbook_contributor_id(subject) = $1",
+        [id]
+      );
       if (!enabled) {
-        if (!member) throw missing();
-        if (member.subject === actor.sub || configuredAdmin({...member, sub: member.subject}, admins)) {
+        if (member.sub === actor.sub || configuredAdmin(account ?? member, admins)) {
           throw failure(403, "configuredCookbookAdmin", "Manage configured cookbook admins in the backend.");
         }
-        await client.query("DELETE FROM cookbook_contributors WHERE subject = $1", [member.subject]);
+        await client.query("DELETE FROM cookbook_contributors WHERE subject = $1", [member.sub]);
         return {removed: true};
       }
-      if (member) return {added: true};
-      const candidate = (await activeReaders(client)).find(({identity}) => memberId(identity.sub) === id)?.identity;
-      if (!candidate || candidate.sub === actor.sub || configuredAdmin(candidate, admins)) throw missing();
-      if (members.some(({email}) => email.toLowerCase() === candidate.email.toLowerCase())) {
+      if (!subjectId(account?.sub) || !emailAddress(account.email) ||
+          account.sub === actor.sub || configuredAdmin(account, admins)) throw missing();
+      if (members.some(({email}) => email.toLowerCase() === account.email.toLowerCase())) {
         throw failure(409, "contributorExists", "This email already belongs to a contributor.");
       }
       if (members.length >= maximumContributors) throw failure(409, "contributorCapacity", "The cookbook is at its contributor limit.");
       await client.query("INSERT INTO cookbook_contributors (subject, email, authoritative) VALUES ($1, $2, $3)",
-        [candidate.sub, candidate.email, candidate.authoritative === true]);
+        [account.sub, account.email, account.authoritative]);
       return {added: true};
     });
   }

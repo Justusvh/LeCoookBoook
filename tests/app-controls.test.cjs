@@ -81,7 +81,7 @@ function controls(options={}) {
   const initial=options.recipes??[recipe()];
   const browserEvents=new Map();
   const api=runInNewContext(formsSource+"\n"+exposed+"\nApp;",{
-    document,location,URL,Error,setTimeout:()=>0,window:{
+    document,location,URL,Error,confirm:options.confirm,setTimeout:()=>0,window:{
       LECOOOKBOOOK_CONFIG:options.config??(options.neon?{neonBackendUrl:"https://cookbook-api.neon.example"}:{}),
       addEventListener(name,listener){browserEvents.set(name,listener);},
       removeEventListener(name){browserEvents.delete(name);}
@@ -518,10 +518,16 @@ test("Administration groups tools and leaves the contributor roster collapsed",(
     }
     const panel=markup.indexOf('id="admin-settings"');
     assert.ok(panel>=0);
-    for(const id of ["visitor-settings","neon-usage-settings","dev-settings","st-lucia-settings"]) {
+    for(const id of ["visitor-settings","neon-usage-settings","dev-settings"]) {
       assert.ok(markup.indexOf(`id="${id}"`)>panel,id);
     }
     assert.match(markup,/<details class="admin-disclosure" id="contributor-settings">/);
+    assert.match(markup,/>\s*Current access\s*<\/button>/);
+    assert.doesNotMatch(markup,/id="contributor-role-filter"/);
+    assert.doesNotMatch(markup,/id="contributor-count"/);
+    const pageStatus=markup.match(/<[^>]+\bid="contributor-page-status"[^>]*>/)?.[0];
+    assert.match(pageStatus??"",/class="[^"]*\bsr-only\b/);
+    assert.doesNotMatch(markup,/id="st-lucia-settings"/);
     assert.doesNotMatch(markup,/cookbook-settings|Meat type colors|add-category|cookbook-categories/i);
   }
 });
@@ -627,22 +633,38 @@ test("visitor stats can refresh in place and discard results when administrator 
   assert.deepEqual(requests,[authorization,authorization,authorization]);
 });
 
+function mountContributorPanel({api,node}) {
+  const panel=node("contributor-settings");
+  const list=node("contributor-list");
+  const refresh=node("refresh-contributors");
+  const contributors=node("current-contributors");
+  const history=node("contributor-history");
+  const search=node("contributor-search");
+  const pages=node("contributor-pages");
+  const pageStatus=node("contributor-page-status");
+  const previous=node("contributor-previous");
+  const next=node("contributor-next");
+  const status=node("contributor-status");
+  search.value="";
+  api.bindContributorSettings();
+  return {panel,list,refresh,contributors,history,search,pages,pageStatus,previous,next,status};
+}
+
 test("the administrator roster shows full email addresses and is removed when access changes",async()=>{
   const reload=deferred(), requests=[];
   const roster={
     contributors:[{id:"member",email:"member&family@example.org",role:"writer"}],
-    signedInReaders:[{id:"reader",email:"reader@example.org",signedInAt:Date.now()}]
+    signInHistory:[{id:"reader",email:"reader@example.org",role:"reader",signedInAt:Date.UTC(2024,0,1)}]
   };
-  const {api,node}=controls({neon:true,connected:true,admin:true,hash:"#/settings",contributorRequest:async action=>{
+  const ui=controls({neon:true,connected:true,admin:true,hash:"#/settings",contributorRequest:async action=>{
     requests.push(action);
     return requests.length===1?roster:reload.promise;
   }});
+  const {api,node}=ui;
   const authorization={actor:{role:"admin"},token:"session",expiresAt:Date.now()+60_000};
   api.configure({managedAuthorization:authorization,renderedHash:"#/settings"});
-  const adminPanel=node("admin-settings"),panel=node("contributor-settings");
-  const list=node("contributor-list"),readerList=node("signed-in-reader-list"),refresh=node("refresh-contributors");
-  node("contributor-status");
-  api.bindContributorSettings();
+  const adminPanel=node("admin-settings");
+  const {panel,list,history,contributors,refresh}=mountContributorPanel(ui);
   await settle();
   assert.deepEqual(requests,[]);
   panel.open=true;
@@ -650,8 +672,12 @@ test("the administrator roster shows full email addresses and is removed when ac
   await settle();
   assert.ok(list.innerHTML.includes('aria-label="Remove contributor member&amp;family@example.org"'));
   assert.ok(list.innerHTML.includes('<span class="contributor-email">member&amp;family@example.org</span>'));
-  assert.ok(readerList.innerHTML.includes('<span class="contributor-email">reader@example.org</span>'));
-  assert.ok(readerList.innerHTML.includes('aria-label="Add as contributor (reader@example.org)"'));
+  await history.fire("click");
+  assert.ok(list.innerHTML.includes('<span class="contributor-email">reader@example.org</span>'));
+  assert.ok(list.innerHTML.includes('aria-label="Add as contributor (reader@example.org)"'));
+  assert.match(list.innerHTML,/Last sign-in/);
+  assert.match(list.innerHTML,/<time\b[^>]*datetime="2024-01-01T00:00:00\.000Z"/);
+  await contributors.fire("click");
 
   panel.open=false;
   await panel.fire("toggle");
@@ -667,4 +693,86 @@ test("the administrator roster shows full email addresses and is removed when ac
   assert.equal(list.innerHTML.includes("new@example.org"),false);
   await refresh.fire("click");
   assert.deepEqual(requests,["contributors","contributors"]);
+});
+
+test("paginated contributor views show sign-ins and move readers as their access changes",async()=>{
+  const members=Array.from({length:7},(_,index)=>({id:`member-${index}`,email:`cook${index}@example.org`,role:"writer"}));
+  const pastReaders=Array.from({length:6},(_,index)=>({id:`reader-${index}`,email:`reader${index}@example.org`,role:"reader"}));
+  const signedInAt=Date.UTC(2024,0,2);
+  const readerSignIn=Date.UTC(2024,0,1);
+  const reader={id:"offline-reader",email:"away@example.org",role:"reader"};
+  const admin={id:"admin",email:"admin@example.org",role:"admin"};
+  const requests=[];
+  let added=false;
+  const ui=controls({neon:true,connected:true,admin:true,hash:"#/settings",confirm:()=>true,
+    contributorRequest:async (action,_authorization,fields)=>{
+      requests.push([action,fields?.id]);
+      if(action==="addContributor") { added=true; return {added:true}; }
+      if(action==="removeContributor") { added=false; return {removed:true}; }
+      const currentReader={...reader,role:added?"writer":"reader"};
+      return {
+        contributors:[admin,...members,...(added?[currentReader]:[])],
+        signInHistory:[admin,...members.slice(0,-1),...pastReaders].map(account=>({...account,signedInAt}))
+          .concat({...currentReader,signedInAt:readerSignIn})
+      };
+    }
+  });
+  const {panel,list,contributors,history,search,pages,pageStatus,previous,next,status}=mountContributorPanel(ui);
+  panel.open=true;
+  await panel.fire("toggle");
+  await settle();
+  assert.equal(pages.hidden,false);
+  assert.equal(pageStatus.textContent,"Page 1 of 2");
+  assert.equal(list.innerHTML.match(/<li\b/g)?.length,5);
+  assert.equal(previous.getAttribute("aria-disabled"),"true");
+  assert.match(list.innerHTML,/>Administrator</);
+  assert.match(list.innerHTML,/<time\b[^>]*datetime="2024-01-02T00:00:00\.000Z"/);
+  assert.doesNotMatch(list.innerHTML,/data-add-contributor|reader0@example\.org/);
+  assert.doesNotMatch(list.innerHTML,/data-remove-contributor="admin"/);
+  await next.fire("click");
+  assert.equal(pageStatus.textContent,"Page 2 of 2");
+  assert.equal(list.innerHTML.match(/<li\b/g)?.length,3);
+  assert.equal(next.getAttribute("aria-disabled"),"true");
+  assert.match(list.innerHTML,/cook6@example.org/);
+  const cookWithoutSignIn=list.innerHTML.split(/<li\b/).find(row=>row.includes("cook6@example.org"));
+  assert.doesNotMatch(cookWithoutSignIn,/<time\b/);
+  await previous.fire("click");
+  assert.equal(pageStatus.textContent,"Page 1 of 2");
+
+  await history.fire("click");
+  assert.equal(history.getAttribute("aria-pressed"),"true");
+  assert.equal(contributors.getAttribute("aria-pressed"),"false");
+  assert.equal(pageStatus.textContent,"Page 1 of 2");
+  assert.equal(list.innerHTML.match(/<li\b/g)?.length,5);
+  assert.match(list.innerHTML,/reader0@example\.org/);
+  assert.doesNotMatch(list.innerHTML,/cook\d|admin@example|data-remove-contributor/);
+  await next.fire("click");
+  assert.equal(pageStatus.textContent,"Page 2 of 2");
+  assert.equal(list.innerHTML.match(/<li\b/g)?.length,2);
+  assert.match(list.innerHTML,/reader5@example\.org/);
+  search.value=" AWAY ";
+  await search.fire("input");
+  assert.equal(pages.hidden,true);
+  assert.equal(pageStatus.textContent,"");
+  assert.equal(list.innerHTML.match(/<li\b/g)?.length,1);
+  assert.doesNotMatch(list.innerHTML,/cook\d|admin@example/);
+  assert.match(list.innerHTML,/data-add-contributor="offline-reader"/);
+  await list.fire("click",{target:{closest:()=>({dataset:{addContributor:reader.id}})}});
+  await settle();
+  assert.deepEqual(requests.slice(-2),[["addContributor",reader.id],["contributors",undefined]]);
+  assert.match(status.textContent,/Contributor added/);
+  assert.doesNotMatch(list.innerHTML,/away@example\.org/);
+  await contributors.fire("click");
+  assert.equal(pages.hidden,true);
+  assert.equal(pageStatus.textContent,"");
+  assert.match(list.innerHTML,/away@example\.org/);
+  assert.match(list.innerHTML,/data-remove-contributor="offline-reader"/);
+  assert.match(list.innerHTML,/<time\b[^>]*datetime="2024-01-01T00:00:00\.000Z"/);
+  await list.fire("click",{target:{closest:()=>({dataset:{removeContributor:reader.id}})}});
+  await settle();
+  assert.deepEqual(requests.slice(-2),[["removeContributor",reader.id],["contributors",undefined]]);
+  assert.match(status.textContent,/Contributor removed/);
+  assert.doesNotMatch(list.innerHTML,/away@example\.org/);
+  await history.fire("click");
+  assert.match(list.innerHTML,/data-add-contributor="offline-reader"/);
 });

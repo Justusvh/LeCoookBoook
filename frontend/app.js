@@ -13,6 +13,7 @@ const App = (() => {
   const countries=["India","France","Italy","Japan","Mexico","Spain","Thailand","United States"];
   const timeOptions=["15","30","45","60"];
   const favouriteHeart=`<svg class="favourite-heart" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M12 20.5C9.4 18.5 3 14.4 3 9.2a4.7 4.7 0 0 1 9-1.9 4.7 4.7 0 0 1 9 1.9c0 5.2-6.4 9.3-9 11.3Z"/></svg>`;
+  const shareIcon=`<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 16V3m-4 4 4-4 4 4M7 11H5v10h14V11h-2"/></svg>`;
   const recipeTabs=[
     {hash:"#/favourites",label:"Favourites"},
     {hash:"#/",label:"Family favourites"},
@@ -458,6 +459,7 @@ const App = (() => {
     EmojiPicker.close();
     const helpDialog=document.getElementById("help-dialog");
     if(helpDialog?.open) helpDialog.close();
+    if(routeChanged) document.querySelector("#cookbook-share-dialog[open]")?.close();
     watchDraft();
     document.querySelector(".selector-modal")?.remove();
     cookActionObserver?.disconnect();
@@ -1390,7 +1392,7 @@ const App = (() => {
         <div class="detail-actions">
           ${saved?`${favouriteButton(r,favouriteRecipes()[id]===true)}
             <button type="button" class="button button-ghost" id="share-recipe" aria-label="Share recipe">
-              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 16V3m-4 4 4-4 4 4M7 11H5v10h14V11h-2"/></svg>Share
+              ${shareIcon}Share
             </button>`:""}
           ${(entryMode==="manual"||entryMode==="import")&&canAddRecipe()?`<a class="button button-ghost" id="add-another-recipe" href="#/add/${entryMode}">Add another recipe</a>`:""}
           ${stLuciaMode?"":`<button class="button button-ghost" id="edit-detail" ${recipeWritePending(id)||!canModify?"hidden":""} ${pendingRatings.has(id)?"disabled":""}>${draft?.error?"Edit draft":"Edit"}</button>`}
@@ -1692,8 +1694,9 @@ const App = (() => {
           :"Sign in with Google to sync your preferences across devices.";
         return helpCard("Your preferences",`<p>Set your default units and servings, change the background, or customize how ingredients, times, and temperatures are highlighted.</p>
           <p>${preferenceScope}</p>
+          ${neonCookbook()&&!stLuciaMode?"<p>Choose <strong>Share cookbook</strong> at the top of Settings. Select <strong>Main cookbook</strong> or <strong>St Lucia</strong> to copy the link or download its QR code.</p>":""}
           ${neonCookbook()?"<p>After signing in, choose <strong>Import browser favourites</strong> to add hearts saved while signed out.</p>":""}`)
-          +(canManageContributors()?helpCard("Administration",`<p>In Settings, expand <strong>Contributors and signed-in readers</strong> to manage contributor access. Ask the person to sign in with Google, find them under <strong>Signed-in readers</strong>, and choose <strong>Add as contributor</strong>. Ask them to reload the cookbook. Use <strong>Remove</strong> to revoke contributor access.</p>`):"");
+          +(canManageContributors()?helpCard("Administration",`<p>In Settings, expand <strong>Contributors</strong> to manage access. Ask the person to sign in with Google once, then find their email in <strong>Sign-in history</strong> and choose <strong>Add</strong>. They can sign out before you add them. Ask them to reload the cookbook to see their new access. Use <strong>Remove</strong> under <strong>Current access</strong> to revoke access.</p>`):"");
       }
       case "import":
         return helpCard("Import a recipe with AI",`<ol>
@@ -2003,51 +2006,42 @@ const App = (() => {
     else Inventory.setAccountPreferences(preferences,authorization);
     accountPreferencesStored=preferences!==null;
   }
-  function renderStLuciaSettings() {
-    return `<section class="admin-section st-lucia-settings" id="st-lucia-settings" aria-labelledby="st-lucia-settings-heading">
-      <h3 id="st-lucia-settings-heading">St Lucia guest cookbook</h3>
-      <p class="small">Anyone with this link can browse the shared recipes. Use the St Lucia checkbox on a recipe page to include it.</p>
-      <div class="st-lucia-link-details">
-        <div>
-          <div class="field st-lucia-link-field">
-            <label for="st-lucia-link">Permanent link</label>
-            <input id="st-lucia-link" class="input" type="url" readonly>
-          </div>
-          <div class="st-lucia-link-actions">
-            <button type="button" class="button button-primary" id="st-lucia-copy-link">Copy link</button>
-            <button type="button" class="button button-ghost" id="st-lucia-share-link" hidden>Share link</button>
-          </div>
+  function renderCookbookShare({title,filename}) {
+    return `<div class="cookbook-share-layout">
+      <div>
+        <div class="field cookbook-share-field">
+          <label for="cookbook-share-link">Permanent link</label>
+          <input id="cookbook-share-link" class="input" type="url" readonly>
         </div>
-        <div class="st-lucia-qr">
-          <img id="st-lucia-qr" width="160" height="160" alt="QR code for the St Lucia guest cookbook" hidden>
-          <a class="button button-ghost" id="st-lucia-download-qr" download="st-lucia-guest-cookbook.png" hidden>Download QR code</a>
-          <p class="small" id="st-lucia-qr-status" role="status"></p>
+        <div class="cookbook-share-actions">
+          <button type="button" class="button button-primary" id="cookbook-share-copy-link">Copy link</button>
+          <button type="button" class="button button-ghost" id="cookbook-share-share-link" hidden>Share link</button>
         </div>
+        <p class="small cookbook-share-status" id="cookbook-share-status" role="status"></p>
       </div>
-      <p class="small" id="st-lucia-settings-status" role="status"></p>
-    </section>`;
+      <div class="cookbook-share-qr">
+        <img id="cookbook-share-qr" width="160" height="160" alt="QR code for ${title}" hidden>
+        <a class="button button-ghost" id="cookbook-share-download-qr" download="${filename}" hidden>Download QR code</a>
+        <p class="small cookbook-share-status" id="cookbook-share-qr-status" role="status"></p>
+      </div>
+    </div>`;
   }
-  function bindStLuciaSettings() {
-    const panel=document.getElementById("st-lucia-settings");
-    if(!panel||!canManageContributors()) return;
-    const authorization=managedAuthorization;
-    const link=document.getElementById("st-lucia-link");
-    const copy=document.getElementById("st-lucia-copy-link");
-    const share=document.getElementById("st-lucia-share-link");
-    const qr=document.getElementById("st-lucia-qr");
-    const qrStatus=document.getElementById("st-lucia-qr-status");
-    const download=document.getElementById("st-lucia-download-qr");
-    const status=document.getElementById("st-lucia-settings-status");
-    const isCurrent=()=>panel.isConnected&&location.hash==="#/settings"&&
-      managedAuthorization?.token===authorization.token&&canManageContributors();
-    const url=CookbookConnection.stLuciaUrl();
+  function bindCookbookShare(dialog,{title,url}) {
+    const link=document.getElementById("cookbook-share-link");
+    const copy=document.getElementById("cookbook-share-copy-link");
+    const share=document.getElementById("cookbook-share-share-link");
+    const qr=document.getElementById("cookbook-share-qr");
+    const qrStatus=document.getElementById("cookbook-share-qr-status");
+    const download=document.getElementById("cookbook-share-download-qr");
+    const status=document.getElementById("cookbook-share-status");
+    const isCurrent=()=>dialog.open&&link.isConnected;
     link.value=url;
     share.hidden=typeof navigator.share!=="function";
 
     async function drawQr() {
       qrStatus.textContent="Generating QR code…";
       try {
-        const image=await CookbookConnection.stLuciaQrCode(url);
+        const image=await CookbookConnection.cookbookQrCode(url);
         if(!isCurrent()) return;
         qr.src=image;
         qr.hidden=false;
@@ -2073,32 +2067,65 @@ const App = (() => {
     share.addEventListener("click",async()=>{
       if(!isCurrent()) return;
       try {
-        await navigator.share({title:"St Lucia guest cookbook",url});
+        await navigator.share({title,url});
       } catch(error) {
         if(error?.name!=="AbortError"&&isCurrent()) status.textContent="Could not share the link. Use Copy link.";
       }
     });
     void drawQr();
   }
+  function openCookbookShare() {
+    const books={
+      main:{title:"Le CoookBoook",url:CookbookConnection.cookbookUrl(),filename:"le-coookboook-qr.png"},
+      stLucia:{title:"St Lucia guest cookbook",url:CookbookConnection.stLuciaUrl(),filename:"st-lucia-guest-cookbook.png"}
+    };
+    const dialog=document.getElementById("cookbook-share-dialog");
+    dialog.innerHTML=`<header class="cookbook-share-header">
+      <h2 id="cookbook-share-heading">Share cookbook</h2>
+      <form method="dialog"><button class="button button-ghost" autofocus>Close</button></form>
+    </header>
+    <fieldset class="cookbook-share-options">
+      <legend class="sr-only">Cookbook to share</legend>
+      <label><input class="sr-only" type="radio" name="share-book" value="main" checked>Main cookbook</label>
+      <label><input class="sr-only" type="radio" name="share-book" value="stLucia">St Lucia</label>
+    </fieldset>
+    <div id="cookbook-share-content"></div>`;
+    const content=document.getElementById("cookbook-share-content");
+    const showBook=book=>{
+      content.innerHTML=renderCookbookShare(book);
+      bindCookbookShare(dialog,book);
+    };
+    dialog.querySelector(".cookbook-share-options").addEventListener("change",event=>{
+      showBook(books[event.target.value]);
+    });
+    dialog.showModal();
+    showBook(books.main);
+  }
 
   function renderContributorSettings() {
     return `<details class="admin-disclosure" id="contributor-settings">
-      <summary>Contributors and signed-in readers</summary>
+      <summary>Contributors</summary>
       <div class="admin-disclosure-body">
-        <div class="contributor-actions">
-          <button type="button" class="button button-ghost" id="refresh-contributors" aria-label="Refresh contributors and signed-in readers">Refresh</button>
+        <div class="contributor-toolbar">
+          <div class="contributor-views" role="group" aria-label="People to show">
+            <button type="button" class="button" id="current-contributors" aria-pressed="true" aria-controls="contributor-list">Current access</button>
+            <button type="button" class="button" id="contributor-history" aria-pressed="false" aria-controls="contributor-list">Sign-in history</button>
+          </div>
+          <div class="contributor-filters">
+            <div class="contributor-search">
+              <label for="contributor-search" class="sr-only">Search by email</label>
+              <input type="search" class="input" id="contributor-search" placeholder="Search by email" autocomplete="off" aria-controls="contributor-list">
+            </div>
+            <button type="button" class="button button-ghost" id="refresh-contributors" aria-label="Refresh contributors and sign-in history">Refresh</button>
+          </div>
         </div>
-        <div class="contributors-layout">
-          <section aria-labelledby="current-contributors-heading">
-            <h4 id="current-contributors-heading">Current contributors</h4>
-            <div id="contributor-list"></div>
-          </section>
-          <section aria-labelledby="signed-in-readers-heading">
-            <h4 id="signed-in-readers-heading">Signed-in readers</h4>
-            <div id="signed-in-reader-list"></div>
-          </section>
+        <div id="contributor-list" tabindex="-1"></div>
+        <div class="contributor-pages" id="contributor-pages" hidden>
+          <p class="sr-only" id="contributor-page-status" role="status"></p>
+          <button type="button" class="button button-ghost" id="contributor-previous" aria-label="Previous page of people" aria-controls="contributor-list">Previous</button>
+          <button type="button" class="button button-ghost" id="contributor-next" aria-label="Next page of people" aria-controls="contributor-list">Next</button>
         </div>
-        <p class="contributor-status small" id="contributor-status" role="status" aria-live="polite"></p>
+        <p class="contributor-status small" id="contributor-status" role="status"></p>
       </div>
     </details>`;
   }
@@ -2108,90 +2135,143 @@ const App = (() => {
     const authorization=managedAuthorization;
     const isCurrent=()=>panel.isConnected&&isActive("/settings")&&managedAuthorization?.token===authorization.token&&canManageContributors();
     const list=document.getElementById("contributor-list");
-    const readerList=document.getElementById("signed-in-reader-list");
+    const contributorsView=document.getElementById("current-contributors");
+    const historyView=document.getElementById("contributor-history");
+    const search=document.getElementById("contributor-search");
+    const pageStatus=document.getElementById("contributor-page-status");
+    const pages=document.getElementById("contributor-pages");
+    const previous=document.getElementById("contributor-previous");
+    const next=document.getElementById("contributor-next");
     const refreshButton=document.getElementById("refresh-contributors");
     const status=document.getElementById("contributor-status");
-    let loaded=false;
+    const pageSize=5;
+    const roles={admin:"Administrator",writer:"Contributor"};
+    let roster=null;
+    let history=false;
+    let page=1;
     let busy=false;
-    function draw({contributors,signedInReaders}) {
-      list.innerHTML=contributors.length?`<ul class="contributor-roster" role="list">${contributors.map(entry=>{
+    function draw() {
+      if(!roster||!isCurrent()) return;
+      const query=search.value.trim().toLowerCase();
+      const people=history?roster.signInHistory.filter(entry=>entry.role==="reader"):roster.contributors;
+      const entries=people.filter(entry=>entry.email.toLowerCase().includes(query));
+      const lastPage=Math.max(1,Math.ceil(entries.length/pageSize));
+      page=Math.min(page,lastPage);
+      const start=(page-1)*pageSize;
+      const results=entries.slice(start,start+pageSize);
+      const lastSignIns=new Map(roster.signInHistory.map(entry=>[entry.id,entry.signedInAt]));
+      const emptyMessage=query?"No matching email addresses."
+        :history?"No reader sign-ins to show.":"No accounts with access.";
+      const rows=results.map(entry=>{
         const address=Forms.escapeHtml(entry.email);
-        const admin=entry.role==="admin";
+        const id=Forms.escapeHtml(entry.id||"");
+        const signedInAt=lastSignIns.get(entry.id);
+        const date=signedInAt==null?null:new Date(signedInAt);
+        const lastSignIn=date&&!Number.isNaN(date.getTime())
+          ? `<time datetime="${date.toISOString()}">${Forms.escapeHtml(date.toLocaleString(undefined,{dateStyle:"medium",timeStyle:"short"}))}</time>`
+          : '<span aria-hidden="true">—</span><span class="sr-only">None recorded</span>';
+        const action=entry.role==="reader"
+          ? `<button type="button" class="button button-ghost" aria-label="Add as contributor (${address})" data-add-contributor="${id}">Add</button>`
+          : entry.role==="writer"
+            ? `<button type="button" class="button button-ghost" aria-label="Remove contributor ${address}" data-remove-contributor="${id}">Remove</button>`
+            : "";
         return `<li class="contributor-entry">
-          <div><span class="contributor-email">${address}</span><small class="contributor-meta">${admin?"Administrator":"Contributor"}</small></div>
-          ${admin?"":`<button type="button" class="button button-ghost" aria-label="Remove contributor ${address}" data-remove-contributor="${Forms.escapeHtml(entry.id)}">Remove</button>`}
-        </li>`;
-      }).join("")}</ul>`:'<p class="small">No contributors to show.</p>';
-
-      readerList.innerHTML=signedInReaders.length?`<ul class="contributor-roster" role="list">${signedInReaders.map(entry=>{
-        const address=Forms.escapeHtml(entry.email);
-        const signedInAt=Forms.escapeHtml(new Date(entry.signedInAt).toLocaleString(undefined,{dateStyle:"medium",timeStyle:"short"}));
-        return `<li class="contributor-entry">
-          <div><span class="contributor-email">${address}</span>
-            <small class="contributor-meta">Signed in ${signedInAt}</small>
+          <span class="contributor-email">${address}</span>
+          <div class="contributor-meta">
+            ${history?"":`<span class="contributor-role">${roles[entry.role]}</span>`}
+            <span class="contributor-sign-in"><span class="sr-only">Last sign-in: </span>${lastSignIn}</span>
           </div>
-          <button type="button" class="button button-ghost" aria-label="Add as contributor (${address})" data-add-contributor="${Forms.escapeHtml(entry.id)}">Add as contributor</button>
+          <div class="contributor-action">${action}</div>
         </li>`;
-      }).join("")}</ul>`:'<p class="small">No readers are signed in. Ask them to sign in, then refresh this list.</p>';
+      }).join("");
+      list.innerHTML=results.length?`<div class="contributor-directory${history?" contributor-directory-readers":""}">
+        <div class="contributor-roster-head" aria-hidden="true"><span>Email</span>${history?"":"<span>Role</span>"}<span>Last sign-in</span><span>Access</span></div>
+        <ul class="contributor-roster" role="list">${rows}</ul>
+      </div>`:`<p class="small contributor-empty">${emptyMessage}</p>`;
+      pages.hidden=lastPage===1;
+      const pageMessage=pages.hidden?"":`Page ${page} of ${lastPage}`;
+      if(pageStatus.textContent!==pageMessage) pageStatus.textContent=pageMessage;
+      previous.setAttribute("aria-disabled",String(page===1));
+      next.setAttribute("aria-disabled",String(page===lastPage));
+    }
+    function selectView(showHistory) {
+      if(history===showHistory) return;
+      history=showHistory;
+      contributorsView.setAttribute("aria-pressed",String(!history));
+      historyView.setAttribute("aria-pressed",String(history));
+      page=1;
+      draw();
     }
     async function refresh() {
-      if(!isCurrent()) return;
       const entries=await CookbookConnection.contributorRequest("contributors",authorization);
-      if(isCurrent()) {
-        draw(entries);
-        loaded=true;
-      }
+      if(!isCurrent()) return;
+      roster=entries;
+      draw();
     }
-    async function run(message,action) {
+    async function run(message,action,focusFrom=null) {
       if(busy||!isCurrent()) return;
+      const hadFocus=focusFrom&&document.activeElement===focusFrom;
       busy=true;
       panel.setAttribute("aria-busy","true");
-      refreshButton.disabled=true;
+      refreshButton.setAttribute("aria-disabled","true");
       status.textContent=message;
-      try { await action(); }
-      catch(error) {
-        if(isCurrent()) status.textContent=error.message;
+      try {
+        const result=await action();
+        if(isCurrent()) status.textContent=result||"";
+      } catch(error) {
+        if(isCurrent()) status.textContent=cookbookErrorMessage(error);
         await reconcileContributorError(error,authorization);
       } finally {
         busy=false;
         panel.removeAttribute("aria-busy");
-        refreshButton.disabled=false;
+        refreshButton.removeAttribute("aria-disabled");
+        if(hadFocus&&isCurrent()&&document.activeElement===document.body) list.focus({preventScroll:true});
       }
     }
-    function load(message) {
-      return run(message,async()=>{await refresh(); status.textContent="";});
-    }
     panel.addEventListener("toggle",()=>{
-      if(panel.open&&!loaded) void load("Loading contributors…");
+      if(panel.open&&!roster) void run("Loading contributors…",refresh);
     });
-    refreshButton.addEventListener("click",()=>void load("Refreshing contributors…"));
-    readerList.addEventListener("click",event=>{
-      const button=event.target.closest("[data-add-contributor]");
-      if(!button||busy) return;
-      void run("Adding contributor…",async()=>{
-        await CookbookConnection.contributorRequest("addContributor",authorization,{id:button.dataset.addContributor});
-        if(!isCurrent()) return;
-        button.disabled=true;
-        const message="Contributor added. Ask them to reload the cookbook to add recipes and edit their own.";
-        status.textContent=message;
-        try { await refresh(); }
-        catch(error) {
-          status.textContent=`${message} Could not refresh the contributor list. ${error.message}`;
-          await reconcileContributorError(error,authorization);
-        }
-      });
+    refreshButton.addEventListener("click",()=>void run("Refreshing contributors…",refresh));
+    contributorsView.addEventListener("click",()=>selectView(false));
+    historyView.addEventListener("click",()=>selectView(true));
+    search.addEventListener("input",()=>{
+      page=1;
+      draw();
+    });
+    previous.addEventListener("click",()=>{
+      if(previous.getAttribute("aria-disabled")==="true") return;
+      page--;
+      draw();
+    });
+    next.addEventListener("click",()=>{
+      if(next.getAttribute("aria-disabled")==="true") return;
+      page++;
+      draw();
     });
     list.addEventListener("click",event=>{
-      const button=event.target.closest("[data-remove-contributor]");
+      const button=event.target.closest("[data-add-contributor], [data-remove-contributor]");
       if(!button||busy||!isCurrent()) return;
-      const name=button.closest(".contributor-entry").querySelector(".contributor-email").textContent;
-      if(!confirm(`Remove contributor access for ${name}?`)) return;
-      void run("Removing contributor…",async()=>{
-        const id=button.dataset.removeContributor;
-        await CookbookConnection.contributorRequest("removeContributor",authorization,{id});
-        await refresh();
-        status.textContent="Contributor removed.";
-      });
+      const adding=Boolean(button.dataset.addContributor);
+      const id=adding?button.dataset.addContributor:button.dataset.removeContributor;
+      const entry=(history?roster.signInHistory:roster.contributors).find(person=>person.id===id);
+      if(!entry||(!adding&&!confirm(`Remove contributor access for ${entry.email}?`))) return;
+      const success=adding?"Contributor added. Ask them to reload the cookbook to add recipes and edit their own.":"Contributor removed.";
+      void run(adding?"Adding contributor…":"Removing contributor…",async()=>{
+        await CookbookConnection.contributorRequest(adding?"addContributor":"removeContributor",authorization,{id});
+        if(!isCurrent()) return;
+        // Keep both views consistent after a confirmed change, even if reloading the roster fails.
+        roster.contributors=adding
+          ? [...roster.contributors,{id,email:entry.email,role:"writer"}].sort((a,b)=>a.email.localeCompare(b.email))
+          : roster.contributors.filter(person=>person.id!==id);
+        roster.signInHistory=roster.signInHistory.map(person=>person.id===id?{...person,role:adding?"writer":"reader"}:person);
+        try { await refresh(); }
+        catch(error) {
+          draw();
+          await reconcileContributorError(error,authorization);
+          return `${success} Could not refresh the list. ${cookbookErrorMessage(error)}`;
+        }
+        return success;
+      },button);
     });
   }
   function renderVisitorSettings() {
@@ -2274,13 +2354,15 @@ const App = (() => {
         <button type="button" class="button button-ghost" id="refresh-neon-usage" aria-label="Refresh Neon usage">Refresh</button>
       </div>
       <dl class="neon-usage-metrics" id="neon-usage-metrics">${renderNeonUsageMetrics()}</dl>
-      <p class="small" id="neon-usage-status" role="status">Loading usage…</p>
-      <div class="neon-usage-links small">
-        <a id="neon-usage-console" href="https://console.neon.tech/app/projects" target="_blank" rel="noopener">Open Neon Console</a>
-        <details>
-          <summary>Free plan allowances</summary>
-          <p>Each project includes 5 GB of Object Storage. Monthly Function allowances are 1 million invocations, 10 active capacity-hours, and 400 waiting capacity-hours.</p>
-        </details>
+      <div class="neon-usage-footer">
+        <p class="small" id="neon-usage-status" role="status">Loading usage…</p>
+        <div class="neon-usage-links small">
+          <a id="neon-usage-console" href="https://console.neon.tech/app/projects" target="_blank" rel="noopener">Open Neon Console</a>
+          <details>
+            <summary>Free plan allowances</summary>
+            <p>Each project includes 5 GB of Object Storage. Monthly Function allowances are 1 million invocations, 10 active capacity-hours, and 400 waiting capacity-hours.</p>
+          </details>
+        </div>
       </div>
     </section>`;
   }
@@ -2327,23 +2409,20 @@ const App = (() => {
     if(!canManageContributors()) return "";
     return `<section class="card settings-card admin-settings" id="admin-settings" aria-labelledby="admin-settings-heading">
       <h2 id="admin-settings-heading">Administration</h2>
+      ${renderContributorSettings()}
       <div class="admin-overview">
         ${renderNeonUsageSettings()}
-        ${renderVisitorSettings()}
-      </div>
-      <div class="admin-tools">
-        <div class="admin-controls">
+        <div class="admin-utilities">
+          ${renderVisitorSettings()}
           <section class="admin-section" id="dev-settings" aria-labelledby="dev-settings-heading">
             <div class="settings-section-heading">
               <h3 id="dev-settings-heading">Developer</h3>
               <button type="button" class="button button-ghost" id="dev-refresh">Dev: Refresh app</button>
             </div>
-            <p class="small">Reload the latest app files and keep your saved data and sign-in.</p>
+            <p class="small">Reload app files and keep your saved data and sign-in.</p>
             <p class="dev-refresh-status" id="dev-refresh-status" role="status" aria-live="polite" hidden></p>
           </section>
-          ${renderContributorSettings()}
         </div>
-        ${renderStLuciaSettings()}
       </div>
     </section>`;
   }
@@ -2354,7 +2433,10 @@ const App = (() => {
     const permanentIngredients=Forms.permanentIngredients(settings);
     const background=backgroundAppearance(settings);
     app.innerHTML=shell(`<main class="main settings-page">
-      <div class="settings-head"><h1 class="page-title-art"><img src="assets/settings.webp" alt="Settings"></h1></div>
+      <header class="settings-head">
+        <h1 class="page-title-art"><img src="assets/settings.webp" alt="Settings"></h1>
+        ${neonCookbook()&&!stLuciaMode?`<button type="button" class="button button-ghost" id="share-cookbook" aria-haspopup="dialog" aria-controls="cookbook-share-dialog">${shareIcon}Share cookbook</button>`:""}
+      </header>
       <div class="settings-grid">
         ${renderAdminSettings()}
         <section class="card settings-card" aria-labelledby="personal-settings-heading">
@@ -2398,8 +2480,8 @@ const App = (() => {
       </div>
     </main>`);
     bindShell("settings");
+    document.getElementById("share-cookbook")?.addEventListener("click",openCookbookShare);
     document.getElementById("settings-cookbook-auth")?.addEventListener("click",connectCookbook);
-    bindStLuciaSettings();
     bindContributorSettings();
     bindVisitorSettings();
     bindNeonUsageSettings();
