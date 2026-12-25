@@ -526,13 +526,13 @@ test("Administration groups tools and leaves the contributor roster collapsed",(
   }
 });
 
-test("monthly Neon usage rings show the percentage of each available allowance",async()=>{
+test("Neon usage rings show the percentage of each available allowance",async()=>{
   const requests=[];
   const databaseBytes=32 * 1024 ** 2;
   const responses=[
     {databaseBytes,computeSeconds:25 * 3600,transferBytes:0},
     {databaseBytes,transferBytes:6e9},
-    {databaseBytes,transferBytes:1e6}
+    {databaseBytes,databaseScope:"database",transferBytes:1e6}
   ];
   const {api,node}=controls({neon:true,connected:true,admin:true,hash:"#/settings",request:async(path,{token})=>{
     requests.push([path,token]);
@@ -544,37 +544,43 @@ test("monthly Neon usage rings show the percentage of each available allowance",
   node("neon-usage-status");
   node("neon-usage-console");
 
-  function monthlyUsage(label) {
-    return metrics.innerHTML.split(`<dt>${label}</dt>`)[1].split("</dd>")[0];
+  function usageMetric(label) {
+    const card=metrics.innerHTML.split(`<dt>${label}</dt>`)[1].split("</div>")[0];
+    const fields=[...card.matchAll(/<dd\b[^>]*>(.*?)<\/dd>/g)];
+    return {amount:fields[0][1].replace(/<[^>]+>/g,""),indicator:fields[1][1]};
   }
   const percent=ratio=>ratio.toLocaleString(undefined,{style:"percent",maximumFractionDigits:1});
-  function assertRing(label,percentage,fill,amount) {
-    const usage=monthlyUsage(label);
-    const tag=usage.match(/<span\b[^>]*role="meter"[^>]*>/)?.[0];
+  function assertRing(label,percentage,fill,expectedAmount) {
+    const {amount,indicator}=usageMetric(label);
+    const tag=indicator.match(/<span\b[^>]*role="meter"[^>]*>/)?.[0];
     assert.ok(tag, label);
     assert.match(tag,/class="neon-usage-ring(?: |")/);
     assert.ok(tag.includes(`aria-label="${label} used"`));
     assert.ok(tag.includes(`aria-valuenow="${fill}"`));
     assert.ok(tag.includes(`aria-valuetext="${percentage}"`));
-    const content=usage.replace(/<[^>]+>/g,"");
-    assert.ok(content.includes(percentage));
-    assert.ok(content.replace(/\s+/g," ").includes(amount));
+    assert.equal(indicator.replace(/<[^>]+>/g,""),percentage);
+    assert.equal(amount,expectedAmount);
+  }
+  function assertUnavailable(label,expectedAmount) {
+    const {amount,indicator}=usageMetric(label);
+    assert.equal(amount,expectedAmount);
+    assert.match(indicator,/<span class="neon-usage-ring" aria-hidden="true">—<\/span>/);
   }
 
   api.bindNeonUsageSettings();
   await settle();
-  assert.match(metrics.innerHTML,/<meter\b[^>]*aria-label="Branch storage used"/);
-  assertRing("Monthly compute",percent(0.25),25,"25 CU-hours of 100 CU-hours");
-  assertRing("Monthly transfer",percent(0),0,"0 GB of 5 GB");
+  assert.doesNotMatch(metrics.innerHTML,/<meter\b/);
+  assertRing("Branch storage",percent(32/1024),3.125,`32 of ${(1024).toLocaleString()} MiB`);
+  assertRing("Monthly compute",percent(0.25),25,"25 of 100 CU-hours");
+  assertRing("Monthly transfer",percent(0),0,"0 of 5 GB");
 
   await refresh.fire("click");
-  const unavailable=monthlyUsage("Monthly compute");
-  assert.doesNotMatch(unavailable,/role="meter"/);
-  assert.match(unavailable,/100 CU-hours included/);
-  assertRing("Monthly transfer",percent(1.2),100,"6 GB of 5 GB");
+  assertUnavailable("Monthly compute","100 CU-hours included");
+  assertRing("Monthly transfer",percent(1.2),100,"6 of 5 GB");
 
   await refresh.fire("click");
-  assertRing("Monthly transfer",`&lt;${percent(0.001)}`,0.02,"&lt;0.01 GB of 5 GB");
+  assertUnavailable("Database storage","32 MiB");
+  assertRing("Monthly transfer",`&lt;${percent(0.001)}`,0.02,"&lt;0.01 of 5 GB");
   assert.deepEqual(requests,[
     ["/api/admin/usage","session"],
     ["/api/admin/usage","session"],

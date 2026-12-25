@@ -2241,35 +2241,31 @@ const App = (() => {
     void refresh();
   }
   function renderNeonUsageMetrics({databaseBytes,databaseScope,computeSeconds,transferBytes}={}) {
-    function metric(label,usage,limit,unit,monthly=false) {
+    function metric(label,usage,limit,unit) {
       const available=Number.isFinite(usage)&&usage>=0;
-      const value=available?`${usage>0&&usage<0.01?"&lt;0.01":usage.toLocaleString(undefined,{maximumFractionDigits:2})} ${unit}`:"";
+      const value=available?(usage>0&&usage<0.01?"&lt;0.01":usage.toLocaleString(undefined,{maximumFractionDigits:2})):"";
       const allowance=limit?`${limit.toLocaleString()} ${unit}`:"";
-      let indicator="";
+      const amount=available?`<strong>${value}</strong>${limit?` of ${allowance}`:` ${unit}`}`:`${allowance} included`;
+      let indicator='<span class="neon-usage-ring" aria-hidden="true">—</span>';
       if(available&&limit) {
-        if(monthly) {
-          const fraction=usage/limit;
-          const fill=Math.min(100,fraction*100);
-          const belowDisplayPrecision=fraction>0&&fraction<0.001;
-          const percent=(belowDisplayPrecision?0.001:fraction).toLocaleString(undefined,{style:"percent",maximumFractionDigits:1});
-          const percentLabel=`${belowDisplayPrecision?"&lt;":""}${Forms.escapeHtml(percent)}`;
-          const level=fill>=95?"high":fill>=80?"elevated":"normal";
-          indicator=`<span class="neon-usage-ring" role="meter" aria-label="${label} used" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${fill}" aria-valuetext="${percentLabel}" data-level="${level}" style="--neon-usage-fill:${fill}%">${percentLabel}</span>`;
-        } else {
-          indicator=`<meter aria-label="${label} used" min="0" max="${limit}" low="${limit*0.8}" high="${limit*0.95}" optimum="0" value="${Math.min(usage,limit)}"></meter>`;
-        }
+        const fraction=usage/limit;
+        const fill=Math.min(100,fraction*100);
+        const belowDisplayPrecision=fraction>0&&fraction<0.001;
+        const percent=(belowDisplayPrecision?0.001:fraction).toLocaleString(undefined,{style:"percent",maximumFractionDigits:1});
+        const percentLabel=`${belowDisplayPrecision?"&lt;":""}${Forms.escapeHtml(percent)}`;
+        const level=fill>=95?"high":fill>=80?"elevated":"normal";
+        indicator=`<span class="neon-usage-ring" role="meter" aria-label="${label} used" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${fill}" aria-valuetext="${percentLabel}" data-level="${level}" style="--neon-usage-fill:${fill}%">${percentLabel}</span>`;
       }
       return `<div>
         <dt>${label}</dt>
-        <dd>${available?`<strong>${value}</strong>${limit?` of ${allowance}`:""}`:`${allowance} included`}
-          ${indicator}
-        </dd>
+        <dd class="neon-usage-amount">${amount}</dd>
+        <dd class="neon-usage-indicator">${indicator}</dd>
       </div>`;
     }
     const databaseOnly=databaseScope==="database";
     return metric(databaseOnly?"Database storage":"Branch storage",databaseBytes/1024**2,databaseOnly?null:1024,"MiB")+
-      metric("Monthly compute",computeSeconds/3600,100,"CU-hours",true)+
-      metric("Monthly transfer",transferBytes/1e9,5,"GB",true);
+      metric("Monthly compute",computeSeconds/3600,100,"CU-hours")+
+      metric("Monthly transfer",transferBytes/1e9,5,"GB");
   }
   function renderNeonUsageSettings() {
     return `<section class="admin-section neon-usage-settings" id="neon-usage-settings" aria-labelledby="neon-usage-heading">
