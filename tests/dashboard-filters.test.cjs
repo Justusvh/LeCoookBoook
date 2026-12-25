@@ -960,3 +960,14 @@ test("signed-out favourites keep the original browser key available to the recov
   const separate=dashboard(entries,{neonBackendUrl:"https://preview-api.neon.example"},{storage});
   assert.match(separate.render(),/data-favourite-recipe="bread"[^>]+aria-pressed="false"/);
 });
+
+test("recipe details point from a wait to the optional work and back to the minimum window",()=>{
+  const {api}=dashboard();
+  const {html}=api.detailSteps(recipe("pasta",{schema_version:5,steps:[
+    {id:"boil",action:"Boil the pasta.",duration_seconds:600,timing:"hands-off"},
+    {id:"drain",action:"Drain the pasta.",duration_seconds:0},
+    {id:"fry",action:"Fry the onions.",duration_seconds:120,after:[],meanwhile:{step_id:"boil",minimum_seconds:300}}
+  ]}));
+  assert.match(html,/Start this timer to work on step 3/);
+  assert.match(html,/Meanwhile during step 1 with at least 5 min left/);
+});

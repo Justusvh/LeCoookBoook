@@ -751,8 +751,10 @@ function pastaSession(options={}) {
 
 test("Meanwhile leaves the pasta timer running while onions cook and assembly waits for both paths",()=>{
   const session=pastaSession();
-  assert.equal(session.element("cook-meanwhile").hidden,true);
+  assert.equal(session.element("cook-meanwhile").hidden,false);
+  assert.match(session.element("cook-meanwhile-action").textContent,/Start timer/);
   session.click("timer-toggle");
+  assert.match(session.element("cook-meanwhile-action").textContent,/Meanwhile/);
   assert.match(session.element("cook-meanwhile-step").textContent,/Step 4 · Fry the onions/);
   session.tick(10);
   session.click("cook-meanwhile");
@@ -763,7 +765,7 @@ test("Meanwhile leaves the pasta timer running while onions cook and assembly wa
   session.click("timer-toggle");
   session.tick(120);
   assert.equal(session.text(),"00:00");
-  assert.equal(session.element("timer-alarm-stop").hidden,false);
+  assert.equal(session.element("cook-silence").hidden,false);
   assert.equal(session.element("cook-timer-value-2").textContent,"07:50");
   assert.match(session.element("cook-timer-announcement").textContent,/step 4/);
   session.click("cook-next");
@@ -793,9 +795,10 @@ test("an overrun leaves the cook in control and puts an urgent untimed follow-up
   session.returnAfter(605);
   assert.match(session.html,/Fry the onions/);
   assert.equal(session.text(),"00:55");
-  assert.equal(session.element("cook-timer-value-2").textContent,"Timer finished");
+  assert.equal(session.element("cook-timer-value-2").textContent,"Check now →");
+  assert.match(session.element("cook-due-text").textContent,/Check step 2/);
   session.click("cook-timer-return-2");
-  assert.equal(session.element("timer-alarm-stop").hidden,false);
+  assert.equal(session.element("cook-silence").hidden,false);
   assert.equal(session.element("cook-timer-value-4").textContent,"00:55");
   session.click("cook-next");
   assert.match(session.html,/<h2[^>]+>Check and drain the pasta/);
@@ -816,6 +819,7 @@ test("a short remaining window hides Meanwhile and still allows doing the recipe
   assert.equal(session.element("cook-meanwhile").hidden,false);
   session.tick(2);
   assert.equal(session.element("cook-meanwhile").hidden,true);
+  assert.match(session.element("cook-window-note").textContent,/4 min.*step 4/);
   session.click("cook-next");
   assert.deepEqual(session.confirmations,["Complete this step and stop its timer?"]);
   assert.match(session.html,/<h2[^>]+>Boil the pasta/);
@@ -850,7 +854,7 @@ test("a side step is withheld until its prepared component is ready",()=>{
   assert.match(session.html,/<h2[^>]+>Fry the onions/);
 });
 
-test("timer expiries are reconciled on return and silencing one alarm leaves the other pending",()=>{
+test("both expiries share an alarm and remain visible after one tap silences them",()=>{
   const audio=timerAudio();
   const session=pastaSession(audio);
   session.click("timer-toggle");
@@ -860,15 +864,17 @@ test("timer expiries are reconciled on return and silencing one alarm leaves the
   assert.equal(session.intervals.size,0);
   assert.match(session.element("cook-timer-announcement").textContent,/step 2.*step 4/);
   assert.deepEqual(audio.calls,["open","resume","play"]);
-  session.click("cook-timer-dismiss-2");
-  assert.equal(session.element("cook-timer-dismiss-2").hidden,true);
-  assert.equal(session.element("timer-alarm-stop").hidden,false);
-  assert.deepEqual(audio.calls,["open","resume","play"]);
-  session.click("timer-alarm-stop");
+  assert.match(session.element("cook-due-text").textContent,/Both timers finished.*2 and 4/);
+  session.click("cook-silence");
+  assert.equal(session.element("cook-silence").hidden,true);
+  assert.equal(session.element("cook-due").hidden,false);
+  assert.equal(session.element("cook-timer-value-2").textContent,"Check now →");
+  assert.equal(session.text(),"00:00");
+  assert.deepEqual(session.history(),[]);
   assert.deepEqual(audio.calls,["open","resume","play","stop","disconnect"]);
   session.click("cook-timer-return-2");
   assert.equal(session.text(),"00:00");
-  assert.equal(session.element("timer-alarm-stop").hidden,true);
+  assert.equal(session.element("cook-silence").hidden,true);
 });
 
 test("reviewing prep preserves the timers and leaving with running timers is explicit",()=>{
@@ -914,4 +920,157 @@ test("a safe integer timer duration remains running without overflowing its dead
   session.returnAfter(60);
   assert.equal(session.intervals.size,1);
   assert.equal(session.element("timer-action").textContent,"Pause");
+});
+
+test("one tap starts the wait without starting the frying timer, including from pause",()=>{
+  for(const paused of [true,false]) {
+    const session=pastaSession();
+    if(paused) {
+      session.click("timer-toggle");
+      session.tick(25);
+      session.click("timer-toggle");
+      assert.match(session.element("cook-meanwhile-action").textContent,/Resume/);
+    }
+    session.click("cook-meanwhile");
+    session.tick(5);
+    assert.equal(session.text(),"02:00");
+    assert.equal(session.element("cook-timer-value-2").textContent,paused?"09:30":"09:55");
+    session.click("cook-timer-return-2");
+    assert.equal(session.element("cook-meanwhile").hidden,true);
+    assert.match(session.element("cook-timer-value-4").textContent,/Ready/);
+  }
+});
+
+test("silencing an interrupted task allows the next timer to sound without losing position",()=>{
+  const audio=timerAudio();
+  const session=pastaSession(audio);
+  session.click("cook-meanwhile");
+  session.click("timer-toggle");
+  session.returnAfter(120);
+  session.click("cook-silence");
+  session.returnAfter(480);
+  assert.deepEqual(audio.calls,["open","resume","play","stop","disconnect","play"]);
+  assert.match(session.element("cook-due-text").textContent,/Both timers/);
+  assert.equal(session.element("cook-silence").hidden,false);
+  assert.match(session.html,/<h2[^>]+>Fry the onions/);
+});
+
+function riceRecipe() {
+  return {schema_version:5,cook_time:40,ingredients:[
+    {id:"rice",name:"Rice",prep:"Rinse well."},
+    {id:"lime",name:"Lime",prep:"Slice."},
+    {id:"onion",name:"Onion",prep:"Finely chop."},
+    {id:"herbs",name:"Herbs",prep:"Roughly chop."}
+  ],steps:[
+    {id:"setup",action:"Bring the rice to a simmer.",ingredient_ids:["rice"],duration_seconds:0},
+    {id:"wait",action:"Simmer covered.",duration_seconds:1200,timing:"hands-off"},
+    {id:"check",action:"Remove from heat and add the lime.",duration_seconds:0},
+    {id:"mix",action:"Mix everything.",ingredient_ids:["lime","onion","herbs"],duration_seconds:0}
+  ]};
+}
+function markPrep(session,index) {
+  session.element("prep-checklist").fire("change",{target:{dataset:{prepItem:String(index)},checked:true}});
+}
+test("early start protects setup and the immediate check, then resumes unfinished prep after an overrun",()=>{
+  const recipe=riceRecipe();
+  const session=cooking([],{recipe});
+  assert.equal(session.element("cook-early").disabled,true);
+  markPrep(session,0);
+  assert.equal(session.element("cook-early").disabled,true);
+  markPrep(session,1);
+  assert.equal(session.element("cook-early").disabled,false);
+  session.click("cook-early");
+  assert.match(session.html,/Bring the/);
+  session.click("cook-next");
+  assert.match(session.element("cook-meanwhile-step").textContent,/Finish ingredient prep/);
+  session.click("cook-meanwhile");
+  assert.doesNotMatch(session.html,/data-prep-item="[01]"/);
+  markPrep(session,2);
+  session.returnAfter(1201);
+  assert.match(session.html,/Finish ingredient prep/);
+  session.click("cook-silence");
+  session.click("cook-timer-return-2");
+  assert.equal(session.element("cook-return").textContent,"Return to prep");
+  session.click("cook-next");
+  assert.match(session.html,/<h2[^>]+>Remove from heat/);
+  session.click("cook-next");
+  assert.match(session.html,/data-prep-item="2" checked/);
+  assert.match(session.html,/data-prep-item="3"/);
+  markPrep(session,3);
+  session.click("cook-next");
+  assert.match(session.html,/Mix everything/);
+  session.click("cook-next");
+  assert.deepEqual(session.history(),["pasta"]);
+  assert.deepEqual(recipe,riceRecipe());
+});
+
+test("missing the prep window brings the saved checklist back after the check",()=>{
+  const session=cooking([],{recipe:riceRecipe()});
+  markPrep(session,0);
+  markPrep(session,1);
+  session.click("cook-early");
+  session.click("cook-next");
+  session.click("timer-toggle");
+  session.returnAfter(481);
+  assert.equal(session.element("cook-meanwhile").hidden,true);
+  assert.match(session.element("cook-window-note").textContent,/12 min.*prep/);
+  session.returnAfter(720);
+  session.click("cook-next");
+  assert.match(session.html,/Remove from heat/);
+  session.click("cook-next");
+  assert.match(session.html,/Finish ingredient prep/);
+  session.click("cook-next");
+  assert.match(session.html,/Mix everything/);
+});
+
+test("short, advanced, unlinked or timing-sensitive prep stays sequential",()=>{
+  for(const modify of [
+    recipe=>recipe.steps[1].duration_seconds=899,
+    recipe=>recipe.steps[0].duration_seconds=60,
+    recipe=>recipe.steps[2].duration_seconds=60,
+    recipe=>recipe.advance_prep=true,
+    recipe=>recipe.steps[3].ingredient_ids=[],
+    recipe=>recipe.ingredients.slice(2).forEach(item=>item.prep="Chop and fry.")
+  ]) {
+    const recipe=riceRecipe();
+    modify(recipe);
+    const session=cooking([],{recipe});
+    assert.doesNotMatch(session.html,/id="cook-early"/);
+  }
+});
+
+test("Do later returns to the running wait and restores the normal order",()=>{
+  const session=pastaSession();
+  session.click("cook-meanwhile");
+  session.tick(25);
+  assert.equal(session.element("cook-back").textContent,"Do later");
+  session.click("cook-back");
+  assert.equal(session.text(),"09:35");
+  assert.equal(session.element("cook-meanwhile").hidden,true);
+  session.returnAfter(575);
+  session.click("cook-next");
+  assert.match(session.html,/<h2[^>]+>Check and drain/);
+  session.click("cook-next");
+  assert.match(session.html,/<h2[^>]+>Fry the onions/);
+  assert.equal(session.text(),"02:00");
+});
+
+test("finishing saved prep only offers a linked task if the remaining time still fits",()=>{
+  for(const elapsed of [60,1000]) {
+    const recipe=riceRecipe();
+    recipe.steps[3].after=["setup"];
+    recipe.steps[3].meanwhile={step_id:"wait",minimum_seconds:300};
+    const session=cooking([],{recipe});
+    markPrep(session,0);
+    markPrep(session,1);
+    session.click("cook-early");
+    session.click("cook-next");
+    session.click("cook-meanwhile");
+    markPrep(session,2);
+    markPrep(session,3);
+    session.returnAfter(elapsed);
+    session.click("cook-next");
+    assert.equal(session.element("cook-meanwhile").hidden,elapsed===1000);
+    if(elapsed===60) assert.match(session.element("cook-meanwhile-step").textContent,/Mix everything/);
+  }
 });

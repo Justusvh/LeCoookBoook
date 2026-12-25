@@ -1481,3 +1481,25 @@ test("unexpected save errors receive a useful fallback message",async()=>{
   assert.match(status.textContent,/Could not save the recipe.*changes are still here.*Try again/);
   assert.equal(status.getAttribute("role"),"alert");
 });
+
+test("choosing a Meanwhile timer across a return check suggests the setup as prerequisite",async()=>{
+  const original=recipe({schema_version:5,steps:[
+    {id:"setup",action:"Start the rice.",duration_seconds:0},
+    {id:"simmer",action:"Simmer covered.",timing:"hands-off",duration_seconds:1200},
+    {id:"check",action:"Check the rice.",duration_seconds:0},
+    {id:"chop",action:"Chop the herbs.",duration_seconds:0}
+  ]});
+  const {form,steps,saved}=editor(original);
+  const fields=steps[3].fields;
+  const link=fields[".step-meanwhile"];
+  link.value="simmer";
+  await form.fire("change",{target:link});
+  assert.equal(fields[".step-after-mode"].value,"select");
+  assert.match(fields[".step-after-options"].innerHTML,/data-prerequisite="setup" checked/);
+  assert.doesNotMatch(fields[".step-after-options"].innerHTML,/data-prerequisite="(?:simmer|check)" checked/);
+  fields[".step-meanwhile-minimum"].value="420";
+  await form.fire("input",{target:fields[".step-meanwhile-minimum"]});
+  await form.fire("submit");
+  assert.deepEqual(saved[0].steps[3].after,["setup"]);
+  assert.deepEqual(saved[0].steps[3].meanwhile,{step_id:"simmer",minimum_seconds:420});
+});

@@ -466,7 +466,7 @@ function recipeId(value="") {
         </details>
         <details class="section-builder step-builder" id="steps-editor" open>
           <summary class="step-builder-summary"><h2>Coooking steps</h2></summary>
-          <p class="section-help">List steps in their usual order. Use Meanwhile for work that fits while an earlier hands-off timer runs.</p>
+          <p class="section-help">Keep the steps usable in order. Separate setup, a hands-off timer and its check. On a later independent task, choose that timer under Meanwhile and review the prerequisites.</p>
           <div id="step-builder">${r.steps.map((step,index)=>stepRow(step,r.ingredients,!recipe,stepPreparedInputs(step,prepared,index))).join("")}</div>
           <p class="sr-only" id="step-reorder-status" role="status"></p>
           <button type="button" class="button button-ghost" data-add-step>＋ Add step</button>
@@ -638,7 +638,7 @@ function recipeId(value="") {
         </select></label>
         <label class="field step-meanwhile-minimum-field"${s.meanwhile?"":" hidden"}><span>Minimum time left (seconds)</span>
           <input class="input step-meanwhile-minimum" type="number" min="1" max="${Number.MAX_SAFE_INTEGER}" step="1" value="${escapeHtml(s.meanwhile?.minimum_seconds??"")}">
-          <span class="section-help">Allow time to get ready, do this step, and return to the timer.</span>
+          <span class="section-help">Include setup and cleanup. Allow extra time for chopping and at least 120 seconds to return to the timer.</span>
         </label>
         <label class="field section-field"><span>Section (optional)</span><input class="input step-section" value="${escapeHtml(sectionName(s.section))}" list="recipe-section-titles" placeholder="e.g. Day before"></label>
         <div class="field step-order"><button type="button" class="button button-ghost" data-step-move="up">Move step up</button><button type="button" class="button button-ghost" data-step-move="down">Move step down</button></div>
@@ -1054,9 +1054,13 @@ function recipeId(value="") {
       if(input.matches(".step-meanwhile")&&input.value) {
         const row=input.closest(".step-row");
         const afterMode=row.querySelector(".step-after-mode");
-        if(!afterMode.value&&row.previousElementSibling?.dataset.stepId===input.value) {
+        // The default previous step is often the return check. Start from the
+        // setup before the wait instead and let the author review the selection.
+        const host=[...stepBuilder.querySelectorAll(".step-row")].find(item=>item.dataset.stepId===input.value);
+        if(!afterMode.value&&host) {
           afterMode.value="select";
-          afterSelections.delete(row);
+          const setup=host.previousElementSibling?.dataset.stepId;
+          afterSelections.set(row,new Set(setup?[setup]:[]));
           afterOptionKeys.delete(row);
         }
       }

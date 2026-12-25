@@ -611,6 +611,11 @@ test("the schema 5 prompt describes sections, ingredient tags, Celsius and natur
   assert.match(prompt,/For a required 3-day wait plus 30 minutes of prep and cooking, cook_time is 30/);
   assert.match(prompt,/Keep the required wait in the action and advance_prep_note/);
   assert.match(prompt,/one cook doing one focused task alongside a single hands-off wait/);
+  assert.match(prompt,/at least 2 minutes to switch back/);
+  assert.match(prompt,/twice the usual prep time/);
+  assert.match(prompt,/independent bake, soak or covered rice simmer/);
+  assert.match(prompt,/Never treat frying.*as hands-off/);
+  assert.match(prompt,/untimed return action immediately after the wait/);
   assert.match(prompt,/ask me for an elapsed-time estimate before returning JSON/);
   const sample=JSON.parse(/Example:\s*\n\x60{3}json\n([\s\S]*?)\n\x60{3}/.exec(prompt)[1]);
   assert.equal(sample.schema_version,5);
@@ -635,7 +640,7 @@ test("the example joins the Meanwhile task to the main recipe and rejects a conf
   assert.equal(host.timing,"hands-off");
   assert.equal(host.duration_seconds,600);
   assert.equal(side.duration_seconds,120);
-  assert.deepEqual(side.meanwhile,{step_id:host.id,minimum_seconds:240});
+  assert.deepEqual(side.meanwhile,{step_id:host.id,minimum_seconds:300});
   assert.deepEqual(side.after,["start-pasta"]);
   assert.ok(steps.findIndex(step=>step.id==="drain-pasta")<steps.indexOf(side));
   assert.deepEqual(steps.at(-1).after,["drain-pasta",side.id]);

@@ -863,6 +863,15 @@ const App = (() => {
     const groups=Forms.sectionGroups(recipe.steps);
     const components=Forms.preparedComponents(recipe.steps);
     const stepNumbers=new Map(groups.flatMap(group=>group.items.map(({item,index})=>[item.id,index+1])));
+    const sideSteps=new Map();
+    for(const {items} of groups) {
+      for(const {item,index} of items) {
+        const host=item.meanwhile&&stepNumbers.get(item.meanwhile.step_id);
+        if(!host||host>index) continue;
+        if(!sideSteps.has(host)) sideSteps.set(host,[]);
+        sideSteps.get(host).push(index+1);
+      }
+    }
     const hasSections=groups.some(group=>group.title);
     const html=groups.map(group=>{
       const rows=group.items.map(({item,index})=>{
@@ -880,7 +889,8 @@ const App = (() => {
         const mentions=[...ingredients,...linked.filter(({ingredient})=>!ingredient),...preparedMentions];
         const host=item.meanwhile&&stepNumbers.get(item.meanwhile.step_id);
         const componentNotes=[
-          ...(host&&host<=index?[`Meanwhile during step ${host}`]:[]),
+          ...(sideSteps.has(index+1)?[`<strong>Meanwhile</strong> · Start this timer to work on ${sideSteps.get(index+1).length===1?"step":"steps"} ${sideSteps.get(index+1).join(", ")}.`]:[]),
+          ...(host&&host<=index?[`Meanwhile during step ${host} with at least ${Forms.formatStepDuration(item.meanwhile.minimum_seconds)} left.`]:[]),
           ...prepared.map(({name,stepNumber})=>`Uses <strong>${Forms.escapeDisplayText(name)}</strong> from step ${stepNumber}`),
           ...(output?[`Makes <strong>${Forms.escapeDisplayText(output.name)}</strong>`]:[])
         ].map(note=>`<p class="step-component-note">${note}</p>`).join("");
@@ -1685,7 +1695,10 @@ const App = (() => {
           <p>Check off items as you shop. Use <strong>Show relevant recipe</strong> to see which recipes use each ingredient. Choose <strong>Copy list</strong> for unchecked items or <strong>Print</strong> for a paper list.</p>`);
       case "cooking":
         return helpCard("Coooking mode",`<p>Check off prep tasks, then choose <strong>Next</strong> to begin coooking. Each step shows its ingredients when they’re linked to the instructions.</p>
-          <p>On a timed step, tap the timer to start or pause it. Adjust the countdown with the minute and second buttons. When <strong>Meanwhile</strong> appears, you can start that task while the wait continues. When a timer ends, check the food before marking the step complete.</p>
+          <p>On a timed step, tap the timer to start or pause it. Adjust the countdown with the minute and second buttons.</p>
+          <p>For a long wait near the start, <strong>Start early</strong> lets you save some chopping for later. Check off the ingredients needed first, then follow the setup steps.</p>
+          <p>Choose <strong>Start timer &amp; work ahead</strong> to work on the suggested step while the countdown runs. If you start the timer separately, look for <strong>Meanwhile</strong>. Choose <strong>Do later</strong> before starting the second timer to put the task back in its usual place. You can always follow the steps in order.</p>
+          <p>Tap the timer above your task to check the food. <strong>Silence</strong> quiets the sound and keeps finished timers visible. Mark the wait complete and follow any immediate check. Your unfinished task will still be there.</p>
           <p>Use <strong>Screen awake</strong> to keep the screen on when supported.</p>
           <p>Choose <strong>Finish</strong> at the end to record the recipe in coooking history on this device.</p>`);
       case "settings": {
@@ -1711,7 +1724,7 @@ const App = (() => {
           <li>Give ingredients a quantity and unit, such as <em>200 g</em>. Add prep notes for the coooking checklist and use section names to group ingredients.</li>
           <li>Use the refresh button beside <strong>Recipe time</strong> to estimate it from step timers. Add time for untimed work and rests. For waits like overnight marinating, choose <strong>Advanced prep wait</strong> under <strong>Step timing</strong> and give the lead time in the <strong>Advanced prep note</strong>.</li>
           <li>Use <strong>Choose ingredients</strong> to link ingredients to a step. If a step makes a component you’ll use later, name it in <strong>Prepares (optional)</strong> and link it from the later step.</li>
-          <li>For <strong>Meanwhile</strong>, mark the earlier countdown as hands-off and link a side step to it. Allow time for setup and returning to the countdown. Use prerequisites to specify which steps must be complete before another step can begin.</li>
+          <li>For <strong>Meanwhile</strong>, mark the earlier countdown as hands-off. Put its check next, then link the independent task to that timer. Review the prerequisites and allow for setup, a relaxed pace and time to return. Keep both paths usable in order.</li>
           <li>Upload, paste, or link a photo under <strong>Photos</strong>, then choose <strong>Save Recipe</strong>.</li>
         </ul>${shortcuts?'<a class="button button-ghost" href="#/add/manual">Enter a recipe manually</a>':""}`);
       case "access":
