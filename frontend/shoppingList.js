@@ -88,7 +88,11 @@ const ShoppingList = (() => {
           ? `Check amount for ${recipe.servings} servings` : "";
         if(!groups.has(id)) groups.set(id,{id,name:info.name || ingredient.name,amount:0,dimension:safe ? dimension : null,quantity,sourceUnits:[],sources:[],warning:"",checked:false});
         const group = groups.get(id);
-        if(days[index]) (group.days ??= new Set()).add(days[index]);
+        if(days[index]) {
+          // The planner supplies meals in calendar order, even across year boundaries.
+          group.firstDayIndex ??= index;
+          (group.days ??= new Set()).add(days[index]);
+        }
         if(safe) {
           group.amount += parsed.amount * scale;
           group.sourceUnits.push(parsed.unit);
@@ -100,7 +104,7 @@ const ShoppingList = (() => {
     return [...groups.values()].map(group => ({
       id:group.id,name:group.name,quantity:group.dimension ? RecipeUnits.formatShoppingAmount(group.amount,group.dimension,unitSystem,{ingredient:group.name,sourceUnits:group.sourceUnits}) : group.quantity || "As needed",
       sources:group.sources,warning:group.warning,checked:false,
-      ...(group.days && {days:[...group.days].join(", ")})
+      ...(group.days && {days:[...group.days].join(", "),firstDayIndex:group.firstDayIndex})
     })).sort((a,b) => a.name.localeCompare(b.name) || a.quantity.localeCompare(b.quantity));
   }
   function generatedState(recipes,selections,previous,unitSystem = "metric") {
@@ -147,7 +151,13 @@ const ShoppingList = (() => {
   }
   function displayItems(state) {
     const checks = new Map(state.items.map(item => [item.id,item.checked]));
-    return generate([],state.selections,shoppingSystem(state),state.days).map(item => ({...item,checked:checks.get(item.id) === true}));
+    const items = generate([],state.selections,shoppingSystem(state),state.days);
+    if(state.sortBy === "date") {
+      // Keep same-day items alphabetical and put undated items last.
+      const priority = item => item.firstDayIndex ?? state.selections.length;
+      items.sort((a,b) => priority(a) - priority(b));
+    }
+    return items.map(item => ({...item,checked:checks.get(item.id) === true}));
   }
   function sync(recipes) {
     const state = getState();
@@ -192,6 +202,12 @@ const ShoppingList = (() => {
             <button class="button button-ghost" type="button" id="shopping-copy" ${items.some(item => !item.checked) ? "" : "disabled"}>Copy list</button>
             <button class="button button-ghost" type="button" id="shopping-print" ${items.length ? "" : "disabled"}>Print</button>
             <button class="button button-ghost" type="button" id="shopping-clear" ${fixed ? "hidden" : ""} ${items.length || state.selections.length ? "" : "disabled"}>Clear list</button>
+            ${state.days?.some(Boolean) ? `<label class="shopping-source-control">Sort by
+              <select class="input recipe-sort" id="shopping-sort">
+                <option value="name"${state.sortBy === "name" ? " selected" : ""}>Alphabetically</option>
+                <option value="date"${state.sortBy === "date" ? " selected" : ""}>Priority by date</option>
+              </select>
+            </label>` : ""}
             <label class="shopping-source-control"><input type="checkbox" id="shopping-show-recipes">Show relevant recipe</label>
             ${fixed ? '<label class="shopping-source-control"><input type="checkbox" id="shopping-show-days">Show days needed</label>' : ""}
           </div>
@@ -350,6 +366,11 @@ const ShoppingList = (() => {
       const unitSystem = shoppingSystem(state) === "metric" ? "imperial" : "metric";
       update(() => write({...state,unitSystem,defaultUnitSystem:RecipeUnits.defaultSystem()}),() => redraw("#shopping-unit-toggle"));
     });
+    const sort = page.querySelector("#shopping-sort");
+    sort?.addEventListener("change",() => {
+      const state = read();
+      if(!update(() => write({...state,sortBy:sort.value}),() => redraw("#shopping-sort"))) sort.value = state.sortBy;
+    });
     copyButton.addEventListener("click",async () => {
       const showDays = page.querySelector("#shopping-show-days")?.checked;
       const text = listText(read(),showDays);
@@ -380,10 +401,11 @@ const ShoppingList = (() => {
     const previous = Array.isArray(saved?.items) ? saved.items.filter(item => item && typeof item.quantity === "string") : [];
     const selections = meals.map(({recipe}) => snapshot(recipe,RecipeUnits.recipeServings(recipe)));
     const units = saved && ["metric","imperial"].includes(saved.unitSystem) ? shoppingSystem(saved) : defaultShoppingSystem();
-    let state = {...generatedState([],selections,previous,units),days:meals.map(meal => meal.day)};
+    const sortBy = saved?.sortBy === "date" ? "date" : "name";
+    let state = {...generatedState([],selections,previous,units),days:meals.map(meal => meal.day),sortBy};
     function write(next) {
       const items = next.items.filter(item => item.checked).map(({id,quantity,checked}) => ({id,quantity,checked}));
-      localStorage.setItem(storageKey,JSON.stringify({items,unitSystem:next.unitSystem,defaultUnitSystem:next.defaultUnitSystem}));
+      localStorage.setItem(storageKey,JSON.stringify({items,unitSystem:next.unitSystem,defaultUnitSystem:next.defaultUnitSystem,sortBy:next.sortBy}));
       state = next;
     }
     function redraw(focus) {

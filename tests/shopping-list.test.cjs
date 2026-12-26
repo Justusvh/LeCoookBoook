@@ -10,12 +10,12 @@ const formsSource = readFileSync(join(__dirname,"..","frontend","forms.js"),"utf
 const shoppingSource = readFileSync(join(__dirname,"..","frontend","shoppingList.js"),"utf8");
 const KEY = "lecoookboook.shopping-list.v1";
 
-function shopping({storage = new Map(),failRead = false,failWrite = false} = {}) {
+function shopping({storage = new Map(),failRead = false,failWrite = false,clipboard} = {}) {
   const localStorage = {
     getItem:key => { if(failRead) throw Error("Denied"); return storage.get(key) ?? null; },
     setItem:(key,value) => { if(failWrite) throw Error("Quota exceeded"); storage.set(key,value); }
   };
-  return runInNewContext(`${unitsSource}\n${inventorySource}\n${formsSource}\n${shoppingSource}\nShoppingList;`,{localStorage,Intl,structuredClone});
+  return runInNewContext(`${unitsSource}\n${inventorySource}\n${formsSource}\n${shoppingSource}\nShoppingList;`,{localStorage,Intl,structuredClone,navigator:{clipboard}});
 }
 const recipe = (id,ingredients,servings = 2) => ({id,title:id,servings,ingredients:ingredients.map(([name,quantity]) => ({name,quantity}))});
 
@@ -495,19 +495,23 @@ test("repeat meals count separately without changing the main shopping list",() 
   assert.equal(list.getState().selections[0].id,"pasta");
 });
 
-test("a plan shows each ingredient date once and keeps both toggles across unit changes", () => {
-  const list = shopping();
-  const soup = recipe("soup",[["Tomato","100 g"],["Tomatoes","50 g"]]);
-  const rice = recipe("rice",[["Rice","200 g"]]);
-  const meals = [{recipe:soup,day:"Mon 4 Jan"},{recipe:rice,day:"Wed 6 Jan"},{recipe:soup,day:"Thu 7 Jan"}];
+function planPage() {
   const controls = new Map();
-  const page = {
+  return {
     set innerHTML(html) { this.html = html; controls.clear(); },
     querySelector(selector) {
       if(!controls.has(selector)) controls.set(selector,{addEventListener(type,fn){ this[type]=fn; },focus(){}});
       return controls.get(selector);
     }
   };
+}
+
+test("a plan shows each ingredient date once and keeps both toggles across unit changes", () => {
+  const list = shopping();
+  const soup = recipe("soup",[["Tomato","100 g"],["Tomatoes","50 g"]]);
+  const rice = recipe("rice",[["Rice","200 g"]]);
+  const meals = [{recipe:soup,day:"Mon 4 Jan"},{recipe:rice,day:"Wed 6 Jan"},{recipe:soup,day:"Thu 7 Jan"}];
+  const page = planPage();
   list.showPlanList(page,{name:"Week",id:"week"},meals,assert.fail);
   assert.match(page.html,/id="shopping-show-days">Show days needed/);
   assert.match(page.html,/300 g<\/span>\s*<small class="shopping-item-days">Mon 4 Jan, Thu 7 Jan<\/small>/);
@@ -518,5 +522,39 @@ test("a plan shows each ingredient date once and keeps both toggles across unit 
   assert.equal(page.querySelector("#shopping-show-days").checked,true);
   assert.equal(page.querySelector("#shopping-show-recipes").checked,true);
   assert.match(page.html,/Mon 4 Jan, Thu 7 Jan/);
-  assert.doesNotMatch(list.render([]),/shopping-show-days|shopping-item-days/);
+  assert.doesNotMatch(list.render([]),/shopping-show-days|shopping-item-days|shopping-sort/);
+});
+
+test("plan shopping lists sort by first use, retain checks and copy in the chosen order",async () => {
+  const storage = new Map();
+  let copied;
+  const list = shopping({storage,clipboard:{writeText:text => { copied = text; }}});
+  const page = planPage();
+  const plan = {id:"new-year",name:"New Year"};
+  const meals = [
+    {recipe:recipe("soup",[["Tomato","1"],["Onion","2"]]),day:"Thu 31 Dec"},
+    {recipe:recipe("salad",[["Carrot","3"],["Tomato","2"]]),day:"Fri 1 Jan"}
+  ];
+  const names = () => Array.from(page.html.matchAll(/<strong>([^<]+)<\/strong>/g),match => match[1]);
+  function sortBy(value) {
+    const sort = page.querySelector("#shopping-sort");
+    sort.value = value;
+    sort.change();
+  }
+  list.showPlanList(page,plan,meals,() => {});
+  assert.match(page.html,/value="name" selected>Alphabetically/);
+  assert.deepEqual(names(),["Carrot","Onion","Tomato"]);
+  sortBy("date");
+  assert.deepEqual(names(),["Onion","Tomato","Carrot"]);
+  const onion = list.generate([],meals.map(meal => meal.recipe)).find(item => item.name === "Onion");
+  page.querySelector(".shopping-items").change({target:{matches:() => true,dataset:{shoppingItemId:onion.id},checked:true}});
+  await page.querySelector("#shopping-copy").click();
+  assert.equal(copied,"Tomato — 3\nCarrot — 3");
+
+  shopping({storage}).showPlanList(page,plan,meals,assert.fail);
+  assert.match(page.html,/value="date" selected>Priority by date/);
+  assert.deepEqual(names(),["Onion","Tomato","Carrot"]);
+  sortBy("name");
+  assert.deepEqual(names(),["Carrot","Onion","Tomato"]);
+  assert.match(page.html,/checked><span>\s*<strong>Onion<\/strong>/);
 });
