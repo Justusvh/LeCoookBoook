@@ -4,12 +4,12 @@ const {join} = require("node:path");
 const test = require("node:test");
 const {runInNewContext} = require("node:vm");
 
-const source = ["forms.js","planCalendar.js"].map(file =>
+const source = ["forms.js","inventory.js","recipeUnits.js","planCalendar.js"].map(file =>
   readFileSync(join(__dirname,"..","frontend",file),"utf8")).join("\n");
 const scope = "https://www.googleapis.com/auth/calendar.app.created";
 const id = "shared@group.calendar.google.com";
 
-async function calendar({subject="signed-in",grant=scope,failOnce=false} = {}) {
+async function calendar({subject="signed-in",grant=scope,failOnce=false,settings={}} = {}) {
   const events = [], writes = [], links = [], auth = [];
   let calendarId = null;
   const CookbookConnection = {async request(path,{token,body}) {
@@ -51,6 +51,7 @@ async function calendar({subject="signed-in",grant=scope,failOnce=false} = {}) {
   };
   const planner = runInNewContext(source+"\nPlanCalendar;",{
     Intl,URL,AbortSignal,fetch,CookbookConnection,window:{google:{accounts:{oauth2}}},
+    localStorage:{getItem:()=>JSON.stringify(settings)},
     location:{href:"https://example.org/cookbook/?private=1#/planning"},document:{createElement:()=>dialog}
   });
   const meals = [
@@ -87,6 +88,32 @@ test("calendar export creates coooking once, links each day and updates the same
   assert.deepEqual(ui.writes.map(write=>write.method),["POST","POST","POST","PATCH"]);
   assert.equal(ui.events[0].summary,"Salad");
   assert.equal(ui.events.length,2);
+});
+
+test("each event lists only its recipe and scaled amounts, and re-export refreshes changed quantities",async () => {
+  const ui = await calendar({settings:{defaultServings:4}});
+  const rice = ui.meals[0].recipe;
+  rice.title = "Rice & beans";
+  rice.servings = 2;
+  rice.ingredients = [
+    {name:"Rice",quantity:"100 g"},
+    {section:"Sauce & garnish",name:"Chilli <hot>",quantity:"to taste"},
+    {section:"Sauce & garnish",name:"Parsley",quantity:""}
+  ];
+  ui.meals[1].recipe.ingredients = [{name:"Water",quantity:"500 ml"}];
+  await ui.submit();
+  const [first,second] = ui.events;
+  assert.match(first.description,/Rice &amp; beans<\/a> · Serves 4/);
+  assert.match(first.description,/Rice — 200 g/);
+  assert.match(first.description,/Sauce &amp; garnish.*Chilli &lt;hot&gt; — to taste.*Parsley/);
+  assert.doesNotMatch(first.description,/Water|Parsley —/);
+  assert.match(second.description,/Water — 500 ml/);
+  assert.doesNotMatch(second.description,/Rice|Serves/);
+  rice.ingredients[0].quantity = "150 g";
+  await ui.open();
+  await ui.submit();
+  assert.match(first.description,/Rice — 300 g/);
+  assert.equal(ui.writes.filter(write=>write.method==="PATCH").length,1);
 });
 
 test("declining calendar access or choosing a different Google account prevents writes",async () => {

@@ -55,11 +55,29 @@ const PlanCalendar = (() => {
     };
   }
 
+  function recipeDescription(recipe,url) {
+    const settings = Inventory.getSettings();
+    const servings = RecipeUnits.recipeServings(recipe,settings);
+    const scale = RecipeUnits.servingScale(recipe,settings);
+    const system = RecipeUnits.recipeSystem(recipe);
+    const link = `<a href="${Forms.escapeHtml(url)}">${Forms.escapeDisplayText(recipe.title)}</a>`;
+    const lines = [servings ? `${link} · Serves ${servings}` : link];
+    for(const {title,items} of Forms.sectionGroups(recipe.ingredients)) {
+      lines.push("",`<b>${Forms.escapeDisplayText(title || "Ingredients")}</b>`);
+      for(const {item} of items) {
+        const quantity = RecipeUnits.formatRecipeQuantity(item.quantity,system,scale,item);
+        const amount = String(quantity ?? "").trim();
+        lines.push(`• ${Forms.escapeDisplayText(item.name)}${amount ? " — "+Forms.escapeDisplayText(amount) : ""}`);
+      }
+    }
+    return lines.join("<br>");
+  }
+
   function eventFor({recipe,start,end},planKey,recipeURL) {
     const url = new URL(recipeURL(recipe.id),new URL(".",location.href)).href;
     return {
       summary:Forms.displayText(recipe.title),
-      description:`<a href="${Forms.escapeHtml(url)}">Open recipe in Le CoookBoook</a>`,
+      description:recipeDescription(recipe,url),
       source:{title:"Open recipe",url},
       start:{date:start},end:{date:end},transparency:"transparent",
       extendedProperties:{private:{cookbookPlan:planKey}}
@@ -128,7 +146,7 @@ const PlanCalendar = (() => {
     dialog.className = "plan-calendar-dialog";
     dialog.setAttribute("aria-labelledby","calendar-title");
     dialog.innerHTML = `<h2 id="calendar-title">Add to Google Calendar</h2>
-      <p>Add ${meals.length} all-day ${meals.length===1?"event":"events"} to <strong>coooking</strong> for ${Forms.escapeHtml(accountEmail)}. Each event links to its recipe.</p>
+      <p>Add ${meals.length} all-day ${meals.length===1?"event":"events"} to <strong>coooking</strong> for ${Forms.escapeHtml(accountEmail)}. Each event includes a recipe link, servings and ingredient amounts for that day.</p>
       <p>Adding this plan again updates matching dates. Empty days are skipped.</p>
       <p role="status">Connecting to Google…</p>
       <form method="dialog" class="plan-actions">

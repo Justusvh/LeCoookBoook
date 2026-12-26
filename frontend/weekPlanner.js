@@ -254,11 +254,11 @@ const WeekPlanner = (() => {
           <form id="plan-ingredient-form">
             <label for="plan-ingredients">Ingredients</label>
             <div class="plan-ingredient-add">
-              <input class="input" id="plan-ingredients" list="plan-ingredient-options" maxlength="500" placeholder="Ingredient or tag" autocomplete="off" aria-describedby="plan-ingredient-tip">
+              <input class="input" id="plan-ingredients" list="plan-ingredient-options" maxlength="500" placeholder="Ingredient or tag" autocomplete="off">
               <datalist id="plan-ingredient-options">${suggestions}</datalist>
               <button type="submit" class="button button-ghost">Add</button>
             </div>
-            <ul class="plan-ingredient-list" aria-label="Ingredient filters"></ul>
+            <ul class="plan-ingredient-list" aria-label="Ingredient filters" aria-describedby="plan-ingredient-tip"></ul>
             <p id="plan-ingredient-tip">Tap 👍 to switch to 👎 and exclude an ingredient. Filters only apply to empty days.</p>
           </form>
           <p role="status" id="plan-matches"></p>
@@ -274,7 +274,7 @@ const WeekPlanner = (() => {
               <button class="button button-ghost" id="plan-shop">Shopping list</button>
               ${calendarAvailable?'<button type="button" class="button button-ghost" id="plan-calendar" aria-haspopup="dialog">Add to calendar</button>':""}
             </div></div>
-          <p id="plan-tip">Drag the handles to swap days, or select two handles.</p>
+          <p id="plan-tip">Drag the handle, date or photo to swap days, or select two dates. Tap the text to open a recipe.</p>
           <ol id="plan-days"></ol>
           ${plan.version?`<div class="plan-actions plan-history">
             ${plan.status==="active" ? `<button type="button" data-mark="completed">Mark completed</button>
@@ -417,11 +417,13 @@ const WeekPlanner = (() => {
         const label = weekday.format(date)+" "+dateLabel.format(date);
         const time = recipe && formatTime(Forms.recipeCookMinutes(recipe));
         return `<li class="plan-day" data-day="${index}">
-          <button class="ingredient-drag-handle" type="button" draggable="true" aria-label="Swap ${label}" aria-pressed="false" title="Drag or select two days">⠿</button>
-          <div class="plan-date"><strong>${weekday.format(date)}</strong><small>${dateLabel.format(date)}</small></div>
-          ${recipe?`<a class="plan-recipe" href="${escape(recipeURL(id))}" target="_blank" rel="noopener">
-              <span class="plan-photo">${artwork(recipe,"plan-emoji",{lazy:true})}</span>
-              <span>${Forms.escapeDisplayText(recipe.title)}<small>${escape([recipe.meat_type,time].filter(Boolean).join(" · "))}</small></span></a>`
+          <button class="ingredient-drag-handle" type="button" draggable="true" aria-label="Swap ${label}" aria-pressed="false" title="Drag or select two days">
+            <span class="plan-grip">⠿</span>
+            <span class="plan-date"><strong>${weekday.format(date)}</strong><small>${dateLabel.format(date)}</small></span>
+            ${recipe?`<span class="plan-photo">${artwork(recipe,"plan-emoji",{lazy:true})}</span>`:""}
+          </button>
+          ${recipe?`<a class="plan-recipe" href="${escape(recipeURL(id))}" target="_blank" rel="noopener" draggable="false">
+              ${Forms.escapeDisplayText(recipe.title)}<small>${escape([recipe.meat_type,time].filter(Boolean).join(" · "))}</small></a>`
             : `<select class="plan-empty" aria-label="Choose a recipe for ${label}"><option value="">${id?"Recipe unavailable":"Choose recipe…"}</option></select>`}
           ${id?`<button type="button" class="plan-remove" data-remove="${index}" aria-label="Remove recipe for ${label}" title="Remove recipe">×</button>`:""}
         </li>`;
@@ -470,11 +472,8 @@ const WeekPlanner = (() => {
       find(`[data-day="${to}"] button`).focus({preventScroll:true});
     }
     function shop() {
-      const selections = scheduledMeals(plan,byId);
-      root.innerHTML = `<div class="plan-list-header"><button class="button button-ghost" id="back-to-plan">← Week planner</button>
-        <span>${selections.length} of ${plan.days.length} days included</span></div><div class="shopping-page plan-list"></div>`;
-      find("#back-to-plan").onclick = draw;
-      ShoppingList.showPlanList(find(".plan-list"),plan,selections,toast);
+      root.innerHTML = '<div class="shopping-page plan-list"></div>';
+      ShoppingList.showPlanList(find(".plan-list"),plan,scheduledMeals(plan,byId),toast,draw);
       root.scrollIntoView({block:"start"});
     }
     async function save({copy = false,status = plan.status} = {}) {

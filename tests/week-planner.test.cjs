@@ -82,6 +82,22 @@ test("opening a saved Dinner filter selects Main without making the plan dirty",
   assert.deepEqual(saved.category,["Dinner","Sauce"]);
 });
 
+test("the grip, date and photo swap days while the full recipe text opens the recipe",async () => {
+  const saved = {...planner.newPlan(1),start:"2027-01-11",days:["soup"],version:1};
+  const localStorage = {getItem:()=>JSON.stringify([saved])};
+  const ui = runInNewContext(source+"\nWeekPlanner;",{Intl,structuredClone,localStorage});
+  const {root,nodes} = plannerPage();
+  await ui.mount(root,{collection:"family",favourites:()=>({}),filterSelect:()=>"",onDirty(){},
+    recipes:[{id:"soup",title:"Pea soup",category:"Main",meat_type:"Vegan",cook_time:20}],
+    recipeURL:id=>"#/recipe/"+id,artwork:()=>'<img src="soup.jpg">',formatTime:minutes=>minutes+" min"});
+  const row = nodes.get("#plan-days").innerHTML;
+  const handle = row.match(/<button [^>]*draggable="true"[^>]*>(.*?)<\/button>/s)[1];
+  assert.match(handle,/⠿.*Mon.*11 Jan.*<img src="soup.jpg">/s);
+  const link = row.match(/<a [^>]*href="#\/recipe\/soup"[^>]*>(.*?)<\/a>/s)[1];
+  assert.match(link,/Pea soup<small>Vegan · 20 min<\/small>/);
+  assert.doesNotMatch(link,/plan-photo|plan-date|<img/);
+});
+
 test("planner includes or excludes direct and nested tags, preserving multiword filters", () => {
   const plan = planner.newPlan();
   const recipes = [

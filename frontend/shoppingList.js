@@ -209,6 +209,7 @@ const ShoppingList = (() => {
     const unitSystem = shoppingSystem(state);
     return `<section class="card shopping-list-card" aria-labelledby="shopping-list-heading">
           <div class="shopping-list-heading">
+            ${fixed ? '<button type="button" class="button button-ghost" id="back-to-plan">← Week planner</button>' : ""}
             <div><h2 id="shopping-list-heading" tabindex="-1">${escape(title)}</h2><span class="shopping-progress" aria-live="polite">${progressText(items)}</span></div>
             <div class="shopping-unit-control"><span class="${unitSystem === "metric" ? "is-active" : ""}" aria-hidden="true">Metric</span><button type="button" class="shopping-unit-toggle" id="shopping-unit-toggle" role="switch" aria-label="Use imperial units" aria-checked="${unitSystem === "imperial"}"><span class="shopping-unit-track" aria-hidden="true"><span class="shopping-unit-thumb"></span></span></button><span class="${unitSystem === "imperial" ? "is-active" : ""}" aria-hidden="true">Imperial</span></div>
           </div>
@@ -272,10 +273,10 @@ const ShoppingList = (() => {
       const query = search.value.trim().toLocaleLowerCase();
       const match = Forms.recipeSearch(query);
       const matches = query ? available.filter(recipe => match(recipe,recipe.title)) : [];
-      searchResults.innerHTML = matches.map(recipe => `<li class="shopping-recipe">
-        <strong>${Forms.escapeDisplayText(recipe.title)}</strong>
-        <button type="button" class="button button-ghost shopping-recipe-action" data-shopping-add="${escape(recipe.id)}" aria-label="Add ${Forms.escapeDisplayText(recipe.title)}">Add</button>
-      </li>`).join("");
+      searchResults.innerHTML = matches.map(recipe => {
+        const title = Forms.escapeDisplayText(recipe.title);
+        return `<li><button type="button" class="shopping-search-result" data-shopping-add="${escape(recipe.id)}" aria-label="Add ${title}">${title}</button></li>`;
+      }).join("");
       searchResults.hidden = !matches.length;
       searchStatus.textContent = query ? (matches.length ? `${matches.length} ${matches.length === 1 ? "match" : "matches"}` : "No available recipes match your search.") : "";
     }
@@ -408,7 +409,7 @@ const ShoppingList = (() => {
     return {checklist,refreshProgress,update};
   }
 
-  function showPlanList(page,plan,meals,toast) {
+  function showPlanList(page,plan,meals,toast,backToPlan) {
     const storageKey = `${key}.plan.${plan.id}`;
     let saved;
     try { saved = JSON.parse(localStorage.getItem(storageKey)); }
@@ -428,6 +429,7 @@ const ShoppingList = (() => {
       const showRecipes = page.querySelector("#shopping-show-recipes")?.checked || false;
       const showDays = page.querySelector("#shopping-show-days")?.checked || false;
       page.innerHTML = renderChecklist(state,plan.name || "Plan shopping list",false,true);
+      page.querySelector("#back-to-plan").onclick = backToPlan;
       page.querySelector("#shopping-show-recipes").checked = showRecipes;
       page.querySelector("#shopping-show-days").checked = showDays;
       bindChecklist(page,{toast,onChange:() => {},redraw,read:() => structuredClone(state),write});
