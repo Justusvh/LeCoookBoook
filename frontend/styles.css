@@ -847,6 +847,9 @@ textarea { min-height:96px; padding:12px; resize:vertical; }
 .step-card,.timer-zone,.step-ingredient-panel { min-width:0; padding:clamp(16px,2.4vw,24px); border:1px solid var(--border); border-radius:var(--radius-lg); background:var(--surface); box-shadow:var(--shadow-lg); }
 .step-card { border-top:4px solid var(--primary); }
 .step-card h2 { font-size:clamp(26px,3vw,36px); line-height:1.45; margin-bottom:0; white-space:pre-line; overflow-wrap:anywhere; }
+#cook-step-heading:focus,
+.cooking-overlay button:focus-visible,
+body:has(.cooking-overlay) .help-dialog button:focus-visible { outline:none; }
 .prep-step .step-card h2 { margin-bottom:20px; }
 .prep-step .advance-prep-notice { margin:0 0 20px; }
 .cook-section-title { margin:0 0 12px; font-size:20px; font-weight:700; overflow-wrap:anywhere; }
@@ -901,10 +904,13 @@ textarea { min-height:96px; padding:12px; resize:vertical; }
 .cook-timer-row .timer-zone,.cook-timer-open { display:none; }
 .cook-timer-row .button { padding-inline:8px; }
 .cook-timer-return { flex:1; min-width:0; justify-content:space-between; }
+.cook-timers > #cook-resume { grid-column:1 / -1; width:min(100%,760px); margin-inline:auto; }
+#cook-resume { text-align:left; }
+#cook-resume strong { color:var(--cook-ingredient-color); }
 .cook-timer-value { flex-shrink:0; color:var(--time-color); font-variant-numeric:tabular-nums; }
 .cook-timer-name,.cook-step-jump span { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .cooking-footer { --primary-foreground:#1C1917; flex-shrink:0; min-height:88px; border-top:1px solid var(--border); background:var(--surface); display:grid; grid-template-columns:1fr 1fr; gap:16px; padding:12px 24px; }
-.cooking-footer:has(#cook-ahead),.cooking-footer:has(#cook-resume) { grid-template-columns:repeat(3,minmax(0,1fr)); }
+.cooking-footer:has(#cook-ahead) { grid-template-columns:repeat(3,minmax(0,1fr)); }
 .cooking-footer .button { height:64px; }
 .cooking-footer .button-primary,.cook-confirm-actions .button-primary { color:var(--primary-foreground); }
 .cooking-footer .cook-step-jump { grid-column:1 / -1; height:auto; min-width:0; padding-inline:12px; justify-content:flex-start; }

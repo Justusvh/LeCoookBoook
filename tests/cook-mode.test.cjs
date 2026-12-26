@@ -71,7 +71,7 @@ function cooking(durations=[5,2,0],options={}) {
     click:id=>element(id).click(),
     key(key,options={}) {
       let prevented=false;
-      documentEvents.get("keydown")?.({key,preventDefault(){prevented=true;},...options});
+      documentEvents.get("keydown")?.({key,target:elements.get("cook-step-heading"),preventDefault(){prevented=true;},...options});
       return prevented;
     },
     text:()=>element("timer-text").textContent,
@@ -779,6 +779,55 @@ test("arrow keys navigate from prep to Finish and leave browser shortcuts alone"
   assert.equal(session.documentEvents.has("keydown"),false);
 });
 
+test("Space toggles only the current step timer and respects focused controls and dialogs",()=>{
+  const session=cooking([2,0]);
+  assert.equal(session.key(" "),false);
+  session.key("ArrowRight");
+  assert.equal(session.element("timer-toggle").getAttribute("aria-keyshortcuts"),"Space");
+  for(const options of [{ctrlKey:true},{metaKey:true},{shiftKey:true},{altKey:true},
+    {defaultPrevented:true},{isComposing:true},{target:session.element("timer-plus")},
+    {target:session.element("cook-next")},{target:{isContentEditable:true}}]) {
+    assert.equal(session.key(" ",options),false);
+  }
+  assert.equal(session.intervals.size,0);
+  assert.equal(session.key(" "),true);
+  assert.equal(session.key(" ",{repeat:true}),true);
+  session.tick(3);
+  assert.equal(session.text(),"01:57");
+  session.key(" ");
+  session.tick(5);
+  assert.equal(session.text(),"01:57");
+  session.key(" ");
+  session.click("cook-close");
+  assert.equal(session.element("cook-confirm").open,true);
+  assert.equal(session.key(" "),false);
+  session.key("ArrowLeft");
+  session.key("ArrowRight");
+  assert.equal(session.key(" "),false);
+  session.tick();
+  assert.equal(session.element("background-1-timer-text").textContent,"01:56");
+});
+
+test("Look ahead can be repeated from prep or an untimed step with Resume above the preview",()=>{
+  const session=cooking([0,2,3,4]);
+  for(const start of [0,1]) {
+    session.click("cook-ahead");
+    for(let index=start+1;index<=4;index++) {
+      assert.match(session.html,new RegExp(`Preview · Step ${index}\\b`));
+      assert.equal(session.element("cook-timers").hidden,false);
+      assert.match(session.html,/id="cook-resume"[\s\S]*<strong>Resume<\/strong>[\s\S]*id="cook-step-heading"/);
+      assert.equal(session.element("cook-next").textContent,"Look ahead →");
+      assert.equal(session.element("cook-next").disabled,index===4);
+      session.click("cook-next");
+    }
+    session.click("cook-resume");
+    assert.match(session.html,start?/Step 1 of 4/:/Prepare ingredients/);
+    assert.equal(session.element("cook-timers").hidden,true);
+    assert.deepEqual(session.history(),[]);
+    session.click("cook-next");
+  }
+});
+
 test("a written-order timer can ring during a preview without advancing or recording the recipe",()=>{
   const session=cooking([1,2]);
   session.click("cook-next");
@@ -790,7 +839,7 @@ test("a written-order timer can ring during a preview without advancing or recor
   session.tick(60);
   assert.match(session.element("cook-due-text").textContent,/Check step 1/);
   session.click("cook-silence");
-  session.click("cook-timer-return-1");
+  session.click("cook-resume");
   assert.equal(session.text(),"00:00");
   assert.equal(session.element("timer-alarm-stop").hidden,true);
   assert.deepEqual(session.history(),[]);
@@ -851,8 +900,10 @@ test("Meanwhile background controls adjust only the selected countdown",()=>{
 test("looking ahead during Meanwhile previews pending steps without completing either active step",()=>{
   const session=pastaSession();
   session.click("cook-meanwhile");
-  session.click("timer-toggle");
+  assert.equal(session.key(" "),true);
   session.click("cook-ahead");
+  assert.equal(session.key(" "),false);
+  assert.match(session.html,/id="cook-resume"[\s\S]*Step 4 · Fry the onions[\s\S]*id="cook-timer-return-2"/);
   assert.match(session.html,/Preview · Step 3/);
   assert.match(session.html,/<h2[^>]+>Check and drain/);
   assert.doesNotMatch(session.html,/id="timer-toggle"/);
@@ -871,7 +922,7 @@ test("looking ahead during Meanwhile previews pending steps without completing e
   session.click("cook-ahead");
   session.returnAfter(115);
   assert.match(session.element("cook-due-text").textContent,/Check step 4/);
-  session.click("cook-timer-return-4");
+  session.click("cook-resume");
   session.click("cook-next");
   assert.equal(session.text(),"08:00");
   session.click("cook-ahead");

@@ -219,7 +219,7 @@ const CookMode = (() => {
   function timerZone(index) {
     const prefix=timerPrefix(index);
     return `<section class="timer-zone" aria-label="Coooking timer for step ${index}">
-      <button type="button" class="timer-circle" id="${prefix}timer-toggle" aria-label="Start timer" aria-describedby="${prefix}timer-text" aria-pressed="false"><span class="timer-text" id="${prefix}timer-text"></span><span class="timer-action" id="${prefix}timer-action">Start</span></button>
+      <button type="button" class="timer-circle" id="${prefix}timer-toggle" ${prefix?"":'aria-keyshortcuts="Space"'} aria-label="Start timer" aria-describedby="${prefix}timer-text" aria-pressed="false"><span class="timer-text" id="${prefix}timer-text"></span><span class="timer-action" id="${prefix}timer-action">Start</span></button>
       <div class="timer-controls">
         <button type="button" id="${prefix}timer-minus" aria-label="Subtract one minute">−1 min</button>
         <button type="button" id="${prefix}timer-plus" aria-label="Add one minute">+1 min</button>
@@ -230,21 +230,29 @@ const CookMode = (() => {
         <button type="button" class="button button-ghost timer-alarm-stop" id="timer-alarm-stop" hidden>Stop alarm</button>`:""}
     </section>`;
   }
+  function timerRow(index) {
+    const resume=index===state.index;
+    const timed=state.timers.has(index);
+    const label=index===0?"Prepare ingredients":stepLabel(index);
+    const button=`<button type="button" class="button button-ghost cook-timer-return" id="${resume?"cook-resume":`cook-timer-return-${index}`}">
+      <span class="cook-timer-name">${resume?"<strong>Resume</strong> ":""}${Forms.escapeHtml(label)}</span>
+      ${timed?`<span class="cook-timer-value" id="cook-timer-value-${index}"></span>`:""}
+      ${resume?"":'<span class="cook-timer-open">Open →</span>'}
+    </button>`;
+    if(!timed) return button;
+    return `<div class="cook-timer-row" id="cook-timer-row-${index}" hidden>
+      ${button}
+      ${timerZone(index)}
+    </div>`;
+  }
   function timerTray() {
     return `<section class="cook-timers" id="cook-timers" aria-label="Coooking timers" hidden>
       <div class="cook-due" id="cook-due" hidden>
         <strong id="cook-due-text"></strong>
         <button type="button" class="button button-ghost" id="cook-silence">Silence</button>
       </div>
-      ${[...state.timers.keys()].filter(backgroundTimer).map(index=>`
-        <div class="cook-timer-row" id="cook-timer-row-${index}" hidden>
-          <button type="button" class="button button-ghost cook-timer-return" id="cook-timer-return-${index}">
-            <span class="cook-timer-name">${Forms.escapeHtml(stepLabel(index))}</span>
-            <span class="cook-timer-value" id="cook-timer-value-${index}"></span>
-            <span class="cook-timer-open">Open →</span>
-          </button>
-          ${timerZone(index)}
-        </div>`).join("")}
+      ${state.preview?timerRow(state.index):""}
+      ${[...state.timers.keys()].filter(index=>index!==state.index).map(timerRow).join("")}
     </section>
     <p class="sr-only" id="cook-timer-announcement" role="status"></p>`;
   }
@@ -372,10 +380,9 @@ const CookMode = (() => {
             <p class="cook-window-note" id="cook-window-note" hidden></p>
             <button type="button" class="button button-ghost cook-step-jump" id="cook-return" hidden></button>`:""}
           <button class="button button-ghost" id="cook-back" aria-keyshortcuts="ArrowLeft ArrowUp">← Back</button>
-          ${state.preview?'<button class="button button-primary" id="cook-resume">Resume</button>':
-            upcoming.length?'<button class="button button-ghost" id="cook-ahead">Look ahead</button>':""}
+          ${!state.preview&&upcoming.length?'<button class="button button-ghost" id="cook-ahead">Look ahead</button>':""}
           <button class="button ${state.preview?"button-ghost":"button-primary"}" id="cook-next" aria-keyshortcuts="ArrowRight ArrowDown"
-            ${state.preview&&previewPosition===upcoming.length-1?"disabled":""}>${state.preview?"Next →":nextLabel()}</button>
+            ${state.preview&&previewPosition===upcoming.length-1?"disabled":""}>${state.preview?"Look ahead →":nextLabel()}</button>
         </footer>
         <dialog class="cook-confirm-dialog" id="cook-confirm" aria-labelledby="cook-confirm-title" aria-describedby="cook-confirm-message">
           <h2 id="cook-confirm-title"></h2>
@@ -517,14 +524,24 @@ const CookMode = (() => {
   function navigate(event) {
     const forward=event.key==="ArrowRight"||event.key==="ArrowDown";
     const backward=event.key==="ArrowLeft"||event.key==="ArrowUp";
-    if(!forward&&!backward||event.defaultPrevented||event.isComposing||
+    const space=event.key===" ";
+    if(!forward&&!backward&&!space||event.defaultPrevented||event.isComposing||
       event.altKey||event.ctrlKey||event.metaKey||event.shiftKey) return;
     if(document.getElementById("help-dialog")?.open||event.target?.isContentEditable||
       event.target?.matches?.("input:not([type=checkbox]),textarea,select")) return;
+    const confirming=document.getElementById("cook-confirm").open;
+    if(space) {
+      // Leave Space to the focused control when the cook has tabbed away from the instructions.
+      if(confirming||(event.target!==document.body&&event.target!==document.getElementById("cook-step-heading"))) return;
+      const timer=document.getElementById("timer-toggle");
+      if(!timer) return;
+      event.preventDefault();
+      if(!event.repeat) timer.click();
+      return;
+    }
     event.preventDefault();
     // A held arrow must never accept a confirmation or skip multiple steps.
     if(event.repeat) return;
-    const confirming=document.getElementById("cook-confirm").open;
     const action=confirming?(forward?"cook-confirm-action":"cook-confirm-cancel"):(forward?"cook-next":"cook-back");
     document.getElementById(action).click();
   }
@@ -617,7 +634,7 @@ const CookMode = (() => {
       setText(document.getElementById(`cook-timer-value-${index}`),label);
     }
     const tray=document.getElementById("cook-timers");
-    tray.hidden=activeTimers===0&&!due.length;
+    tray.hidden=!state.preview&&activeTimers===0&&!due.length;
     tray.classList.toggle("multiple",activeTimers>1);
 
     if(state.plan&&!state.preview) updateScheduledControls(now,other);
