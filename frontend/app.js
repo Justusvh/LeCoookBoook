@@ -1695,10 +1695,12 @@ const App = (() => {
           <p>Check off items as you shop. Use <strong>Show relevant recipe</strong> to see which recipes use each ingredient. Choose <strong>Copy list</strong> for unchecked items or <strong>Print</strong> for a paper list.</p>`);
       case "cooking":
         return helpCard("Coooking mode",`<p>Check off prep tasks, then choose <strong>Next</strong> to begin coooking. Each step shows its ingredients when they’re linked to the instructions.</p>
+          <p>Use <strong>→</strong> or <strong>↓</strong> to go forward and <strong>←</strong> or <strong>↑</strong> to go back. When a confirmation opens, press forward again to confirm or back to cancel.</p>
+          <p>Choose <strong>Look ahead</strong> to preview upcoming steps while your timers keep running. Use <strong>Back</strong> to retrace your steps or <strong>Resume</strong> to return straight to your task.</p>
           <p>On a timed step, tap the timer to start or pause it. Adjust the countdown with the minute and second buttons.</p>
           <p>For a long wait near the start, <strong>Start early</strong> lets you save some chopping for later. Check off the ingredients needed first, then follow the setup steps.</p>
           <p>Choose <strong>Start timer &amp; work ahead</strong> to work on the suggested step while the countdown runs. If you start the timer separately, look for <strong>Meanwhile</strong>. Choose <strong>Do later</strong> before starting the second timer to put the task back in its usual place. You can always follow the steps in order.</p>
-          <p>Tap the timer above your task to check the food. <strong>Silence</strong> quiets the sound and keeps finished timers visible. Mark the wait complete and follow any immediate check. Your unfinished task will still be there.</p>
+          <p>Select the step name above your task to return to it. On a phone, you can also pause or adjust its timer right there. <strong>Silence</strong> quiets the sound and keeps finished timers visible. Mark the wait complete and follow any immediate check. Your unfinished task will still be there.</p>
           <p>Use <strong>Screen awake</strong> to keep the screen on when supported.</p>
           <p>Choose <strong>Finish</strong> at the end to record the recipe in coooking history on this device.</p>`);
       case "settings": {

@@ -10,8 +10,9 @@ You can browse recipes, plan your shopping, and cook along without signing in.
 
 - **Find a recipe.** Browse **Family favourites** for the approved collection and **Experimental** for recipes awaiting approval. Tap the heart on any recipe to save it to **Favourites**. Search and filters work in each tab.
 - **Plan portions and shop.** Adjust the servings on a recipe, then select **Add to shopping list** to use those amounts. The list combines ingredients from multiple recipes into one checklist you can copy or print.
-- **Cook step by step.** Select **Start coooking** to see what to prep, then follow the instructions with the ingredients and timers for each step.
-- **Work ahead.** On a hands-off step, **Start timer & work ahead** opens an independent task and keeps the countdown visible. If the timer is already running, choose **Meanwhile**. Tap the countdown to return for a check. **Silence** quiets the alarm without completing either step.
+- **Cook step by step.** Select **Start coooking** to see what to prep, then follow the instructions with the ingredients and timers for each step. Press → or ↓ to advance or confirm, and ← or ↑ to go back or cancel.
+- **Look ahead.** Preview upcoming instructions while your timers keep running. Choose **Resume** to return to your current step.
+- **Work ahead.** On a hands-off step, **Start timer & work ahead** opens an independent task and keeps the countdown visible. If the timer is already running, choose **Meanwhile**. Tap the step name to return for a check. On phones, you can pause or adjust the background timer at the top. **Silence** quiets the alarm without completing either step.
 
 In **Settings → Your preferences**, choose your default servings, units, and appearance. Sign in with Google to sync your preferences and favourites across devices. Your shopping list and cooking history stay in your browser.
 
