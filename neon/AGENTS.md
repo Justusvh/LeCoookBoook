@@ -16,4 +16,4 @@ Coordinate API changes with [cookbookConnection.js](../frontend/cookbookConnecti
 
 The public catalog revision, recipe display version, and recipe content version serve different purposes. A rating changes the public view while keeping an editor's content version valid. Recipe writes use a save ID and receipt so a retry can confirm the original write. Preserve those contracts across recipe, photo, and catalog changes.
 
-Use the [Neon tests](../tests/AGENTS.md) for route, store, photo, and export behavior. Use a separate Neon branch for live acceptance and keep database credentials and owner exports in private storage.
+The [Neon tests](../tests/AGENTS.md) cover route, store, photo, and export behavior. Reserve tests and acceptance checks for [finalisation or deployment](../AGENTS.md#when-to-test). Use a separate Neon branch for live acceptance and keep database credentials and owner exports in private storage.

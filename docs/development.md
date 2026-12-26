@@ -14,18 +14,20 @@ Run `node scripts/preview.mjs` to start the same launcher directly.
 
 Open the [local cookbook](http://127.0.0.1:8000/) or [shopping list](http://127.0.0.1:8000/#/shopping-list). The launcher builds a fresh Pages snapshot and serves the current backend. Recipe saves and preference changes use `cookbook-staging`. Stop with Ctrl+C, rerun the command, and reload the tab to pick up subsequent edits. [Neon staging](neon.md#stage-and-preview) · [Contributor sign-in](neon.md#contributor-sign-in)
 
-Run the regression tests from the repository root with Node.js 22 or newer.
+The bottom-left badge shows the release version, such as `v0.2.01`. Hover for build details or select the published badge to open its commit.
+
+A connected cookbook administrator can use **Settings → Developer → Dev: Refresh app** to reload the latest app page, scripts, styles, and loaded local assets on the current route. It preserves authorization and saved data. If a refresh fails, the current page shows an error and allows a retry.
+
+### Regression tests
+
+During iteration, edit tests alongside the code and leave them unrun. Reserve automated tests and manual checks for [finalisation or deployment](../AGENTS.md#when-to-test). For app changes, run the full suite from the repository root with Node.js 22 or newer.
 
 ```sh
 npm ci
 npm test
 ```
 
-GitHub Actions runs the same commands. The suite includes the Neon store SQL tests, which use the pinned PGlite package and an embedded Postgres database. Run `node --test tests/neon-store.test.mjs` to check just the store. [Test coverage by area](../tests/AGENTS.md)
-
-The bottom-left badge shows the release version, such as `v0.2.01`. Hover for build details or select the published badge to open its commit.
-
-A connected cookbook administrator can use **Settings → Developer → Dev: Refresh app** to reload the latest app page, scripts, styles, and loaded local assets on the current route. It preserves authorization and saved data. If a refresh fails, the current page shows an error and allows a retry.
+GitHub Actions runs the same commands. The suite includes the Neon store SQL tests, which use the pinned PGlite package and an embedded Postgres database. [Test coverage by area](../tests/AGENTS.md)
 
 ## Deploy to GitHub Pages
 
@@ -77,7 +79,7 @@ The details below describe behavior to preserve when changing the app. Signed-in
 - New recipes start unrated. Recipe cards and the recipe detail show your saved rating when you have one. Otherwise, they show the average rounded to the nearest half star, followed by the rating count in parentheses when available. The Rating filter and **Highest rated** sort use the score shown on each card. Highest rated sorts within each category. Contributors and administrators can rate any shared recipe and change their score without increasing the count. Device-only ratings stay in the browser. Arrow keys, Home, and End also select a rating. Failed saves restore the previous score.
 - **Save Recipe** and **Import recipe** open the submitted recipe while it saves in the background. Choose **Add another recipe** to start a fresh entry using the same method. The recipe browser shows pending drafts and drafts that need attention. **Edit draft** recovers submitted changes and photos after a failed save. If a form has newer edits, it stays open so those edits can be saved separately.
 - Manual and AI-imported recipes start as **Experimental** when added. On a shared recipe page, administrators can choose **Approve recipe** to move it to **Family favourites** or **Mark experimental** to send it back. Ordinary edits preserve the recipe's approval status.
-- For a recipe field or photo change, verify the editor or import, save and reload, signed-out recipe details, and cooking mode as applicable. In Neon, try a stale edit from a second tab and an interrupted save to check version conflicts and save confirmation. [Neon save and catalog behavior](neon.md#where-work-happens)
+- When finalising or deploying recipe field or photo changes, verify the editor or import, save and reload, signed-out recipe details, and cooking mode as applicable. In Neon staging, try a stale edit from a second tab and an interrupted save to check version conflicts and save confirmation. [Neon save and catalog behavior](neon.md#where-work-happens)
 
 ### Measurements, shopping, and cooking
 

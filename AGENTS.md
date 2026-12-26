@@ -28,6 +28,10 @@ Read the `AGENTS.md` in the folder you are working in and any nested guides alon
 
 Git ignores the generated `_site/` build, installed `node_modules/`, and local environment and deployment files. The [staging script](scripts/stage-pages.cjs) lists exactly what Pages publishes.
 
+## When to test
+
+Run tests only when the user requests `finalise` (`finalize`), `deploy`, or both. During iteration, review the changes and update test coverage as needed. Defer full suites, individual tests, manual browser checks, and smoke tests until the [finish workflow](#finish-a-task). A local preview request opens the app for the user without starting a test pass.
+
 ## Local preview
 
 For `local preview` requests, run `node scripts/preview.mjs` from this worktree and open [the local cookbook](http://127.0.0.1:8000/). `npm run preview` starts the same launcher. It stages the current frontend and runs the current Neon backend against `cookbook-staging`. Restart it after editing to pick up the latest files. [Preview setup](docs/neon.md#stage-and-preview)
@@ -48,7 +52,7 @@ Use the [Neon public catalog API](docs/neon.md#verify-the-live-neon-cookbook) fo
 
 ### Git
 
-1. Inspect the worktree, staged changes, and branch. Fetch the intended upstream, check for divergence, and review the outgoing commits. Review and stage all updates intended for delivery. Run `git diff --check` and `git diff --cached --check`. For app changes, run `node --test` with Node.js 22 or newer.
+1. Inspect the worktree, staged changes, and branch. Fetch the intended upstream, check for divergence, and review the outgoing commits. Review and stage all updates intended for delivery. Run `git diff --check` and `git diff --cached --check`. For app changes, run the [full regression suite](docs/development.md#regression-tests) with `node --test` on Node.js 22 or newer.
 2. Commit any remaining intended changes. Reconcile divergence while preserving both sides' work, then review and check the result. Push to the intended upstream. For an explicit deploy, complete any prerequisite service rollout below before landing the updates on `origin/main` through the repository's normal delivery path. Use normal pushes and preserve unrelated edits, stashes, history, and other worktrees.
 3. Refresh the upstream with `git fetch --prune <remote>` and verify it contains the intended commits. For finalisation, confirm the task worktree is clean and its delivery branch has no unpublished commits. Remove disposable worktrees and branches created for this task once they are clean, unused, and their work is safely on the remote. Preserve anything whose ownership or publication is unclear.
 

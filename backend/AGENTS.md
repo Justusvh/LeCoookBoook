@@ -12,6 +12,6 @@ This folder contains the previous managed Node service for Google Drive. Its sig
 | [authorize-storage.mjs](authorize-storage.mjs) | Local operator command to obtain the storage refresh token |
 | [preferences.mjs](preferences.mjs) | Private account preferences persisted on the managed Drive host |
 
-Check changes to the shared sign-in helpers against the [auth tests](../tests/backend-auth.test.mjs) and [Neon API tests](../tests/neon-handler.test.mjs). Neon stores its own sessions and resolves roles in [neon/auth.mjs](../neon/auth.mjs).
+The [auth tests](../tests/backend-auth.test.mjs) and [Neon API tests](../tests/neon-handler.test.mjs) cover the shared sign-in helpers. Run them only when [finalising or deploying](../AGENTS.md#when-to-test). Neon stores its own sessions and resolves roles in [neon/auth.mjs](../neon/auth.mjs).
 
 For managed Drive hosting, use the preserved Drive revision, the [configuration guide](../docs/google-auth-drive.md#backend-deployment-and-cutover), and the [deployment files](../deploy/AGENTS.md). The [Apps Script web app](../apps-script/AGENTS.md) has its own runtime and deployment.
