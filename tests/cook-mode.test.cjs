@@ -10,7 +10,7 @@ const dependencies=["inventory.js","recipeUnits.js","recipeSchedule.js","forms.j
 function cooking(durations=[5,2,0],options={}) {
   const elements=new Map(),rendered=new Set(),intervals=new Map();
   const storage=new Map([["lecoookboook.settings.v1",JSON.stringify(options.settings||{})]]);
-  const documentEvents=new Map(),confirmations=[],toasts=[];
+  const documentEvents=new Map(),toasts=[];
   let intervalId=0,exits=0,markup="",now=1000;
   function node(tagName="div",attributes={},text="") {
     const listeners=new Map(),classes=new Set();
@@ -25,7 +25,10 @@ function cooking(durations=[5,2,0],options={}) {
         listeners.get(type).push(listener);
       },
       fire(type,event={}) {for(const listener of listeners.get(type)||[]) listener({target:this,...event});},
-      click(){if(!this.disabled&&!this.hidden) this.fire("click");},
+      click(){if(!this.disabled&&!this.hidden) {this.fire("click");this.onclick?.();}},
+      open:false,
+      showModal(){assert.equal(this.tagName,"DIALOG");this.open=true;},
+      close(){this.open=false;},
       remove(){for(const id of rendered) elements.delete(id);rendered.clear();}
     };
   }
@@ -52,7 +55,6 @@ function cooking(durations=[5,2,0],options={}) {
     Date:class extends Date {static now(){return now;}},
     AudioContext:options.AudioContext,
     App:{toast:message=>toasts.push(message)},
-    confirm(message){confirmations.push(message);return options.confirm?.(message)??true;},
     localStorage:{getItem:key=>storage.get(key)??null,setItem:(key,value)=>storage.set(key,value)},
     setInterval(callback,delay){assert.equal(delay,1000);intervals.set(++intervalId,callback);return intervalId;},
     clearInterval:id=>intervals.delete(id)
@@ -61,7 +63,7 @@ function cooking(durations=[5,2,0],options={}) {
   api.open(recipe,()=>{exits++;});
   function element(id){const value=elements.get(id);assert.ok(value,`Expected #${id} to be rendered`);return value;}
   return {
-    api,recipe,intervals,element,confirmations,documentEvents,toasts,
+    api,recipe,intervals,element,documentEvents,toasts,
     get html(){return markup;},
     history:()=>Array.from(Inventory.getCookedHistory()),
     reopen:nextRecipe=>api.open(nextRecipe,()=>{exits++;}),
@@ -809,11 +811,11 @@ test("an overrun leaves the cook in control and puts an urgent untimed follow-up
   session.tick(50);
   session.click("cook-next");
   assert.match(session.html,/<h2[^>]+>Toss the onions and pasta/);
-  assert.deepEqual(session.confirmations,[]);
+  assert.equal(session.element("cook-confirm").open,false);
 });
 
 test("a short remaining window hides Meanwhile and still allows doing the recipe in written order",()=>{
-  const session=pastaSession({confirm:()=>false});
+  const session=pastaSession();
   session.click("timer-toggle");
   session.returnAfter(359);
   assert.equal(session.element("cook-meanwhile").hidden,false);
@@ -821,15 +823,48 @@ test("a short remaining window hides Meanwhile and still allows doing the recipe
   assert.equal(session.element("cook-meanwhile").hidden,true);
   assert.match(session.element("cook-window-note").textContent,/4 min.*step 4/);
   session.click("cook-next");
-  assert.deepEqual(session.confirmations,["Complete this step and stop its timer?"]);
+  assert.equal(session.element("cook-confirm").open,true);
+  assert.equal(session.element("cook-confirm-title").textContent,"Complete step 2?");
+  session.tick();
+  assert.equal(session.text(),"03:58");
+  session.click("cook-confirm-cancel");
+  assert.equal(session.element("cook-confirm").open,false);
   assert.match(session.html,/<h2[^>]+>Boil the pasta/);
-  session.returnAfter(239);
+  session.returnAfter(238);
   session.click("cook-next");
   assert.match(session.html,/<h2[^>]+>Check and drain the pasta/);
   session.click("cook-next");
   assert.match(session.html,/<h2[^>]+>Fry the onions/);
   session.click("cook-next");
   assert.match(session.html,/<h2[^>]+>Toss the onions and pasta/);
+});
+
+test("confirming early completion stops only the current timer",()=>{
+  const session=pastaSession();
+  session.click("cook-meanwhile");
+  session.click("timer-toggle");
+  session.click("cook-next");
+  assert.equal(session.element("cook-confirm").open,true);
+  assert.equal(session.element("cook-confirm-title").textContent,"Complete step 4?");
+  session.tick(5);
+  session.click("cook-confirm-action");
+  assert.match(session.html,/<h2[^>]+>Boil the pasta/);
+  assert.equal(session.text(),"09:55");
+  assert.doesNotMatch(session.html,/id="cook-timer-row-4"/);
+  assert.deepEqual(session.history(),[]);
+});
+
+test("an alarm dismisses pending confirmation without completing the step",()=>{
+  const session=pastaSession();
+  session.click("timer-toggle");
+  session.click("cook-next");
+  assert.equal(session.element("cook-confirm").open,true);
+  session.returnAfter(600);
+  assert.equal(session.element("cook-confirm").open,false);
+  assert.equal(session.element("cook-silence").hidden,false);
+  assert.match(session.html,/<h2[^>]+>Boil the pasta/);
+  session.click("cook-next");
+  assert.match(session.html,/<h2[^>]+>Check and drain the pasta/);
 });
 
 test("a side step is withheld until its prepared component is ready",()=>{
@@ -878,7 +913,7 @@ test("both expiries share an alarm and remain visible after one tap silences the
 });
 
 test("reviewing prep preserves the timers and leaving with running timers is explicit",()=>{
-  const session=pastaSession({confirm:()=>false});
+  const session=pastaSession();
   session.click("timer-toggle");
   session.click("cook-meanwhile");
   session.click("timer-toggle");
@@ -887,11 +922,15 @@ test("reviewing prep preserves the timers and leaving with running timers is exp
   assert.match(session.html,/Prepare ingredients/);
   assert.equal(session.element("cook-timers").hidden,false);
   session.click("cook-close");
-  assert.deepEqual(session.confirmations,["Exit coooking and stop the active timers?"]);
+  assert.equal(session.element("cook-confirm").open,true);
+  assert.equal(session.element("cook-confirm-title").textContent,"Exit coooking?");
+  session.click("cook-confirm-cancel");
   assert.equal(session.exits,0);
   session.click("cook-next");
   assert.match(session.html,/<h2[^>]+>Fry the onions/);
-  session.api.close();
+  session.click("cook-close");
+  session.click("cook-confirm-action");
+  assert.equal(session.exits,1);
   assert.equal(session.intervals.size,0);
   assert.equal(session.documentEvents.size,0);
 });

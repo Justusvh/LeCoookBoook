@@ -347,6 +347,14 @@ const CookMode = (() => {
             <button type="button" class="button button-ghost cook-step-jump" id="cook-return" hidden></button>`:""}
           <button class="button button-ghost" id="cook-back">← Back</button><button class="button button-primary" id="cook-next">${nextLabel()}</button>
         </footer>
+        ${state.plan?`<dialog class="cook-confirm-dialog" id="cook-confirm" aria-labelledby="cook-confirm-title" aria-describedby="cook-confirm-message">
+          <h2 id="cook-confirm-title"></h2>
+          <p id="cook-confirm-message"></p>
+          <div class="cook-confirm-actions">
+            <button type="button" class="button button-ghost" id="cook-confirm-cancel" autofocus>Cancel</button>
+            <button type="button" class="button button-primary" id="cook-confirm-action"></button>
+          </div>
+        </dialog>`:""}
       </div>`);
     bind();
     updateEarlyStart();
@@ -387,11 +395,33 @@ const CookMode = (() => {
     }
     return side;
   }
+  function confirmTimerStop(title,message,label,onConfirm) {
+    const dialog=document.getElementById("cook-confirm");
+    const action=document.getElementById("cook-confirm-action");
+    document.getElementById("cook-confirm-title").textContent=title;
+    document.getElementById("cook-confirm-message").textContent=message;
+    action.textContent=label;
+    action.onclick=()=>{
+      dialog.close();
+      onConfirm();
+    };
+    dialog.showModal();
+  }
+  function nextStep() {
+    if(!state.plan) {
+      if(state.index===state.steps.length) finish();
+      else goToStep(state.index+1);
+      return;
+    }
+    const timer=state.timers.get(state.index);
+    if(!isReviewing()&&timer&&timer.startedAt!==null&&secondsLeft(timer)>0) {
+      confirmTimerStop(`Complete step ${state.index}?`,"This will stop the timer early.","Complete step",advanceSchedule);
+      return;
+    }
+    advanceSchedule();
+  }
   function advanceSchedule() {
     if(!isReviewing()) {
-      const timer=state.timers.get(state.index);
-      if(timer&&timer.startedAt!==null&&secondsLeft(timer)>0&&
-        !confirm("Complete this step and stop its timer?")) return;
       if(state.index===remainingPrep) state.deferred=null;
       else state.completed.add(state.index);
       state.timers.delete(state.index);
@@ -453,11 +483,7 @@ const CookMode = (() => {
       else requestWakeLock(state);
     });
     document.getElementById("cook-back").addEventListener("click",back);
-    document.getElementById("cook-next").addEventListener("click",()=>{
-      if(state.plan) advanceSchedule();
-      else if(state.index===state.steps.length) finish();
-      else goToStep(state.index+1);
-    });
+    document.getElementById("cook-next").addEventListener("click",nextStep);
     document.getElementById("cook-early")?.addEventListener("click",startEarly);
     document.getElementById("cook-meanwhile")?.addEventListener("click",meanwhile);
     document.getElementById("cook-return")?.addEventListener("click",()=>{
@@ -465,6 +491,7 @@ const CookMode = (() => {
       if(index) resumeStep(index);
     });
     if(state.plan) {
+      document.getElementById("cook-confirm-cancel").addEventListener("click",()=>document.getElementById("cook-confirm").close());
       document.getElementById("cook-silence").addEventListener("click",()=>{
         for(const timer of state.timers.values()) timer.alert=false;
         updateTimers();
@@ -583,6 +610,8 @@ const CookMode = (() => {
       updateScheduledControls(now);
       const announcement=document.getElementById("cook-timer-announcement");
       if(expired.length) {
+        // Make the alarm controls available if a timer rings during confirmation.
+        document.getElementById("cook-confirm").close();
         setText(announcement,expired.map(index=>`Timer finished for step ${index}.`).join(" "));
       } else if(!alert) setText(announcement,"");
     }
@@ -672,8 +701,13 @@ const CookMode = (() => {
     if(session.fullscreen&&document.fullscreenElement) document.exitFullscreen().catch(()=>{});
   }
   function leave() {
-    if(state.plan&&[...state.timers.values()].some(timer=>timer.startedAt!==null||timer.alert)&&
-      !confirm("Exit coooking and stop the active timers?")) return;
+    if(state.plan&&[...state.timers.values()].some(timer=>timer.startedAt!==null||timer.alert)) {
+      confirmTimerStop("Exit coooking?","This will stop all active timers.","Exit",exitCooking);
+      return;
+    }
+    exitCooking();
+  }
+  function exitCooking() {
     const onExit=state.onExit;
     close();
     onExit();
