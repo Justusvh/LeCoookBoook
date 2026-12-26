@@ -965,7 +965,7 @@ test("Meanwhile leaves the pasta timer running while onions cook and assembly wa
   assert.match(session.html,/Toss the onions and pasta/);
   session.click("cook-next");
   assert.deepEqual(session.history(),["pasta"]);
-  assert.deepEqual(session.toasts,["Recipe marked as cooked!"]);
+  assert.deepEqual(session.toasts,["That’s a wrap! Recipe marked as cooked."]);
   assert.equal(session.exits,1);
 });
 

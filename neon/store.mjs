@@ -242,7 +242,7 @@ function requirePlanCollection(collection) {
   }
 }
 
-function validatedPlan({name, start, days, source, meat, category, ingredients, status, id, version}, draft = false) {
+function validatedPlan({name, start, days, source, maxCookMinutes, meat, category, ingredients, status, id, version}, draft = false) {
   const validOptions = (values, options) => textList(values) && values.length <= options.length &&
     values.every(value => options.includes(value)) && new Set(values).size === values.length;
   if (!uuid(id) || !Number.isSafeInteger(version) || version < 0 ||
@@ -251,11 +251,14 @@ function validatedPlan({name, start, days, source, meat, category, ingredients, 
       new Date(start).toISOString().slice(0, 10) !== start ||
       !Array.isArray(days) || !days.length || days.length > 90 || !days.every(day => day === null || validId(day)) ||
       !["all", "favourites"].includes(source) || !["active", "completed", "old"].includes(status) ||
+      (maxCookMinutes !== undefined && (!Number.isSafeInteger(maxCookMinutes) || maxCookMinutes < 1)) ||
       !validOptions(meat, CookbookSettings.meatTypes) || !validOptions(category, CookbookSettings.categories()) ||
       !text(ingredients) || ingredients.length > 500) {
     throw failure(400, "invalidPlan", "Check the plan name, start date, days and filters.");
   }
-  return {name:draft ? name : name.trim(), start, days, source, meat, category, ingredients, status};
+  const plan = {name:draft ? name : name.trim(), start, days, source, meat, category, ingredients, status};
+  if (maxCookMinutes !== undefined) plan.maxCookMinutes = maxCookMinutes;
+  return plan;
 }
 
 function requirePlanningSlot(actor, collection, slot) {

@@ -8,7 +8,7 @@ const dependencies = ["inventory.js","cookbookSettings.js","recipeUnits.js","for
   .map(file => readFileSync(join(__dirname,"..","frontend",file),"utf8")).join("\n");
 const appSource = readFileSync(join(__dirname,"..","frontend","app.js"),"utf8");
 const instrumented = appSource.replace("return {init,toast};",
-  `return {renderDashboard,renderDetail,renderHelp,card,dietaryLabels,ingredientRows,detailSteps,advancePrepNotice,updateFilterSelection,getFilter:()=>filter,setRecipes:value=>{recipes=value;},setSession:session=>{managedAuthorization=session;catalogConnected=Boolean(session);},
+  `return {shell,renderDashboard,renderDetail,renderHelp,card,dietaryLabels,ingredientRows,detailSteps,advancePrepNotice,updateFilterSelection,getFilter:()=>filter,setRecipes:value=>{recipes=value;},setSession:session=>{managedAuthorization=session;catalogConnected=Boolean(session);},
     setGuestMode:()=>{stLuciaMode=true;},setDraft:recipe=>submittedRecipeDrafts.set(recipe.id,{recipe})};`);
 const plain = value => JSON.parse(JSON.stringify(value));
 const cardIds = html => [...html.matchAll(/<article\b[^>]*\bdata-id="([^"]*)"/g)].map(match=>match[1]);
@@ -779,7 +779,7 @@ test("the dashboard counts all recipes across searches, filters, and catalog cha
   page.select("category","Main");
   page.api.getFilter().search="fish";
   const filtered=page.render();
-  assert.match(filtered,/No recipes match your search and filters/);
+  assert.match(filtered,/No recipes made the cut/);
   assert.match(filtered,/<p class="recipe-count">5 recipes total<\/p>/);
 
   page.api.setRecipes([recipe("one")]);
@@ -808,7 +808,7 @@ test("typing in the search field refreshes results and filter options in place",
 
   search.value="veganx";
   search.fire("input");
-  assert.match(results.innerHTML,/No recipes match your search and filters/);
+  assert.match(results.innerHTML,/No recipes made the cut/);
 
   search.value="";
   search.fire("input");
@@ -842,7 +842,7 @@ test("a search that excludes a selected option keeps it available to clear",() =
     {value:"United States",type:"checkbox",checked:false}
   ]);
   assert.deepEqual(page.options("category"),[]);
-  assert.match(page.render(),/No recipes match your search and filters/);
+  assert.match(page.render(),/No recipes made the cut/);
   page.select("cuisine","Italy",false);
   assert.deepEqual(page.ids(),["vegan-sauce"]);
   assert.deepEqual(page.options("cuisine").map(option=>option.value),["United States"]);
@@ -866,6 +866,23 @@ test("the clear filters control resets all selections while retaining the search
   assert.deepEqual(page.ids(),["vegan-dinner","vegan-sauce","vegetarian-dinner"]);
 });
 
+test("main navigation links directly to the right planner and stays active on the shopping list",()=>{
+  const page=dashboard();
+  for(const base of ["#","#/guest/st-lucia"]) {
+    if(base!=="#") page.api.setGuestMode();
+    for(const route of ["/planning","/shopping-list"]) {
+      page.location.hash=base+route;
+      const shell=page.api.shell("");
+      const main=shell.match(/<nav class="recipe-tabs"[^>]*>(.*?)<\/nav>/s)[1];
+      assert.equal((main.match(/aria-current="page"/g)||[]).length,1);
+      assert.ok(main.includes('href="'+base+'/planning" data-nav="'+base+'/planning" aria-current="page"'));
+      assert.match(main,/<\/svg>Planner<\/a>/);
+      assert.equal(main.includes("Experimental"),base==="#");
+      assert.doesNotMatch(shell,/<button[^>]+data-nav="[^"]*\/planning"/);
+    }
+  }
+});
+
 test("recipe tabs group shared status and personal favourites independently",()=>{
   const page=dashboard([
     recipe("apple"),
@@ -874,13 +891,13 @@ test("recipe tabs group shared status and personal favourites independently",()=
   ]);
 
   const family=page.render();
-  assert.match(family,/href="#\/"[^>]+aria-current="page">Family favourites<\/a>/);
+  assert.match(family,/href="#\/"[^>]+aria-current="page"><svg[^>]+aria-hidden="true">.*?<\/svg>Recipes<\/a>/);
   assert.doesNotMatch(family,/favourites-only/);
   assert.deepEqual(cardIds(family),["apple","carrot"]);
   assert.match(family,/2 recipes total/);
-  assert.match(page.render("#/favourites"),/Choose a heart on a recipe/);
+  assert.match(page.render("#/favourites"),/Tap the heart on a recipe/);
   const experimental=page.render("#/experimental");
-  assert.match(experimental,/href="#\/experimental"[^>]+aria-current="page">Experimental<\/a>/);
+  assert.match(experimental,/href="#\/experimental"[^>]+aria-current="page"><svg[^>]+aria-hidden="true">.*?<\/svg>Experimental<\/a>/);
   assert.deepEqual(cardIds(experimental),["bread"]);
 
   page.render("#/");
@@ -889,7 +906,7 @@ test("recipe tabs group shared status and personal favourites independently",()=
   page.toggleFavourite("bread",{detail:true});
 
   const favourites=page.render("#/favourites");
-  assert.match(favourites,/href="#\/favourites"[^>]+aria-current="page">Favourites<\/a>/);
+  assert.match(favourites,/href="#\/favourites"[^>]+aria-current="page"><svg[^>]+aria-hidden="true">.*?<\/svg>Favourites<\/a>/);
   assert.match(favourites,/class="card-experimental">Experimental<\/span>/);
   assert.doesNotMatch(favourites,/value="favourites-first"/);
   assert.deepEqual(page.ids(),["bread","carrot"]);
@@ -898,7 +915,7 @@ test("recipe tabs group shared status and personal favourites independently",()=
   search.fire("input");
   assert.deepEqual(page.ids(),["carrot"]);
   page.toggleFavourite("carrot");
-  assert.match(page.render(),/No recipes match your search and filters/);
+  assert.match(page.render(),/No recipes made the cut/);
   search.value="";
   search.fire("input");
   assert.deepEqual(page.ids(),["bread"]);

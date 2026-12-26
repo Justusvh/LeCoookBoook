@@ -203,6 +203,26 @@ test("detail additions persist, replace servings without duplicating recipes, an
   assert.equal(restored.getState().items[0].quantity,"1 kg");
 });
 
+test("only a non-empty list with every item checked celebrates completion",() => {
+  const page = shoppingPage();
+  const list = shopping({document:{getElementById:() => page}});
+  assert.doesNotMatch(list.render([]),/Aisle done!/);
+  const soup = recipe("soup",[["Carrot","2"],["Onion","1"]]);
+  list.setRecipe(soup);
+  list.bind([soup]);
+  const [first,last] = list.getState().items;
+  const check = (item,checked) => page.querySelector(".shopping-items").change({
+    target:{matches:() => true,dataset:{shoppingItemId:item.id},checked}
+  });
+  const progress = page.querySelector(".shopping-progress");
+  check(first,true);
+  assert.equal(progress.textContent,"1 of 2 picked up");
+  check(last,true);
+  assert.equal(progress.textContent,"2 of 2 picked up. Aisle done!");
+  check(first,false);
+  assert.equal(progress.textContent,"1 of 2 picked up");
+});
+
 test("the recipe search starts empty and saved selections stay editable when their recipes are unavailable",() => {
   const storage = new Map();
   shopping({storage}).setRecipe(recipe("pasta",[["Pasta","250 g"]]),4);
@@ -660,7 +680,7 @@ test("each account plan has its own checkmarks, units, sort and recipe and date 
   const resumed = await open("one");
   assert.match(resumed.html,/aria-checked="true"/);
   assert.match(resumed.html,/value="date" selected/);
-  assert.match(resumed.html,/1 of 1 picked up/);
+  assert.match(resumed.html,/1 of 1 picked up\. Aisle done!/);
   assert.equal(resumed.querySelector("#shopping-show-days").checked,true);
   assert.equal(resumed.querySelector("#shopping-show-recipes").checked,true);
   const separate = await open("two");

@@ -540,7 +540,8 @@ test("plans belong to one account and collection and reject stale edits", async 
       source:"all",ingredients:"!sugar"};
     const save = input => store.savePlan(actor,"family",input);
     for(const invalid of [{days:[]},{days:[5]},{days:Array(91).fill(null)},{start:"2027-02-29"},
-      {status:"deleted"},{name:" "},{meat:["unknown"]},{source:"all users"}]) {
+      {status:"deleted"},{name:" "},{meat:["unknown"]},{source:"all users"},
+      {maxCookMinutes:0},{maxCookMinutes:1.5},{maxCookMinutes:"30"},{maxCookMinutes:null}]) {
       await assert.rejects(save({...plan,...invalid}),{reason:"invalidPlan"});
     }
     const first = (await save(plan)).plan;
@@ -550,7 +551,8 @@ test("plans belong to one account and collection and reject stale edits", async 
     assert.deepEqual(await store.getPlans(actor,"st-lucia"),{plans:[]});
     await assert.rejects(store.savePlan(other,"family",first),{reason:"planConflict"});
     const second = (await save({...plan,id:"d421df77-c28b-4481-a453-11a1b6419ccb",name:"Week 3"})).plan;
-    const edited = (await save({...first,days:["soup","beans","rice"],status:"completed"})).plan;
+    const edited = (await save({...first,days:["soup","beans","rice"],status:"completed",maxCookMinutes:30})).plan;
+    assert.equal(edited.maxCookMinutes,30);
     await assert.rejects(save({...first,status:"old"}),{reason:"planConflict"});
     assert.equal(edited.version,2);
     assert.deepEqual(await store.getPlans(actor,"family"),{plans:[edited,second]});
@@ -568,7 +570,7 @@ test("planner drafts and shopping lists are private, independently versioned and
     const save = (slot,state,version=0) => store.savePlanningState(actor,"family",slot,{state,version});
     const id = "2ff1298d-d4b4-4a82-bf45-5764fc33088b";
     const draft = {id,version:0,name:"",status:"active",start:"2027-01-11",days:["soup",null,"soup"],
-      meat:[],category:["Main"],source:"all",ingredients:"!sugar"};
+      meat:[],category:["Main"],source:"all",ingredients:"!sugar",maxCookMinutes:45};
     const progress = {planId:id,shopping:true,draft};
     const settings = {unitSystem:"imperial",defaultUnitSystem:"original",showRecipes:true,
       items:[{id:'["tomato","mass",""]',quantity:"100 g"}]};

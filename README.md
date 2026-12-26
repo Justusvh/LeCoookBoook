@@ -6,10 +6,10 @@ A shared cookbook for the dishes you want to make again. Find something for dinn
 
 ## Find, shop, and cook
 
-You can browse recipes, plan your shopping, and cook along without signing in.
+You can browse recipes, plan your shopping, and cook along without signing in. The main tabs sit at the bottom on phones and at the top on tablets and computers.
 
-- **Find a recipe.** Browse **Family favourites** for the approved collection and **Experimental** for recipes awaiting approval. Tap the heart on any recipe to save it to **Favourites**. Search and filters work in each tab. Try `garlic !sugar` to find garlic and exclude recipes that list sugar. Use quotes for phrases like `!"brown sugar"`.
-- **Plan your week.** In **Planning → Week planner**, choose a start date and length, then filter all recipes or just your favourites by meat type, category and ingredients. New plans start today with **Main** selected. Add an ingredient or tag and tap 👍 to switch to 👎 and exclude it. **Generate plan** picks one recipe per day. Drag the handle, date or photo onto another day, or select two dates to swap them. Tap a recipe name to open it. Use the back arrow to return to the same plan. Remove a recipe with ×, then choose a replacement or adjust the filters and select **Fill empty days**. **Clear all** empties the days and keeps the filters. Each plan has its own **Shopping list**.
+- **Find a recipe.** Browse **Recipes** for the approved collection and **Experimental** for recipes awaiting approval. Tap the heart on any recipe to save it to **Favourites**. Search and filters work in each tab. Try `garlic !sugar` to find garlic and exclude recipes that list sugar. Use quotes for phrases like `!"brown sugar"`.
+- **Plan your week.** In **Planner → Week planner**, choose a start date and length, then filter all recipes or just your favourites by meat type, category and ingredients. Set **Max time** in minutes to limit cooking time per recipe. Advanced prep waits don’t count. New plans start today with **Main** selected. Add an ingredient or tag and tap 👍 to switch to 👎 and exclude it. **Generate plan** picks one recipe per day. Drag the handle, date or photo onto another day, or select two dates to swap them. Tap a recipe name to open it. Use the back arrow to return to the same plan. Remove a recipe with ×, then choose a replacement or adjust the filters and select **Fill empty days**. **Clear all** empties the days and keeps the filters. Each plan has its own **Shopping list**.
 - **Save a plan.** Name it and select **Save**. In **Your plans**, grey plans have ended, white plans include today and mint plans start later. You can mark a plan completed or old below the schedule. Your unfinished plan stays in this tab, even after a reload. Sign in with Google to resume your draft or your plan’s checklist on another device. Save a named plan before starting a different one. Signed-out plans stay in this browser. After signing in, use **Your plans → Copy from this browser** to open a local plan and save it to your account.
 - **Shop by day.** In a plan’s **Shopping list**, choose **Alphabetically** or **Priority by date** under **Sort by**. Date sorting groups ingredients by the first day you need them. Turn on **Show days needed** to see every date next to each ingredient. Green marks days 1–3 of the plan, orange marks days 4–5 and red marks day 6 onwards. Turn on **Show relevant recipe** separately to see amounts by recipe.
 - **Add to calendar.** When signed in, choose **Add to calendar** and follow the Google prompt. Each filled day gets an all-day event on the **coooking** calendar. The event links to the recipe and lists the ingredients and amounts for your selected servings. Adding the same plan again updates matching dates. Clearing or moving a day in the planner leaves the old event in Google Calendar.
@@ -36,7 +36,7 @@ Sign in with Google and ask a cookbook admin for contributor access. In **Settin
 
 Contributors can edit or remove recipes they created and rate shared recipes. Cookbook admins can edit any recipe, manage contributor access, and update recipe card colours.
 
-New recipes appear in **Experimental**. A cookbook admin can open a recipe and choose **Approve recipe** to move it to **Family favourites**, or choose **Mark experimental** to move it back.
+New recipes appear in **Experimental**. A cookbook admin can open a recipe and choose **Approve recipe** to move it to **Recipes**, or choose **Mark experimental** to move it back.
 
 ## Share recipes with St Lucia guests
 

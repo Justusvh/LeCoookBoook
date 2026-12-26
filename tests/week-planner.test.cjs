@@ -11,7 +11,8 @@ const planner = runInNewContext(source+"\nWeekPlanner;",{Intl,crypto});
 function plannerPage() {
   const nodes = new Map();
   function querySelector(selector) {
-    if(!nodes.has(selector)) nodes.set(selector,{value:"",querySelector,addEventListener(){},focus(){},reportValidity:()=>true});
+    if(!nodes.has(selector)) nodes.set(selector,{value:"",querySelector,addEventListener(){},focus(){},
+      validity:{valid:true},reportValidity(){return this.validity.valid;}});
     return nodes.get(selector);
   }
   const root = {isConnected:true,querySelector,querySelectorAll:()=>[]};
@@ -31,6 +32,51 @@ test("planner combines source, multiple classifications, categories and ingredie
   assert.deepEqual(matches(),["b"]);
   plan.ingredients="!tomato";
   assert.deepEqual(matches(),[]);
+});
+
+test("the planner uses saved cooking minutes up to the limit without adding advanced prep waits", () => {
+  const plan = planner.newPlan();
+  const recipes = [
+    {id:"marinated",cook_time:30,advance_prep:true,advance_prep_note:"Marinate overnight.",
+      steps:[{timing:"advance-wait",duration_seconds:0}]},
+    {id:"fast",cook_time:"20"},{id:"slow",cook_time:31},{id:"unknown"},{id:"invalid",cook_time:-1},
+    {id:"other",category:"Starter",cook_time:10}
+  ].map(recipe=>({category:"Main",...recipe}));
+  const matches = () => planner.matchingIds(plan,recipes,{fast:true});
+  assert.deepEqual(matches(),["marinated","fast","slow","unknown","invalid"]);
+  plan.maxCookMinutes = 30;
+  assert.deepEqual(matches(),["marinated","fast"]);
+  plan.source = "favourites";
+  assert.deepEqual(matches(),["fast"]);
+});
+
+test("changing or clearing the time limit updates open day choices and generation, keeping filled days",async()=>{
+  const saved = {...planner.newPlan(2),name:"Week",days:["slow",null],version:1,maxCookMinutes:45};
+  const localStorage = {getItem:()=>JSON.stringify([saved])};
+  const ui = runInNewContext(source+"\nWeekPlanner;",{Intl,structuredClone,localStorage,
+    Option:class {constructor(title,id){this.value=id;}}});
+  const {root,nodes} = plannerPage();
+  const select = {options:[{}],add(option){this.options.push(option);}};
+  root.querySelectorAll = selector => selector===".plan-empty" ? [select] : [];
+  await ui.mount(root,{collection:"family",favourites:()=>({}),filterSelect:()=>"",onDirty(){},
+    recipes:[{id:"fast",title:"Soup",category:"Main",cook_time:25},{id:"slow",title:"Stew",category:"Main",cook_time:45}],
+    recipeURL:id=>"#/recipe/"+id,artwork:()=>"",formatTime:()=>""});
+  assert.match(root.innerHTML,/id="plan-max-time"[^>]+value="45"/);
+  const input = nodes.get("#plan-max-time"), days = nodes.get("#plan-days");
+  function limit(value,valid=true) {
+    Object.assign(input,{value,valueAsNumber:Number(value),validity:{valid}});
+    input.oninput({target:input});
+    days.onpointerdown({target:{closest:()=>select}});
+    return select.options.slice(1).map(option=>option.value);
+  }
+  assert.deepEqual(limit("25"),["fast"]);
+  assert.equal(nodes.get("#plan-matches").textContent,"1 matching recipe.");
+  assert.deepEqual(limit("0",false),[]);
+  assert.equal(nodes.get("#plan-fill").disabled,true);
+  assert.deepEqual(limit(""),["fast","slow"]);
+  assert.deepEqual(limit("25"),["fast"]);
+  nodes.get("#plan-fill").onclick();
+  assert.match(days.innerHTML,/href="#\/recipe\/slow"[\s\S]*href="#\/recipe\/fast"/);
 });
 
 test("fill uses each match before repeating and leaves the plan alone without matches", () => {
@@ -139,7 +185,7 @@ test("removing a meal offers Fill empty days and filling the last gap restores S
     recipes:[{id:"soup",category:"Main",title:"Soup"}],
     recipeURL:id=>"#/recipe/"+id,artwork:()=>"",formatTime:()=>""});
   const fill = nodes.get("#plan-fill"), save = nodes.get("#save-plan");
-  assert.match(root.innerHTML,/placeholder="World Nomination" value=""/);
+  assert.match(root.innerHTML,/placeholder="World Nom-ination" value=""/);
   assert.doesNotMatch(root.innerHTML,/plan-tip|plan-scope/);
   assert.equal(fill.textContent,"Generate plan");
   fill.onclick();
@@ -247,12 +293,13 @@ test("an unfinished guest plan survives a recipe visit and tab reload without cr
   const localStorage = {getItem:()=>null,setItem:assert.fail};
   const load = () => runInNewContext(source+"\nWeekPlanner;",{Intl,crypto,structuredClone,localStorage,sessionStorage});
   let opened, dirty;
-  const options = {collection:"family",recipes:[{id:"soup",category:"Main",title:"Soup"}],
+  const options = {collection:"family",recipes:[{id:"soup",category:"Main",title:"Soup",cook_time:30}],
     favourites:()=>({}),filterSelect:()=>"",onDirty:check=>{ dirty=check; },recipeURL:id=>"#/recipe/"+id,
     artwork:()=>"",formatTime:()=>"",openRecipe:href=>{ opened=href; }};
   const {root,nodes} = plannerPage();
   await load().mount(root,options);
   nodes.get("#plan-name").oninput({target:{value:"Half done"}});
+  nodes.get("#plan-max-time").oninput({target:{value:"35",valueAsNumber:35,validity:{valid:true}}});
   const days = nodes.get("#plan-days");
   days.onchange({target:{matches:()=>true,value:"soup",closest:()=>({dataset:{day:"3"}})}});
   assert.equal(dirty(),false);
@@ -262,6 +309,7 @@ test("an unfinished guest plan survives a recipe visit and tab reload without cr
   const next = plannerPage();
   await load().mount(next.root,options);
   assert.match(next.root.innerHTML,/value="Half done"/);
+  assert.match(next.root.innerHTML,/id="plan-max-time"[^>]+value="35"/);
   assert.match(next.nodes.get("#plan-days").innerHTML,/data-day="3"[\s\S]*href="#\/recipe\/soup"/);
   assert.equal(next.nodes.get("#plan-progress").textContent,"1 of 7 days filled");
   const separate = plannerPage();

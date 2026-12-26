@@ -235,7 +235,9 @@ const ShoppingList = (() => {
       <ul role="list">${rows.join("")}</ul>`).join("")}</div>`;
   }
   function progressText(items) {
-    return `${items.filter(item => item.checked).length} of ${items.length} picked up`;
+    const picked = items.filter(item => item.checked).length;
+    const progress = `${picked} of ${items.length} picked up`;
+    return picked > 0 && picked === items.length ? `${progress}. Aisle done!` : progress;
   }
   function renderChecklist(state,title,syncError = false,fixed = false) {
     const items = displayItems(state);

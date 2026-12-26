@@ -22,16 +22,20 @@ const App = (() => {
   const favouriteHeart=`<svg class="favourite-heart" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M12 20.5C9.4 18.5 3 14.4 3 9.2a4.7 4.7 0 0 1 9-1.9 4.7 4.7 0 0 1 9 1.9c0 5.2-6.4 9.3-9 11.3Z"/></svg>`;
   const shareIcon=`<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 16V3m-4 4 4-4 4 4M7 11H5v10h14V11h-2"/></svg>`;
   const downloadIcon=`<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 15v6h16v-6"/></svg>`;
+  const navIcon=path=>`<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${path}</svg>`;
+  const bookIcon=navIcon('<path d="M12 6Q7 3 2 5v15q5-2 10 1 5-3 10-1V5q-5-2-10 1v15"/>');
+  const panIcon=navIcon('<ellipse cx="9" cy="13" rx="7" ry="3"/><path d="M2 13l1 4c1 4 11 4 12 0l1-4m-1-1.6 5-5a1.4 1.4 0 0 1 2 2l-6 5M7 7c1-1.5-1-2.5 0-4m4 4c1-1.5-1-2.5 0-4"/>');
+  const plannerIcon=navIcon('<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 3v4m10-4v4M3 10h18M8 14h.01M12 14h.01M16 14h.01M8 17.5h.01M12 17.5h.01"/>');
   const recipeTabs=[
-    {hash:"#/favourites",label:"Favourites"},
-    {hash:"#/",label:"Family favourites"},
-    {hash:"#/experimental",label:"Experimental"}
+    {hash:"#/favourites",label:"Favourites",icon:favouriteHeart},
+    {hash:"#/",label:"Recipes",icon:bookIcon},
+    {hash:"#/experimental",label:"Experimental",icon:panIcon}
   ];
   const ST_LUCIA_COLLECTION="st-lucia";
   const ST_LUCIA_ROOT="#/guest/st-lucia";
   const stLuciaTabs=[
-    {hash:`${ST_LUCIA_ROOT}/favourites`,label:"Favourites"},
-    {hash:ST_LUCIA_ROOT,label:"St Lucia recipes"}
+    {hash:`${ST_LUCIA_ROOT}/favourites`,label:"Favourites",icon:favouriteHeart},
+    {hash:ST_LUCIA_ROOT,label:"St Lucia recipes",icon:bookIcon}
   ];
   const thresholdFilters=new Set(["time","rating","pots"]);
   const backgrounds=[
@@ -373,14 +377,14 @@ const App = (() => {
   }
   function shell(content) {
     const helpActive=isActive("/help");
-    const activeTab=recipeTab();
+    const planner={hash:appHash("#/planning"),label:"Planner",icon:plannerIcon};
+    const activeTab=isActive("/planning")||isActive("/shopping-list")?planner:recipeTab();
     return `<div class="app-shell"><header class="navbar"><div class="nav-inner"><button class="brand" data-nav="${appHash("#/")}" aria-label="${stLuciaMode?"St Lucia recipes":"Le CoookBoook home"}"><img class="brand-mark" src="assets/app-icon-192.png" width="38" height="38" alt=""><span class="brand-name">Le CoookBoook</span></button>
-      <nav class="recipe-tabs" aria-label="Recipe collections">
-        ${cookbookRecipeTabs().map(tab=>`<a class="recipe-tab" href="${tab.hash}" data-nav="${tab.hash}" ${tab===activeTab?'aria-current="page"':""}>${tab.label}</a>`).join("")}
+      <nav class="recipe-tabs" aria-label="Main">
+        ${[...cookbookRecipeTabs(),planner].map(tab=>`<a class="recipe-tab" href="${tab.hash}" data-nav="${tab.hash}" ${tab===activeTab?'aria-current="page"':""}>${tab.icon}${tab.label}</a>`).join("")}
       </nav>
       <button class="hamburger" id="menu-toggle" aria-label="Navigation" aria-controls="nav-links" aria-expanded="false">☰</button>
       <nav class="nav-links" id="nav-links" aria-label="Cookbook tools">
-        <button class="nav-link ${isActive("/planning")||isActive("/shopping-list")?"active":""}" data-nav="${appHash("#/planning")}">Planning</button>
         <button class="nav-link ${isActive("/settings")?"active":""}" data-nav="${appHash("#/settings")}">Settings</button>
         ${helpActive?'<span class="nav-link active help-current" aria-current="page">Help</span>':'<button type="button" class="nav-link" id="page-help" aria-haspopup="dialog">Help</button>'}
         ${canInstallCookbook()?'<button class="nav-link nav-install" type="button" data-install-entry aria-haspopup="dialog">Install app</button>':""}
@@ -573,8 +577,7 @@ const App = (() => {
     const matchesSearch=Forms.recipeSearch(filter.search);
     const searchMatches=visibleRecipes.map(recipe=>{
       const cuisine=Inventory.originName(recipe.origin,cuisineNames);
-      const minutes=Forms.recipeCookMinutes(recipe);
-      const cookMinutes=Number.isSafeInteger(minutes)&&minutes>=0?minutes:Infinity;
+      const cookMinutes=Forms.recipeFilterMinutes(recipe);
       return {recipe,cuisine,cuisineKey:Inventory.originKey(cuisine),potCount:recipePotCount(recipe),category:CookbookSettings.categoryName(recipe.category),cookMinutes};
     }).filter(({recipe,cuisine,category})=>{
       const text=`${recipe.title} ${recipe.origin} ${cuisine} ${dietaryLabels(recipe.meat_type).join(" ")} ${CookbookSettings.categorySearchText(category)}`;
@@ -612,11 +615,11 @@ const App = (() => {
         </section>`).join("")}</div>`;
     } else if(recipes.length||!managedCatalogNotice()) {
       let message=canAdd?"Add your first recipe to get started.":"No recipes have been added yet.";
-      if(visibleRecipes.length) message="No recipes match your search and filters.";
-      else if(favouritesOnly) message="Choose a heart on a recipe to add it to your favourites.";
+      if(visibleRecipes.length) message="No recipes made the cut. Try a different search or fewer filters.";
+      else if(favouritesOnly) message="Love at first bite? Tap the heart on a recipe to save it here.";
       else if(stLuciaMode) message="No recipes have been shared with St Lucia yet.";
       else if(experimentalOnly) message="No experimental recipes yet.";
-      else if(recipes.length) message="No family favourites yet.";
+      else if(recipes.length) message="No approved recipes yet.";
       results=`<div class="empty-state"><div class="empty-icon" aria-hidden="true">🥣</div><h2>${message}</h2>
         ${canAdd&&!favouritesOnly?'<button class="button button-primary" id="empty-add">Add Recipe</button>':""}</div>`;
     }
@@ -1247,7 +1250,7 @@ const App = (() => {
       const saved=await RecipeService.setRecipeExperimental(id,experimental,recipe.contentVersion);
       rememberSavedRecipe(saved);
       if(saved.experimental!==experimental) throw new Error("The cookbook did not confirm the recipe status change.");
-      toast(experimental?"Recipe moved to Experimental.":"Recipe added to Family favourites.");
+      toast(experimental?"Recipe moved to Experimental.":"Recipe approved.");
     } catch(error) {
       if(managedAuthorization===authorization&&error?.savedRecipe?.id===id) rememberSavedRecipe(error.savedRecipe);
       toast(error?.saveId?"Could not confirm the change. Reload the cookbook to check the recipe status.":cookbookErrorMessage(error));
@@ -1784,7 +1787,7 @@ const App = (() => {
   function helpTopicContent(topic,{shortcuts=false}={}) {
     switch(topic) {
       case "home":
-        return helpCard("Finding recipes",`<p>Search by recipe name, cuisine, category or ingredient. Try <strong>garlic !sugar</strong> to find garlic and exclude recipes listing sugar. Use quotes for a phrase like <strong>!"brown sugar"</strong>. Open <strong>Filters</strong> to narrow results by time, rating, or other details. Use <strong>Clear filters</strong> to remove the selected filters. Choose a heart on a recipe to save it to <strong>Favourites</strong>.${stLuciaMode?"":" Browse approved recipes in <strong>Family favourites</strong> and new recipes awaiting approval in <strong>Experimental</strong>."}</p>
+        return helpCard("Finding recipes",`<p>Search by recipe name, cuisine, category or ingredient. Try <strong>garlic !sugar</strong> to find garlic and exclude recipes listing sugar. Use quotes for a phrase like <strong>!"brown sugar"</strong>. Open <strong>Filters</strong> to narrow results by time, rating, or other details. Use <strong>Clear filters</strong> to remove the selected filters. Choose a heart on a recipe to save it to <strong>Favourites</strong>.${stLuciaMode?"":" Browse approved recipes in <strong>Recipes</strong> and new recipes awaiting approval in <strong>Experimental</strong>."}</p>
           <p>Switch between <strong>Grid view</strong> and <strong>List view</strong> next to the search box. Select a recipe to see its ingredients and steps.</p>
           ${canAddRecipe()?"<p>Choose <strong>Add Recipe</strong> to import a recipe or enter one manually.</p>":""}
           ${canInstallCookbook()?'<button class="button button-ghost" type="button" data-install-entry aria-haspopup="dialog">Download cookbook</button>':""}`);
@@ -1794,7 +1797,7 @@ const App = (() => {
       case "draft":
         return canAddRecipe()?helpCard("Recovering a recipe draft",`<p>Choose <strong>Edit draft</strong> to reopen your submitted changes and photos. Review the error before trying <strong>Save Recipe</strong> again.</p>`):helpTopicContent("access");
       case "shopping":
-        return helpCard("Week planner",`<p>New plans start today with <strong>Main</strong> selected. You can change the start date, length, recipe source and filters. Add an ingredient name or tag, then tap 👍 to exclude it or 👎 to include it again. You can also type <strong>!sugar</strong> to exclude sugar. Choose <strong>Generate plan</strong> to fill the days.</p>
+        return helpCard("Week planner",`<p>New plans start today with <strong>Main</strong> selected. You can change the start date, length, recipe source and filters. Set <strong>Max time</strong> in minutes to include recipes up to that cooking time. Advanced prep waits are excluded. Leave it blank for no limit. Add an ingredient name or tag, then tap 👍 to exclude it or 👎 to include it again. You can also type <strong>!sugar</strong> to exclude sugar. Choose <strong>Generate plan</strong> to fill the days.</p>
           <p>Drag the handle, date or photo onto another day, or select two dates to swap them. Select the recipe text to open it. Use the back arrow to return to the same plan. Remove recipes with ×, adjust the filters and choose <strong>Fill empty days</strong>. Use <strong>Clear all</strong> to empty every day while keeping your filters.</p>
           <p>Open the plan’s <strong>Shopping list</strong> for a separate checklist. The list starts in alphabetical order. Choose <strong>Priority by date</strong> to group ingredients by the first day you need them. Select <strong>Show days needed</strong> to see every date next to each ingredient. Dates are green for days 1–3 of the plan, orange for days 4–5 and red from day 6. Consider buying perishables for later meals closer to the day you’ll cook them.</p>
           ${managedAuthorization&&!sessionExpired()?'<p>Choose <strong>Add to calendar</strong> to put each recipe on the <strong>coooking</strong> calendar in Google Calendar. Each event lists the ingredients and amounts for that day and links to the recipe. Adding the same plan again updates matching dates and leaves other events alone.</p>':""}

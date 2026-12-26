@@ -90,6 +90,10 @@ function recipeId(value="") {
   function recipeCookMinutes({cook_time}) {
     return typeof cook_time==="string"&&cook_time.trim()?Number(cook_time):cook_time;
   }
+  function recipeFilterMinutes(recipe) {
+    const minutes=recipeCookMinutes(recipe);
+    return Number.isSafeInteger(minutes)&&minutes>=0?minutes:Infinity;
+  }
   function recipeTimerMinutes(recipe) {
     const steps=recipe.steps.filter(step=>step.action);
     let totalSeconds=0n;
@@ -453,7 +457,7 @@ function recipeId(value="") {
     const cookMinutes=recipeCookMinutes(r);
     return `<p class="recipe-save-status" id="recipe-save-status" role="status" aria-live="polite" aria-atomic="true" hidden></p>
       <form class="card editor-card" id="recipe-form">
-        <div class="field"><label for="title">Recipe name</label><input id="title" class="input" value="${escapeHtml(r.title)}" required placeholder="Grandma's soup"></div>
+        <div class="field"><label for="title">Recipe name</label><input id="title" class="input" value="${escapeHtml(r.title)}" required placeholder="Game of Scones"></div>
         <div class="form-grid">
           <div class="field"><label for="origin">Cuisine</label><input id="origin" class="input" value="${escapeHtml(origin)}" list="origin-list" required><datalist id="origin-list">${originNames.map(name=>`<option value="${escapeHtml(name)}"></option>`).join("")}</datalist></div>
           <div class="field"><label for="category">Category</label><select id="category" class="input">${CookbookSettings.categories().map(name=>`<option value="${escapeHtml(name)}" ${name===category?"selected":""}>${escapeDisplayText(name)}</option>`).join("")}</select></div>
@@ -1215,5 +1219,5 @@ function recipeId(value="") {
     });
     return hasUnsavedChanges;
   }
-  return {deleteIcon,renderEditor,renderEditorActions,bindEditor,bindSaveFeedback,bindRowReordering,openSelector,escapeHtml,displayText,escapeDisplayText,recipeId,ingredientId,ingredientName,ingredientTerms,recipeIngredientNames,recipeSearchTerms,recipeSearch,permanentIngredients,stepIngredients,preparedComponents,stepPreparedInputs,stepOutput,stepStageLabel,stepDurationSeconds,formatStepDuration,recipeCookMinutes,stepInstruction,normalizeTemperatures,hasTemperatures,highlightRecipeText,highlightIngredients,mentionedIngredients,sectionName,sectionGroups};
+  return {deleteIcon,renderEditor,renderEditorActions,bindEditor,bindSaveFeedback,bindRowReordering,openSelector,escapeHtml,displayText,escapeDisplayText,recipeId,ingredientId,ingredientName,ingredientTerms,recipeIngredientNames,recipeSearchTerms,recipeSearch,permanentIngredients,stepIngredients,preparedComponents,stepPreparedInputs,stepOutput,stepStageLabel,stepDurationSeconds,formatStepDuration,recipeCookMinutes,recipeFilterMinutes,stepInstruction,normalizeTemperatures,hasTemperatures,highlightRecipeText,highlightIngredients,mentionedIngredients,sectionName,sectionGroups};
 })();

@@ -802,7 +802,7 @@ const CookMode = (() => {
       return;
     }
     exitCooking();
-    App.toast("Recipe marked as cooked!");
+    App.toast("That’s a wrap! Recipe marked as cooked.");
   }
   return {open,close};
 })();
