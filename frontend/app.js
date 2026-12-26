@@ -48,7 +48,7 @@ const App = (() => {
   let filtersExpanded=false, refreshingApp=false;
   let pendingAccountPreferences=null, sendingAccountPreferences=null, favouriteChangesStored=true;
   let accountPreferencesMessage="", accountPreferencesFailed=false, accountPreferencesStored=false;
-  let sessionExpiryTimer=null;
+  let sessionExpiryTimer=null, planningAccount=null;
   let managedAuthorization=null, managedExpired=false, managedCatalogStatus=null, managedWriteUnavailable=false;
   let leavingForGoogle=false, neonSessionReady=false;
   let stLuciaMode=false, stLuciaStatus=null, stLuciaRequest=null, stLuciaSnapshot=null;
@@ -130,7 +130,7 @@ const App = (() => {
   function refreshStLuciaAccountView() {
     updateConnectionControls();
     if(stLuciaStatus!=="available"||document.getElementById("cooking-overlay")) return;
-    if(isActive("/settings")||isActive("/planning")) route();
+    if(isActive("/settings")||isActive("/planning")||isActive("/shopping-list")||isActive("/recipe")) route();
     else refreshFavouriteView();
   }
   async function connectStLuciaOnLoad(handoff) {
@@ -148,10 +148,11 @@ const App = (() => {
       const error=await loadAccountPreferences(authorization);
       if(error) throw error;
       if(managedAuthorization?.token!==authorization.token) return;
+      startPlanningAccount(authorization);
       restorePendingFavouriteChanges(authorization);
       managedExpired=false;
       sessionExpiryTimer=setTimeout(()=>expireManagedConnection(authorization.token),Math.max(0,authorization.expiresAt-Date.now()));
-      if(handoff) toast("Signed in to sync your favourites.");
+      if(handoff) toast("Signed in to sync favourites, plans and shopping lists.");
     } catch(error) {
       if(managedAuthorization) expireManagedConnection(managedAuthorization.token);
       else toast(error.message);
@@ -244,6 +245,7 @@ const App = (() => {
   function bindGlobal() {
     window.addEventListener("hashchange",route);
     window.addEventListener("online",retryAccountPreferences);
+    window.addEventListener("online",()=>planningAccount?.retry());
     window.addEventListener("pageshow",event=>{
       if(event.persisted&&leavingForGoogle) {
         leavingForGoogle=false;
@@ -253,6 +255,7 @@ const App = (() => {
     });
     document.addEventListener("visibilitychange",()=>{
       if(managedAuthorization&&managedAuthorization.expiresAt<=Date.now()) expireManagedConnection();
+      else if(!document.hidden) planningAccount?.retry();
       updateConnectionControls();
     });
     document.addEventListener("keydown",e=>{
@@ -280,13 +283,16 @@ const App = (() => {
     return Object.keys({...sendingAccountPreferences,...pendingAccountPreferences}).some(key=>
       key!=="favouriteRecipes"||!favouriteChangesStored);
   }
+  function volatilePlanning() {
+    return planningAccount?.pending().some(entry=>entry.volatile);
+  }
   function warnBeforeUnload(event) {
-    if (!anyRecipeWritePending()&&!submittedRecipeDrafts.size&&!draftCheck?.()&&!hasVolatileAccountPreferences()) return;
+    if (!anyRecipeWritePending()&&!submittedRecipeDrafts.size&&!draftCheck?.()&&!hasVolatileAccountPreferences()&&!volatilePlanning()) return;
     event.preventDefault();
     event.returnValue="";
   }
   function syncDraftWarning() {
-    if (anyRecipeWritePending()||submittedRecipeDrafts.size||draftCheck?.()||hasVolatileAccountPreferences()) window.addEventListener("beforeunload",warnBeforeUnload);
+    if (anyRecipeWritePending()||submittedRecipeDrafts.size||draftCheck?.()||hasVolatileAccountPreferences()||volatilePlanning()) window.addEventListener("beforeunload",warnBeforeUnload);
     else window.removeEventListener("beforeunload",warnBeforeUnload);
   }
   function watchDraft(check=null) {
@@ -319,7 +325,7 @@ const App = (() => {
   }
   function connectionStatusText() {
     if(stLuciaMode) return managedAuthorization
-      ? `Favourites sync to ${managedAuthorization.actor.email}.` : "Sign in to sync your favourites across devices.";
+      ? `Favourites, plans and shopping lists sync to ${managedAuthorization.actor.email}.` : "Sign in to sync favourites, plans and shopping lists across devices.";
     if(signedInReader()) return `Signed in as ${managedAuthorization.actor.email}. Ask a cookbook admin for contributor access.`;
     if(catalogConnected||(connectingCookbook&&neonSessionReady)) {
       return `Signed in as ${managedAuthorization.actor.email} (${managedAuthorization.actor.role}).`;
@@ -363,6 +369,7 @@ const App = (() => {
   }
   function recipeListOrigin() {
     const origin=history.state?.fromRecipeList;
+    if(origin===appHash("#/planning")) return origin;
     return recipeTab(origin===true?"#/":origin??null)?.hash;
   }
   function shell(content) {
@@ -379,9 +386,12 @@ const App = (() => {
         ${helpActive?'<span class="nav-link active help-current" aria-current="page">Help</span>':'<button type="button" class="nav-link" id="page-help" aria-haspopup="dialog">Help</button>'}
         ${canInstallCookbook()?'<button class="nav-link nav-install" type="button" data-install-entry aria-haspopup="dialog">Install app</button>':""}
         ${!stLuciaMode&&neonCookbook()?`<button class="button button-ghost auth-button" id="cookbook-auth" ${canSignOut()?"hidden":""} ${signInBusy()?"disabled":""}>${connectionButtonLabel()}</button>`:""}
-      </nav></div></header>${content}</div>`;
+      </nav></div></header>
+      ${planningAccount?'<div id="planning-sync" class="card shopping-warning" role="status" hidden></div>':""}
+      ${content}</div>`;
   }
   function bindShell(helpTopic="home") {
+    if(planningAccount) updatePlanningStatus();
     document.querySelectorAll("[data-nav]").forEach(link=>link.addEventListener("click",event=>{
       if(link.tagName==="A"&&(event.altKey||event.ctrlKey||event.metaKey||event.shiftKey)) return;
       event.preventDefault();
@@ -517,7 +527,7 @@ const App = (() => {
       }
     } else if(hash.startsWith("/cook/"))renderCook(decodeURIComponent(hash.split("/")[2]));
     else if(hash==="/planning"||hash==="/shopping-list") {
-      renderPlanning(hash==="/planning");
+      renderPlanning(hash==="/planning",returningToRecipeList?listReturn.scrollY:undefined);
       if(routeChanged&&!hasRouteIndex) window.scrollTo(0,0);
     }
     else if(hash==="/settings")renderSettings();
@@ -710,11 +720,14 @@ const App = (() => {
     }));
     document.querySelectorAll(".recipe-card").forEach(card=>card.addEventListener("click",()=>{
       const hash=appHash(`#/recipe/${encodeURIComponent(card.dataset.id)}`);
-      history.replaceState({...history.state,recipeListReturn:{hash,scrollY:Math.max(0,window.scrollY)}},"");
-      history.pushState({fromRecipeList:recipeTab()?.hash},"",hash);
-      route();
+      openRecipe(hash,recipeTab()?.hash);
     }));
     bindFavouriteButtons();
+  }
+  function openRecipe(hash,origin) {
+    history.replaceState({...history.state,recipeListReturn:{hash,scrollY:Math.max(0,window.scrollY)}},"");
+    history.pushState({fromRecipeList:origin},"",hash);
+    route();
   }
   function updateFilterSelection(key,value,checked,selection=filter) {
     if(thresholdFilters.has(key)) {
@@ -1003,7 +1016,7 @@ const App = (() => {
       saveServings(null);
       servingInput.focus();
     });
-    syncShoppingButton(shoppingButton,ShoppingList.hasRecipe(recipe));
+    if(!connectingCookbook && !managedAuthorization) syncShoppingButton(shoppingButton,ShoppingList.hasRecipe(recipe));
   }
   function bindIngredientSteps() {
     const buttons=document.querySelectorAll(".ingredient-step-toggle");
@@ -1398,10 +1411,11 @@ const App = (() => {
     const photo=RecipePhotos.thumbnail(r)||RecipePhotos.cover(r);
     const system=RecipeUnits.recipeSystem(r);
     const steps=detailSteps(r,system);
+    const fromPlanner=recipeListOrigin()===appHash("#/planning");
     app.innerHTML=shell(`<main class="main recipe-detail-page">
       <div class="detail-header">
-        <button class="button button-ghost recipe-back" id="back-detail" aria-label="Back to recipes">
-          <span aria-hidden="true">←</span><span class="recipe-back-label">Recipes</span>
+        <button class="button button-ghost recipe-back" id="back-detail" aria-label="Back to ${fromPlanner?"week planner":"recipes"}">
+          <span aria-hidden="true">←</span><span class="recipe-back-label">${fromPlanner?"Week planner":"Recipes"}</span>
         </button>
         <div class="detail-actions">
           ${saved?`${favouriteButton(r,favouriteRecipes()[id]===true)}
@@ -1466,13 +1480,32 @@ const App = (() => {
     document.getElementById("recipe-upload")?.addEventListener("click",()=>void retryRecipeUpload(id));
     bindRecipeUnits(r,steps.instructions);
     bindIngredientSteps();
-    document.getElementById("add-shopping-list").addEventListener("click",event=>{
+    const shoppingButton=document.getElementById("add-shopping-list");
+    let listReady=!managedAuthorization;
+    async function prepareList() {
+      shoppingButton.disabled=true;
+      if(connectingCookbook) return;
+      try {
+        await ShoppingList.loadAccount();
+        if(!shoppingButton.isConnected) return;
+        listReady=true;
+        syncShoppingButton(shoppingButton,ShoppingList.hasRecipe(r));
+      } catch {
+        if(!shoppingButton.isConnected) return;
+        shoppingButton.textContent="Retry loading shopping list";
+        shoppingButton.setAttribute("aria-label",shoppingButton.textContent);
+      }
+      shoppingButton.disabled=false;
+    }
+    if(!locked && (managedAuthorization || connectingCookbook)) void prepareList();
+    shoppingButton.addEventListener("click",event=>{
       if(locked) return;
+      if(!listReady) return planningAccount?prepareList():connectManagedOnLoad(null);
       try {
         if(ShoppingList.hasRecipe(r)) { navigate("#/shopping-list"); return; }
         ShoppingList.setRecipe(r,RecipeUnits.recipeServings(r));
         syncShoppingButton(event.currentTarget,true);
-      } catch { toast("Could not save your shopping list in this browser."); }
+      } catch { toast("Could not save your shopping list. Try again."); }
     });
     document.getElementById("back-detail").addEventListener("click",()=>{
       navigate(recipeListOrigin()||(!stLuciaMode&&r.experimental===true?"#/experimental":"#/"));
@@ -1674,21 +1707,75 @@ const App = (() => {
     );
     watchDraft(()=>manualDirty() || importDirty());
   }
-  function renderPlanning(week) {
+  function planningCollection() {
+    return stLuciaMode?ST_LUCIA_COLLECTION:"family";
+  }
+  function startPlanningAccount(authorization) {
+    planningAccount?.close();
+    planningAccount=createPlanningSync(authorization,planningCollection(),updatePlanningStatus);
+    ShoppingList.setAccount(planningAccount);
+    planningAccount.restore();
+  }
+  function updatePlanningStatus() {
+    syncDraftWarning();
+    const status=document.getElementById("planning-sync");
+    if(!status || !planningAccount) return;
+    const pending=planningAccount.pending();
+    const failed=pending.find(entry=>entry.error);
+    const progress=document.getElementById("planning-progress");
+    if(progress) progress.textContent=failed?"Sync paused":pending.length?"Saving changes…":"Changes sync to your account";
+    status.hidden=!failed;
+    if(!failed) return;
+    const label=failed.slot==="planner"?"planner draft":failed.slot==="shopping"?"shopping list":"plan shopping list";
+    const conflict=planningAccount.conflict(failed);
+    status.innerHTML=`<span>Could not sync your ${label}. ${Forms.escapeHtml(failed.error.message)}</span>
+      ${conflict?'<button class="button button-ghost" id="keep-planning">Keep my changes</button>':'<button class="button button-ghost" id="retry-planning">Retry sync</button>'}
+      <button class="button button-ghost" id="reload-planning">Use account version</button>`;
+    document.getElementById("retry-planning")?.addEventListener("click",()=>planningAccount.retry());
+    document.getElementById("keep-planning")?.addEventListener("click",async()=>{
+      if(!confirm(`Replace the account’s ${label} with your changes?`)) return;
+      try { await planningAccount.replace(failed); }
+      catch(error) { toast(error.message); }
+    });
+    document.getElementById("reload-planning").onclick=()=>{
+      if(!confirm(`Discard your unsynced ${label} changes and use the account version?`)) return;
+      planningAccount.discard(failed);
+      if(isActive("/planning")||isActive("/shopping-list")||document.getElementById("add-shopping-list")) route();
+    };
+  }
+  async function renderPlanning(week,scrollY) {
     const tabs=`<nav class="planning-tabs" aria-label="Planning">
       <a class="recipe-tab" href="${appHash("#/shopping-list")}" ${week?"":'aria-current="page"'}>Shopping list</a>
       <a class="recipe-tab" href="${appHash("#/planning")}" ${week?'aria-current="page"':""}>Week planner</a>
-    </nav>`;
-    app.innerHTML=shell(tabs+(week?'<main class="main planner-page" id="week-planner"></main>':ShoppingList.render(recipes)));
-    bindShell("shopping");
-    if(!week) return ShoppingList.bind(recipes,{toast});
+    </nav>${planningAccount?'<p class="small" id="planning-progress" role="status"></p>':""}`;
+    const loading=connectingCookbook||managedCatalogStatus==="loading";
+    if(loading || week || managedAuthorization) {
+      app.innerHTML=shell(tabs+'<main class="main planner-page" id="week-planner"><p class="card planner-message" role="status">Loading…</p></main>');
+      bindShell("shopping");
+    }
+    if(loading) return;
     const root=document.getElementById("week-planner");
-    if(connectingCookbook||managedCatalogStatus==="loading") {
-      root.innerHTML='<p class="card planner-message" role="status">Loading recipes…</p>';
-      return;
+    if(managedAuthorization) {
+      try {
+        if(!planningAccount) throw new Error("Reconnect your cookbook account to continue.");
+        if(!week) await ShoppingList.loadAccount();
+      } catch(error) {
+        if(!root.isConnected) return;
+        root.innerHTML=`<div class="card planner-message"><p role="alert">${Forms.escapeHtml(error.message)}</p>
+          <button class="button button-ghost">Retry</button></div>`;
+        root.querySelector("button").onclick=()=>planningAccount?renderPlanning(week,scrollY):connectManagedOnLoad(null);
+        return;
+      }
+      if(!root.isConnected) return;
+    }
+    if(!week) {
+      app.innerHTML=shell(tabs+ShoppingList.render(recipes));
+      bindShell("shopping");
+      return ShoppingList.bind(recipes,{toast});
     }
     void WeekPlanner.mount(root,{
-      collection:stLuciaMode?ST_LUCIA_COLLECTION:"family",token:managedAuthorization?.token,
+      collection:planningCollection(),token:managedAuthorization?.token,account:planningAccount,scrollY,
+      openRecipe:hash=>openRecipe(hash,appHash("#/planning")),
       isSignedIn:token=>managedAuthorization?.token===token&&!sessionExpired(),
       recipes,favourites:favouriteRecipes,filterSelect,updateFilterSelection,artwork:recipeArtwork,
       recipeURL:id=>appHash(`#/recipe/${encodeURIComponent(id)}`),formatTime:formatRecipeLength,toast,
@@ -1712,11 +1799,11 @@ const App = (() => {
         return canAddRecipe()?helpCard("Recovering a recipe draft",`<p>Choose <strong>Edit draft</strong> to reopen your submitted changes and photos. Review the error before trying <strong>Save Recipe</strong> again.</p>`):helpTopicContent("access");
       case "shopping":
         return helpCard("Week planner",`<p>New plans start with <strong>Main</strong> selected. Choose a start date, length, recipe source and filters. Add an ingredient name or tag, then tap 👍 to exclude it or 👎 to include it again. You can also type <strong>!sugar</strong> to exclude sugar. Choose <strong>Generate plan</strong> to fill the days.</p>
-          <p>Drag the handle, date or photo onto another day, or select two dates to swap them. Select the recipe text to open it in a new tab. Remove recipes with ×, adjust the filters and choose <strong>Fill empty days</strong>. Use <strong>Clear all</strong> to empty every day while keeping your filters.</p>
+          <p>Drag the handle, date or photo onto another day, or select two dates to swap them. Select the recipe text to open it. Use the back arrow to return to the same plan. Remove recipes with ×, adjust the filters and choose <strong>Fill empty days</strong>. Use <strong>Clear all</strong> to empty every day while keeping your filters.</p>
           <p>Open the plan’s <strong>Shopping list</strong> for a separate checklist. The list starts in alphabetical order. Choose <strong>Priority by date</strong> to group ingredients by the first day you need them. Select <strong>Show days needed</strong> to see every date next to each ingredient. Dates are green for days 1–3 of the plan, orange for days 4–5 and red from day 6. Consider buying perishables for later meals closer to the day you’ll cook them.</p>
           ${managedAuthorization&&!sessionExpired()?'<p>Choose <strong>Add to calendar</strong> to put each recipe on the <strong>coooking</strong> calendar in Google Calendar. Each event lists the ingredients and amounts for that day and links to the recipe. Adding the same plan again updates matching dates and leaves other events alone.</p>':""}
-          <p>Name your plan and choose <strong>Save</strong>. In <strong>Your plans</strong>, grey means past, white includes today and mint means upcoming. Signed-in plans save to your cookbook account. Signed-out plans stay in this browser. You can mark a saved plan completed or old below the schedule. To bring a browser plan into your account, choose it under <strong>Copy from this browser</strong> and save.</p>`)
-          +helpCard("Using the shopping list",`<p>Search for recipes to add and adjust their servings. The list combines compatible ingredient amounts and saves in this browser.</p>
+          <p>Name your plan and choose <strong>Save</strong>. In <strong>Your plans</strong>, grey means past, white includes today and mint means upcoming. Your unfinished plan stays in this tab and syncs across devices when signed in. Save a named plan to keep it when you start another. You can mark a saved plan completed or old below the schedule. To bring a browser plan into your account, choose it under <strong>Copy from this browser</strong> and save.</p>`)
+          +helpCard("Using the shopping list",`<p>Search for recipes to add and adjust their servings. The list combines compatible ingredient amounts. When signed in, your lists, checked items, units and display options sync to your cookbook account. Signed-out lists stay in this browser.</p>
           <p>Check off items as you shop. Use <strong>Show relevant recipe</strong> to see which recipes use each ingredient. Choose <strong>Copy list</strong> for unchecked items or <strong>Print</strong> for a paper list.</p>`);
       case "cooking":
         return helpCard("Coooking mode",`<p>Check off prep tasks, then choose <strong>Next</strong> to begin coooking. Each step shows its ingredients when they’re linked to the instructions.</p>
@@ -2523,7 +2610,7 @@ const App = (() => {
           ${managedAuthorization?'<button type="button" class="button button-ghost" id="import-guest-favourites" hidden>Import browser favourites</button>':""}
           <p class="small" id="preferences-save-status" role="status"></p>
           <button type="button" class="button button-ghost" id="retry-preferences-save" hidden>Retry sync</button>
-          ${neonCookbook()?`<h3>${stLuciaMode?"Sync favourites":"Google sign-in"}</h3>
+          ${neonCookbook()?`<h3>${stLuciaMode?"Sync across devices":"Google sign-in"}</h3>
             <p class="small" id="cookbook-connection-status">${Forms.escapeHtml(connectionStatusText())}</p>
             <button type="button" class="button button-primary" id="settings-cookbook-auth" ${signInBusy()?"disabled":""}>${connectionButtonLabel()}</button>`:""}
         </section>
@@ -2943,6 +3030,7 @@ const App = (() => {
       const {authorization}=bootstrap;
       managedAuthorization=authorization;
       if(!cached?.actor.sub) restorePendingFavouriteChanges(authorization);
+      startPlanningAccount(authorization);
       neonSessionReady=true;
       updateConnectionControls();
       if(handoff) toast("Signed in to the cookbook.");
@@ -3028,6 +3116,9 @@ const App = (() => {
   function resetManagedConnection({keepPublished=false}={}) {
     clearTimeout(sessionExpiryTimer);
     managedAuthorization=null;
+    planningAccount?.close();
+    planningAccount=null;
+    ShoppingList.setAccount(null);
     // An unsaved plan can stay mounted after the session expires.
     document.getElementById("plan-calendar")?.remove();
     document.getElementById("plan-calendar-dialog")?.close();
@@ -3102,7 +3193,7 @@ const App = (() => {
   }
   function connectCookbook() {
     if(!neonCookbook()||connectingCookbook) return;
-    if(pendingRatings.size||sendingAccountPreferences||anyRecipeWritePending()) {
+    if(pendingRatings.size||sendingAccountPreferences||anyRecipeWritePending()||planningAccount?.pending().some(entry=>entry.sending)) {
       toast("Wait for the current save to finish before changing your cookbook connection.");
       return;
     }
@@ -3110,6 +3201,7 @@ const App = (() => {
       toast("Open the hosted cookbook or the local preview to sign in with Google.");
       return;
     }
+    if(volatilePlanning()&&!confirm("Sign out and discard planning changes that could not be backed up?")) return;
     if(stLuciaMode) void connectStLuciaAccount();
     else void connectManaged();
   }

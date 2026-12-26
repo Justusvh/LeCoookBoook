@@ -179,3 +179,82 @@ test("Add to calendar is restricted to the current session and disabled for an e
     if(token==="current") assert.equal(nodes.get("#plan-calendar").disabled,true);
   }
 });
+
+test("an unfinished guest plan survives a recipe visit and tab reload without creating a named plan",async()=>{
+  const session = new Map();
+  const sessionStorage = {getItem:key=>session.get(key),setItem:(key,value)=>session.set(key,value)};
+  const localStorage = {getItem:()=>null,setItem:assert.fail};
+  const load = () => runInNewContext(source+"\nWeekPlanner;",{Intl,crypto,structuredClone,localStorage,sessionStorage});
+  let opened, dirty;
+  const options = {collection:"family",recipes:[{id:"soup",category:"Main",title:"Soup"}],
+    favourites:()=>({}),filterSelect:()=>"",onDirty:check=>{ dirty=check; },recipeURL:id=>"#/recipe/"+id,
+    artwork:()=>"",formatTime:()=>"",openRecipe:href=>{ opened=href; }};
+  const {root,nodes} = plannerPage();
+  await load().mount(root,options);
+  nodes.get("#plan-name").oninput({target:{value:"Half done"}});
+  const days = nodes.get("#plan-days");
+  days.onchange({target:{matches:()=>true,value:"soup",closest:()=>({dataset:{day:"3"}})}});
+  assert.equal(dirty(),false);
+  assert.doesNotMatch(days.innerHTML,/target="_blank"/);
+  days.onclick({preventDefault(){},target:{closest:selector=>selector===".plan-recipe"?{getAttribute:()=>"#/recipe/soup"}:null}});
+  assert.equal(opened,"#/recipe/soup");
+  const next = plannerPage();
+  await load().mount(next.root,options);
+  assert.match(next.root.innerHTML,/value="Half done"/);
+  assert.match(next.nodes.get("#plan-days").innerHTML,/data-day="3"[\s\S]*href="#\/recipe\/soup"/);
+  assert.equal(next.nodes.get("#plan-progress").textContent,"1 of 7 days filled");
+  const separate = plannerPage();
+  await load().mount(separate.root,{...options,collection:"st-lucia"});
+  assert.doesNotMatch(separate.root.innerHTML,/Half done/);
+});
+
+test("returning from a recipe restores the signed-in draft and scroll without waiting for the server",async()=>{
+  let reads=0,scrollY,backup;
+  const saved = {...planner.newPlan(1),days:["rice"],version:3,name:"Week"};
+  const CookbookConnection = {request:async()=>{ reads++; return {plans:[saved]}; }};
+  const ui = runInNewContext(source+"\nWeekPlanner;",{Intl,structuredClone,CookbookConnection,
+    requestAnimationFrame:fn=>fn(),window:{scrollTo:(x,y)=>{ scrollY=y; }}});
+  const options = {collection:"family",token:"signed-in",isSignedIn:()=>true,
+    account:{load:async()=>null,save:(slot,state)=>{ backup=structuredClone(state); }},
+    recipes:[{id:"rice",category:"Main",title:"Rice"}],favourites:()=>({}),filterSelect:()=>"",onDirty(){},
+    recipeURL:id=>"#/recipe/"+id,artwork:()=>"",formatTime:()=>"",openRecipe(){}};
+  const {root,nodes} = plannerPage();
+  await ui.mount(root,options);
+  nodes.get("#plan-name").oninput({target:{value:"Edited"}});
+  assert.equal(backup.draft.name,"Edited");
+  assert.equal(backup.draft.version,3);
+  nodes.get("#plan-days").onclick({preventDefault(){},target:{closest:()=>({getAttribute:()=>"#/recipe/rice"})}});
+  const next = plannerPage();
+  await ui.mount(next.root,{...options,scrollY:562});
+  assert.equal(reads,1);
+  assert.equal(scrollY,562);
+  assert.match(next.root.innerHTML,/value="Edited"/);
+  assert.equal(next.nodes.get("#save-plan").disabled,false);
+
+  const other = plannerPage();
+  const account = {load:async slot=>slot==="planner" ? backup : null,save:assert.fail};
+  await ui.mount(other.root,{...options,account});
+  assert.equal(reads,2);
+  assert.match(other.root.innerHTML,/value="Edited"/);
+  assert.equal(other.nodes.get("#save-plan").disabled,false);
+});
+
+test("touch reordering suppresses native selection on the handle and swaps the intended rows",()=>{
+  const listeners = {};
+  const rows = [0,1].map(index=>({index,classList:{add(){},remove(){}},getBoundingClientRect:()=>({top:50,height:80})}));
+  const manager = {addEventListener:(type,fn)=>{listeners[type]=fn;},contains:row=>rows.includes(row)};
+  const document = {elementFromPoint:()=>({closest:()=>rows[1]})};
+  const forms = runInNewContext(source+"\nForms;",{Intl,document});
+  let captured,prevented=false,swap;
+  const handle = {closest:()=>rows[0],setPointerCapture:id=>{captured=id;}};
+  forms.bindRowReordering(manager,{rowSelector:".plan-day",handleSelector:".ingredient-drag-handle",swap:true},
+    (from,to)=>{ swap=[from.index,to.index]; });
+  const event = {isPrimary:true,pointerType:"touch",button:0,pointerId:42,clientX:5,clientY:20,
+    target:{closest:()=>handle},preventDefault(){ prevented=true; }};
+  listeners.pointerdown(event);
+  assert.equal(captured,42);
+  assert.equal(prevented,true);
+  listeners.pointermove({...event,clientY:95});
+  listeners.pointerup({...event,clientY:95});
+  assert.deepEqual(swap,[0,1]);
+});

@@ -516,7 +516,7 @@ function shoppingPage() {
     querySelectorAll:()=>[],
     set innerHTML(html) { this.html = html; controls.clear(); },
     querySelector(selector) {
-      if(!controls.has(selector)) controls.set(selector,{addEventListener(type,fn){ this[type]=fn; },focus(){}});
+      if(!controls.has(selector)) controls.set(selector,{value:"",addEventListener(type,fn){ this[type]=fn; },focus(){}});
       return controls.get(selector);
     }
   };
@@ -544,7 +544,9 @@ test("a plan shows each ingredient date once and keeps both toggles across unit 
   ]);
   const before = dates();
   page.querySelector("#shopping-show-days").checked = true;
+  page.querySelector("#shopping-show-days").change();
   page.querySelector("#shopping-show-recipes").checked = true;
+  page.querySelector("#shopping-show-recipes").change();
   page.querySelector("#shopping-unit-toggle").click();
   assert.equal(page.querySelector("#shopping-show-days").checked,true);
   assert.equal(page.querySelector("#shopping-show-recipes").checked,true);
@@ -585,13 +587,83 @@ test("plan shopping lists sort by first use, retain checks and copy in the chose
   await page.querySelector("#shopping-copy").click();
   assert.equal(copied,"Tomato — 3\nCarrot — 3");
   page.querySelector("#shopping-show-days").checked = true;
+  page.querySelector("#shopping-show-days").change();
   await page.querySelector("#shopping-copy").click();
   assert.equal(copied,"Tomato — 3 · Thu 31 Dec, Fri 1 Jan\nCarrot — 3 · Fri 1 Jan");
 
   shopping({storage}).showPlanList(page,plan,meals,assert.fail);
+  assert.equal(page.querySelector("#shopping-show-days").checked,true);
   assert.match(page.html,/value="date" selected>Priority by date/);
   assert.deepEqual(names(),["Onion","Tomato","Carrot"]);
   sortBy("name");
   assert.deepEqual(names(),["Carrot","Onion","Tomato"]);
   assert.match(page.html,/checked><span>\s*<strong>Onion<\/strong>/);
+});
+
+test("account selections, portions, checks and display choices resume on another device without changing guest data",async()=>{
+  const storage = new Map(), saved = new Map();
+  const account = {load:async id=>structuredClone(saved.get(id)),save:(id,state)=>saved.set(id,structuredClone(state))};
+  const page = shoppingPage();
+  const document = {getElementById:()=>page};
+  const list = shopping({storage,document});
+  const pasta = recipe("Pasta",[["Pasta","250 g"]]);
+  list.setRecipe(recipe("Guest",[["Garlic","2"]]));
+  const guest = storage.get(KEY);
+  list.setAccount(account);
+  await list.loadAccount();
+  assert.match(list.render([pasta]),/Copy list from this browser/);
+  assert.equal(saved.size,0);
+  list.setRecipe(pasta,4);
+  list.setUnitSystem("imperial");
+  list.bind([pasta]);
+  page.querySelector("#shopping-show-recipes").checked=true;
+  page.querySelector("#shopping-show-recipes").change();
+  const id = list.getState().items[0].id;
+  page.querySelector(".shopping-items").change({target:{matches:()=>true,dataset:{shoppingItemId:id},checked:true}});
+  const other = shopping({failRead:true,failWrite:true});
+  other.setAccount(account);
+  await other.loadAccount();
+  assert.equal(other.hasRecipe(pasta,4),true);
+  assert.equal(other.getState().unitSystem,"imperial");
+  assert.equal(other.getState().showRecipes,true);
+  assert.equal(other.listText(),"");
+  other.setRecipe(pasta,6);
+  assert.equal(other.getState().items[0].checked,false);
+  assert.equal(other.getState().showRecipes,true);
+  list.setAccount(null);
+  assert.equal(list.getState().selections[0].id,"Guest");
+  assert.equal(storage.get(KEY),guest);
+});
+
+test("each account plan has its own checkmarks, units, sort and recipe and date visibility",async()=>{
+  const saved = new Map();
+  const account = {load:async id=>saved.get(id),save:(id,state)=>saved.set(id,structuredClone(state))};
+  const meals = [{recipe:recipe("Soup",[["Onion","2"]]),dayNumber:1,day:"Mon 4 Jan",start:"2027-01-04"}];
+  async function open(id) {
+    const list = shopping({failRead:true,failWrite:true});
+    list.setAccount(account);
+    const page = shoppingPage();
+    await list.showPlanList(page,{id},meals,assert.fail);
+    return page;
+  }
+  const page = await open("one");
+  for(const name of ["#shopping-show-recipes","#shopping-show-days"]) {
+    page.querySelector(name).checked=true;
+    page.querySelector(name).change();
+  }
+  page.querySelector("#shopping-unit-toggle").click();
+  page.querySelector("#shopping-sort").value="date";
+  page.querySelector("#shopping-sort").change();
+  const id = shopping().generate([],meals.map(meal=>meal.recipe))[0].id;
+  page.querySelector(".shopping-items").change({target:{matches:()=>true,dataset:{shoppingItemId:id},checked:true}});
+  assert.equal(saved.size,1);
+  const resumed = await open("one");
+  assert.match(resumed.html,/aria-checked="true"/);
+  assert.match(resumed.html,/value="date" selected/);
+  assert.match(resumed.html,/1 of 1 picked up/);
+  assert.equal(resumed.querySelector("#shopping-show-days").checked,true);
+  assert.equal(resumed.querySelector("#shopping-show-recipes").checked,true);
+  const separate = await open("two");
+  assert.match(separate.html,/0 of 1 picked up/);
+  assert.equal(separate.querySelector("#shopping-show-days").checked,false);
 });

@@ -601,6 +601,9 @@ function recipeId(value="") {
       if(!event.isPrimary||event.pointerType==="mouse"||event.button!==0) return;
       const handle=event.target.closest(handleSelector);
       if(!handle) return;
+      // Touch reordering uses pointer capture. Suppress native text selection
+      // and the browser's image drag gesture on the handle.
+      event.preventDefault();
       touchDrag={id:event.pointerId,row:handle.closest(rowSelector),x:event.clientX,y:event.clientY};
       handle.setPointerCapture(event.pointerId);
     });

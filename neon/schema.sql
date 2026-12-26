@@ -116,6 +116,17 @@ CREATE TABLE IF NOT EXISTS cookbook_meal_plans (
   PRIMARY KEY (subject, collection, id)
 );
 
+-- Main checklist, current planner draft and individual plan checklists have
+-- independent versions so shopping never invalidates a named plan edit.
+CREATE TABLE IF NOT EXISTS cookbook_planning_state (
+  subject text NOT NULL,
+  collection text NOT NULL CHECK (collection IN ('family', 'st-lucia')),
+  slot text NOT NULL,
+  version integer NOT NULL DEFAULT 1 CHECK (version > 0),
+  state jsonb NOT NULL CHECK (jsonb_typeof(state) = 'object'),
+  PRIMARY KEY (subject, collection, slot)
+);
+
 CREATE TABLE IF NOT EXISTS cookbook_plan_calendars (
   subject text PRIMARY KEY,
   calendar_id text NOT NULL

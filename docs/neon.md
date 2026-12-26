@@ -31,11 +31,13 @@ The contributor directory in Administration keeps the latest verified Google sig
 
 ## Week planner and Google Calendar
 
+Apply the schema and release the Function before Pages. The private `/api/planning` route uses `cookbook_planning_state` for the latest draft and shopping lists. Check that a reader can resume a draft, check off ingredients and reopen the same list in another session. Verify that a different account and the other collection each have separate lists.
+
 Use the Google Cloud project for the cookbook’s web OAuth client. [Enable the Google Calendar API](https://developers.google.com/workspace/calendar/api/quickstart/js) and add the cookbook origin to the client’s authorized JavaScript origins. Use `https://justusvh.github.io` in production and `http://127.0.0.1:8000` for the local staging preview. Keep the existing sign-in redirect URI. Include [`https://www.googleapis.com/auth/calendar.app.created`](https://developers.google.com/workspace/calendar/api/auth) in the app’s OAuth data access settings.
 
 If sign-in works but **Add to calendar** shows “Access blocked” and says the app has not completed Google verification, check [Google Auth Platform → Audience](https://console.cloud.google.com/auth/audience) in that project. In **Testing**, basic sign-in is exempt from the test-user list, but Calendar export requires it. Under **Test users → Add users**, enter the Google address used to sign in to the cookbook and save. Cookbook roles do not grant Google test access. For public access, complete **Branding** and publish the OAuth app from **Audience**. [Google’s audience rules](https://support.google.com/cloud/answer/15549945)
 
-Apply the schema and release the Function before Pages. The authenticated `/api/plan-calendar` route returns the public OAuth client ID, the signed-in subject and that account’s secondary calendar ID. The browser requests Calendar access only during export, checks the Google subject and sends event data directly to Google. Neon stores the calendar ID in `cookbook_plan_calendars` so other devices can reuse it. Calendar access tokens stay in memory in the browser.
+The authenticated `/api/plan-calendar` route returns the public OAuth client ID, the signed-in subject and that account’s secondary calendar ID. The browser requests Calendar access only during export, checks the Google subject and sends event data directly to Google. Neon stores the calendar ID in `cookbook_plan_calendars` so other devices can reuse it. Calendar access tokens stay in memory in the browser.
 
 ## Free plan usage in Settings
 

@@ -242,11 +242,11 @@ function requirePlanCollection(collection) {
   }
 }
 
-function validatedPlan({name, start, days, source, meat, category, ingredients, status, id, version}) {
+function validatedPlan({name, start, days, source, meat, category, ingredients, status, id, version}, draft = false) {
   const validOptions = (values, options) => textList(values) && values.length <= options.length &&
     values.every(value => options.includes(value)) && new Set(values).size === values.length;
   if (!uuid(id) || !Number.isSafeInteger(version) || version < 0 ||
-      !validId(name) || name.length > 100 ||
+      !(draft ? text(name) : validId(name)) || name.length > 100 ||
       !text(start) || !/^[1-9]\d{3}-\d{2}-\d{2}$/.test(start) || !Number.isFinite(Date.parse(start)) ||
       new Date(start).toISOString().slice(0, 10) !== start ||
       !Array.isArray(days) || !days.length || days.length > 90 || !days.every(day => day === null || validId(day)) ||
@@ -255,7 +255,44 @@ function validatedPlan({name, start, days, source, meat, category, ingredients, 
       !text(ingredients) || ingredients.length > 500) {
     throw failure(400, "invalidPlan", "Check the plan name, start date, days and filters.");
   }
-  return {name:name.trim(), start, days, source, meat, category, ingredients, status};
+  return {name:draft ? name : name.trim(), start, days, source, meat, category, ingredients, status};
+}
+
+function requirePlanningSlot(actor, collection, slot) {
+  requireActor(actor);
+  requirePlanCollection(collection);
+  if (slot !== "planner" && slot !== "shopping" && !uuid(slot)) {
+    throw failure(400, "invalidPlanningSlot", "Choose a planner or shopping list.");
+  }
+}
+
+function validatedPlanningState(slot, input) {
+  const invalid = () => failure(400, "invalidPlanningState", "Check the planner or shopping list settings.");
+  if (!object(input)) throw invalid();
+  if (slot === "planner") {
+    const {planId, draft, shopping} = input;
+    if (!uuid(planId) || !flag(shopping)) throw invalid();
+    if (draft === null) return {planId, draft, shopping};
+    if (!object(draft) || draft.id !== planId) throw invalid();
+    return {planId, shopping, draft:{...validatedPlan(draft, true), id:planId, version:draft.version}};
+  }
+
+  const {unitSystem, defaultUnitSystem, showRecipes, items, sortBy, showDays, selections} = input;
+  if (!["metric", "imperial"].includes(unitSystem) || !["original", "metric", "imperial"].includes(defaultUnitSystem) ||
+      !flag(showRecipes) || !Array.isArray(items) || !items.every(item => object(item) && text(item.id) &&
+        item.id.length > 0 && text(item.quantity))) throw invalid();
+  const state = {unitSystem, defaultUnitSystem, showRecipes, items:items.map(({id, quantity}) => ({id, quantity}))};
+  if (slot !== "shopping") {
+    if (!flag(showDays) || !["name", "date"].includes(sortBy)) throw invalid();
+    return {...state, showDays, sortBy};
+  }
+  const servings = count => count === null || (Number.isSafeInteger(count) && count > 0);
+  if (!Array.isArray(selections) || !selections.every(recipe => object(recipe) && validId(recipe.id) && text(recipe.title) &&
+      servings(recipe.baseServings) && servings(recipe.servings) && Array.isArray(recipe.ingredients) &&
+      recipe.ingredients.every(item => object(item) && text(item.name) && (text(item.quantity) || Number.isFinite(item.quantity)))) ||
+      new Set(selections.map(recipe => recipe.id)).size !== selections.length) throw invalid();
+  return {...state, selections:selections.map(({id, title, servings, baseServings, ingredients}) =>
+    ({id, title, servings, baseServings, ingredients:ingredients.map(({name, quantity}) => ({name, quantity}))}))};
 }
 
 const preferenceFields = {
@@ -709,6 +746,36 @@ export function createNeonStore(pool) {
     return saved?.calendar_id ?? await getPlanCalendar(actor);
   }
 
+  async function getPlanningState(actor, collection, slot) {
+    requirePlanningSlot(actor, collection, slot);
+    const {rows:[row]} = await pool.query(
+      "SELECT version, state FROM cookbook_planning_state WHERE subject = $1 AND collection = $2 AND slot = $3",
+      [actor.sub, collection, slot]);
+    return row ?? {version:0, state:null};
+  }
+
+  async function savePlanningState(actor, collection, slot, {version, state}) {
+    requirePlanningSlot(actor, collection, slot);
+    if (!Number.isSafeInteger(version) || version < 0 || version > 2147483647) {
+      throw failure(400, "invalidPlanningVersion", "Check the saved version.");
+    }
+    const next = validatedPlanningState(slot, state);
+    const values = [actor.sub, collection, slot, json(next)];
+    const {rows:[saved]} = version === 0
+      ? await pool.query(
+        `INSERT INTO cookbook_planning_state (subject, collection, slot, state) VALUES ($1, $2, $3, $4)
+         ON CONFLICT DO NOTHING RETURNING version`, values)
+      : await pool.query(
+        `UPDATE cookbook_planning_state SET state = $4, version = version + 1
+         WHERE subject = $1 AND collection = $2 AND slot = $3 AND version = $5 RETURNING version`,
+        [...values, version]);
+    if (saved) return saved;
+    // A retry after a lost response may already have succeeded.
+    const current = await getPlanningState(actor, collection, slot);
+    if (isDeepStrictEqual(current.state, next)) return {version:current.version};
+    throw failure(409, "planningConflict", "Another device has changed this list or planner.");
+  }
+
   async function getPlans(actor, collection) {
     requireActor(actor);
     requirePlanCollection(collection);
@@ -1039,6 +1106,7 @@ export function createNeonStore(pool) {
 
   return {
     manifest, batch, changes, overlay, bootstrap, getPreferences, savePreferences, getPlans, savePlan,
+    getPlanningState, savePlanningState,
     getPlanCalendar, savePlanCalendar,
     stLuciaCatalog, getStLuciaAccess, setStLuciaRecipe,
     assertRecipeWritable, createRecipe, updateRecipe, removeRecipe, confirmSave, rateRecipe,

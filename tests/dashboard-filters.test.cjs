@@ -927,13 +927,14 @@ test("Favourites first sorts both shared collections",()=>{
 
 test("back from a recipe restores its originating tab or opens its status collection",()=>{
   const page=dashboard([recipe("bread",{experimental:true})]);
-  for(const fromRecipeList of ["#/favourites","#/experimental",true]) {
+  for(const fromRecipeList of ["#/favourites","#/experimental",true,"#/planning"]) {
     page.location.hash="#/recipe/bread";
     page.history.state={fromRecipeList};
     page.detail("bread");
+    if(fromRecipeList==="#/planning") assert.match(page.element("app").innerHTML,/Back to week planner/);
     page.click("back-detail");
   }
-  assert.equal(page.history.returns,3);
+  assert.equal(page.history.returns,4);
 
   page.history.state=null;
   page.detail("bread");

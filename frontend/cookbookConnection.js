@@ -464,16 +464,19 @@ const CookbookConnection = (() => {
     return Object.assign(error, {status, reason:detail.reason, savedRecipe:detail.savedRecipe, recipeSaved:Boolean(detail.savedRecipe)});
   }
 
-  async function request(path, {token, method="GET", body, timeout=90000, saveId, contentType="application/json"}={}) {
+  async function request(path, {token, method="GET", body, timeout=90000, saveId, keepalive=false, contentType="application/json"}={}) {
     if (saveId) body = {...body,saveId};
     const url = endpoint(path);
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeout);
     try {
+      const payload = body && JSON.stringify(body);
       const response = await fetch(url, {
         method, credentials:"omit", cache:"no-store", redirect:"error", signal:controller.signal,
         headers:{...(token?{Authorization:`Bearer ${token}`} : {}), ...(body?{"Content-Type":contentType} : {})},
-        ...(body?{body:JSON.stringify(body)} : {})
+        ...(payload ? {body:payload} : {}),
+        // Keep small, time-sensitive saves alive during navigation.
+        ...(keepalive && payload && new TextEncoder().encode(payload).length<=32768 && {keepalive:true})
       });
       if (!response.ok) {
         const detail = await response.json().catch(() => ({}));

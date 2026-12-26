@@ -4,8 +4,29 @@ const ShoppingList = (() => {
   const plainWaterId = new RegExp(`^(?:${waterQualifier}-)*water(?:-${waterQualifier})*$`);
   const escape = value => Forms.escapeHtml(value);
   const defaultShoppingSystem = () => RecipeUnits.defaultSystem() === "imperial" ? "imperial" : "metric";
-  const blank = (unitSystem = defaultShoppingSystem()) => ({selections:[], items:[], generated:"", unitSystem, defaultUnitSystem:RecipeUnits.defaultSystem()});
-  let key = KEY, guestRecipeIds = null, memory = null, readError = false;
+  const blank = (unitSystem = defaultShoppingSystem()) => ({selections:[], items:[], generated:"", showRecipes:false, unitSystem, defaultUnitSystem:RecipeUnits.defaultSystem()});
+  let key = KEY, guestRecipeIds = null, memory = null, readError = false, account = null;
+
+  function setAccount(sync) {
+    account = sync;
+    memory = null;
+    readError = false;
+  }
+  async function loadAccount() {
+    const current = account;
+    if(!current) throw new Error("Reconnect your cookbook account to load your list.");
+    const saved = await current.load("shopping");
+    if(account!==current) return;
+    memory = saved ? generatedState([],saved.selections,restoreChecks(saved)) : blank();
+    if(saved && saved.defaultUnitSystem!==memory.defaultUnitSystem) save(memory);
+  }
+  function restoreChecks(saved) {
+    return {...saved,items:saved.items.map(item => ({...item,checked:true}))};
+  }
+  function checklistData(state) {
+    const items = state.items.filter(item => item.checked).map(({id,quantity}) => ({id,quantity}));
+    return {items,unitSystem:state.unitSystem,defaultUnitSystem:state.defaultUnitSystem,showRecipes:state.showRecipes};
+  }
 
   function setGuestCollection(collection) {
     key = `${KEY}.${collection}`;
@@ -27,35 +48,42 @@ const ShoppingList = (() => {
       }))
     };
   }
+  function browserList() {
+    const state = blank();
+    const saved = JSON.parse(localStorage.getItem(key) || "null");
+    if(saved && Array.isArray(saved.selections)) {
+      state.unitSystem = saved.unitSystem === "imperial" ? "imperial" : "metric";
+      state.defaultUnitSystem = ["metric","imperial"].includes(saved.defaultUnitSystem) ? saved.defaultUnitSystem : "original";
+      state.selections = saved.selections.filter(item => item && typeof item.id === "string" && Array.isArray(item.ingredients)).map(item => snapshot(item,item.servings));
+      state.generated = typeof saved.generated === "string" ? saved.generated : "";
+      state.items = Array.isArray(saved.items) ? saved.items.filter(item => item && typeof item.id === "string" && typeof item.name === "string" && typeof item.quantity === "string" && Array.isArray(item.sources)).map(item => ({
+        id:item.id, name:item.name, quantity:item.quantity, checked:item.checked === true,
+        warning:typeof item.warning === "string" ? item.warning : "",
+        sources:item.sources.filter(source => source && typeof source.title === "string").map(source => ({title:source.title, quantity:String(source.quantity ?? ""), note:String(source.note ?? "")}))
+      })) : [];
+    }
+    state.showRecipes = saved?.showRecipes===true;
+    return state;
+  }
   function getState() {
     if(memory === null) {
-      memory = blank();
-      try {
-        const saved = JSON.parse(localStorage.getItem(key) || "null");
-        if(saved && Array.isArray(saved.selections)) {
-          memory.unitSystem = saved.unitSystem === "imperial" ? "imperial" : "metric";
-          memory.defaultUnitSystem = ["metric","imperial"].includes(saved.defaultUnitSystem) ? saved.defaultUnitSystem : "original";
-          memory.selections = saved.selections.filter(item => item && typeof item.id === "string" && Array.isArray(item.ingredients)).map(item => snapshot(item,item.servings));
-          memory.generated = typeof saved.generated === "string" ? saved.generated : "";
-          memory.items = Array.isArray(saved.items) ? saved.items.filter(item => item && typeof item.id === "string" && typeof item.name === "string" && typeof item.quantity === "string" && Array.isArray(item.sources)).map(item => ({
-            id:item.id, name:item.name, quantity:item.quantity, checked:item.checked === true,
-            warning:typeof item.warning === "string" ? item.warning : "",
-            sources:item.sources.filter(source => source && typeof source.title === "string").map(source => ({title:source.title, quantity:String(source.quantity ?? ""), note:String(source.note ?? "")}))
-          })) : [];
-        }
-      } catch { readError = true; }
+      if(account) return blank();
+      try { memory = browserList(); }
+      catch { memory = blank(); readError = true; }
     }
     if(guestRecipeIds) {
       const selections = memory.selections.filter(recipe => guestRecipeIds.has(recipe.id));
       if(selections.length !== memory.selections.length) {
-        memory = generatedState([],selections,memory.items,shoppingSystem(memory));
+        memory = generatedState([],selections,memory);
         try { save(memory); } catch { /* The restricted list is still available in memory. */ }
       }
     }
     return JSON.parse(JSON.stringify(memory));
   }
   function save(state) {
-    localStorage.setItem(key,JSON.stringify(state));
+    if(account && !memory) throw new Error("Load the account shopping list before editing it.");
+    if(account) account.save("shopping",{...checklistData(state),selections:state.selections});
+    else localStorage.setItem(key,JSON.stringify(state));
     memory = state;
     readError = false;
   }
@@ -103,15 +131,16 @@ const ShoppingList = (() => {
       ...(group.days && {days:[...group.days]})
     })).sort((a,b) => a.name.localeCompare(b.name) || a.quantity.localeCompare(b.quantity));
   }
-  function generatedState(recipes,selections,previous,unitSystem = "metric") {
+  function generatedState(recipes,selections,state) {
+    const unitSystem = shoppingSystem(state);
     const plan = currentPlan(recipes,selections);
-    const checks = new Map(previous.map(item => [item.id,item]));
+    const checks = new Map(state.items.map(item => [item.id,item]));
     const items = generate(recipes,plan).map(item => {
       const previous = checks.get(item.id);
       const unchanged = previous && (previous.quantity === item.quantity || sameDisplayedAmount(previous.quantity,item.quantity,item.name));
       return {...item,checked:previous?.checked === true && unchanged};
     });
-    return {selections:plan,items,generated:signature(plan),unitSystem,defaultUnitSystem:RecipeUnits.defaultSystem()};
+    return {selections:plan,items,generated:signature(plan),showRecipes:state.showRecipes===true,unitSystem,defaultUnitSystem:RecipeUnits.defaultSystem()};
   }
   function sameDisplayedAmount(previous,quantity,name) {
     const before = measure(previous,name);
@@ -129,16 +158,20 @@ const ShoppingList = (() => {
     const selected = snapshot(recipe,servings);
     const index = state.selections.findIndex(item => item.id === selected.id);
     if(index < 0) state.selections.push(selected); else state.selections[index] = selected;
-    save(generatedState([],state.selections,state.items,shoppingSystem(state)));
+    save(generatedState([],state.selections,state));
   }
   function hasRecipe(recipe,servings = RecipeUnits.recipeServings(recipe)) {
     const selected = snapshot(recipe,servings);
     return getState().selections.some(selection => selection.id === selected.id && JSON.stringify(selection) === JSON.stringify(selected));
   }
   function shoppingSystem(state) {
-    return state.defaultUnitSystem === RecipeUnits.defaultSystem() ? state.unitSystem : defaultShoppingSystem();
+    return state.defaultUnitSystem === RecipeUnits.defaultSystem() && ["metric","imperial"].includes(state.unitSystem)
+      ? state.unitSystem : defaultShoppingSystem();
   }
   function resetUnitsToDefault() {
+    // A list on another device may have changed since we last opened it.
+    // Account lists reconcile the stored default when they are next loaded.
+    if(account) return;
     save({...getState(),unitSystem:defaultShoppingSystem(),defaultUnitSystem:RecipeUnits.defaultSystem()});
   }
   function setUnitSystem(unitSystem) {
@@ -160,7 +193,7 @@ const ShoppingList = (() => {
     const plan = currentPlan(recipes,state.selections);
     const defaultsChanged = state.defaultUnitSystem !== RecipeUnits.defaultSystem();
     if(!defaultsChanged && (signature(plan) === state.generated || (!plan.length && !state.items.length))) return state;
-    const updated = generatedState(recipes,plan,state.items,shoppingSystem(state));
+    const updated = generatedState(recipes,plan,state);
     save(updated);
     return updated;
   }
@@ -236,12 +269,18 @@ const ShoppingList = (() => {
     let state = getState(), syncError = false;
     try { state = sync(recipes); } catch { syncError = true; }
     const plan = currentPlan(recipes,state.selections);
+    let canImport = false;
+    if(account && !plan.length) {
+      try { canImport = browserList().selections.some(recipe => !guestRecipeIds || guestRecipeIds.has(recipe.id)); }
+      catch { /* A browser list is optional. */ }
+    }
     return `<main class="main shopping-page" id="shopping-page">
       <header class="shopping-heading"><h1 class="page-title-art"><img src="assets/shopping-list.webp" alt="Shopping list"></h1></header>
       ${readError ? `<p class="shopping-warning" role="status">Your saved list could not be read. Browser storage may be unavailable.</p>` : ""}
       <div class="shopping-layout">
         <section class="card shopping-recipes" aria-labelledby="shopping-recipes-heading">
           <h2 id="shopping-recipes-heading">Recipes</h2>
+          ${canImport ? '<button class="button button-ghost" id="import-shopping">Copy list from this browser</button>' : ""}
           <label class="sr-only" for="shopping-search">Search recipes to add</label>
           <input class="input" id="shopping-search" type="search" placeholder="Search recipes to add" autocomplete="off">
           <p class="shopping-search-status" id="shopping-search-status" role="status"></p>
@@ -262,7 +301,6 @@ const ShoppingList = (() => {
     const search = page.querySelector("#shopping-search");
     const searchResults = page.querySelector("#shopping-search-results");
     const searchStatus = page.querySelector("#shopping-search-status");
-    const recipeToggle = page.querySelector("#shopping-show-recipes");
     const selectedIds = new Set(getState().selections.map(recipe => recipe.id));
     const available = [...new Map(recipes.map(recipe => [String(recipe.id),recipe])).values()]
       .filter(recipe => !selectedIds.has(String(recipe.id)))
@@ -304,14 +342,19 @@ const ShoppingList = (() => {
 
     function redraw(focus) {
       const query = search.value;
-      const showRecipes = recipeToggle.checked;
       page.outerHTML = render(recipes);
       document.getElementById("shopping-search").value = query;
-      document.getElementById("shopping-show-recipes").checked = showRecipes;
       bind(recipes,{toast,onChange});
       if(focus) document.querySelector(focus)?.focus();
       onChange();
     }
+    page.querySelector("#import-shopping")?.addEventListener("click",() => {
+      update(() => {
+        const saved = browserList();
+        const selections = saved.selections.filter(recipe => !guestRecipeIds || guestRecipeIds.has(recipe.id));
+        save(generatedState(recipes,selections,saved));
+      },() => redraw("#shopping-search"));
+    });
     search.addEventListener("input",updateSearch);
     updateSearch();
     searchResults.addEventListener("click",event => {
@@ -324,7 +367,7 @@ const ShoppingList = (() => {
       update(() => {
         const state = getState();
         state.selections = state.selections.filter(recipe => recipe.id !== button.dataset.shoppingRemove);
-        save(generatedState(recipes,state.selections,state.items,shoppingSystem(state)));
+        save(generatedState(recipes,state.selections,state));
       },() => redraw("#shopping-search"));
     }));
     page.querySelectorAll("[data-shopping-servings]").forEach(input => input.addEventListener("change",() => {
@@ -334,10 +377,12 @@ const ShoppingList = (() => {
       const recipe = state.selections.find(recipe => recipe.id === input.dataset.shoppingServings);
       const previousServings = recipe.servings;
       recipe.servings = servings;
-      if(!update(() => save(generatedState(recipes,state.selections,state.items,shoppingSystem(state))),refreshAmounts)) input.value = previousServings;
+      if(!update(() => save(generatedState(recipes,state.selections,state)),refreshAmounts)) input.value = previousServings;
     }));
     page.querySelector("#shopping-clear").addEventListener("click",() => {
-      if(confirm("Clear your shopping list and selected recipes?")) update(() => save(blank(getState().unitSystem)),() => {
+      if(!confirm("Clear your shopping list and selected recipes?")) return;
+      const state = getState();
+      update(() => save({...blank(shoppingSystem(state)),showRecipes:state.showRecipes}),() => {
         search.value = "";
         redraw("#shopping-search");
       });
@@ -382,6 +427,17 @@ const ShoppingList = (() => {
       const unitSystem = shoppingSystem(state) === "metric" ? "imperial" : "metric";
       update(() => write({...state,unitSystem,defaultUnitSystem:RecipeUnits.defaultSystem()}),() => redraw("#shopping-unit-toggle"));
     });
+    for(const [selector,field] of [["#shopping-show-recipes","showRecipes"],["#shopping-show-days","showDays"]]) {
+      const toggle = page.querySelector(selector);
+      if(!toggle) continue;
+      toggle.checked = read()[field]===true;
+      toggle.addEventListener("change",() => {
+        if(!update(() => write({...read(),[field]:toggle.checked}),() => {
+          copyFallback.hidden = true;
+          onChange();
+        })) toggle.checked = !toggle.checked;
+      });
+    }
     const sort = page.querySelector("#shopping-sort");
     sort?.addEventListener("change",() => {
       const state = read();
@@ -409,33 +465,53 @@ const ShoppingList = (() => {
     return {checklist,refreshProgress,update};
   }
 
-  function showPlanList(page,plan,meals,toast,backToPlan) {
+  async function showPlanList(page,plan,meals,toast,backToPlan) {
     const storageKey = `${key}.plan.${plan.id}`;
+    const current = account;
     let saved;
-    try { saved = JSON.parse(localStorage.getItem(storageKey)); }
-    catch { toast("Could not read the checks for this plan."); }
-    const previous = Array.isArray(saved?.items) ? saved.items.filter(item => item && typeof item.quantity === "string") : [];
+    if(current) {
+      page.innerHTML = '<p class="card planner-message" role="status">Loading shopping list…</p>';
+      try {
+        const data = await current.load(plan.id);
+        if(current!==account || page.isConnected===false) return;
+        if(data) saved = restoreChecks(data);
+      } catch(error) {
+        if(current!==account || page.isConnected===false) return;
+        page.innerHTML = `<div class="card planner-message"><p role="alert">Could not load shopping list. ${escape(error.message)}</p>
+          <button class="button button-ghost" id="back-to-plan">← Week planner</button>
+          <button class="button button-ghost" id="retry-list">Retry</button></div>`;
+        page.querySelector("#back-to-plan").onclick = backToPlan;
+        page.querySelector("#retry-list").onclick = () => showPlanList(page,plan,meals,toast,backToPlan);
+        return;
+      }
+    }
+    // Existing browser checks for this exact plan ID predate account sync.
+    const importing = current && !saved;
+    if(!saved) {
+      try { saved = JSON.parse(localStorage.getItem(storageKey)); }
+      catch { if(!current) toast("Could not read the checks for this plan."); }
+      if(Array.isArray(saved?.items)) saved = restoreChecks(saved);
+      else saved = null;
+    }
+    const previous = saved?.items.filter(item => typeof item.id === "string" && typeof item.quantity === "string") ?? [];
     const selections = meals.map(({recipe}) => snapshot(recipe,RecipeUnits.recipeServings(recipe)));
-    const units = saved && ["metric","imperial"].includes(saved.unitSystem) ? shoppingSystem(saved) : defaultShoppingSystem();
     const sortBy = saved?.sortBy === "date" ? "date" : "name";
     const days = meals.map(meal => ({number:meal.dayNumber,label:meal.day,date:meal.start}));
-    let state = {...generatedState([],selections,previous,units),days,sortBy};
+    let state = {...generatedState([],selections,{...saved,items:previous}),days,sortBy,showDays:saved?.showDays===true};
     function write(next) {
-      const items = next.items.filter(item => item.checked).map(({id,quantity,checked}) => ({id,quantity,checked}));
-      localStorage.setItem(storageKey,JSON.stringify({items,unitSystem:next.unitSystem,defaultUnitSystem:next.defaultUnitSystem,sortBy:next.sortBy}));
+      const data = {...checklistData(next),sortBy:next.sortBy,showDays:next.showDays};
+      if(current) current.save(plan.id,data);
+      else localStorage.setItem(storageKey,JSON.stringify(data));
       state = next;
     }
+    if(current && saved && (importing || saved.defaultUnitSystem!==state.defaultUnitSystem)) write(state);
     function redraw(focus) {
-      const showRecipes = page.querySelector("#shopping-show-recipes")?.checked || false;
-      const showDays = page.querySelector("#shopping-show-days")?.checked || false;
       page.innerHTML = renderChecklist(state,plan.name || "Plan shopping list",false,true);
       page.querySelector("#back-to-plan").onclick = backToPlan;
-      page.querySelector("#shopping-show-recipes").checked = showRecipes;
-      page.querySelector("#shopping-show-days").checked = showDays;
       bindChecklist(page,{toast,onChange:() => {},redraw,read:() => structuredClone(state),write});
       if(focus) page.querySelector(focus)?.focus();
     }
     redraw();
   }
-  return {render,bind,showPlanList,setGuestCollection,setGuestRecipes,setRecipe,hasRecipe,setUnitSystem,resetUnitsToDefault,getState,generate,listText};
+  return {render,bind,showPlanList,setAccount,loadAccount,setGuestCollection,setGuestRecipes,setRecipe,hasRecipe,setUnitSystem,resetUnitsToDefault,getState,generate,listText};
 })();

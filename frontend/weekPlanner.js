@@ -166,6 +166,35 @@ const WeekPlanner = (() => {
     [days[from],days[to]] = [days[to],days[from]];
   }
 
+  // Keep the unnamed guest draft separate from named plans and signed-in accounts.
+  const tabDrafts = new Map();
+  // Back from a recipe must work even when the network drops mid-session.
+  // Entries belong to a single authenticated session and expire with it.
+  const recipeReturns = new WeakMap();
+  function guestDrafts(collection) {
+    const key = "lecoookboook.planner.session.v1."+collection;
+    return {
+      load() {
+        let value = tabDrafts.get(key);
+        try { value ??= sessionStorage.getItem(key); }
+        catch { /* In-memory navigation still works. */ }
+        try {
+          const state = value ? JSON.parse(value) : null;
+          if(!state?.draft || (Array.isArray(state.draft.days) && state.draft.days.length &&
+            state.draft.id===state.planId && typeof state.draft.start==="string")) return state;
+        } catch { /* A bad session entry must not hide named plans. */ }
+        return null;
+      },
+      save(slot,state) {
+        const value = JSON.stringify(state);
+        tabDrafts.set(key,value);
+        try { sessionStorage.setItem(key,value); }
+        catch { return false; }
+        return true;
+      }
+    };
+  }
+
   function storage(collection,token) {
     const key = "lecoookboook.plans.v1."+collection;
     const endpoint = "/api/plans?collection="+collection;
@@ -198,15 +227,19 @@ const WeekPlanner = (() => {
     const {collection,token,recipes,favourites,filterSelect,updateFilterSelection,artwork,recipeURL,
       formatTime,toast,onDirty,accountEmail} = options;
     const store = storage(collection,token);
+    const drafts = token ? options.account : guestDrafts(collection);
     const byId = new Map(recipes.map(recipe => [recipe.id,recipe]));
     const suggestions = Forms.ingredientTerms(recipes.flatMap(Forms.recipeIngredientNames))
       .sort((a,b) => a.localeCompare(b)).map(name => `<option value="${escape(name)}"></option>`).join("");
     const find = selector => root.querySelector(selector);
-    let plans, browserPlans = [];
+    let plans, resume, browserPlans = [];
     let plan, baseline, removed, selectedDay, saving = false;
     root.innerHTML = '<p class="card planner-message" role="status">Loading plans…</p>';
     try {
-      plans = await store.load();
+      const cached = options.scrollY!==undefined && recipeReturns.get(drafts);
+      if(cached) ({plans,resume} = cached);
+      else [plans,resume] = await Promise.all([store.load(),drafts?.load("planner")]);
+      recipeReturns.delete(drafts);
       if(token) {
         try { browserPlans = store.localPlans(); }
         catch { /* Browser storage is optional for signed-in accounts. */ }
@@ -220,18 +253,33 @@ const WeekPlanner = (() => {
     }
     if(!root.isConnected) return;
 
-    const dirty = () => saving || JSON.stringify(plan)!==baseline;
+    let lastBackup, backedUp = true;
+    const modified = () => JSON.stringify(plan)!==baseline;
+    const dirty = () => saving || modified();
+    const progress = shopping => ({planId:plan.id,draft:modified() || !plan.version ? plan : null,shopping});
+    function backup(shopping = false) {
+      const state = progress(shopping);
+      const value = JSON.stringify(state);
+      if(lastBackup===value || !drafts) return;
+      lastBackup = value;
+      try { backedUp = drafts.save("planner",state)!==false; }
+      catch { backedUp = false; }
+    }
     const matches = () => matchingIds(plan,recipes,favourites());
     const availableDays = () => plan.days.map(id => byId.has(id) ? id : null);
-    function open(saved,copy = false) {
+    function open(saved,copy = false,restore = false) {
       // Plans are sorted by last save, so new plans inherit the last saved length.
-      plan = saved ? structuredClone(saved) : newPlan(plans[0]?.days.length);
-      if(saved) plan.category = CookbookSettings.categoryFilter(plan.category);
+      const draft = restore && resume?.draft;
+      plan = draft || saved ? structuredClone(draft || saved) : newPlan(plans[0]?.days.length);
+      plan.category = CookbookSettings.categoryFilter(plan.category);
       if(copy) plan = {...plan,id:crypto.randomUUID(),version:0,status:"active"};
-      baseline = copy ? "" : JSON.stringify(plan);
+      // A restored draft still needs an explicit Save to replace its named plan.
+      baseline = copy || draft ? "" : JSON.stringify(plan);
+      if(restore) lastBackup = JSON.stringify(progress(resume?.shopping===true));
       removed = [];
       selectedDay = null;
-      draw();
+      if(restore && resume?.shopping && availableDays().some(Boolean)) shop();
+      else draw();
     }
     function draw() {
       const calendarAvailable = token && options.isSignedIn(token);
@@ -264,7 +312,7 @@ const WeekPlanner = (() => {
           <p role="status" id="plan-matches"></p>
           <button class="button button-primary" id="plan-fill"></button>
           <button type="button" class="button button-ghost" id="save-plan" aria-describedby="plan-scope">Save</button>
-          <p id="plan-scope">${token?`Saves to your cookbook account (${escape(accountEmail)}).`:"Saves in this browser on this device."}</p>
+          <p id="plan-scope">${token?`Drafts sync to your cookbook account (${escape(accountEmail)}).`:"Drafts stay in this tab. Save to keep a plan in this browser."}</p>
           <div id="plan-feedback" role="status"></div>
         </section>
         <section class="card plan-schedule">
@@ -288,7 +336,7 @@ const WeekPlanner = (() => {
         const button = event.target.closest("[data-plan]");
         if(!button) return;
         picker.open = false;
-        if(!button.hasAttribute("aria-current") && discard()) {
+        if((!button.hasAttribute("aria-current") || modified()) && discard()) {
           const copy = button.hasAttribute("data-copy");
           open((copy ? browserPlans : plans).find(item => item.id===button.dataset.plan),copy);
         }
@@ -406,7 +454,8 @@ const WeekPlanner = (() => {
       find("#save-plan").disabled = saving || (plan.version>0 && !dirty());
       const history = find(".plan-history");
       if(history) history.hidden = dirty();
-      onDirty(dirty);
+      backup();
+      onDirty(() => saving || (!backedUp && modified()));
     }
     function drawDays() {
       selectedDay = null;
@@ -422,13 +471,20 @@ const WeekPlanner = (() => {
             <span class="plan-date"><strong>${weekday.format(date)}</strong><small>${dateLabel.format(date)}</small></span>
             ${recipe?`<span class="plan-photo">${artwork(recipe,"plan-emoji",{lazy:true})}</span>`:""}
           </button>
-          ${recipe?`<a class="plan-recipe" href="${escape(recipeURL(id))}" target="_blank" rel="noopener" draggable="false">
+          ${recipe?`<a class="plan-recipe" href="${escape(recipeURL(id))}" draggable="false">
               ${Forms.escapeDisplayText(recipe.title)}<small>${escape([recipe.meat_type,time].filter(Boolean).join(" · "))}</small></a>`
             : `<select class="plan-empty" aria-label="Choose a recipe for ${label}"><option value="">${id?"Recipe unavailable":"Choose recipe…"}</option></select>`}
           ${id?`<button type="button" class="plan-remove" data-remove="${index}" aria-label="Remove recipe for ${label}" title="Remove recipe">×</button>`:""}
         </li>`;
       }).join("");
       list.onclick = event => {
+        const link = event.target.closest(".plan-recipe");
+        if(link && options.openRecipe && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey) {
+          event.preventDefault();
+          if(token && drafts) recipeReturns.set(drafts,{plans,resume:structuredClone(progress(false))});
+          options.openRecipe(link.getAttribute("href"));
+          return;
+        }
         const remove = event.target.closest("[data-remove]");
         if(remove) {
           const index = Number(remove.dataset.remove);
@@ -472,6 +528,7 @@ const WeekPlanner = (() => {
       find(`[data-day="${to}"] button`).focus({preventScroll:true});
     }
     function shop() {
+      backup(true);
       root.innerHTML = '<div class="shopping-page plan-list"></div>';
       ShoppingList.showPlanList(find(".plan-list"),plan,scheduledMeals(plan,byId),toast,draw);
       root.scrollIntoView({block:"start"});
@@ -499,7 +556,11 @@ const WeekPlanner = (() => {
         if(error.reason==="planConflict") {
           feedback.insertAdjacentHTML("beforeend",'<button class="button button-ghost" id="plan-reload">Reload plans</button> <button class="button button-ghost" id="plan-copy">Save a copy</button>');
           find("#plan-copy").onclick = () => save({copy:true});
-          find("#plan-reload").onclick = () => { if(discard()) mount(root,options); };
+          find("#plan-reload").onclick = () => {
+            if(!discard()) return;
+            drafts?.save("planner",{planId:plan.id,draft:null,shopping:false});
+            mount(root,options);
+          };
         }
       } finally {
         saving = false;
@@ -507,7 +568,11 @@ const WeekPlanner = (() => {
         if(root.isConnected) updateSave();
       }
     }
-    open(plans.find(item => item.status==="active"));
+    const selected = plans.find(item => item.id===resume?.planId);
+    open(selected || (!resume?.draft && plans.find(item => item.status==="active")),false,true);
+    if(options.scrollY!==undefined) requestAnimationFrame(() => {
+      if(root.isConnected) window.scrollTo(0,options.scrollY);
+    });
   }
   return {mount,newPlan,ingredientQuery,matchingIds,fillDays,swapDays,planPeriod,planPicker,scheduledMeals};
 })();

@@ -557,3 +557,47 @@ test("plans belong to one account and collection and reject stale edits", async 
     assert.deepEqual(await store.getPreferences(actor),{preferences:null});
   } finally { await db.close(); }
 });
+
+test("planner drafts and shopping lists are private, independently versioned and safe to retry",async()=>{
+  const db = new PGlite();
+  try {
+    await db.exec(await readFile(new URL("../neon/schema.sql",import.meta.url),"utf8"));
+    const store = createNeonStore(db);
+    const actor = {sub:"reader",email:"reader@example.com",role:"reader"};
+    const read = slot => store.getPlanningState(actor,"family",slot);
+    const save = (slot,state,version=0) => store.savePlanningState(actor,"family",slot,{state,version});
+    const id = "2ff1298d-d4b4-4a82-bf45-5764fc33088b";
+    const draft = {id,version:0,name:"",status:"active",start:"2027-01-11",days:["soup",null,"soup"],
+      meat:[],category:["Main"],source:"all",ingredients:"!sugar"};
+    const progress = {planId:id,shopping:true,draft};
+    const settings = {unitSystem:"imperial",defaultUnitSystem:"original",showRecipes:true,
+      items:[{id:'["tomato","mass",""]',quantity:"100 g"}]};
+    const planList = {...settings,sortBy:"date",showDays:true};
+    const main = {...settings,selections:[{id:"soup",title:"Soup",servings:4,baseServings:2,
+      ingredients:[{name:"Tomato",quantity:"50 g"}]}]};
+    for(const [slot,state] of [["planner",progress],["shopping",main],[id,planList]]) {
+      assert.deepEqual(await save(slot,state),{version:1});
+      assert.deepEqual(await save(slot,state),{version:1});
+      assert.deepEqual(await read(slot),{version:1,state});
+      for(const [user,collection] of [[actor,"st-lucia"],[{...actor,sub:"other"},"family"]]) {
+        assert.deepEqual(await store.getPlanningState(user,collection,slot),{version:0,state:null});
+      }
+    }
+    const cleared = {...main,selections:[],items:[]};
+    assert.deepEqual(await save("shopping",cleared,1),{version:2});
+    await assert.rejects(save("shopping",main,1),{reason:"planningConflict"});
+    assert.deepEqual(await read("shopping"),{version:2,state:cleared});
+    assert.deepEqual(await read(id),{version:1,state:planList});
+    assert.deepEqual(await store.getPlans(actor,"family"),{plans:[]});
+    await assert.rejects(store.getPlanningState(null,"family",id),{status:401});
+    await assert.rejects(store.getPlanningState(actor,"other",id),{reason:"invalidCollection"});
+    await assert.rejects(read("arbitrary"),{reason:"invalidPlanningSlot"});
+    await assert.rejects(save(id,planList,-1),{reason:"invalidPlanningVersion"});
+    await assert.rejects(save("planner",{...progress,draft:{...draft,days:[]}}),{reason:"invalidPlan"});
+    for(const [slot,state] of [["planner",{...progress,draft:{...draft,id:"wrong"}}],
+      [id,{...planList,sortBy:"unknown"}],[id,{...planList,showDays:1}],[id,{...planList,items:[null]}],
+      ["shopping",{...main,selections:[{...main.selections[0],servings:0}]}],["shopping",{...main,unitSystem:"bad"}]]) {
+      await assert.rejects(save(slot,state),{reason:"invalidPlanningState"});
+    }
+  } finally { await db.close(); }
+});

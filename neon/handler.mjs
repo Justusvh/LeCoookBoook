@@ -222,6 +222,15 @@ export function createNeonHandler({frontendURL, backendOrigin, googleClientId, g
           calendarId:await store.savePlanCalendar(actor, await readJson(request, 2048))
         });
       }
+      if (pathname === "/api/planning") {
+        const collection = searchParams.get("collection");
+        const slot = searchParams.get("slot");
+        if (method === "GET") return send(200, await store.getPlanningState(actor, collection, slot));
+        if (method === "PUT") {
+          requireWritable();
+          return send(200, await store.savePlanningState(actor, collection, slot, await readJson(request, 1024 * 1024)));
+        }
+      }
       if (pathname === "/api/plans") {
         const collection = searchParams.get("collection") ?? "family";
         if (method === "GET") return send(200, await store.getPlans(actor, collection));

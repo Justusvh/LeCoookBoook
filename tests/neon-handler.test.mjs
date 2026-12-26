@@ -83,6 +83,14 @@ function fixture({bootstrapFailure, ...overrides} = {}) {
       calls.push(["saveCalendar",actor.sub,calendarId]);
       return calendarId;
     },
+    async getPlanningState(actor,collection,slot) {
+      calls.push(["planning",actor.sub,collection,slot]);
+      return {version:0,state:null};
+    },
+    async savePlanningState(actor,collection,slot,body) {
+      calls.push(["savePlanning",actor.sub,collection,slot,body]);
+      return {version:1};
+    },
     async getPlans(actor,collection) {
       calls.push(["plans",actor.sub,collection]);
       return {plans:[]};
@@ -434,4 +442,22 @@ test("private plans require sign-in, allow readers and respect read-only mode", 
   assert.deepEqual(await (await handler(change())).json(),{plan:{name:"Week 2"}});
   assert.deepEqual(await (await handler(request(path+"?collection=st-lucia",{token}))).json(),{plans:[]});
   assert.deepEqual(calls.slice(1),[["savePlan",actor.sub,"family",{name:"Week 2"}],["plans",actor.sub,"st-lucia"]]);
+});
+
+test("planning data is private, scoped to the session and writable by readers outside read-only mode",async()=>{
+  const {makeHandler,calls} = fixture();
+  const handler = makeHandler();
+  const path = "/api/planning?collection=st-lucia&slot=shopping";
+  const body = {version:0,state:{},subject:"someone-else"};
+  assert.equal((await handler(request(path))).status,401);
+  assert.equal((await handler(request(path,{method:"PUT",body}))).status,401);
+  const {code,verifier} = await handoff(makeHandler);
+  const exchange = await handler(request("/auth/exchange",{method:"POST",body:{code,verifier}}));
+  const {token,actor} = await exchange.json();
+  const change = () => request(path,{method:"PUT",token,body});
+  assert.equal((await makeHandler({readOnly:true})(change())).status,503);
+  assert.deepEqual(await (await handler(request(path,{token}))).json(),{version:0,state:null});
+  assert.deepEqual(await (await handler(change())).json(),{version:1});
+  assert.deepEqual(calls.slice(-2),[["planning",actor.sub,"st-lucia","shopping"],
+    ["savePlanning",actor.sub,"st-lucia","shopping",body]]);
 });
