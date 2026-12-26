@@ -39,7 +39,7 @@ Configure the public build inputs under **Settings → Secrets and variables →
 | --- | --- |
 | `COOKBOOK_NEON_BACKEND_URL` | Sets `neonBackendUrl` to the public Function URL. If unset, the `main` workflow uses its built-in production Function URL. |
 | `COOKBOOK_CONTRIBUTOR_SCRIPT_URL` | Sets `legacyGuestFavouritesScope` so signed-out favourites keep their existing browser key. Use the same Apps Script URL as on previous releases. |
-| `COOKBOOK_PRIVACY_POLICY_URL` | Optionally sets `privacyPolicyUrl` to a published HTTPS policy. |
+| `COOKBOOK_PRIVACY_POLICY_URL` | Optionally overrides the bundled [privacy policy](../privacy.html) with a published HTTPS URL. Keep the link in Google Auth Platform aligned with the homepage. |
 
 The workflow installs dependencies, runs the test suite, stamps the version and full Git commit, stages the browser file list in `_site`, then deploys that directory. The patch number advances from `v0.2.01` with each new Pages run. Reruns add an attempt suffix, such as `v0.2.01-r2`. Failed or cancelled runs can leave gaps. Staging adds cache keys to script and stylesheet URLs based on each staged file's contents. Reload an open tab to pick up a newer build. [Build scripts](../scripts/AGENTS.md)
 

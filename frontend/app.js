@@ -1,5 +1,12 @@
 const App = (() => {
   const app=document.getElementById("app");
+  const policyLink=document.getElementById("privacy-policy");
+  if(policyLink && window.LECOOOKBOOOK_CONFIG?.privacyPolicyUrl) {
+    try {
+      const url=new URL(window.LECOOOKBOOOK_CONFIG.privacyPolicyUrl);
+      if(url.protocol==="https:"&&!url.username&&!url.password) policyLink.href=url.href;
+    } catch { /* Keep the bundled policy for invalid deployment overrides. */ }
+  }
   const appInstall=typeof AppInstall==="undefined"?null:AppInstall;
   let recipes=[], layout="grid", recipeSort="title-asc", catalogConnected=false, connectingCookbook=false, filter={search:"",category:[],time:[],rating:[],cuisine:[],meat:[],pots:[]};
   let draftCheck=null, renderedHash=null, routeIndex=0, cookActionObserver=null;
@@ -359,13 +366,6 @@ const App = (() => {
   function shell(content) {
     const helpActive=isActive("/help");
     const activeTab=recipeTab();
-    let privacy="";
-    try {
-      const url=new URL(window.LECOOOKBOOOK_CONFIG?.privacyPolicyUrl);
-      if(url.protocol==="https:"&&!url.username&&!url.password) {
-        privacy=`<footer class="privacy-footer small"><a href="${Forms.escapeHtml(url.href)}">Privacy policy</a></footer>`;
-      }
-    } catch { /* The deployment may have no public privacy policy URL configured yet. */ }
     return `<div class="app-shell"><header class="navbar"><div class="nav-inner"><button class="brand" data-nav="${appHash("#/")}" aria-label="${stLuciaMode?"St Lucia recipes":"Le CoookBoook home"}"><img class="brand-mark" src="assets/app-icon-192.png" width="38" height="38" alt=""><span class="brand-name">Le CoookBoook</span></button>
       <nav class="recipe-tabs" aria-label="Recipe collections">
         ${cookbookRecipeTabs().map(tab=>`<a class="recipe-tab" href="${tab.hash}" data-nav="${tab.hash}" ${tab===activeTab?'aria-current="page"':""}>${tab.label}</a>`).join("")}
@@ -377,7 +377,7 @@ const App = (() => {
         ${helpActive?'<span class="nav-link active help-current" aria-current="page">Help</span>':'<button type="button" class="nav-link" id="page-help" aria-haspopup="dialog">Help</button>'}
         ${!stLuciaMode&&appInstall?.available()?'<button class="nav-link nav-install" type="button" data-install-entry aria-haspopup="dialog">Install app</button>':""}
         ${!stLuciaMode&&neonCookbook()?`<button class="button button-ghost auth-button" id="cookbook-auth" ${canSignOut()?"hidden":""} ${signInBusy()?"disabled":""}>${connectionButtonLabel()}</button>`:""}
-      </nav></div></header>${content}${privacy}</div>`;
+      </nav></div></header>${content}</div>`;
   }
   function bindShell(helpTopic="home") {
     document.querySelectorAll("[data-nav]").forEach(link=>link.addEventListener("click",event=>{

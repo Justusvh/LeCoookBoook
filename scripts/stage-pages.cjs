@@ -6,7 +6,7 @@ const { parseArgs } = require("node:util");
 const projectRoot = resolve(__dirname, "..");
 const configFile = "frontend/config.js";
 const publicFiles = [
-  "index.html", "manifest.webmanifest", "version.js",
+  "index.html", "privacy.html", "manifest.webmanifest", "version.js",
   "frontend/app.js", "frontend/appInstall.js", configFile, "frontend/cookMode.js",
   "frontend/cookbookConnection.js", "frontend/cookbookSettings.js", "frontend/devRefresh.js",
   "frontend/emojiPicker.js", "frontend/forms.js", "frontend/inventory.js",

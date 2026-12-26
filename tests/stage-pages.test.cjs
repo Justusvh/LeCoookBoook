@@ -30,6 +30,11 @@ test("the Pages CLI stages browser-only preview assets and preserves default con
   assert.equal(result.status, 0, result.stderr);
   assert.deepEqual(readFileSync(join(output, "frontend", "config.js")), readFileSync(join(root, "frontend", "config.js")));
   const html = readFileSync(join(output, "index.html"), "utf8");
+  assert.match(html, /<meta name="google-site-verification" content="[\w-]+">/);
+  assert.match(html, /href="privacy.html">Privacy policy<\/a>/);
+  const policy = readFileSync(join(output, "privacy.html"), "utf8");
+  assert.match(policy, /Google Calendar/);
+  assert.match(policy, /href="mailto:/);
   const assets = [...html.matchAll(/(?:src|href)="([^"?:]+\.(?:js|css|png|webmanifest))(?:\?[^"\s]*)?"/g)];
   assert.ok(assets.length > 10);
   assert.ok(assets.some(([, file]) => file === "frontend/appInstall.js"), "missing app install script reference");
