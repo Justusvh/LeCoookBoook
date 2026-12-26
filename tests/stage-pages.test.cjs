@@ -39,6 +39,8 @@ test("the Pages CLI stages browser-only preview assets and preserves default con
   const assets = [...html.matchAll(/(?:src|href)="([^"?:]+\.(?:js|css|png|webmanifest))(?:\?[^"\s]*)?"/g)];
   assert.ok(assets.length > 10);
   assert.ok(assets.some(([, file]) => file === "frontend/appInstall.js"), "missing app install script reference");
+  assert.ok(assets.some(([, file]) => file === "frontend/timerAlerts.js"));
+  assert.ok(existsSync(join(output, "timer-worker.js")));
   for (const [, file] of assets) assert.ok(existsSync(join(output, file)), `missing ${file}`);
 
   const pagesURL = new URL("https://example.test/LeCoookBoook/");

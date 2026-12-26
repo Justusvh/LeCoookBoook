@@ -1034,6 +1034,10 @@ body:has(.cooking-overlay) .help-dialog button:focus-visible { outline:none; }
 .timer-circle[aria-pressed="true"] { border-color:var(--primary); }
 .timer-text { color:var(--time-color); }
 .timer-action { font-size:16px; font-weight:600; color:var(--text-secondary); }
+.timer-alerts { grid-column:1/-1; width:100%; text-align:center; }
+.timer-alerts button { width:100%; white-space:normal; }
+.timer-alerts button:focus-visible { outline:2px solid var(--text-primary); outline-offset:2px; }
+.timer-alerts small { display:block; margin-top:5px; font-size:12px; line-height:1.4; color:var(--text-secondary); }
 .timer-controls { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; width:100%; }
 .timer-controls button { padding:0 8px; border:1px solid var(--border); border-radius:var(--radius-md); background:var(--surface); color:var(--text-primary); font-weight:700; white-space:nowrap; }
 .timer-controls button:hover { background:var(--surface-raised); }

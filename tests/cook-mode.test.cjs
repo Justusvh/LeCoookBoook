@@ -4,8 +4,9 @@ const {join} = require("node:path");
 const {test} = require("node:test");
 const {runInNewContext} = require("node:vm");
 
-const source=readFileSync(join(__dirname,"..","frontend","cookMode.js"),"utf8");
-const dependencies=["inventory.js","recipeUnits.js","recipeSchedule.js","forms.js","shoppingList.js","cookSession.js","cookMealView.js"].map(file=>readFileSync(join(__dirname,"..","frontend",file),"utf8")).join("\n");
+const frontendSource=file=>readFileSync(join(__dirname,"..","frontend",file),"utf8");
+const dependencies=["inventory.js","recipeUnits.js","recipeSchedule.js","forms.js"].map(frontendSource).join("\n");
+const source=["shoppingList.js","cookSession.js","cookMealView.js","timerAlerts.js","cookMode.js"].map(frontendSource).join("\n");
 
 function cooking(durations=[5,2,0],options={}) {
   const elements=new Map(),rendered=new Set(),intervals=new Map();
@@ -45,14 +46,14 @@ function cooking(durations=[5,2,0],options={}) {
   };
   elements.set("app",app);
   const document={
-    documentElement:{},
+    hidden:options.hidden,documentElement:{},
     getElementById:id=>elements.get(id)??null,
     querySelector:selector=>selector===".prep-checklist"?elements.get("prep-checklist")??null:null,
     addEventListener(type,listener){documentEvents.set(type,listener);},
     removeEventListener(type,listener){if(documentEvents.get(type)===listener) documentEvents.delete(type);}
   };
   const {CookMode:api,Inventory,CookSession}=runInNewContext(dependencies+"\n"+source+"\n({CookMode,Inventory,CookSession});",{
-    document,navigator:{userActivation:{isActive:false},...options.navigator},
+    ...options.alertGlobals,document,navigator:{userActivation:{isActive:false},...options.navigator},
     Date:class extends Date {static now(){return now;}},
     AudioContext:options.AudioContext,sessionStorage:options.sessionStorage,
     App:{toast:message=>toasts.push(message)},
@@ -1547,4 +1548,102 @@ test("shared prep can open the first step directly and stays usable when storage
   assert.match(ui.html,/Start Soup/);
   ui.click("cook-back");
   assert.match(ui.html,/data-prep-item="0" checked/);
+});
+
+function timerNotifications(permission="default") {
+  const calls=[],shown=[];
+  const Notification={permission,async requestPermission(){
+    calls.push("permission");
+    return Notification.permission="granted";
+  }};
+  const registration={async showNotification(title,options){shown.push({title,...options});}};
+  return {
+    calls,shown,options:{
+      hidden:true,navigator:{serviceWorker:{async register(script){calls.push(script);},ready:Promise.resolve(registration)}},
+      alertGlobals:{Notification,isSecureContext:true}
+    }
+  };
+}
+const settleAlerts=()=>new Promise(resolve=>setImmediate(resolve));
+
+test("local timer alerts require opt-in and only fire once per hidden countdown",async()=>{
+  const {calls,shown,options}=timerNotifications();
+  const ui=cooking([1],{...options,recipe:{title:"Pasta"}});
+  ui.click("cook-next");
+  ui.click("timer-toggle");
+  assert.deepEqual(calls,[]);
+  ui.click("timer-alert-toggle");
+  await settleAlerts();
+  assert.deepEqual(calls,["permission","./timer-worker.js"]);
+  assert.equal(ui.element("timer-alert-toggle").getAttribute("aria-pressed"),"true");
+  ui.click("timer-plus-seconds");
+  ui.returnAfter(65);
+  await settleAlerts();
+  assert.deepEqual(shown,[]);
+  ui.returnAfter(5);
+  ui.returnAfter(2);
+  await settleAlerts();
+  assert.deepEqual(shown.map(item=>item.body),["Pasta · Step 1"]);
+  ui.click("timer-alert-toggle");
+  ui.click("timer-toggle");
+  ui.returnAfter(65);
+  await settleAlerts();
+  assert.equal(shown.length,1);
+});
+
+test("simultaneous hidden timers show both dishes in one notification",async()=>{
+  const {options,shown}=timerNotifications();
+  const ui=dinner(options);
+  for(const key of [1,2]) {
+    ui.click("dish-tab-"+key);
+    ui.click("cook-next");
+    ui.click("timer-toggle");
+    if(key===1) {
+      ui.click("timer-alert-toggle");
+      await settleAlerts();
+    }
+  }
+  ui.returnAfter(65);
+  await settleAlerts();
+  assert.deepEqual(shown.map(item=>item.body),["Soup · Step 1\nRice · Step 1"]);
+});
+
+test("visible and permission-blocked timers keep the in-app alarm without system alerts",async()=>{
+  for(const permission of ["granted","denied"]) {
+    const {calls,shown,options}=timerNotifications(permission);
+    const ui=cooking([1],{...options,hidden:permission==="denied"});
+    ui.click("cook-next");
+    assert.equal(ui.element("timer-alert-toggle").disabled,permission==="denied");
+    ui.click("timer-alert-toggle");
+    await settleAlerts();
+    ui.click("timer-toggle");
+    ui.returnAfter(65);
+    await settleAlerts();
+    assert.equal(ui.element("timer-action").textContent,"Finished");
+    assert.equal(ui.element("timer-alarm-stop").hidden,false);
+    assert.deepEqual(shown,[]);
+    assert.deepEqual(calls,permission==="denied"?[]:["./timer-worker.js"]);
+  }
+});
+
+test("the notification worker uses the Pages scope and focuses an open cooking tab",async()=>{
+  const handlers={},actions=[];
+  const scope="https://example.test/LeCoookBoook/";
+  const self={
+    addEventListener:(name,handler)=>handlers[name]=handler,
+    registration:{scope},
+    clients:{
+      async matchAll(){return ["https://example.test/other/",scope,scope+"#/cook/pasta"].map(url=>({url,focus:()=>actions.push(url)}));},
+      openWindow:url=>actions.push(url)
+    }
+  };
+  runInNewContext(readFileSync(join(__dirname,"..","timer-worker.js"),"utf8"),{self,URL});
+  let pending;
+  const click={waitUntil:promise=>{pending=promise;},notification:{close(){}}};
+  handlers.notificationclick(click);
+  await pending;
+  self.clients.matchAll=async()=>[];
+  handlers.notificationclick(click);
+  await pending;
+  assert.deepEqual(actions,[scope+"#/cook/pasta",scope]);
 });

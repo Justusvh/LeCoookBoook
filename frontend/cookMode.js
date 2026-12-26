@@ -210,6 +210,10 @@ const CookMode = (() => {
         <button type="button" id="${prefix}timer-minus-seconds" aria-label="Subtract ten seconds">−10 sec</button>
         <button type="button" id="${prefix}timer-plus-seconds" aria-label="Add ten seconds">+10 sec</button>
       </div>
+      ${!prefix?`<div class="timer-alerts">
+        <button type="button" class="screen-awake-toggle" id="timer-alert-toggle" aria-pressed="false" aria-describedby="timer-alert-note">Notify me when timers finish</button>
+        <small id="timer-alert-note" role="status"></small>
+      </div>`:""}
       ${!prefix&&!state.plan?`<p class="sr-only" id="timer-status" role="status"></p>
         <button type="button" class="button button-ghost timer-alarm-stop" id="timer-alarm-stop" hidden>Stop alarm</button>`:""}
     </section>`;
@@ -435,6 +439,7 @@ const CookMode = (() => {
         </dialog>
       </div>`);
     bind(upcoming,previewPosition);
+    TimerAlerts.bind();
     updateEarlyStart();
     updateWakeLock(meal);
     updateTimers();
@@ -786,6 +791,7 @@ const CookMode = (() => {
     updateTimerTray(now,entries);
     const announcement=document.getElementById("cook-timer-announcement");
     if(expired.length) {
+      TimerAlerts.notify(expired);
       document.getElementById("cook-timers").scrollTop=0;
       document.getElementById("cook-confirm").close();
       document.getElementById("meal-picker")?.close();

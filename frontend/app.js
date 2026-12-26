@@ -1903,6 +1903,7 @@ const App = (() => {
       <p>Open <strong>Ingredients</strong> to see totals and prepare each dish’s share. Change servings here for this meal only. Select a dish tab to follow its steps. Tap a timer to return to its dish.</p>
       <p>Reloading restores this meal in the same tab. If you navigate away, choose <strong>Resume coooking</strong>. Keep coooking mode open to hear alarms. The exit arrow ends the meal.</p>`)
     +(timers?helpCard("Timers",`<p>Tap the timer or press <strong>Space</strong> to start or pause it. Adjust it by one minute or ten seconds at a time. Timers keep running while you look ahead.</p>
+      <p>Choose <strong>Notify me when timers finish</strong> on a timed step and allow notifications. Leave coooking mode open when switching apps. If your phone locks or the browser suspends the page, alerts may arrive late or only when you return.</p>
       <p>Tap a step name at the top to return to its timer. Use <strong>Silence</strong> or <strong>Stop alarm</strong> when the countdown ends. Check the food before completing the step. Exiting coooking mode stops the timers.</p>`):"")
     +(early||parallel?helpCard("Working ahead",`<p>You can always follow the steps in order.</p>
       ${early?"<p>When <strong>Start early with step 1</strong> appears, check off the required ingredients first. You can finish the remaining prep during the wait.</p>":""}
