@@ -8,8 +8,8 @@ const dependencies = ["inventory.js","cookbookSettings.js","recipeUnits.js","for
   .map(file => readFileSync(join(__dirname,"..","frontend",file),"utf8")).join("\n");
 const appSource = readFileSync(join(__dirname,"..","frontend","app.js"),"utf8");
 const instrumented = appSource.replace("return {init,toast};",
-  `return {shell,renderDashboard,renderDetail,renderHelp,card,dietaryLabels,ingredientRows,detailSteps,advancePrepNotice,updateFilterSelection,getFilter:()=>filter,setRecipes:value=>{recipes=value;},setSession:session=>{managedAuthorization=session;catalogConnected=Boolean(session);},
-    setGuestMode:()=>{stLuciaMode=true;},setDraft:recipe=>submittedRecipeDrafts.set(recipe.id,{recipe})};`);
+  `return {shell,renderDashboard,renderDetail,renderHelp,renderPlanning,helpTopicContent,card,dietaryLabels,ingredientRows,detailSteps,advancePrepNotice,updateFilterSelection,getFilter:()=>filter,setRecipes:value=>{recipes=value;},setSession:session=>{managedAuthorization=session;catalogConnected=Boolean(session);},
+    setGuestMode:()=>{stLuciaMode=true;},setDraft:(recipe,error)=>submittedRecipeDrafts.set(recipe.id,{recipe,error})};`);
 const plain = value => JSON.parse(JSON.stringify(value));
 const cardIds = html => [...html.matchAll(/<article\b[^>]*\bdata-id="([^"]*)"/g)].map(match=>match[1]);
 
@@ -30,6 +30,7 @@ function dashboard(recipes = samples(), config, {
 } = {}) {
   const nodes = new Map();
   const messages = [];
+  const selectors=new Map();
   const deviceOnly=new Set(deviceOnlyIds);
   const instructions=[];
   const favouriteButtons=[];
@@ -55,7 +56,7 @@ function dashboard(recipes = samples(), config, {
       if(selector==="[data-favourite-recipe]") return favouriteButtons;
       return [];
     },
-    querySelector:selector => [".navbar",".detail-header"].includes(selector)?{offsetHeight:64}:null,activeElement:null
+    querySelector:selector => [".navbar",".detail-header"].includes(selector)?{offsetHeight:64}:selectors.get(selector)??null,activeElement:null
   };
   const location=new URL(href);
   const history={state:null,returns:0,back(){this.returns++;}};
@@ -70,11 +71,12 @@ function dashboard(recipes = samples(), config, {
       isDeviceOnlyRecipe:id=>deviceOnly.has(id),
       canUploadDeviceOnlyRecipe:id=>deviceOnly.has(id)&&canCreateRecipe()
     },
-    ShoppingList:{hasRecipe:()=>false}
+    WeekPlanner:{mount(){}},
+    ShoppingList:{hasRecipe:()=>false,render:()=>"<main>Shopping list</main>",bind(){}}
   });
   api.setRecipes(recipes);
   return {
-    api,recipes,instructions,location,history,messages,element:id=>document.getElementById(id),
+    api,recipes,instructions,location,history,messages,selectors,element:id=>document.getElementById(id),
     signIn(role,expiresAt=Date.now()+60000) {
       session={actor:{role},expiresAt};
       api.setSession(session);
@@ -162,6 +164,102 @@ test("Help opens over the rendered recipe with recipe-specific guidance",()=>{
   assert.match(help,/Reading a recipe/);
   assert.match(help,/Start coooking/);
   assert.doesNotMatch(help,/Finding recipes|Using the shopping list|Import a recipe/);
+});
+
+test("the header keeps labelled Settings and Help icons outside the overflow menu",()=>{
+  const page=dashboard();
+  const header=page.api.shell("").split('id="menu-toggle"')[0];
+  for(const name of ["Settings","Help"]) {
+    assert.match(header,new RegExp(`aria-label="${name}"[^>]*><svg [^>]*fill="none"[^>]*aria-hidden="true"`));
+  }
+  assert.match(header,/<svg class="favourite-heart"[^>]*fill="none"[^>]*>.*?<\/svg>Favourites/);
+});
+
+test("Help follows the planner into its own checklist and back without changing routes",async()=>{
+  for(const guest of [false,true]) {
+    const page=dashboard();
+    if(guest) page.api.setGuestMode();
+    const base=guest?"#/guest/st-lucia":"#";
+    page.location.hash=base+"/planning";
+    await page.api.renderPlanning(true);
+    const plan=page.openHelp();
+    assert.match(plan,/Max time \(min\)/);
+    assert.match(plan,/Fill empty days/);
+    assert.match(plan,/Reopen plan/);
+    assert.doesNotMatch(plan,/Add to calendar|Copy from this browser|Clear list|Priority by date/);
+
+    page.selectors.set("#week-planner .plan-list",{});
+    const checklist=page.openHelp();
+    assert.match(checklist,/Priority by date/);
+    assert.match(checklist,/Show days needed/);
+    assert.match(checklist,/Show relevant recipe/);
+    assert.doesNotMatch(checklist,/Generate plan|Clear list|Copy list from this browser/);
+    page.selectors.clear();
+    assert.equal(page.openHelp(),plan);
+
+    page.location.hash=base+"/shopping-list";
+    await page.api.renderPlanning(false);
+    const shopping=page.openHelp();
+    assert.match(shopping,/Clear list/);
+    assert.match(shopping,/Copy list/);
+    assert.doesNotMatch(shopping,/Generate plan|Priority by date|Show days needed|Copy list from this browser/);
+  }
+});
+
+test("account, guest and expired sessions get the matching help topics",()=>{
+  const page=dashboard([],{neonBackendUrl:"https://cookbook-api.neon.example"});
+  const accountOnly=/Add to calendar|Copy from this browser|Copy list from this browser|Import browser favourites/;
+  assert.doesNotMatch(page.help(),accountOnly);
+  page.signIn("reader");
+  const help=page.help();
+  for(const label of ["Add to calendar","Copy from this browser","Copy list from this browser","Import browser favourites"]) {
+    assert.ok(help.includes(label));
+  }
+  assert.doesNotMatch(help,/Administration|Approve recipe|Edit draft|<strong>Edit<\/strong>/);
+  assert.match(page.api.helpTopicContent("access"),/read-only/);
+  page.element("import-guest-favourites").hidden=true;
+  assert.doesNotMatch(page.api.helpTopicContent("settings"),/Import browser favourites/);
+  page.signIn("admin",0);
+  assert.doesNotMatch(page.help(),accountOnly);
+  assert.doesNotMatch(page.help(),/Administration|Approve recipe|Add Recipe/);
+
+  page.api.setGuestMode();
+  page.signIn("admin");
+  const guest=page.help();
+  assert.match(guest,/Guest plans and lists stay separate/);
+  assert.match(guest,/Add to calendar/);
+  assert.doesNotMatch(guest,/Administration|Share cookbook|Experimental|Approve recipe|Add Recipe|Download cookbook/);
+});
+
+test("recipe and draft guidance checks the current recipe's permissions each time Help opens",()=>{
+  const own=recipe("own",{canModify:true,contentVersion:1,experimental:true});
+  const other=recipe("other",{canModify:false,contentVersion:1});
+  const page=dashboard([own,other],{neonBackendUrl:"https://cookbook-api.neon.example"});
+  page.signIn("reader");
+  assert.doesNotMatch(page.detail(own.id),/serving count in Edit/);
+  assert.doesNotMatch(page.openHelp(),/Choose a star|<strong>Edit<\/strong>|Approve recipe|Show in St Lucia/);
+  page.signIn("writer");
+  page.detail(other.id);
+  assert.match(page.openHelp(),/Choose a star/);
+  assert.doesNotMatch(page.openHelp(),/<strong>Edit<\/strong>|Approve recipe|Show in St Lucia/);
+  page.detail(own.id);
+  assert.match(page.openHelp(),/<strong>Edit<\/strong>/);
+  assert.doesNotMatch(page.openHelp(),/Approve recipe|Show in St Lucia/);
+  page.signIn("admin");
+  page.detail(own.id);
+  assert.match(page.openHelp(),/Approve recipe/);
+  assert.match(page.openHelp(),/Show in St Lucia/);
+  assert.doesNotMatch(page.openHelp(),/Mark experimental/);
+  page.signIn("admin",0);
+  assert.doesNotMatch(page.openHelp(),/Choose a star|<strong>Edit<\/strong>|Approve recipe|Show in St Lucia/);
+
+  page.signIn("writer");
+  page.api.setDraft(own,"Save failed");
+  page.detail(own.id);
+  assert.match(page.openHelp(),/Edit draft/);
+  assert.doesNotMatch(page.openHelp(),/Start coooking|Add to shopping list/);
+  page.signIn("reader");
+  assert.doesNotMatch(page.openHelp(),/Edit draft|Save Recipe|Retry upload/);
 });
 
 test("recipe details show the creator only to admins and follow the recipe's edit permission",()=>{

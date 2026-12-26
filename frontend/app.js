@@ -26,6 +26,7 @@ const App = (() => {
   const bookIcon=navIcon('<path d="M12 6Q7 3 2 5v15q5-2 10 1 5-3 10-1V5q-5-2-10 1v15"/>');
   const panIcon=navIcon('<ellipse cx="9" cy="13" rx="7" ry="3"/><path d="M2 13l1 4c1 4 11 4 12 0l1-4m-1-1.6 5-5a1.4 1.4 0 0 1 2 2l-6 5M7 7c1-1.5-1-2.5 0-4m4 4c1-1.5-1-2.5 0-4"/>');
   const plannerIcon=navIcon('<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 3v4m10-4v4M3 10h18M8 14h.01M12 14h.01M16 14h.01M8 17.5h.01M12 17.5h.01"/>');
+  const settingsIcon=navIcon('<path d="M9.5 4.5 10 2h4l.5 2.5 2.5 1.4 2.4-.8 2 3.5-1.9 1.7v3.4l1.9 1.7-2 3.5-2.4-.8-2.5 1.4L14 22h-4l-.5-2.5L7 18.1l-2.4.8-2-3.5 1.9-1.7v-3.4L2.6 8.6l2-3.5 2.4.8Z"/><circle cx="12" cy="12" r="3.5"/>');
   const recipeTabs=[
     {hash:"#/favourites",label:"Favourites",icon:favouriteHeart},
     {hash:"#/",label:"Recipes",icon:bookIcon},
@@ -134,7 +135,7 @@ const App = (() => {
   function refreshStLuciaAccountView() {
     updateConnectionControls();
     if(stLuciaStatus!=="available"||document.getElementById("cooking-overlay")) return;
-    if(isActive("/settings")||isActive("/planning")||isActive("/shopping-list")||isActive("/recipe")) route();
+    if(isActive("/settings")||isActive("/help")||isActive("/planning")||isActive("/shopping-list")||isActive("/recipe")) route();
     else refreshFavouriteView();
   }
   async function connectStLuciaOnLoad(handoff) {
@@ -272,6 +273,11 @@ const App = (() => {
     });
     document.addEventListener("click",event=>{
       if(!event.target.isConnected) return;
+      const more=document.querySelector(".nav-more.open");
+      if(more&&!event.target.closest("#menu-toggle, .nav-more")) {
+        more.classList.remove("open");
+        document.getElementById("menu-toggle").setAttribute("aria-expanded","false");
+      }
       document.querySelectorAll(".filter-select[open]").forEach(menu=>{
         if(!menu.contains(event.target)) menu.open=false;
       });
@@ -383,17 +389,19 @@ const App = (() => {
       <nav class="recipe-tabs" aria-label="Main">
         ${[...cookbookRecipeTabs(),planner].map(tab=>`<a class="recipe-tab" href="${tab.hash}" data-nav="${tab.hash}" ${tab===activeTab?'aria-current="page"':""}>${tab.icon}${tab.label}</a>`).join("")}
       </nav>
-      <button class="hamburger" id="menu-toggle" aria-label="Navigation" aria-controls="nav-links" aria-expanded="false">☰</button>
-      <nav class="nav-links" id="nav-links" aria-label="Cookbook tools">
-        <button class="nav-link ${isActive("/settings")?"active":""}" data-nav="${appHash("#/settings")}">Settings</button>
-        ${helpActive?'<span class="nav-link active help-current" aria-current="page">Help</span>':'<button type="button" class="nav-link" id="page-help" aria-haspopup="dialog">Help</button>'}
-        ${canInstallCookbook()?'<button class="nav-link nav-install" type="button" data-install-entry aria-haspopup="dialog">Install app</button>':""}
-        ${!stLuciaMode&&neonCookbook()?`<button class="button button-ghost auth-button" id="cookbook-auth" ${canSignOut()?"hidden":""} ${signInBusy()?"disabled":""}>${connectionButtonLabel()}</button>`:""}
+      <nav class="nav-links" aria-label="Cookbook tools">
+        <button class="nav-link ${isActive("/settings")?"active":""}" data-nav="${appHash("#/settings")}" aria-label="Settings" title="Settings">${settingsIcon}<span>Settings</span></button>
+        ${helpActive?`<span class="nav-link active help-current" aria-current="page">${Forms.helpIcon}<span>Help</span></span>`:`<button type="button" class="nav-link" id="page-help" aria-label="Help" title="Help" aria-haspopup="dialog">${Forms.helpIcon}<span>Help</span></button>`}
+        <button class="hamburger" id="menu-toggle" aria-label="More options" aria-controls="nav-more" aria-expanded="false">☰</button>
+        <div class="nav-more" id="nav-more">
+          ${canInstallCookbook()?'<button class="nav-link nav-install" type="button" data-install-entry aria-haspopup="dialog">Install app</button>':""}
+          ${!stLuciaMode&&neonCookbook()?`<button class="button button-ghost auth-button" id="cookbook-auth" ${canSignOut()?"hidden":""} ${signInBusy()?"disabled":""}>${connectionButtonLabel()}</button>`:""}
+        </div>
       </nav></div></header>
       ${planningAccount?'<div id="planning-sync" class="card shopping-warning" role="status" hidden></div>':""}
       ${content}</div>`;
   }
-  function bindShell(helpTopic="home") {
+  function bindShell(helpTopic="home",context) {
     if(planningAccount) updatePlanningStatus();
     document.querySelectorAll("[data-nav]").forEach(link=>link.addEventListener("click",event=>{
       if(link.tagName==="A"&&(event.altKey||event.ctrlKey||event.metaKey||event.shiftKey)) return;
@@ -401,17 +409,26 @@ const App = (() => {
       navigate(link.dataset.nav);
     }));
     document.getElementById("page-help")?.addEventListener("click",()=>{
-      openHelp(typeof helpTopic==="function"?helpTopic():helpTopic);
+      openHelp(typeof helpTopic==="function"?helpTopic():helpTopic,context);
     });
     const menuToggle=document.getElementById("menu-toggle");
-    const nav=document.getElementById("nav-links");
+    const nav=document.getElementById("nav-more");
+    function closeMenu() {
+      nav.classList.remove("open");
+      menuToggle.setAttribute("aria-expanded","false");
+    }
+    nav?.parentElement?.addEventListener("keydown",event=>{
+      if(event.key==="Escape"&&nav.classList.contains("open")) { closeMenu(); menuToggle.focus(); }
+    });
+    nav?.parentElement?.addEventListener("focusout",event=>{
+      if(event.relatedTarget&&event.relatedTarget!==menuToggle&&!nav.contains(event.relatedTarget)) closeMenu();
+    });
     menuToggle?.addEventListener("click",()=>{
       menuToggle.setAttribute("aria-expanded",String(nav.classList.toggle("open")));
     });
     document.querySelectorAll("[data-install-entry]").forEach(button=>button.addEventListener("click",()=>{
       if(nav.contains(button)) {
-        nav.classList.remove("open");
-        menuToggle.setAttribute("aria-expanded","false");
+        closeMenu();
         menuToggle.focus();
       }
       appInstall.open();
@@ -957,7 +974,7 @@ const App = (() => {
   }
   function recipeQuantityNote(servings,system) {
     const notes=[];
-    if(!servings&&!stLuciaMode) notes.push("Set the recipe’s serving count in Edit to scale quantities.");
+    if(!servings) notes.push("This recipe has no serving count, so quantities stay at their original scale.");
     if(system!=="original") notes.push("Converted measurements are approximate.");
     return notes.join(" ");
   }
@@ -1473,7 +1490,7 @@ const App = (() => {
         <form method="dialog"><button type="submit" class="button button-ghost">Done</button></form>
       </dialog>`:""}
     </main>`);
-    bindShell(draft?.error?"draft":"recipe");
+    bindShell(draft?"draft":"recipe",{recipe:saved,draft});
     if(saved) bindRecipeShare(saved,deviceOnly);
     bindRecipeRating(id);
     bindFavouriteButtons();
@@ -1554,7 +1571,7 @@ const App = (() => {
       ${draft?.error?`<p class="recipe-save-status" data-state="error">${Forms.escapeDisplayText(draft.error)}</p>`:""}
       ${Forms.renderEditor(recipe,cuisineNames)}
     </main>`);
-    bindShell(()=>!sessionExpired()&&(savedRecipe?canModifyRecipe(savedRecipe):canAddRecipe())?"editor":"access");
+    bindShell(()=>!sessionExpired()&&(savedRecipe?canModifyRecipe(savedRecipe):canAddRecipe())?"editor":"access",{draft});
     const form=document.getElementById("recipe-form");
     const isDirty=Forms.bindEditor(recipe,{
       ...(draft?{savedRecipe}:{}),
@@ -1750,7 +1767,11 @@ const App = (() => {
     const loading=connectingCookbook||managedCatalogStatus==="loading";
     if(loading || week || managedAuthorization) {
       app.innerHTML=shell(tabs+'<main class="main planner-page" id="week-planner"><p class="card planner-message" role="status">Loading…</p></main>');
-      bindShell("shopping");
+      bindShell(()=>{
+        if(document.querySelector("#week-planner .planner-message [role=alert]")) return "planning-error";
+        if(document.querySelector("#week-planner .plan-list")) return "plan-list";
+        return week?"planner":"shopping";
+      });
     }
     if(loading) return;
     const root=document.getElementById("week-planner");
@@ -1784,74 +1805,156 @@ const App = (() => {
   function helpCard(title,content) {
     return `<section class="card help-card"><h2>${title}</h2>${content}</section>`;
   }
-  function helpTopicContent(topic,{shortcuts=false}={}) {
+  function plannerHelp(signedIn,overview) {
+    return helpCard("Week planner",`<ol>
+      <li>Choose <strong>New plan</strong> or open one in <strong>Your plans</strong>. New plans start today with <strong>Main</strong> selected. Set <strong>Starts</strong> and <strong>Days</strong> for a plan of 1–90 days.</li>
+      <li>Pick <strong>All recipes</strong> or <strong>Favourites</strong> under <strong>Source</strong>. Narrow the choices by meat or category. <strong>Max time (min)</strong> limits cooking time per recipe and excludes advanced prep waits. Leave it blank for no limit.</li>
+      <li>Under <strong>Ingredients</strong>, type a name or tag and choose <strong>Add</strong>. Tap 👍 to exclude it or 👎 to include it again. You can also type <strong>!sugar</strong> to exclude sugar.</li>
+      <li>Choose <strong>Generate plan</strong> for one recipe per day, or use <strong>Choose recipe…</strong> on an empty day. If there are too few matches, broaden the filters to avoid repeats.</li>
+    </ol>`)
+    +helpCard("Change a meal",`<p>Tap two dates to swap meals, or drag a handle, date or photo onto another day. Tap a recipe title to read it. The back arrow returns to your plan.</p>
+      <p>Use × to free up a day, then pick a replacement or choose <strong>Fill empty days</strong>. Changing filters only affects empty days. <strong>Clear all</strong> removes every meal and keeps your dates and filters.</p>
+      <p>Once you’ve added a meal, the <strong>Shopping list</strong> button beside the schedule opens a checklist just for this plan. The tab at the top opens your regular list.</p>`)
+    +helpCard("Save and reopen plans",`<p>Enter a <strong>Plan name</strong> and choose <strong>Save</strong> before switching plans. ${signedIn?"Your account syncs drafts and checklists across devices. Save to update the named plan.":"Your draft stays in this tab. Saved plans stay in this browser."}</p>
+      <p>In <strong>Your plans</strong>, grey means past, white includes today and mint means upcoming. After saving, choose <strong>Mark completed</strong> or <strong>Mark as old</strong> below the schedule. Open a plan from either group and choose <strong>Reopen plan</strong> to make it active again.</p>
+      ${signedIn&&(overview||document.querySelector("#plan-picker [data-copy]"))?"<p>If you have plans saved locally, choose one under <strong>Copy from this browser</strong> and save it to your account.</p>":""}
+      ${!overview&&document.getElementById("plan-copy")?"<p>This plan changed elsewhere. <strong>Save a copy</strong> keeps your edits separately. <strong>Reload plans</strong> discards your unsaved changes.</p>":""}`)
+    +(signedIn&&(overview||document.getElementById("plan-calendar"))?helpCard("Google Calendar",`<p>With at least one meal in the plan, choose <strong>Add to calendar</strong>, then <strong>Continue with Google</strong>. Use the same Google account as the cookbook.</p>
+      <p>Each filled day gets an all-day event on the <strong>coooking</strong> calendar with a recipe link, servings and ingredient amounts. Adding the plan again updates matching dates. If you move or clear a meal, remove the old event in Google Calendar.</p>`):"");
+  }
+  function shoppingHelp(planned,signedIn,overview) {
+    const intro=planned?`<p>This checklist combines the meals in one plan. Choose <strong>← Week planner</strong> to change meals. For different portions, open the recipe, adjust <strong>Servings</strong> if available, then return and reopen the checklist.</p>
+      <p>Use <strong>Sort by</strong> to switch from <strong>Alphabetically</strong> to <strong>Priority by date</strong>. Each ingredient appears under the first day you need it.</p>
+      <p><strong>Show days needed</strong> lists every date beside each item. Green marks days 1–3, orange marks days 4–5 and red marks day 6 onwards.</p>`:
+      `<p>In <strong>Planner → Shopping list</strong>, search by recipe name or ingredient and select a result. Recipes already on your list drop out of the results. Adjust <strong>Servings</strong> where available or choose <strong>Remove</strong> to take a recipe off the list.</p>
+      <p><strong>Clear list</strong> removes the selected recipes and their checklist. Each week plan keeps its own separate list.</p>
+      ${signedIn&&(overview||document.getElementById("import-shopping"))?"<p>When your account list is empty and this browser has a saved list, choose <strong>Copy list from this browser</strong> to bring it over.</p>":""}`;
+    return helpCard(planned?"Shopping for a plan":"Using the shopping list",intro)
+      +(planned&&overview?"":helpCard(overview?"Both checklists":"Check off groceries",`<p>The list combines compatible quantities. Switch between <strong>Metric</strong> and <strong>Imperial</strong>, or turn on <strong>Show relevant recipe</strong> to see which recipes need each item and how much.</p>
+        <p>Tick items as you shop. <strong>Copy list</strong> copies only unchecked items. Choose <strong>Print</strong> for a paper copy. ${signedIn?"Checks and display options sync with your account.":"Checks and display options stay in this browser."}</p>`));
+  }
+  function planningSyncHelp() {
+    if(!planningAccount||sessionExpired()) return "";
+    const failed=planningAccount.pending().find(entry=>entry.error);
+    if(!failed) return "";
+    return helpCard("Unsynced changes",`<p>${planningAccount.conflict(failed)?"<strong>Keep my changes</strong> replaces the account version with your changes.":"Check your connection and choose <strong>Retry sync</strong> to send your changes again."} <strong>Use account version</strong> discards the unsynced changes on this device.</p>`);
+  }
+  function recipeHelp(recipe,overview) {
+    const canAct=recipe&&!connectingCookbook&&!recipeWritePending(recipe.id)&&!pendingRatings.has(recipe.id)&&!sessionExpired();
+    const editable=canAct&&canModifyRecipe(recipe);
+    const review=canAct&&canReviewRecipe(recipe);
+    const device=recipe&&!stLuciaMode&&RecipeService.isDeviceOnlyRecipe(recipe.id);
+    return helpCard("Reading a recipe",`
+      ${overview||recipe.advance_prep?"<p>Check the <strong>Advanced prep</strong> note when present. It tells you what to do ahead of the listed cooking time.</p>":""}
+      ${overview||RecipeUnits.recipeServings(recipe)?"<p>When <strong>Servings</strong> is shown, change it to scale the ingredients. Use the reset arrow to return to your default.</p>":""}
+      ${overview||RecipeUnits.recipeSwapTarget(recipe)?"<p>Use the units button when available to switch measurements. Converted amounts are approximate.</p>":""}
+      ${overview||document.querySelector(".ingredient-step-toggle")?"<p>Select a linked ingredient to highlight the steps that use it. Select it again to clear the highlight.</p>":""}
+      <p>Choose <strong>Add to shopping list</strong> to add the current amounts to your regular list. Tap <strong>Added ✓</strong> to open it. <strong>Start coooking</strong> opens the prep checklist and step-by-step instructions.</p>
+      <p>${canToggleFavourite()?"Tap the heart to add or remove a favourite. ":""}<strong>Share</strong> sends ${device?"the recipe text":"a recipe link"} or lets you copy it.${overview&&!stLuciaMode?" Device-only recipes are shared as text.":""}</p>
+      ${overview&&canAddRecipe()&&neonCookbook()?"<p>You can rate shared recipes with the stars. <strong>Edit</strong> is available on "+(canManageCookbook()?"all shared recipes.":"shared recipes you created.")+"</p>":""}
+      ${overview&&canManageContributors()?"<p>On a shared recipe, choose <strong>Approve recipe</strong> or <strong>Mark experimental</strong> to change its collection. <strong>Show in St Lucia guest cookbook</strong> controls guest access separately.</p>":""}
+      ${canAct&&!stLuciaMode&&RecipeService.canRateRecipe(recipe)?"<p>Choose a star to rate this recipe from 1 to 5. Select another star to change your rating.</p>":""}
+      ${editable?"<p>Choose <strong>Edit</strong> to change this recipe. The bin beside the editor heading lets you delete it after confirmation.</p>":""}
+      ${device&&canRetryRecipeUpload(recipe.id)&&canAct?"<p>Use the upload button to check or retry sharing this device’s copy with the cookbook.</p>":""}
+      ${review?`<p>${recipe.experimental?"<strong>Approve recipe</strong> moves this recipe to Recipes.":"<strong>Mark experimental</strong> moves this recipe to Experimental."}</p>`:""}
+      ${canManageContributors()&&recipe?.contentVersion&&!device?"<p>Tick <strong>Show in St Lucia guest cookbook</strong> to share this recipe with anyone who has the guest link. Untick it to remove it from that collection.</p>":""}`);
+  }
+  function draftHelp(recipe,draft) {
+    if(!draft.error&&!draft.uploadFailed) return helpCard("Saving your recipe","<p>Wait for the save to finish. You can start coooking or add ingredients to your list once the recipe is saved.</p>");
+    const editable=recipe?canModifyRecipe(recipe):canAddRecipe();
+    return helpCard("Recovering a recipe draft",`
+      <p>Your submitted changes and photos are still here. ${editable?"Choose <strong>Edit draft</strong>, review the message and try <strong>Save Recipe</strong> again.":"You don’t currently have access to save these changes."}</p>
+      ${draft.uploadFailed&&canRetryRecipeUpload(draft.recipe.id,draft)?`<p>Choose <strong>${draft.attemptId?"Check upload":"Retry upload"}</strong> to try the upload again.</p>`:""}
+      <p><strong>Discard draft</strong> removes these unsaved changes and photos.</p>`);
+  }
+  function cookingHelp(features) {
+    const {steps=true,timers=true,early=true,parallel=true,awake=true}=features||{};
+    return helpCard("Coooking mode",`<p>Check off the prep tasks as you go. ${steps?"Choose <strong>Next</strong> to start. Follow the button at the bottom right to complete each step.":""} Choose <strong>Finish</strong> to record the recipe in this browser’s coooking history.</p>
+      ${steps?"<p><strong>Look ahead</strong> previews upcoming steps without completing your current one. Use <strong>Back</strong> to move back one step or <strong>Resume</strong> at the top to return to your task.</p>":""}
+      <p>Press → or ↓ to advance or confirm. Press ← or ↑ to go back or cancel a confirmation. ${awake?"<strong>Screen awake</strong> keeps the screen on when supported.":""}</p>`)
+    +(timers?helpCard("Timers",`<p>Tap the timer or press <strong>Space</strong> to start or pause it. Adjust it by one minute or ten seconds at a time. Timers keep running while you look ahead.</p>
+      <p>Tap a step name at the top to return to its timer. Use <strong>Silence</strong> or <strong>Stop alarm</strong> when the countdown ends. Check the food before completing the step. Exiting coooking mode stops the timers.</p>`):"")
+    +(early||parallel?helpCard("Working ahead",`<p>You can always follow the steps in order.</p>
+      ${early?"<p>When <strong>Start early with step 1</strong> appears, check off the required ingredients first. You can finish the remaining prep during the wait.</p>":""}
+      <p>If there’s enough time, choose <strong>Start timer &amp; work ahead</strong> or <strong>Meanwhile</strong> to start a suggested task. Use <strong>Do later</strong> before starting its timer to put it back in sequence. When the first timer ends, return to that step and follow any immediate check.</p>`):"");
+  }
+  function settingsHelp(signedIn,overview) {
+    const importButton=document.getElementById("import-guest-favourites");
+    return helpCard("Your preferences",`<p>Set <strong>Default units</strong> and <strong>Default servings</strong>. Leave servings blank to use each recipe’s own count. Recipes without a serving count keep their original quantities.</p>
+      <p>Choose a <strong>Color mode</strong> and adjust the background’s visibility and saturation. Under <strong>Coooking text</strong>, preview colours for instructions, ingredients, temperatures and times.</p>
+      <p>Add a name under <strong>Permanent ingredients</strong> to highlight it throughout instructions and coooking mode. This doesn’t add it to your shopping list.</p>
+      ${canInstallCookbook()?"<p>Choose <strong>Download</strong> to add the cookbook icon to your home screen or desktop.</p>":""}
+      ${neonCookbook()&&!stLuciaMode?"<p>Choose <strong>Share cookbook</strong>, select <strong>Main cookbook</strong> or <strong>St Lucia</strong>, then choose <strong>Copy link</strong> or <strong>Download QR code</strong>.</p>":""}`)
+    +(neonCookbook()?helpCard("Google sign-in",`<p>${signedIn?"Your account syncs":"Sign in with Google to sync"} ${stLuciaMode?"favourites, plans and shopping lists. Guest plans and lists stay separate from the main cookbook. Your appearance and serving preferences stay on this device.":"preferences, favourites, plans and shopping lists across devices."} Coooking history stays in this browser.</p>
+      ${signedIn&&(overview||(importButton&&!importButton.hidden&&!importButton.disabled))?"<p>If this browser has favourites you saved while signed out, choose <strong>Import browser favourites</strong> to add them to your account.</p>":""}
+      ${signedIn&&accountPreferencesFailed&&pendingAccountPreferences?"<p>Check your connection and choose <strong>Retry sync</strong> to send your pending changes.</p>":""}`):"")
+    +(canManageContributors()?helpCard("Administration",`<p>Open <strong>Contributors → Sign-in history</strong> and search by email. A reader needs to sign in with Google once before you can choose <strong>Add</strong>. Ask them to reload after you grant access.</p>
+      <p><strong>Current access</strong> lists admins and contributors. Choose <strong>Remove</strong> beside a contributor to return them to reader access.</p>
+      <p>Use <strong>Refresh</strong> to update the visitor or Neon usage figures. <strong>Dev: Refresh app</strong> reloads the app files and keeps saved data and sign-in.</p>`):"");
+  }
+  function helpTopicContent(topic,{overview=false,recipe,draft,features}={}) {
+    const signedIn=Boolean(managedAuthorization&&!sessionExpired()&&!connectingCookbook);
     switch(topic) {
       case "home":
-        return helpCard("Finding recipes",`<p>Search by recipe name, cuisine, category or ingredient. Try <strong>garlic !sugar</strong> to find garlic and exclude recipes listing sugar. Use quotes for a phrase like <strong>!"brown sugar"</strong>. Open <strong>Filters</strong> to narrow results by time, rating, or other details. Use <strong>Clear filters</strong> to remove the selected filters. Choose a heart on a recipe to save it to <strong>Favourites</strong>.${stLuciaMode?"":" Browse approved recipes in <strong>Recipes</strong> and new recipes awaiting approval in <strong>Experimental</strong>."}</p>
-          <p>Switch between <strong>Grid view</strong> and <strong>List view</strong> next to the search box. Select a recipe to see its ingredients and steps.</p>
+        return helpCard("Finding recipes",`<p>${stLuciaMode?"Browse the recipes shared with St Lucia.":"<strong>Recipes</strong> shows approved recipes. <strong>Experimental</strong> shows recipes awaiting approval."} ${canToggleFavourite()?"Tap a heart to save a recipe to <strong>Favourites</strong>. Tap again to remove it.":""}</p>
+          <p>Search by name, cuisine, category or ingredient. Try <strong>garlic !sugar</strong> to find garlic and exclude recipes listing sugar. Put phrases in quotes, as in <strong>!"brown sugar"</strong>.</p>
+          <p>Open <strong>Filters</strong> to select categories, cuisines and meat types. Choosing Vegetarian also selects Vegan. You can untick either. Set a maximum time or pot count, or a minimum rating. <strong>Clear filters</strong> keeps your search text.</p>
+          <p>Switch between <strong>Grid view</strong> and <strong>List view</strong>. Sort each category by name, cook time or rating.${isActive("/favourites")?"":" Choose <strong>Favourites first</strong> to put saved recipes at the top of each category."}</p>
+          <p>Open a recipe to see ingredients and steps. For a schedule or checklist, open <strong>Planner</strong> and choose <strong>Week planner</strong> or <strong>Shopping list</strong>.</p>
           ${canAddRecipe()?"<p>Choose <strong>Add Recipe</strong> to import a recipe or enter one manually.</p>":""}
           ${canInstallCookbook()?'<button class="button button-ghost" type="button" data-install-entry aria-haspopup="dialog">Download cookbook</button>':""}`);
-      case "recipe":
-        return helpCard("Reading a recipe",`<p>When available, adjust <strong>Servings</strong> to scale ingredient quantities or use the units button to change how amounts are displayed.</p>
-          <p>Select an ingredient to highlight the steps that use it. Choose <strong>Add to shopping list</strong> to add amounts for the current servings, or <strong>Start coooking</strong> to follow the steps one at a time.</p>`);
-      case "draft":
-        return canAddRecipe()?helpCard("Recovering a recipe draft",`<p>Choose <strong>Edit draft</strong> to reopen your submitted changes and photos. Review the error before trying <strong>Save Recipe</strong> again.</p>`):helpTopicContent("access");
-      case "shopping":
-        return helpCard("Week planner",`<p>New plans start today with <strong>Main</strong> selected. You can change the start date, length, recipe source and filters. Set <strong>Max time</strong> in minutes to include recipes up to that cooking time. Advanced prep waits are excluded. Leave it blank for no limit. Add an ingredient name or tag, then tap 👍 to exclude it or 👎 to include it again. You can also type <strong>!sugar</strong> to exclude sugar. Choose <strong>Generate plan</strong> to fill the days.</p>
-          <p>Drag the handle, date or photo onto another day, or select two dates to swap them. Select the recipe text to open it. Use the back arrow to return to the same plan. Remove recipes with ×, adjust the filters and choose <strong>Fill empty days</strong>. Use <strong>Clear all</strong> to empty every day while keeping your filters.</p>
-          <p>Open the plan’s <strong>Shopping list</strong> for a separate checklist. The list starts in alphabetical order. Choose <strong>Priority by date</strong> to group ingredients by the first day you need them. Select <strong>Show days needed</strong> to see every date next to each ingredient. Dates are green for days 1–3 of the plan, orange for days 4–5 and red from day 6. Consider buying perishables for later meals closer to the day you’ll cook them.</p>
-          ${managedAuthorization&&!sessionExpired()?'<p>Choose <strong>Add to calendar</strong> to put each recipe on the <strong>coooking</strong> calendar in Google Calendar. Each event lists the ingredients and amounts for that day and links to the recipe. Adding the same plan again updates matching dates and leaves other events alone.</p>':""}
-          <p>Name your plan and choose <strong>Save</strong>. In <strong>Your plans</strong>, grey means past, white includes today and mint means upcoming. Save a named plan to keep it when you start another. You can mark a saved plan completed or old below the schedule. To bring a browser plan into your account, choose it under <strong>Copy from this browser</strong> and save.</p>`)
-          +helpCard("Using the shopping list",`<p>Search for recipes to add and adjust their servings. The list combines compatible ingredient amounts.</p>
-          <p>Check off items as you shop. Use <strong>Show relevant recipe</strong> to see which recipes use each ingredient. Choose <strong>Copy list</strong> for unchecked items or <strong>Print</strong> for a paper list.</p>`);
-      case "cooking":
-        return helpCard("Coooking mode",`<p>Check off prep tasks, then choose <strong>Next</strong> to begin coooking. Each step shows its ingredients when they’re linked to the instructions.</p>
-          <p>Use <strong>→</strong> or <strong>↓</strong> to go forward and <strong>←</strong> or <strong>↑</strong> to go back. When a confirmation opens, press forward again to confirm or back to cancel.</p>
-          <p>Choose <strong>Look ahead</strong> as many times as you like while your timers keep running. Choose <strong>Back</strong> to go back one step or <strong>Resume</strong> at the top to return to your task.</p>
-          <p>On a timed step, press <strong>Space</strong> or tap the timer to start or pause it. Adjust the countdown with the minute and second buttons.</p>
-          <p>For a long wait near the start, <strong>Start early</strong> lets you save some chopping for later. Check off the ingredients needed first, then follow the setup steps.</p>
-          <p>Choose <strong>Start timer &amp; work ahead</strong> to work on the suggested step while the countdown runs. If you start the timer separately, look for <strong>Meanwhile</strong>. Choose <strong>Do later</strong> before starting the second timer to put the task back in its usual place. You can always follow the steps in order.</p>
-          <p>Select the step name above your task to return to it. On a phone, you can also pause or adjust its timer right there. <strong>Silence</strong> quiets the sound and keeps finished timers visible. Mark the wait complete and follow any immediate check. Your unfinished task will still be there.</p>
-          <p>Use <strong>Screen awake</strong> to keep the screen on when supported.</p>
-          <p>Choose <strong>Finish</strong> at the end to record the recipe in coooking history on this device.</p>`);
-      case "settings":
-        return helpCard("Your preferences",`<p>Set your default units and servings, change the background, or customize how ingredients, times, and temperatures are highlighted.</p>
-          ${canInstallCookbook()?"<p>Choose <strong>Download</strong> at the top of Settings to add the cookbook icon to your home screen or desktop.</p>":""}
-          ${neonCookbook()&&!stLuciaMode?"<p>Choose <strong>Share cookbook</strong> at the top of Settings. Select <strong>Main cookbook</strong> or <strong>St Lucia</strong> to copy the link or download its QR code.</p>":""}
-          ${neonCookbook()?"<p>After signing in, choose <strong>Import browser favourites</strong> to add hearts saved while signed out.</p>":""}`)
-          +(canManageContributors()?helpCard("Administration",`<p>In Settings, expand <strong>Contributors</strong> to manage access. Ask the person to sign in with Google once, then find their email in <strong>Sign-in history</strong> and choose <strong>Add</strong>. They can sign out before you add them. Ask them to reload the cookbook to see their new access. Use <strong>Remove</strong> under <strong>Current access</strong> to revoke access.</p>`):"");
+      case "recipe": return recipeHelp(recipe,overview);
+      case "draft": return draftHelp(recipe,draft);
+      case "missing":
+        return helpCard("Recipe unavailable",stLuciaMode?"<p>Choose <strong>See St Lucia recipes</strong> to browse the current guest collection.</p>":
+          "<p>Wait for the cookbook to load. If loading fails, use <strong>Retry</strong> when offered or open <strong>Recipes</strong> to search again.</p>");
+      case "planning-error":
+        return helpCard("Loading your plans and lists","<p>Check your connection, then choose <strong>Retry</strong>. If your session has expired, sign in again from <strong>Settings</strong>.</p>");
+      case "planner": return plannerHelp(signedIn,overview);
+      case "plan-list":
+      case "shopping": return shoppingHelp(topic==="plan-list",signedIn,overview);
+      case "cooking": return cookingHelp(features);
+      case "settings": return settingsHelp(signedIn,overview);
       case "import":
         return helpCard("Import a recipe with AI",`<ol>
-          <li>Select <strong>Copy prompt</strong> and send it to your AI tool with the recipe link, text, or photos. If clipboard access is unavailable, copy the selected prompt and choose <strong>I’ve copied the prompt</strong>.</li>
-          <li>Copy the complete JSON from the reply and choose <strong>Paste output</strong>. Use <strong>Paste manually or upload a file</strong> if needed, or <strong>I already have JSON</strong> to skip the prompt.</li>
-          <li>Check ingredient amounts, servings, and timing against the source. Add photos if you like, then select <strong>Import recipe</strong>. Correct any JSON errors and try again. The recipe opens while it saves.</li>
-        </ol>${shortcuts?'<a class="button button-ghost" href="#/add">Open recipe import</a>':""}`);
+          <li>Choose <strong>Copy prompt</strong> and send it to your AI tool with the recipe link, text or photos. If copying fails, copy the selected prompt and choose <strong>I’ve copied the prompt</strong>.</li>
+          <li>Copy the complete JSON reply and choose <strong>Paste output</strong>. You can also choose <strong>Paste manually or upload a file</strong>. Already have JSON? Choose <strong>I already have JSON</strong> on the first screen.</li>
+          <li>Check amounts, servings and times against the source. Add photos if you like and select <strong>Import recipe</strong>. If validation fails, use <strong>Copy error</strong> to ask your AI tool for a corrected reply.</li>
+        </ol><p>New recipes start in <strong>Experimental</strong>. The recipe opens while it saves.</p>${overview?'<a class="button button-ghost" href="#/add">Open recipe import</a>':"<p>Prefer typing it in? Select <strong>Enter manually</strong>.</p>"}`);
       case "manual":
       case "editor":
         return helpCard(topic==="manual"?"Add a recipe manually":"Editing a recipe",`<ul>
-          <li>Set the original servings so quantities can scale. Record waits like overnight marinating under <strong>Requires advanced prep</strong>.</li>
-          <li>Give ingredients a quantity and unit, such as <em>200 g</em>. Add prep notes for the coooking checklist and use section names to group ingredients.</li>
-          <li>Use the refresh button beside <strong>Recipe time</strong> to estimate it from step timers. Add time for untimed work and rests. For waits like overnight marinating, choose <strong>Advanced prep wait</strong> under <strong>Step timing</strong> and give the lead time in the <strong>Advanced prep note</strong>.</li>
-          <li>Use <strong>Choose ingredients</strong> to link ingredients to a step. If a step makes a component you’ll use later, name it in <strong>Prepares (optional)</strong> and link it from the later step.</li>
-          <li>For <strong>Meanwhile</strong>, mark the earlier countdown as hands-off. Put its check next, then link the independent task to that timer. Review the prerequisites and allow for setup, a relaxed pace and time to return. Keep both paths usable in order.</li>
-          <li>Upload, paste, or link a photo under <strong>Photos</strong>, then choose <strong>Save Recipe</strong>.</li>
-        </ul>${shortcuts?'<a class="button button-ghost" href="#/add/manual">Enter a recipe manually</a>':""}`);
+          <li>Enter the original <strong>Servings</strong> so quantities can scale. Use <strong>Add ingredient</strong> to enter amounts, units and prep notes. Add alternate ingredient names under <strong>Tags</strong> for highlighting. Section names group ingredients and steps.</li>
+          <li>Choose <strong>Add step</strong> for each instruction. Use <strong>Choose ingredients</strong> to link ingredients to that step. Name a component such as a sauce in <strong>Prepares (optional)</strong> so later steps can use it.</li>
+          <li>Drag an ingredient handle or use its arrow keys to reorder ingredients. Expand a step and choose <strong>Move step up</strong> or <strong>Move step down</strong> to change the order.</li>
+          <li>Upload a photo, choose <strong>Paste image</strong> or enter an image address and choose <strong>Add URL</strong>. Choose <strong>Save Recipe</strong> when finished.</li>
+          ${topic==="manual"?"<li>New recipes start in <strong>Experimental</strong>. After saving, choose <strong>Add another recipe</strong> to start a fresh entry.</li>":""}
+          ${topic==="editor"&&!draft?"<li>To remove the recipe, use the bin beside the heading and confirm deletion.</li>":""}
+        </ul>`)
+        +helpCard("Recipe timing",`<p>Set minutes and seconds for timed steps. Choose <strong>Recalculate</strong> beside <strong>Recipe time</strong> to estimate the total from timers. Allow for untimed work and rests.</p>
+          <p>For overnight marinating or similar waits, tick <strong>Requires advanced prep</strong>. Select <strong>Advanced prep wait</strong> under <strong>Step timing</strong> and give the lead time in the <strong>Advanced prep note</strong>.</p>
+          <p>For parallel work, choose <strong>Hands-off timer</strong> for the wait and put its check next. On a later independent task, select the timer under <strong>Meanwhile</strong>. Review <strong>Can start after</strong>. Include setup, cleanup and time to return in <strong>Minimum time left (seconds)</strong>. Count overlapping time once and exclude advanced prep waits.</p>
+          ${overview?'<a class="button button-ghost" href="#/add/manual">Enter a recipe manually</a>':topic==="manual"?"<p>Choose <strong>Use recipe prompt</strong> to switch to import.</p>":""}`);
       case "access":
-        return helpCard("Recipe access",`<p>Sign in with Google and ask a cookbook admin for contributor access.</p>`);
+        if(sessionExpired()||managedExpired) return helpCard("Recipe access","<p>Your session expired. Sign in again to check your access.</p>");
+        if(signedInReader()) return helpCard("Recipe access","<p>Your account has read-only access. Ask a cookbook admin for contributor access, then reload the cookbook.</p>");
+        return helpCard("Recipe access",signedIn?"<p>Only the creator or an admin can change a shared recipe. Check your account and connection.</p>":"<p>Sign in with Google and ask a cookbook admin for contributor access.</p>");
     }
   }
-  function openHelp(topic) {
+  function openHelp(topic,context) {
     const dialog=document.getElementById("help-dialog");
-    document.getElementById("help-dialog-content").innerHTML=helpTopicContent(topic);
+    document.getElementById("help-dialog-content").innerHTML=helpTopicContent(topic,context)+(topic==="cooking"?"":planningSyncHelp());
     dialog.querySelector("[data-install-entry]")?.addEventListener("click",()=>appInstall.open());
     dialog.showModal();
+    dialog.scrollTop=0;
   }
   function renderHelp() {
-    const topics=["home","recipe","shopping","cooking","settings"];
+    const topics=["home","recipe","planner","shopping","plan-list","cooking","settings"];
     if(canAddRecipe()) topics.push("import","manual");
     app.innerHTML=shell(`<main class="main help-page">
       <h1>Help</h1>
-      ${topics.map(topic=>helpTopicContent(topic,{shortcuts:true})).join("")}
+      ${topics.map(topic=>helpTopicContent(topic,{overview:true})).join("")}
+      ${planningSyncHelp()}
     </main>`);
     bindShell();
   }
@@ -2776,14 +2879,14 @@ const App = (() => {
         <p role="status">This recipe is unavailable in the St Lucia collection.</p>
         <a class="button button-ghost" href="${ST_LUCIA_ROOT}" data-nav="${ST_LUCIA_ROOT}">See St Lucia recipes</a>
       </section></main>`);
-      bindShell();
+      bindShell("missing");
       return;
     }
     const notice=renderManagedCatalogNotice()||(neonCookbook()&&connectingCookbook
       ? '<div class="card recipe-save-status"><p role="status">Loading contributor recipes…</p></div>' : "");
     if(!notice) { renderDashboard(); return; }
     app.innerHTML=shell(`<main class="main">${notice}</main>`);
-    bindShell();
+    bindShell("missing");
   }
   function renderCook(id) {
     if(!stLuciaMode&&submittedRecipeDrafts.has(id)) {
@@ -2805,7 +2908,7 @@ const App = (() => {
       }
     };
     app.replaceChildren();
-    CookMode.open(r,leaveCooking,()=>openHelp("cooking"));
+    CookMode.open(r,leaveCooking,features=>openHelp("cooking",{features}));
   }
   async function persistRecipe(recipe,options) {
     const names=cuisineOptions();

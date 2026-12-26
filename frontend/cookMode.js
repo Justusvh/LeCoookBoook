@@ -363,7 +363,7 @@ const CookMode = (() => {
           <div class="progress-wrap"><div class="progress-text">${prep?"Prep":`Step ${index} of ${state.steps.length}`}</div><div class="progress-track"><div class="progress-bar" style="width:${(progress/count)*100}%"></div></div></div>
           <div class="cooking-header-actions">
             <button type="button" class="screen-awake-toggle" id="screen-toggle" aria-pressed="false"><span aria-hidden="true">☀</span><span id="screen-status" aria-live="polite">Screen awake: Off</span></button>
-            ${state.onHelp?'<button type="button" class="button button-ghost cooking-help" id="cook-help" aria-haspopup="dialog">Help</button>':""}
+            ${state.onHelp?`<button type="button" class="button button-ghost cooking-help" id="cook-help" aria-haspopup="dialog" aria-label="Help" title="Help">${Forms.helpIcon}<span>Help</span></button>`:""}
           </div>
         </header>
         ${timerTray()}
@@ -547,7 +547,13 @@ const CookMode = (() => {
   }
   function bind(upcoming,previewPosition) {
     document.getElementById("cook-close").addEventListener("click",leave);
-    document.getElementById("cook-help")?.addEventListener("click",state.onHelp);
+    document.getElementById("cook-help")?.addEventListener("click",()=>state.onHelp({
+      steps:state.steps.length>0,
+      timers:state.steps.some((_,index)=>stepDuration(index+1)>0),
+      early:Boolean(state.early),
+      parallel:Boolean(state.plan?.some(entry=>entry.meanwhile)),
+      awake:wakeLockSupported()
+    }));
     document.getElementById("screen-toggle").addEventListener("click",()=>{
       if(state.wakeLock||state.wakeRequest) releaseWakeLock(state);
       else requestWakeLock(state);

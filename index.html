@@ -5,6 +5,7 @@
   <meta name="referrer" content="no-referrer">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#FAFAF9">
+  <meta name="description" content="Browse shared recipes, plan your week and add meals to Google Calendar with Le CoookBoook.">
   <title>Le CoookBoook</title>
   <meta name="google-site-verification" content="GElpLaJgAnHhWuB8H18F7hnw_vwpIWgRrN6mzvWgENw">
   <link rel="manifest" href="manifest.webmanifest">
@@ -17,8 +18,7 @@
 </head>
 <body>
   <div id="app"></div>
-  <footer class="privacy-footer small">
-    <span>Browse shared recipes, plan your week and add meals to Google Calendar with Le CoookBoook.</span>
+  <footer class="privacy-footer">
     <a id="privacy-policy" href="privacy.html">Privacy policy</a>
   </footer>
   <div id="toast-region" class="toast-region" role="status" aria-live="polite"></div>
@@ -30,6 +30,7 @@
       <form method="dialog"><button type="submit" class="button button-ghost" autofocus>Close</button></form>
     </header>
     <div id="help-dialog-content"></div>
+    <span id="app-version" class="app-version" title="Local development build">v0.2.01</span>
   </dialog>
   <dialog id="install-dialog" class="install-dialog" aria-labelledby="install-title" aria-describedby="install-description">
     <div class="install-heading">
@@ -64,7 +65,6 @@
     </ol>
     <form method="dialog" class="install-actions"><button class="button button-ghost" autofocus>Close</button></form>
   </dialog>
-  <span id="app-version" class="app-version" title="Local development build">v0.2.01</span>
 
   <script src="version.js?v=20261222-release-version"></script>
   <script src="frontend/versionBadge.js?v=20261222-release-version"></script>

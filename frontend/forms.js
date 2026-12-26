@@ -1,4 +1,5 @@
 const Forms = (() => {
+  const helpIcon = `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9.5"/><path d="M9 9a3 3 0 1 1 4.5 2.6C12.5 12.2 12 12.7 12 14m0 3h.01"/></svg>`;
   const deleteIcon = `<svg class="delete-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M4 7h16M9 7V4h6v3m3 0-1 13H7L6 7m4 4v5m4-5v5"/></svg>`;
   const stepStages = new Map([["prep","Prep"],["cook","Cook"],["finish","Finish"]]);
   const maxStepMinutes = Math.floor(Number.MAX_SAFE_INTEGER/60);
@@ -1219,5 +1220,5 @@ function recipeId(value="") {
     });
     return hasUnsavedChanges;
   }
-  return {deleteIcon,renderEditor,renderEditorActions,bindEditor,bindSaveFeedback,bindRowReordering,openSelector,escapeHtml,displayText,escapeDisplayText,recipeId,ingredientId,ingredientName,ingredientTerms,recipeIngredientNames,recipeSearchTerms,recipeSearch,permanentIngredients,stepIngredients,preparedComponents,stepPreparedInputs,stepOutput,stepStageLabel,stepDurationSeconds,formatStepDuration,recipeCookMinutes,recipeFilterMinutes,stepInstruction,normalizeTemperatures,hasTemperatures,highlightRecipeText,highlightIngredients,mentionedIngredients,sectionName,sectionGroups};
+  return {helpIcon,deleteIcon,renderEditor,renderEditorActions,bindEditor,bindSaveFeedback,bindRowReordering,openSelector,escapeHtml,displayText,escapeDisplayText,recipeId,ingredientId,ingredientName,ingredientTerms,recipeIngredientNames,recipeSearchTerms,recipeSearch,permanentIngredients,stepIngredients,preparedComponents,stepPreparedInputs,stepOutput,stepStageLabel,stepDurationSeconds,formatStepDuration,recipeCookMinutes,recipeFilterMinutes,stepInstruction,normalizeTemperatures,hasTemperatures,highlightRecipeText,highlightIngredients,mentionedIngredients,sectionName,sectionGroups};
 })();

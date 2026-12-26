@@ -14,7 +14,7 @@ Run `node scripts/preview.mjs` to start the same launcher directly.
 
 Open the [local cookbook](http://127.0.0.1:8000/), [week planner](http://127.0.0.1:8000/#/planning) or [shopping list](http://127.0.0.1:8000/#/shopping-list). The launcher builds a fresh Pages snapshot and serves the current backend. Recipe saves and preference changes use `cookbook-staging`. Stop with Ctrl+C, rerun the command, and reload the tab to pick up subsequent edits. [Neon staging](neon.md#stage-and-preview) · [Contributor sign-in](neon.md#contributor-sign-in)
 
-The bottom-left badge shows the release version, such as `v0.2.01`. Hover for build details or select the published badge to open its commit.
+Open **Help** to find the release version at the bottom of the dialog, such as `v0.2.01`. Hover for build details or select the published badge to open its commit.
 
 A connected cookbook administrator can use **Settings → Developer → Dev: Refresh app** to reload the latest app page, scripts, styles, and loaded local assets on the current route. It preserves authorization and saved data. If a refresh fails, the current page shows an error and allows a retry.
 

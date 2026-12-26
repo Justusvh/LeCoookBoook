@@ -61,7 +61,7 @@ function cooking(durations=[5,2,0],options={}) {
     clearInterval:id=>intervals.delete(id)
   });
   const recipe={id:"pasta",ingredients:[],steps:durations.map(duration=>({stage:"cook",action:"Cook the pasta",duration})),...options.recipe};
-  api.open(recipe,()=>{exits++;});
+  api.open(recipe,()=>{exits++;},options.onHelp);
   function element(id){const value=elements.get(id);assert.ok(value,`Expected #${id} to be rendered`);return value;}
   return {
     api,recipe,intervals,element,documentEvents,toasts,
@@ -85,6 +85,19 @@ function cooking(durations=[5,2,0],options={}) {
     get exits(){return exits;}
   };
 }
+
+test("coooking Help describes the features of the open recipe",()=>{
+  for(const durations of [[],[0],[5]]) {
+    let features;
+    const session=cooking(durations,{onHelp:value=>{features=value;}});
+    session.click("cook-help");
+    assert.equal(features.steps,durations.length>0);
+    assert.equal(features.timers,durations[0]===5);
+    assert.equal(features.early,false);
+    assert.equal(features.parallel,false);
+    assert.equal(features.awake,false);
+  }
+});
 
 test("clicking the timer starts, pauses and resumes the same countdown",()=>{
   const session=cooking();

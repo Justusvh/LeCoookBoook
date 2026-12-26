@@ -6,7 +6,7 @@ A shared cookbook for the dishes you want to make again. Find something for dinn
 
 ## Find, shop, and cook
 
-You can browse recipes, plan your shopping, and cook along without signing in. The main tabs sit at the bottom on phones and at the top on tablets and computers.
+You can browse recipes, plan your shopping, and cook along without signing in. The main tabs sit at the bottom on phones and at the top on tablets and computers. Tap the question mark for help with the current page or the gear to open Settings.
 
 - **Find a recipe.** Browse **Recipes** for the approved collection and **Experimental** for recipes awaiting approval. Tap the heart on any recipe to save it to **Favourites**. Search and filters work in each tab. Try `garlic !sugar` to find garlic and exclude recipes that list sugar. Use quotes for phrases like `!"brown sugar"`.
 - **Plan your week.** In **Planner → Week planner**, choose a start date and length, then filter all recipes or just your favourites by meat type, category and ingredients. Set **Max time** in minutes to limit cooking time per recipe. Advanced prep waits don’t count. New plans start today with **Main** selected. Add an ingredient or tag and tap 👍 to switch to 👎 and exclude it. **Generate plan** picks one recipe per day. Drag the handle, date or photo onto another day, or select two dates to swap them. Tap a recipe name to open it. Use the back arrow to return to the same plan. Remove a recipe with ×, then choose a replacement or adjust the filters and select **Fill empty days**. **Clear all** empties the days and keeps the filters. Each plan has its own **Shopping list**.
@@ -34,7 +34,7 @@ Sign in with Google and ask a cookbook admin for contributor access. In **Settin
 
 **Sign-in history** shows reader accounts. **Current access** shows administrators and contributors, with their most recent sign-in when available.
 
-Contributors can edit or remove recipes they created and rate shared recipes. Cookbook admins can edit any recipe, manage contributor access, and update recipe card colours.
+Contributors can edit or remove recipes they created and rate shared recipes. Cookbook admins can edit any recipe, manage contributor access, and approve recipes.
 
 New recipes appear in **Experimental**. A cookbook admin can open a recipe and choose **Approve recipe** to move it to **Recipes**, or choose **Mark experimental** to move it back.
 
@@ -42,7 +42,7 @@ New recipes appear in **Experimental**. A cookbook admin can open a recipe and c
 
 As an admin, open a recipe and select **Show in St Lucia guest cookbook** to give it the `stLucia` tag. Use **Settings → Share cookbook → St Lucia** to copy the permanent link or download its QR code. The same link and QR code open the current collection as recipes are added or removed. [Open the St Lucia guest cookbook](https://justusvh.github.io/LeCoookBoook/stLucia)
 
-Anyone with the link can browse the tagged recipes, cook, save favourites, and build a shopping list without signing in. The guest shopping list and signed-out favourites stay in their browser. Guests can use **Settings → Sync across devices** to sync favourites, plans and shopping lists with a Google account. St Lucia plans and lists stay separate from the main cookbook.
+Anyone with the link can browse the tagged recipes, cook, save favourites, and build a shopping list without signing in. The guest shopping list and signed-out favourites stay in their browser. Guests can use **Settings → Google sign-in** to sync favourites, plans and shopping lists with a Google account. St Lucia plans and lists stay separate from the main cookbook.
 
 ## Working on the project
 
