@@ -5,21 +5,27 @@ const TimerAlerts = (() => {
     navigator.platform==="MacIntel"&&navigator.maxTouchPoints>1;
   const install=apple&&!navigator.standalone&&!globalThis.matchMedia?.("(display-mode: standalone)").matches;
   const supported=globalThis.isSecureContext&&"serviceWorker" in navigator&&globalThis.Notification?.requestPermission;
-  let enabled=false,pending=false,worker,warning="";
-  try { enabled=supported&&Notification.permission==="granted"&&localStorage.getItem(preference)==="on"; } catch {}
+  let choice=null,pending=false,worker,warning="";
+  try { choice=localStorage.getItem(preference); } catch {}
 
+  function available() { return !install&&supported&&Notification.permission!=="denied"; }
+  function enabled() { return choice==="on"&&available()&&Notification.permission==="granted"; }
+  function remember(value) {
+    choice=value;
+    try { localStorage.setItem(preference,value); }
+    catch { warning="Your choice only applies to this tab. Browser storage is unavailable."; }
+  }
   function display() {
-    const button=document.getElementById("timer-alert-toggle");
-    if(!button) return;
-    const blocked=supported&&Notification.permission==="denied";
-    button.disabled=install||!supported||blocked||pending;
-    button.setAttribute("aria-pressed",String(Boolean(enabled)));
-    button.textContent=pending?"Setting up alerts…":enabled?"Timer notifications on":"Notify me when timers finish";
+    const input=document.getElementById("timer-alert-toggle");
+    if(!input) return;
+    input.disabled=!available()||pending;
+    input.checked=Boolean(enabled());
     document.getElementById("timer-alert-note").textContent=install
       ?"Add to Home Screen and open the app there to enable notifications."
       :!supported?"This browser only supports the in-app alarm."
-      :blocked?"Allow notifications in your browser or device settings."
-      :warning||"Keep coooking mode open. Locking your screen may delay or prevent alerts.";
+      :!available()?"Allow notifications in your browser or device settings first."
+      :pending?"Setting up notifications…"
+      :warning||"Get alerts in this browser when you switch apps. Keep coooking mode open. Locking your screen may delay alerts.";
   }
 
   async function prepare() {
@@ -28,45 +34,55 @@ const TimerAlerts = (() => {
   }
   function failed() {
     worker=null;
-    enabled=false;
-    warning="Notifications unavailable. The in-app alarm still works. Tap to retry.";
+    remember("off");
+    warning="Notifications unavailable. The in-app alarm still works. Turn notifications on to retry.";
     display();
   }
-  async function toggle() {
-    if(pending) return;
+  async function setEnabled(on) {
+    if(pending||!available()) return;
     warning="";
+    // Record the attempt before opening the browser prompt, even if it is dismissed.
+    remember("off");
+    if(!on) return display();
     pending=true;
     display();
     try {
-      if(enabled) enabled=false;
-      else {
-        if(Notification.permission!=="granted"&&await Notification.requestPermission()!=="granted") return;
-        await prepare();
-        enabled=true;
-      }
-      try { localStorage.setItem(preference,enabled?"on":"off"); } catch {}
+      if(Notification.permission!=="granted"&&await Notification.requestPermission()!=="granted") return;
+      await prepare();
+      remember("on");
     } catch { failed(); }
     finally { pending=false; display(); }
   }
 
-  function bind() {
-    const button=document.getElementById("timer-alert-toggle");
-    if(button) button.onclick=toggle;
-    if(enabled&&Notification.permission!=="granted") enabled=false;
-    if(enabled&&!worker) prepare().catch(failed);
+  function bindSettings() {
+    const input=document.getElementById("timer-alert-toggle");
+    input.addEventListener("change",()=>setEnabled(input.checked));
     display();
   }
+  function onTimerStart() {
+    if(choice===null) setEnabled(true);
+  }
+  function restore() {
+    if(enabled()&&!worker) prepare().catch(failed);
+  }
+  globalThis.addEventListener?.("storage",event=>{
+    if(event.key!==preference&&event.key!==null) return;
+    choice=event.newValue;
+    warning="";
+    display();
+  });
+  globalThis.addEventListener?.("focus",display);
 
   async function notify(expired) {
-    if(!enabled||!document.hidden||Notification.permission!=="granted") return;
+    if(!enabled()||!document.hidden) return;
     try {
       const registration=await prepare();
-      if(!enabled||!document.hidden) return;
+      if(!enabled()||!document.hidden) return;
       const body=expired.map(({dish,index})=>Forms.displayText(dish.recipe.title||"Coooking")+" · Step "+index).join("\n");
       await registration.showNotification(expired.length===1?"Timer finished":expired.length+" timers finished",{
         body,icon:"./assets/app-icon-192.png"
       });
     } catch { failed(); }
   }
-  return {bind,notify};
+  return {bindSettings,onTimerStart,restore,notify};
 })();

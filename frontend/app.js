@@ -1896,15 +1896,15 @@ const App = (() => {
   }
   function cookingHelp(features) {
     const {steps=true,timers=true,early=true,parallel=true,awake=true}=features||{};
-    return helpCard("Coooking mode",`<p>Check off the prep tasks as you go. ${steps?"Choose <strong>Next</strong> to start. Follow the button at the bottom right to complete each step.":""} On the last page, choose <strong>I cooked this</strong> to update the count on the recipe page. A tick confirms it was saved in this browser. You’ll also see the same rating options as on the recipe page.</p>
-      ${steps?"<p><strong>Look ahead</strong> previews upcoming steps without completing your current one. Use <strong>Back</strong> to move back one step or <strong>Resume</strong> at the top to return to your task.</p>":""}
+    return helpCard("Coooking mode",`<p>Check off the prep tasks as you go. ${steps?"Choose <strong>Next</strong> to start. Use the orange button to complete each step and finish the recipe.":""} On the last page, choose <strong>I cooked this</strong> to update the count on the recipe page. A tick confirms it was saved in this browser. You’ll also see the same rating options as on the recipe page.</p>
+      ${steps?"<p>Tap <strong>Steps</strong> at the top to read ahead. Expand any step to see the instructions and ingredients. Close the list to return to your place.</p>":""}
       <p>Press → or ↓ to advance or confirm. Press ← or ↑ to go back or cancel a confirmation. ${awake?"<strong>Screen awake</strong> keeps the screen on when supported.":""}</p>`)
-    +helpCard("Coook together",`<p>Use <strong>+ Add dish</strong> to find another recipe. You can also tick recipes on your shopping list and choose <strong>Coook selected dishes</strong>.</p>
-      <p>Open <strong>Ingredients</strong> to see totals and prepare each dish’s share. Change servings here for this meal only. Select a dish tab to follow its steps. Tap a timer to return to its dish.</p>
+    +helpCard("Coook together",`<p>Use <strong>+ Add dish</strong> to find another recipe. On a small screen, open <strong>•••</strong> for more options. You can also tick recipes on your shopping list and choose <strong>Coook selected dishes</strong>. Each extra dish starts with the first dish’s serving count, and ingredient amounts scale to match.</p>
+      <p>Open <strong>Ingredients</strong> to see totals and prepare each dish’s share. Change servings here for this meal only. Select a dish tab to follow its steps.</p>
       <p>Reloading restores this meal in the same tab. If you navigate away, choose <strong>Resume coooking</strong>. Keep coooking mode open to hear alarms. The exit arrow ends the meal.</p>`)
-    +(timers?helpCard("Timers",`<p>Tap the timer or press <strong>Space</strong> to start or pause it. Adjust it by one minute or ten seconds at a time. Timers keep running while you look ahead.</p>
-      <p>Choose <strong>Notify me when timers finish</strong> on a timed step and allow notifications. Leave coooking mode open when switching apps. If your phone locks or the browser suspends the page, alerts may arrive late or only when you return.</p>
-      <p>Tap a step name at the top to return to its timer. Use <strong>Silence</strong> or <strong>Stop alarm</strong> when the countdown ends. Check the food before completing the step. Exiting coooking mode stops the timers.</p>`):"")
+    +(timers?helpCard("Timers",`<p>Tap the centre of the timer or press <strong>Space</strong> to start or pause. Drag the dot in 30-second steps. One turn equals the recipe time. Drag clockwise past the top to add extra time. On desktop, the buttons also adjust by one minute or ten seconds. Timers keep running while you look ahead.</p>
+      <p>Your browser may ask once about notifications when you start your first timer. Change your choice in <strong>Settings → Timer notifications</strong>. Leave coooking mode open when switching apps. If your phone locks or the browser suspends the page, alerts may arrive late or only when you return.</p>
+      <p>Tap a timer strip at the top to pause or adjust that timer. Choose <strong>Go to step</strong> to switch tasks, <strong>Finish step</strong> to complete the timed step, or <strong>Resume</strong> to keep working where you were. Use <strong>Silence</strong> or <strong>Stop alarm</strong> when the countdown ends. Check the food before completing the step. Exiting coooking mode stops the timers.</p>`):"")
     +(early||parallel?helpCard("Working ahead",`<p>You can always follow the steps in order.</p>
       ${early?"<p>When <strong>Start early with step 1</strong> appears, check off the required ingredients first. You can finish the remaining prep during the wait.</p>":""}
       <p>If there’s enough time, choose <strong>Start timer &amp; work ahead</strong> or <strong>Meanwhile</strong> to start a suggested task. Use <strong>Do later</strong> before starting its timer to put it back in sequence. When the first timer ends, return to that step and follow any immediate check.</p>`):"");
@@ -1912,6 +1912,7 @@ const App = (() => {
   function settingsHelp(signedIn,overview) {
     const importButton=document.getElementById("import-guest-favourites");
     return helpCard("Your preferences",`<p>Set <strong>Default units</strong> and <strong>Default servings</strong>. Leave servings blank to use each recipe’s own count. Recipes without a serving count keep their original quantities.</p>
+      <p><strong>Timer notifications</strong> apply to this browser. The in-app alarm still sounds when notifications are off.</p>
       <p>Choose a <strong>Color mode</strong> and adjust the background’s visibility and saturation. Under <strong>Coooking text</strong>, preview colours for instructions, ingredients, temperatures and times.</p>
       <p>Add a name under <strong>Permanent ingredients</strong> to highlight it throughout instructions and coooking mode. This doesn’t add it to your shopping list.</p>
       ${canInstallCookbook()?"<p>Choose <strong>Download</strong> to add the cookbook icon to your home screen or desktop.</p>":""}
@@ -2726,6 +2727,10 @@ const App = (() => {
               </section>
             </div>
             <div>
+              <div class="timer-alert-settings">
+                <label><span>Timer notifications</span><input type="checkbox" role="switch" id="timer-alert-toggle" aria-describedby="timer-alert-note"></label>
+                <p class="small" id="timer-alert-note" role="status"></p>
+              </div>
               <section class="cooking-text-settings" aria-labelledby="cooking-text-settings-heading">
                 <div class="settings-section-heading"><h3 id="cooking-text-settings-heading">Coooking text</h3><button type="button" class="button button-ghost" id="reset-cooking-text" aria-label="Reset coooking text colors">Reset</button></div>
                 <div class="cooking-color-fields">
@@ -2754,6 +2759,7 @@ const App = (() => {
       <footer class="privacy-footer"><a id="privacy-policy" href="${Forms.escapeHtml(privacyPolicyUrl())}">Privacy policy</a></footer>
     </main>`);
     bindShell("settings");
+    TimerAlerts.bindSettings();
     document.getElementById("share-cookbook")?.addEventListener("click",openCookbookShare);
     document.getElementById("settings-cookbook-auth")?.addEventListener("click",connectCookbook);
     bindContributorSettings();

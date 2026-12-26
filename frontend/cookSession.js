@@ -1,6 +1,12 @@
 // One entry per dish. All indices, ingredient references and schedule links are
 // local to that entry. A timer outside a recipe is addressed by (key, index).
 const CookSession = (() => {
+  function dishServings(recipe,servings) {
+    return RecipeUnits.servingCount(recipe.servings)&&(RecipeUnits.servingCount(servings)||RecipeUnits.recipeServings(recipe));
+  }
+  function addedServings(meal,recipe,servings) {
+    return dishServings(recipe,meal.dishes[0]?.servings??servings);
+  }
   function createDish(key,source,servings) {
     // Pin cooking data for the duration of a meal. Never persist photos or account fields.
     const {id,title,imageEmoji,ingredients,steps:instructions,servings:base,schema_version,advance_prep,advance_prep_note,cook_time}=source;
@@ -14,9 +20,9 @@ const CookSession = (() => {
       catch { /* Invalid stored plans can still be followed in written order. */ }
     }
     return {
-      key,recipe,servings:RecipeUnits.servingCount(base)&&(RecipeUnits.servingCount(servings)||RecipeUnits.recipeServings(recipe)),
+      key,recipe,servings,
       steps,plan,stepIndexes:new Map(plan?.map(({id},index)=>[id,index+1])),
-      components:Forms.preparedComponents(steps),index:0,preview:0,prepared:new Set(),
+      components:Forms.preparedComponents(steps),index:0,prepared:new Set(),
       early:earlyStart(recipe,plan),deferred:null,completed:new Set(),resumeIndex:0,overlap:null,
       timers:new Map(),recorded:false,finished:false
     };
@@ -26,7 +32,7 @@ const CookSession = (() => {
   }
   function add(meal,recipe,servings) {
     if(meal.dishes.some(dish=>dish.recipe.id===recipe.id)) return;
-    const dish=createDish(meal.nextKey++,recipe,servings);
+    const dish=createDish(meal.nextKey++,recipe,addedServings(meal,recipe,servings));
     meal.dishes.push(dish);
     return dish;
   }
@@ -108,8 +114,8 @@ const CookSession = (() => {
   // Keep the tab's unfinished meal separate from synced shopping lists and plans.
   const storageKey=scope=>"lecoookboook.cooking.v1."+scope;
   function save(scope,meal,active) {
-    const dishes=meal.dishes.map(({key,recipe,servings,index,preview,prepared,deferred,completed,resumeIndex,overlap,timers,recorded,finished})=>({
-      key,recipe,servings,index,preview,prepared:[...prepared],deferred,completed:[...completed],resumeIndex,overlap,
+    const dishes=meal.dishes.map(({key,recipe,servings,index,prepared,deferred,completed,resumeIndex,overlap,timers,recorded,finished})=>({
+      key,recipe,servings,index,prepared:[...prepared],deferred,completed:[...completed],resumeIndex,overlap,
       timers:[...timers],recorded,finished
     }));
     sessionStorage.setItem(storageKey(scope),JSON.stringify({dishes,active:active.key,overview:meal.overview,anchor:meal.anchor}));
@@ -129,7 +135,7 @@ const CookSession = (() => {
         const item=n=>Number.isInteger(n)&&n>=0&&n<dish.recipe.ingredients.length;
         if(!Array.isArray(dish.recipe.steps)||!Array.isArray(dish.recipe.ingredients)||
           ![dish.index,dish.resumeIndex].every(n=>n===0||n===-1&&dish.deferred||step(n))||
-          !(dish.preview===0||step(dish.preview))||!dish.completed.every(step)||!dish.prepared.every(item)||
+          !dish.completed.every(step)||!dish.prepared.every(item)||
           (dish.deferred&&!dish.deferred.every(item))||
           (dish.overlap&&(!step(dish.overlap.wait)||!(step(dish.overlap.side)||dish.overlap.side===-1)))||
           !dish.timers.every(([i,t])=>step(i)&&Number.isFinite(t.remaining)&&(t.startedAt===null||Number.isFinite(t.startedAt)))) return null;
@@ -139,11 +145,11 @@ const CookSession = (() => {
   }
   function restore(data) {
     const dishes=data.dishes.map(saved=>{
-      const {key,recipe,servings,index,preview,deferred,resumeIndex,overlap,recorded,finished}=saved;
-      return {...createDish(key,recipe,servings),index,preview,deferred,resumeIndex,overlap,recorded,finished,
+      const {key,recipe,servings,index,deferred,resumeIndex,overlap,recorded,finished}=saved;
+      return {...createDish(key,recipe,dishServings(recipe,servings)),index,deferred,resumeIndex,overlap,recorded,finished,
         prepared:new Set(saved.prepared),completed:new Set(saved.completed),timers:new Map(saved.timers)};
     });
     return {dishes,overview:data.overview===true,nextKey:Math.max(...dishes.map(d=>d.key))+1};
   }
-  return {create,add,scale,ready,ingredientPrepNote,prepWindow,secondsLeft,workWindow,timeline,save,read,restore,discard};
+  return {create,add,addedServings,scale,ready,ingredientPrepNote,prepWindow,secondsLeft,workWindow,timeline,save,read,restore,discard};
 })();

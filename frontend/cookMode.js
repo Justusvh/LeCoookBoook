@@ -14,6 +14,7 @@ const CookMode = (() => {
       fullscreen:false,audioContext:null,alarmSource:null,alarm:false
     });
     meal=session;
+    TimerAlerts.restore();
     state=meal.dishes.find(dish=>dish.key===saved?.active)||meal.dishes[0];
     document.addEventListener("visibilitychange",updateTimers);
     document.addEventListener("keydown",navigate);
@@ -141,9 +142,9 @@ const CookMode = (() => {
     const m=Math.floor(seconds/60), s=seconds%60;
     return `${String(m).padStart(2,"0")}:${String(s).padStart(2,"0")}`;
   }
-  function stepDuration(index) {
-    const step=state.steps[index-1];
-    if(state.recipe.schema_version===RecipeSchedule.scheduleVersion&&step?.timing==="advance-wait") return 0;
+  function stepDuration(index,dish=state) {
+    const step=dish.steps[index-1];
+    if(dish.recipe.schema_version===RecipeSchedule.scheduleVersion&&step?.timing==="advance-wait") return 0;
     return Forms.stepDurationSeconds(step);
   }
   function currentTimer() {
@@ -158,10 +159,9 @@ const CookMode = (() => {
   function isReviewing() {
     return state.plan&&(state.index===0||state.completed.has(state.index));
   }
-  function ready(index) { return CookSession.ready(state,index); }
-  function nextReady() {
-    if(state.deferred&&state.completed.has(state.early.wait+1)) return remainingPrep;
-    return state.plan.findIndex((entry,index)=>ready(index+1))+1;
+  function nextReady(dish=state) {
+    if(dish.deferred&&dish.completed.has(dish.early.wait+1)) return remainingPrep;
+    return dish.plan.findIndex((entry,index)=>CookSession.ready(dish,index+1))+1;
   }
   function updateEarlyStart() {
     const button=document.getElementById("cook-early");
@@ -184,7 +184,7 @@ const CookMode = (() => {
       return {index:remainingPrep,minimum,fits:remaining>=minimum};
     }
     const candidates=state.plan.filter(({meanwhile,index})=>
-      meanwhile?.step_id===wait.id&&ready(index+1));
+      meanwhile?.step_id===wait.id&&CookSession.ready(state,index+1));
     const side=candidates.find(({meanwhile})=>remaining>=meanwhile.minimum_seconds);
     const entry=side||candidates[0];
     return entry?{index:entry.index+1,minimum:entry.meanwhile.minimum_seconds,fits:Boolean(side)}:null;
@@ -194,75 +194,79 @@ const CookMode = (() => {
     const action=Forms.displayText(state.steps[index-1].action).trim().replace(/\s+/g," ");
     return `Step ${index}${action?` · ${action}`:""}`;
   }
-  function backgroundTimer(index) {
-    return Boolean(state.preview)||index!==state.index;
-  }
-  function timerPrefix(index) {
-    return backgroundTimer(index)?`background-${index}-`:"";
-  }
-  function timerZone(index) {
-    const prefix=timerPrefix(index);
-    return `<section class="timer-zone" aria-label="Coooking timer for step ${index}">
-      <button type="button" class="timer-circle" id="${prefix}timer-toggle" ${prefix?"":'aria-keyshortcuts="Space"'} aria-label="Start timer" aria-describedby="${prefix}timer-text" aria-pressed="false"><span class="timer-text" id="${prefix}timer-text"></span><span class="timer-action" id="${prefix}timer-action">Start</span></button>
+  function timerZone(prefix="") {
+    return `<section class="timer-zone" aria-label="Coooking timer">
+      <div class="timer-dial" id="${prefix}timer-dial">
+        <button type="button" class="timer-toggle" id="${prefix}timer-toggle" ${prefix?"":'aria-keyshortcuts="Space"'} aria-label="Start timer" aria-describedby="${prefix}timer-text" aria-pressed="false">
+          <span class="timer-text" id="${prefix}timer-text"></span>
+          <span class="timer-change" id="${prefix}timer-change" aria-hidden="true"></span>
+          <span class="timer-action" id="${prefix}timer-action">Start</span>
+        </button>
+        <span class="timer-handle" id="${prefix}timer-handle" role="spinbutton" tabindex="0" aria-label="Adjust timer in 30-second steps" aria-valuemin="0" title="Drag to adjust by 30 seconds">
+          <span class="timer-ripple" id="${prefix}timer-ripple" aria-hidden="true"></span>
+        </span>
+      </div>
       <div class="timer-controls">
         <button type="button" id="${prefix}timer-minus" aria-label="Subtract one minute">−1 min</button>
         <button type="button" id="${prefix}timer-plus" aria-label="Add one minute">+1 min</button>
         <button type="button" id="${prefix}timer-minus-seconds" aria-label="Subtract ten seconds">−10 sec</button>
         <button type="button" id="${prefix}timer-plus-seconds" aria-label="Add ten seconds">+10 sec</button>
       </div>
-      ${!prefix?`<div class="timer-alerts">
-        <button type="button" class="screen-awake-toggle" id="timer-alert-toggle" aria-pressed="false" aria-describedby="timer-alert-note">Notify me when timers finish</button>
-        <small id="timer-alert-note" role="status"></small>
-      </div>`:""}
       ${!prefix&&!state.plan?`<p class="sr-only" id="timer-status" role="status"></p>
         <button type="button" class="button button-ghost timer-alarm-stop" id="timer-alarm-stop" hidden>Stop alarm</button>`:""}
     </section>`;
   }
-  function timerRow(index) {
-    const resume=index===state.index;
-    const timed=state.timers.has(index);
-    const name=meal.dishes.length>1?Forms.displayText(state.recipe.title)+" · ":"";
-    const label=name+(index===0?"Prepare ingredients":stepLabel(index));
-    const button=`<button type="button" class="button button-ghost cook-timer-return" id="${resume?"cook-resume":`cook-timer-return-${index}`}">
-      <span class="cook-timer-name">${resume?"<strong>Resume</strong> ":""}${Forms.escapeHtml(label)}</span>
-      ${timed?`<span class="cook-timer-value" id="cook-timer-value-${index}"></span>`:""}
-      ${resume?"":'<span class="cook-timer-open">Open →</span>'}
-    </button>`;
-    if(!timed) return button;
-    return `<div class="cook-timer-row" id="cook-timer-row-${index}" hidden>
-      ${button}
-      ${timerZone(index)}
-    </div>`;
-  }
   function viewingStep() { return !meal.overview&&!state.finished; }
+  function returnLabel() {
+    if(meal.overview) return "Back to ingredients";
+    if(state.finished) return "Back to result";
+    return state.index>0?`Back to step ${state.index}`:"Back to prep";
+  }
+  function sheet(id,title,content,actions="") {
+    return `<dialog class="confirm-dialog cook-sheet" id="${id}" aria-labelledby="${id}-title">
+      <div class="meal-line"><h2 id="${id}-title">${title}</h2>
+        <button type="button" class="icon-button" id="${id}-close" aria-label="Close">×</button></div>
+      <div class="cook-sheet-body" id="${id}-body">${content}</div>
+      ${actions}
+      <button type="button" class="button button-primary" id="${id}-back">${returnLabel()}</button>
+    </dialog>`;
+  }
   function timerTray() {
-    // All dishes share the same alarm and ticker. The current recipe keeps
-    // its full timer controls, other recipes get compact return buttons.
-    const others=meal.dishes.filter(dish=>dish!==state||!viewingStep()).flatMap(dish=>
-      [...dish.timers.keys()].map(index=>`<button type="button" class="button button-ghost meal-timer" id="meal-timer-${dish.key}-${index}" hidden>
-        <span class="cook-timer-name">${Forms.escapeDisplayText(dish.recipe.title)} · Step ${index} · ${Forms.escapeDisplayText(dish.steps[index-1].action)}</span>
-        <span class="cook-timer-value" id="meal-time-${dish.key}-${index}"></span>
-      </button>`)).join("");
+    const rows=meal.dishes.flatMap(dish=>[...dish.timers.keys()].map(index=>{
+      if(viewingStep()&&dish===state&&index===state.index) return "";
+      const id=`${dish.key}-${index}`;
+      const name=meal.dishes.length>1?Forms.escapeDisplayText(dish.recipe.title)+" · ":"";
+      return `<button type="button" class="meal-timer" id="meal-timer-${id}" aria-haspopup="dialog" hidden>
+        <svg aria-hidden="true" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="14" r="8"/><path d="M10 2h4M12 6V2m6 6 2-2m-8 8 3-4"/></svg>
+        <span class="cook-timer-name">${name}Step ${index} · ${Forms.escapeDisplayText(dish.steps[index-1].action)}</span>
+        <span class="cook-timer-value" id="meal-time-${id}"></span><span aria-hidden="true">⌃</span>
+      </button>`;
+    })).join("");
     return `<section class="cook-timers" id="cook-timers" aria-label="Coooking timers" hidden>
       <div class="cook-due" id="cook-due" hidden>
         <strong id="cook-due-text"></strong>
         <button type="button" class="button button-ghost" id="cook-silence">Silence</button>
       </div>
-      ${others}
-      ${viewingStep()&&state.preview?timerRow(state.index):""}
-      ${viewingStep()?[...state.timers.keys()].filter(index=>index!==state.index).map(timerRow).join(""):""}
+      ${rows}
     </section>
+    ${rows?sheet("cook-timer-sheet","Timer",`
+      <p class="cook-step-instruction" id="background-instruction"></p>
+      ${timerZone("background-")}`,`
+      <div class="cook-timer-actions">
+        <button type="button" class="button button-ghost" id="background-open"></button>
+        <button type="button" class="button button-ghost" id="background-finish"></button>
+      </div>`):""}
     <p class="sr-only" id="cook-timer-announcement" role="status"></p>`;
   }
   function nextLabel() {
-    if(!state.plan) return state.index===state.steps.length?"Finish":"Next →";
-    if(!state.steps.length||state.completed.size===state.steps.length) return "Finish";
+    if(!state.plan) return state.index===state.steps.length?"Finish recipe":state.index?"Complete step":"Next →";
+    if(!state.steps.length||state.completed.size===state.steps.length) return "Finish recipe";
     if(state.index===remainingPrep) return "Prep complete";
     if(state.index===0) return state.resumeIndex?"Resume coooking":"Next →";
     if(isReviewing()) return "Resume coooking";
     if(state.plan[state.index-1].timing==="advance-wait") return "Wait complete";
     if(state.plan[state.index-1].timing==="hands-off") return "Check and complete";
-    return state.completed.size===state.steps.length-1?"Finish":"Complete step";
+    return state.completed.size===state.steps.length-1?"Finish recipe":"Complete step";
   }
   function dishName() {
     return meal.dishes.length>1?`<p class="meal-dish-name">${Forms.escapeDisplayText(state.recipe.title)}</p>`:"";
@@ -314,30 +318,53 @@ const CookMode = (() => {
         return `<li><span>${Forms.escapeDisplayText(name)}</span>${quantity?`<strong class="step-ingredient-quantity">${Forms.escapeDisplayText(quantity)}</strong>`:""}${note?`<small class="step-ingredient-prep">${note}</small>`:""}</li>`;
       }).join("")}</ul></section>`;
   }
-  function instruction(index,step,ingredients,output) {
+  function stepInputs(index) {
+    const step=state.steps[index-1];
+    return [...Forms.stepIngredients(step,state.recipe.ingredients),...Forms.stepPreparedInputs(step,state.components,index-1)];
+  }
+  function stepText(index,ingredients,output,expandShortActions=false) {
     const system=RecipeUnits.recipeSystem(state.recipe);
-    const stage=Forms.stepStageLabel(step.stage);
-    const title=Forms.stepInstruction(step,ingredients);
+    const title=Forms.stepInstruction(state.steps[index-1],ingredients,{expandShortActions});
     const recipeIngredients=Array.isArray(state.recipe.ingredients)?state.recipe.ingredients:[];
     const mentions=[...recipeIngredients,...ingredients.filter(({ingredient})=>!ingredient),...(output?[output]:[])];
+    return Forms.highlightIngredients(title,mentions,Forms.permanentIngredients(),system);
+  }
+  function instruction(index,step,ingredients,output) {
     const section=Forms.sectionName(step.section);
     const makes=output?`<p class="step-component-note">Makes <strong>${Forms.escapeDisplayText(output.name)}</strong></p>`:"";
     let note="";
     if(state.plan?.[index-1]?.timing==="advance-wait") note="Continue when this advance wait is complete.";
-    if(state.overlap?.side===index&&!state.completed.has(state.overlap.wait)) {
-      note="If the timer rings, pause at a safe point and open the step above. Your place is saved.";
-    }
-    const duration=state.preview&&stepDuration(index);
-    const preview=state.preview?`<p class="eyebrow cook-preview-label">Preview · Step ${index}${duration?` · ${Forms.formatStepDuration(duration)}`:""}</p>`:"";
-    return `<section class="step-card">${dishName()}${preview}${section?`<p class="cook-section-title">${Forms.escapeDisplayText(section)}</p>`:""}${stage&&!state.preview?`<p class="eyebrow">${Forms.escapeDisplayText(stage)}</p>`:""}<h2 class="cook-step-instruction" id="cook-step-heading" tabindex="-1">${Forms.highlightIngredients(title,mentions,Forms.permanentIngredients(),system)}</h2>${makes}${note?`<p class="cook-step-note">${note}</p>`:""}</section>`;
+    const meanwhile=state.overlap?.side===index&&!state.completed.has(state.overlap.wait);
+    const stage=meanwhile?"Meanwhile":Forms.stepStageLabel(step.stage);
+    return `<section class="step-card">${dishName()}${section?`<p class="cook-section-title">${Forms.escapeDisplayText(section)}</p>`:""}${stage?`<p class="eyebrow">${Forms.escapeDisplayText(stage)}</p>`:""}<h2 class="cook-step-instruction" id="cook-step-heading" tabindex="-1">${stepText(index,ingredients,output)}</h2>${makes}${note?`<p class="cook-step-note">${note}</p>`:""}</section>`;
   }
-  // Browse the remaining written steps without changing the active task or its schedule.
-  function upcomingSteps() {
-    return state.steps.map((_,i)=>i+1).filter(index=>{
-      if(!state.plan) return index>state.index;
-      return index!==state.index&&!state.completed.has(index)&&
-        index!==state.overlap?.wait&&index!==state.overlap?.side;
-    });
+  function openSteps() {
+    const rows=state.steps.map((step,i)=>{
+      const index=i+1;
+      const inputs=stepInputs(index);
+      const output=Forms.stepOutput(step,state.components,i);
+      const current=index===state.index;
+      const done=state.plan?state.completed.has(index):index<state.index;
+      const timer=state.timers.get(index);
+      const running=timer?.startedAt!=null;
+      const status=current?(done?"Reviewing":"Coooking now"):timer?.finished?"Check now":
+        running?"Timer running":timer?.paused?"Timer paused":done?"Done":index===state.resumeIndex?"In progress":"";
+      const duration=timer?Math.ceil(secondsLeft(timer)):stepDuration(index);
+      const time=running?`<span id="step-clock-${index}">${format(duration)}</span>`:Forms.formatStepDuration(duration);
+      const info=[status,Forms.escapeDisplayText(Forms.sectionName(step.section)),time].filter(Boolean).join(" · ");
+      return `<details class="cook-step-row">
+        <summary${current?' aria-current="step"':""}>
+          <span class="cook-step-number">${index}</span>
+          <span class="cook-step-summary"><span>${stepText(index,inputs,output,true)}</span>${info?`<small>${info}</small>`:""}</span>
+        </summary>
+        ${output?`<p class="step-component-note">Makes ${Forms.escapeDisplayText(output.name)}</p>`:""}
+        ${ingredientPanel(inputs)}
+      </details>`;
+    }).join("");
+    const body=document.getElementById("cook-steps-sheet-body");
+    body.innerHTML=`<p>Reading ahead keeps your place.</p>${rows}`;
+    document.getElementById("cook-steps-sheet").showModal();
+    body.querySelector('[aria-current="step"]')?.scrollIntoView({block:"nearest"});
   }
   function redraw() {
     document.getElementById("cooking-overlay").remove();
@@ -382,52 +409,54 @@ const CookMode = (() => {
     } else apply();
   }
   function render() {
-    const index=state.preview||state.index;
+    const index=state.index;
     const prep=index<=0;
-    const timer=viewingStep()&&!state.preview&&currentTimer();
+    const timer=viewingStep()&&currentTimer();
     const step=state.steps[index-1];
-    const ingredients=prep?[]:[
-      ...Forms.stepIngredients(step,state.recipe.ingredients),
-      ...Forms.stepPreparedInputs(step,state.components,index-1)
-    ];
+    const ingredients=prep?[]:stepInputs(index);
     const output=prep?undefined:Forms.stepOutput(step,state.components,index-1);
-    const parallel=state.overlap||state.plan?.[index-1]?.timing==="hands-off"&&
-      (state.deferred||state.plan.some(entry=>entry.meanwhile?.step_id===step.id));
-    const upcoming=upcomingSteps();
-    const previewPosition=upcoming.indexOf(state.preview);
+    const {bar,pickerDialog}=CookMealView.navigation(meal,state);
+    const steps=viewingStep()&&state.steps.length>0;
     const count=state.steps.length+1;
     const progress=state.plan?state.completed.size+1:state.index+1;
+    const recipeName=meal.dishes.length===1&&state.recipe.title?Forms.escapeDisplayText(state.recipe.title):"";
     const heading=meal.overview?`${meal.dishes.length} ${meal.dishes.length===1?"dish":"dishes"}`:state.finished?"Finished":prep?"Prep":`Step ${index} of ${state.steps.length}`;
     document.getElementById("app").insertAdjacentHTML("beforeend",`
       <div class="cooking-overlay${state.finished&&!meal.overview?" cook-finish":""}" id="cooking-overlay" role="dialog" aria-modal="true" aria-label="Coooking mode">
         <header class="cooking-header"><button class="icon-button" id="cook-close" aria-label="Exit coooking mode">←</button>
-          <div class="progress-wrap"><div class="progress-text">${heading}</div><div class="progress-track" ${meal.overview?"hidden":""}><div class="progress-bar" style="width:${(progress/count)*100}%"></div></div></div>
-          <div class="cooking-header-actions">
+          <div class="progress-wrap">${recipeName?`<strong class="progress-recipe">${recipeName}</strong>`:""}<div class="progress-text">${heading}</div><div class="progress-track" ${meal.overview?"hidden":""}><div class="progress-bar" style="width:${(progress/count)*100}%"></div></div></div>
+          ${steps?`<button type="button" id="cook-steps" class="button" aria-haspopup="dialog">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M9 6h12M9 12h12M9 18h12M3 6h1M3 12h1M3 18h1"/></svg>Steps</button>`:""}
+          <button type="button" id="cook-more" class="button" aria-label="More coooking options" aria-expanded="false" aria-controls="cook-tools">•••</button>
+          <div class="cooking-header-actions" id="cook-tools">
+            ${meal.dishes.length===1?bar:""}
             <button type="button" class="screen-awake-toggle" id="screen-toggle" aria-pressed="false"><span aria-hidden="true">☀</span><span id="screen-status" aria-live="polite">Screen awake: Off</span></button>
             ${meal.onHelp?`<button type="button" class="button button-ghost cooking-help" id="cook-help" aria-haspopup="dialog" aria-label="Help" title="Help">${Forms.helpIcon}<span>Help</span></button>`:""}
           </div>
         </header>
-        ${CookMealView.navigation(meal,state)}
+        ${meal.dishes.length>1?bar:""}
+        ${pickerDialog}
+        ${steps?sheet("cook-steps-sheet","Recipe steps",""):""}
         <p id="cook-storage-warning" class="meal-warning" role="status" hidden>Recovery unavailable. Keep this page open.</p>
         ${meal.restoreSound?'<button id="cook-restore-sound" type="button" class="button button-ghost">Tap to enable timer sound</button>':""}
         ${timerTray()}
         ${meal.overview?CookMealView.ingredients(meal):state.finished?finishView():`
-        <div class="cooking-body${prep?" prep-step":parallel?" with-parallel-timer":""}">
-          ${prep?prepChecklist():instruction(index,step,ingredients,output)}
-          ${timer?timerZone(index):""}
+        <div class="cooking-body${prep?" prep-step":""}">
+          ${prep?prepChecklist():`<div class="cook-step-group">
+            ${timer?timerZone():""}
+            ${instruction(index,step,ingredients,output)}
+          </div>`}
           ${ingredientPanel(ingredients)}
         </div>
         <footer class="cooking-footer">
-          ${!state.preview&&state.early&&!state.resumeIndex&&state.index===0?`<button type="button" class="button button-ghost cook-step-jump" id="cook-early">Start early with step 1 →</button>`:""}
-          ${!state.preview&&state.plan?`<button type="button" class="button button-ghost cook-step-jump" id="cook-meanwhile" hidden>
+          ${state.early&&!state.resumeIndex&&state.index===0?`<button type="button" class="button button-ghost cook-step-jump" id="cook-early">Start early with step 1 →</button>`:""}
+          ${state.plan?`<button type="button" class="button button-ghost cook-step-jump" id="cook-meanwhile" hidden>
               <strong id="cook-meanwhile-action"></strong><span id="cook-meanwhile-step"></span>
             </button>
             <p class="cook-window-note" id="cook-window-note" hidden></p>
             <button type="button" class="button button-ghost cook-step-jump" id="cook-return" hidden></button>`:""}
           <button class="button button-ghost" id="cook-back" aria-keyshortcuts="ArrowLeft ArrowUp">← Back</button>
-          ${!state.preview&&upcoming.length?'<button class="button button-ghost" id="cook-ahead">Look ahead</button>':""}
-          <button class="button ${state.preview?"button-ghost":"button-primary"}" id="cook-next" aria-keyshortcuts="ArrowRight ArrowDown"
-            ${state.preview&&previewPosition===upcoming.length-1?"disabled":""}>${state.preview?"Look ahead →":nextLabel()}</button>
+          <button class="button button-primary${index>0&&!isReviewing()?" complete-step":""}" id="cook-next" aria-keyshortcuts="ArrowRight ArrowDown">${nextLabel()}</button>
         </footer>`}
         <dialog class="confirm-dialog" id="cook-confirm" aria-labelledby="cook-confirm-title" aria-describedby="cook-confirm-message">
           <h2 id="cook-confirm-title"></h2>
@@ -438,17 +467,12 @@ const CookMode = (() => {
           </div>
         </dialog>
       </div>`);
-    bind(upcoming,previewPosition);
-    TimerAlerts.bind();
+    bind();
     updateEarlyStart();
     updateWakeLock(meal);
     updateTimers();
     checkpoint();
     document.getElementById("cook-step-heading").focus({preventScroll:true});
-  }
-  function showPreview(index) {
-    state.preview=index;
-    redraw();
   }
   function goToStep(index) {
     if(!state.plan&&index!==state.index) {
@@ -456,29 +480,29 @@ const CookMode = (() => {
       if(timer&&timer.startedAt===null&&(timer.finished||!timer.paused)) state.timers.delete(state.index);
     }
     state.index=index;
-    showPreview(0);
+    redraw();
   }
   function resumeStep(index) {
     state.resumeIndex=index;
     goToStep(index);
   }
-  function finishOverlapStep() {
-    const overlap=state.overlap;
+  function finishOverlapStep(dish,index) {
+    const overlap=dish.overlap;
     const {wait,side}=overlap;
-    const sideDone=side===remainingPrep?!state.deferred:state.completed.has(side);
-    if(sideDone&&state.completed.has(wait)) {
-      state.overlap=null;
-      return overlap.check&&!state.completed.has(overlap.check)?overlap.check:0;
+    const sideDone=side===remainingPrep?!dish.deferred:dish.completed.has(side);
+    if(sideDone&&dish.completed.has(wait)) {
+      dish.overlap=null;
+      return overlap.check&&!dish.completed.has(overlap.check)?overlap.check:0;
     }
     if(sideDone) {
-      state.overlap=null;
+      dish.overlap=null;
       return wait;
     }
-    if(state.index===wait) {
+    if(index===wait) {
       // An immediate untimed follow-up can make the wait safe before resuming the side step.
-      const followUp=state.plan[wait];
+      const followUp=dish.plan[wait];
       if(wait+1!==side&&followUp?.timing==="hands-on"&&!followUp.step.duration_seconds&&
-        followUp.after.includes(state.plan[wait-1].id)&&ready(wait+1)) {
+        followUp.after.includes(dish.plan[wait-1].id)&&CookSession.ready(dish,wait+1)) {
         overlap.check=wait+1;
         return overlap.check;
       }
@@ -512,21 +536,41 @@ const CookMode = (() => {
     }
     advanceSchedule();
   }
-  function advanceSchedule() {
-    if(!isReviewing()) {
-      if(state.index===remainingPrep) state.deferred=null;
-      else state.completed.add(state.index);
-      state.timers.delete(state.index);
-      const followUp=state.overlap?finishOverlapStep():0;
-      if(followUp) { resumeStep(followUp); return; }
-      state.resumeIndex=0;
+  function advanceSchedule(dish=state,index=dish.index) {
+    // The timer panel can complete a step without selecting its dish first.
+    if(index!==0&&!dish.completed.has(index)) {
+      if(index===remainingPrep) dish.deferred=null;
+      else dish.completed.add(index);
+      dish.timers.delete(index);
+      dish.resumeIndex=dish.overlap?finishOverlapStep(dish,index):0;
     }
-    const index=state.resumeIndex||nextReady();
-    if(index) resumeStep(index);
-    else {
-      updateTimers();
-      finish();
-    }
+    const next=dish.resumeIndex||nextReady(dish);
+    if(!next) return finish(dish);
+    dish.index=dish.resumeIndex=next;
+    redraw();
+  }
+  function finishTimerStep(dish,index) {
+    const timer=dish.timers.get(index);
+    const last=!dish.plan&&index===dish.steps.length;
+    const stopsOthers=last&&[...dish.timers.keys()].some(key=>key!==index);
+    const complete=()=>{
+      if(dish.plan) return advanceSchedule(dish,index);
+      // Written-order recipes can leave an earlier countdown running after Next.
+      dish.timers.delete(index);
+      if(last) {
+        dish.index=index;
+        return finish(dish);
+      }
+      if(dish.index<=index) dish.index=index+1;
+      redraw();
+    };
+    const remaining=secondsLeft(timer);
+    if(stopsOthers||remaining>0) {
+      const name=dish===state?"":" in "+Forms.displayText(dish.recipe.title);
+      const message=stopsOthers?"This will finish the recipe and stop its other timers.":
+        `This will end the timer with ${format(remaining)} left.`;
+      confirmTimerStop(`Finish step ${index}${name}?`,message,stopsOthers?"Finish recipe":"Finish step",complete);
+    } else complete();
   }
   function canDefer() {
     if(state.overlap?.side!==state.index||state.completed.has(state.overlap.wait)) return false;
@@ -567,13 +611,25 @@ const CookMode = (() => {
     return [state.overlap.wait,state.overlap.check,state.overlap.side]
       .find(index=>index&&index!==state.index&&!state.completed.has(index))||0;
   }
+  function closeTools() {
+    document.getElementById("cook-more").setAttribute("aria-expanded","false");
+  }
   function navigate(event) {
+    const more=document.getElementById("cook-more");
+    if(more?.getAttribute("aria-expanded")==="true") {
+      if(event.key==="Escape") {
+        closeTools();
+        more.focus();
+      }
+      return;
+    }
     const forward=event.key==="ArrowRight"||event.key==="ArrowDown";
     const backward=event.key==="ArrowLeft"||event.key==="ArrowUp";
     const space=event.key===" ";
     if(!forward&&!backward&&!space||event.defaultPrevented||event.isComposing||
       event.altKey||event.ctrlKey||event.metaKey||event.shiftKey) return;
-    if(document.getElementById("meal-picker")?.open||document.getElementById("help-dialog")?.open||event.target?.isContentEditable||
+    if(document.getElementById("cook-steps-sheet")?.open||document.getElementById("cook-timer-sheet")?.open||
+      document.getElementById("meal-picker")?.open||document.getElementById("help-dialog")?.open||event.target?.isContentEditable||
       event.target?.matches?.("input:not([type=checkbox]),textarea,select")) return;
     const confirming=document.getElementById("cook-confirm")?.open;
     if(space) {
@@ -591,7 +647,157 @@ const CookMode = (() => {
     const action=confirming?(forward?"cook-confirm-action":"cook-confirm-cancel"):(forward?"cook-next":"cook-back");
     document.getElementById(action).click();
   }
-  function bind(upcoming,previewPosition) {
+  // Keep the brief adjustment label local to each dial, including the reusable timer panel.
+  const feedbackTimeouts=new WeakMap();
+  function clearTimerFeedback(label) {
+    clearTimeout(feedbackTimeouts.get(label));
+    feedbackTimeouts.delete(label);
+    setText(label,"");
+  }
+  function bindTimerDial(dish,index,prefix) {
+    const dial=document.getElementById(prefix+"timer-dial");
+    const handle=document.getElementById(prefix+"timer-handle");
+    const timer=dish.timers.get(index);
+    const duration=stepDuration(index,dish);
+    const label=document.getElementById(prefix+"timer-change");
+    const text=document.getElementById(prefix+"timer-text");
+    const ripple=document.getElementById(prefix+"timer-ripple");
+    dial.dataset.duration=duration;
+    delete dial.dataset.preview;
+    clearTimerFeedback(label);
+    function feedback(seconds,touch) {
+      const delta=seconds-duration;
+      clearTimeout(feedbackTimeouts.get(label));
+      label.textContent=delta===0?"Original":(delta>0?"+":"−")+format(Math.abs(delta)).replace(/^0/,"");
+      if(touch) {
+        try { navigator.vibrate?.(8); } catch { /* Haptics may be blocked. */ }
+      }
+      if(globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+      for(const node of [text,ripple]) node.getAnimations?.().forEach(animation=>animation.cancel());
+      ripple.animate?.([{opacity:.42,transform:"scale(1)"},{opacity:0,transform:"scale(2)"}],{duration:215,easing:"ease-out"});
+      text.animate?.([{transform:"scale(1)"},{transform:"scale(1.06)",offset:.35},{transform:"scale(1)"}],{duration:160,easing:"ease-out"});
+    }
+    function hideFeedbackSoon() {
+      feedbackTimeouts.set(label,setTimeout(()=>clearTimerFeedback(label),700));
+    }
+    let drag=null;
+    handle.onpointerdown=event=>{
+      if(drag||event.button!==0) return;
+      const {left,top,width,height}=dial.getBoundingClientRect();
+      const x=left+width/2,y=top+height/2;
+      handle.setPointerCapture(event.pointerId);
+      drag={id:event.pointerId,x,y,startX:event.clientX,startY:event.clientY,
+        angle:Math.atan2(event.clientY-y,event.clientX-x),seconds:secondsLeft(timer),finished:timer.finished};
+    };
+    handle.onpointermove=event=>{
+      if(drag?.id!==event.pointerId||drag.finished!==timer.finished) return;
+      if(dial.dataset.preview===undefined&&Math.hypot(event.clientX-drag.startX,event.clientY-drag.startY)<4) return;
+      const dx=event.clientX-drag.x,dy=event.clientY-drag.y;
+      if(Math.hypot(dx,dy)<12) return;
+      const angle=Math.atan2(dy,dx);
+      // Accumulate the shortest signed arc, so crossing twelve adds another lap.
+      const delta=angle-drag.angle;
+      const turn=Math.atan2(Math.sin(delta),Math.cos(delta))/(2*Math.PI);
+      drag.angle=angle;
+      drag.seconds=Math.max(0,drag.seconds+turn*duration);
+      const snapped=Math.round(drag.seconds/30)*30;
+      if(snapped===Math.ceil(dial.dataset.preview??secondsLeft(timer))) return;
+      dial.dataset.preview=String(snapped);
+      updateTimerControls(prefix,timer,Date.now());
+      feedback(snapped,event.pointerType==="touch");
+    };
+    function release(event) {
+      if(drag?.id!==event.pointerId) return;
+      const preview=dial.dataset.preview;
+      const commit=event.type==="pointerup"&&preview!==undefined&&drag.finished===timer.finished;
+      drag=null;
+      delete dial.dataset.preview;
+      if(commit) {
+        setTimerSeconds(dish,index,Number(preview));
+        hideFeedbackSoon();
+      } else {
+        clearTimerFeedback(label);
+        updateTimerControls(prefix,timer,Date.now());
+      }
+    }
+    handle.onpointerup=handle.onpointercancel=handle.onlostpointercapture=release;
+    handle.onkeydown=event=>{
+      const increase=event.key==="ArrowRight"||event.key==="ArrowUp";
+      if(!increase&&event.key!=="ArrowLeft"&&event.key!=="ArrowDown") return;
+      event.preventDefault();
+      const steps=secondsLeft(timer)/30;
+      if(!increase&&!steps) return;
+      const seconds=30*(increase?Math.floor(steps)+1:Math.ceil(steps)-1);
+      setTimerSeconds(dish,index,seconds);
+      feedback(seconds,false);
+      hideFeedbackSoon();
+    };
+  }
+  function bindTimer(dish,index,prefix="") {
+    bindTimerDial(dish,index,prefix);
+    const label=document.getElementById(prefix+"timer-change");
+    document.getElementById(prefix+"timer-toggle").onclick=()=>{
+      clearTimerFeedback(label);
+      toggleTimer(index,dish);
+    };
+    for(const [suffix,delta] of [["minus",-60],["plus",60],["minus-seconds",-10],["plus-seconds",10]]) {
+      document.getElementById(prefix+"timer-"+suffix).onclick=()=>{
+        clearTimerFeedback(label);
+        setTimerSeconds(dish,index,secondsLeft(dish.timers.get(index))+delta);
+      };
+    }
+  }
+  function openTimer(dish,index) {
+    const dialog=document.getElementById("cook-timer-sheet");
+    const name=meal.dishes.length>1?Forms.displayText(dish.recipe.title)+" · ":"";
+    document.getElementById("cook-timer-sheet-title").textContent=name+"Step "+index;
+    document.getElementById("background-instruction").innerHTML=Forms.highlightRecipeText(
+      dish.steps[index-1].action,RecipeUnits.recipeSystem(dish.recipe));
+    const jump=document.getElementById("background-open");
+    jump.textContent=`Go to step ${index}`;
+    const complete=document.getElementById("background-finish");
+    complete.textContent=`Finish step ${index}`;
+    complete.onclick=()=>{
+      dialog.close();
+      finishTimerStep(dish,index);
+    };
+    const resume=document.getElementById("cook-timer-sheet-back");
+    const current=state.index>0?`step ${state.index}`:"prep";
+    resume.textContent=viewingStep()?`Resume ${current}${dish!==state?" in "+Forms.displayText(state.recipe.title):""}`:returnLabel();
+    jump.onclick=()=>{
+      dialog.close();
+      state=dish;
+      meal.overview=false;
+      resumeStep(index);
+    };
+    bindTimer(dish,index,"background-");
+    meal.inspectedTimer=dish.timers.get(index);
+    updateTimerControls("background-",meal.inspectedTimer,Date.now());
+    dialog.showModal();
+    document.getElementById("cook-timer-sheet-body").scrollTop=0;
+  }
+  function bind() {
+    const more=document.getElementById("cook-more");
+    more.onclick=()=>more.setAttribute("aria-expanded",String(more.getAttribute("aria-expanded")!=="true"));
+    const overlay=document.getElementById("cooking-overlay");
+    overlay.addEventListener("click",event=>{
+      if(!event.target.closest("#cook-more,#screen-toggle")) more.setAttribute("aria-expanded","false");
+    });
+    overlay.addEventListener("focusin",event=>{
+      if(!event.target.closest(".cooking-header-actions")&&event.target!==more) more.setAttribute("aria-expanded","false");
+    });
+    document.getElementById("cook-steps")?.addEventListener("click",openSteps);
+    for(const id of ["cook-steps-sheet","cook-timer-sheet"]) {
+      const dialog=document.getElementById(id);
+      if(!dialog) continue;
+      document.getElementById(id+"-close").onclick=()=>dialog.close();
+      document.getElementById(id+"-back").onclick=()=>dialog.close();
+      dialog.addEventListener("click",event=>{
+        if(event.target!==dialog) return;
+        const {left,right,top,bottom}=dialog.getBoundingClientRect();
+        if(event.clientX<left||event.clientX>right||event.clientY<top||event.clientY>bottom) dialog.close();
+      });
+    }
     document.getElementById("cook-close").addEventListener("click",leave);
     document.getElementById("cook-help")?.addEventListener("click",()=>meal.onHelp({
       steps:state.steps.length>0,
@@ -615,11 +821,7 @@ const CookMode = (() => {
     for(const dish of meal.dishes) {
       for(const index of dish.timers.keys()) {
         const button=document.getElementById(`meal-timer-${dish.key}-${index}`);
-        if(button) button.onclick=()=>{
-          state=dish;
-          meal.overview=false;
-          resumeStep(index);
-        };
+        if(button) button.onclick=()=>openTimer(dish,index);
       }
     }
     if(meal.overview) {
@@ -632,7 +834,7 @@ const CookMode = (() => {
       next.setAttribute("aria-label",next.textContent+" "+name);
       next.onclick=()=>{
         // Go straight to the first step if all prep has already been done together.
-        if(!target.finished&&!target.index&&!target.preview&&!target.resumeIndex&&target.steps.length&&
+        if(!target.finished&&!target.index&&!target.resumeIndex&&target.steps.length&&
           !target.recipe.advance_prep&&target.recipe.ingredients.every((item,i)=>!ingredientPrepNote(item)||target.prepared.has(i))) {
           state=target;
           meal.overview=false;
@@ -642,27 +844,15 @@ const CookMode = (() => {
       return;
     }
     if(state.finished) return bindFinish();
-    document.getElementById("cook-ahead")?.addEventListener("click",()=>showPreview(upcoming[0]));
-    document.getElementById("cook-resume")?.addEventListener("click",()=>showPreview(0));
-    document.getElementById("cook-back").addEventListener("click",state.preview?
-      ()=>showPreview(upcoming[previewPosition-1]||0):back);
-    document.getElementById("cook-next").addEventListener("click",state.preview?
-      ()=>showPreview(upcoming[previewPosition+1]):nextStep);
+    document.getElementById("cook-back").addEventListener("click",back);
+    document.getElementById("cook-next").addEventListener("click",nextStep);
     document.getElementById("cook-early")?.addEventListener("click",startEarly);
     document.getElementById("cook-meanwhile")?.addEventListener("click",meanwhile);
     document.getElementById("cook-return")?.addEventListener("click",()=>{
       const index=otherActiveStep();
       if(index) resumeStep(index);
     });
-    for(const index of state.timers.keys()) {
-      document.getElementById(`cook-timer-return-${index}`)?.addEventListener("click",()=>resumeStep(index));
-      const prefix=timerPrefix(index);
-      document.getElementById(prefix+"timer-toggle").addEventListener("click",()=>toggleTimer(index));
-      document.getElementById(prefix+"timer-minus").addEventListener("click",()=>adjustTimer(index,-60));
-      document.getElementById(prefix+"timer-plus").addEventListener("click",()=>adjustTimer(index,60));
-      document.getElementById(prefix+"timer-minus-seconds").addEventListener("click",()=>adjustTimer(index,-10));
-      document.getElementById(prefix+"timer-plus-seconds").addEventListener("click",()=>adjustTimer(index,10));
-    }
+    if(state.timers.has(state.index)) bindTimer(state,state.index);
     document.querySelector(".prep-checklist")?.addEventListener("change",event=>{
       const item=event.target;
       const index=Number(item.dataset.prepItem);
@@ -678,12 +868,20 @@ const CookMode = (() => {
       document.getElementById("timer-toggle").focus();
     });
   }
-  function updateTimerControls(index,timer,now) {
-    const prefix=timerPrefix(index);
+  function updateTimerControls(prefix,timer,now) {
     const toggle=document.getElementById(prefix+"timer-toggle");
     const running=timer.startedAt!==null;
     const finished=timer.finished;
-    setText(document.getElementById(prefix+"timer-text"),format(secondsLeft(timer,now)));
+    const dial=document.getElementById(prefix+"timer-dial");
+    const handle=document.getElementById(prefix+"timer-handle");
+    const seconds=Math.ceil(dial.dataset.preview??secondsLeft(timer,now));
+    const turns=seconds/Number(dial.dataset.duration);
+    const lap=Math.max(0,Math.ceil(turns)-1);
+    dial.dataset.lap=lap===0?"first":lap%2?"extra":"repeat";
+    dial.style.setProperty("--arc",(turns-lap)+"turn");
+    handle.setAttribute("aria-valuenow",String(seconds));
+    handle.setAttribute("aria-valuetext",Forms.formatStepDuration(seconds)||"0 sec");
+    setText(document.getElementById(prefix+"timer-text"),format(seconds));
     setText(document.getElementById(prefix+"timer-action"),running?"Pause":finished?"Finished":"Start");
     toggle.setAttribute("aria-label",running?"Pause timer":finished?"Timer finished. Restart timer":"Start timer");
     toggle.setAttribute("aria-pressed",String(running));
@@ -696,11 +894,10 @@ const CookMode = (() => {
     if(element.textContent!==value) element.textContent=value;
   }
   function updateTimerTray(now,entries) {
-    let activeTimers=0;
     const other=otherActiveStep();
     const multiple=meal.dishes.length>1;
     const due=entries.filter(({dish,index,timer})=>timer.finished&&
-      (multiple||meal.overview||dish.plan||backgroundTimer(index)));
+      (multiple||meal.overview||dish.plan||index!==state.index));
     const banner=document.getElementById("cook-due");
     banner.hidden=!due.length;
     if(due.length) {
@@ -710,7 +907,8 @@ const CookMode = (() => {
         due.length>1?`${due.length===2?"Both":"Several"} timers finished. Check steps ${steps}.`:`Timer finished. Check step ${steps}.`);
       document.getElementById("cook-silence").hidden=!due.some(({timer})=>timer.alert);
     }
-    const timerLabel=({timer,remaining})=>timer.finished?"Check now":timer.startedAt===null?"Paused · "+format(remaining):format(remaining);
+    const timerLabel=({timer,remaining})=>timer.finished?"Check now":
+      timer.startedAt===null?(timer.paused?"Paused · ":"Ready · ")+format(remaining):format(remaining);
     for(const dish of meal.dishes) {
       const status=document.getElementById("dish-status-"+dish.key);
       if(!status) continue;
@@ -718,40 +916,23 @@ const CookMode = (() => {
       status.classList.toggle("is-due",Boolean(first?.timer.finished));
       setText(status,first?timerLabel(first):dish.finished?"✓ Finished":dish.index<=0?"Prep":`Step ${dish.index}/${dish.steps.length}`);
     }
-    let external=0;
-    for(const entry of entries) {
+    const background=entries.filter(({dish,index})=>!viewingStep()||dish!==state||index!==state.index);
+    // An overlap can also have a timed step that hasn't been started yet.
+    const readyTimer=viewingStep()&&state.timers.get(other);
+    if(readyTimer&&readyTimer.startedAt===null&&!readyTimer.paused&&!readyTimer.finished) {
+      background.push({dish:state,index:other,timer:readyTimer,remaining:readyTimer.remaining});
+    }
+    background.forEach((entry,order)=>{
       const {dish,index,timer}=entry;
-      if(dish===state&&viewingStep()) continue;
       const id=`${dish.key}-${index}`;
       const button=document.getElementById("meal-timer-"+id);
       button.hidden=false;
-      button.style.order=String(external++);
+      button.style.order=String(order);
       button.classList.toggle("is-due",timer.finished);
-      setText(document.getElementById("meal-time-"+id),timerLabel(entry)+" →");
-    }
-    if(viewingStep()) {
-      activeTimers=updateDishTimerRows(now,other);
-      if(state.plan&&!state.preview) updateScheduledControls(now,other);
-    }
-    const tray=document.getElementById("cook-timers");
-    tray.hidden=!(viewingStep()&&state.preview)&&activeTimers===0&&!external&&!due.length;
-    tray.classList.toggle("multiple",activeTimers>1);
-  }
-  function updateDishTimerRows(now,other) {
-    let activeTimers=0;
-    for(const [index,timer] of state.timers) {
-      const row=document.getElementById(`cook-timer-row-${index}`);
-      if(!row) continue;
-      const running=timer.startedAt!==null;
-      row.hidden=!running&&!timer.paused&&!timer.finished&&index!==other&&index!==state.index;
-      if(row.hidden) continue;
-      activeTimers++;
-      row.classList.toggle("is-due",timer.finished);
-      const time=format(secondsLeft(timer,now));
-      const label=timer.finished?"Check now →":running?time:`${timer.paused?"Paused":"Ready"} · ${time}`;
-      setText(document.getElementById(`cook-timer-value-${index}`),label);
-    }
-    return activeTimers;
+      setText(document.getElementById("meal-time-"+id),timerLabel(entry));
+    });
+    if(viewingStep()&&state.plan) updateScheduledControls(now,other);
+    document.getElementById("cook-timers").hidden=!background.length&&!due.length;
   }
   function updateScheduledControls(now,other) {
     setText(document.getElementById("cook-back"),canDefer()?"Do later":"← Back");
@@ -780,7 +961,25 @@ const CookMode = (() => {
     const expired=entries.filter(entry=>entry.expired);
     const running=entries.some(({timer})=>timer.startedAt!==null);
     const alert=entries.some(({timer})=>timer.alert);
-    if(viewingStep()) for(const [index,timer] of state.timers) updateTimerControls(index,timer,now);
+    if(expired.length) {
+      // A timer reaching zero takes priority over an uncommitted drag.
+      for(const prefix of ["","background-"]) {
+        const dial=document.getElementById(prefix+"timer-dial");
+        if(dial) {
+          delete dial.dataset.preview;
+          clearTimerFeedback(document.getElementById(prefix+"timer-change"));
+        }
+      }
+    }
+    if(viewingStep()&&state.timers.has(state.index)) updateTimerControls("",state.timers.get(state.index),now);
+    if(document.getElementById("cook-timer-sheet")?.open) updateTimerControls("background-",meal.inspectedTimer,now);
+    if(document.getElementById("cook-steps-sheet")?.open) {
+      for(const {dish,index,remaining} of entries) {
+        if(dish!==state) continue;
+        const clock=document.getElementById("step-clock-"+index);
+        if(clock) setText(clock,format(remaining));
+      }
+    }
     if(running&&meal.ticker===null) meal.ticker=setInterval(updateTimers,1000);
     if(!running&&meal.ticker!==null) {
       clearInterval(meal.ticker);
@@ -793,6 +992,9 @@ const CookMode = (() => {
     if(expired.length) {
       TimerAlerts.notify(expired);
       document.getElementById("cook-timers").scrollTop=0;
+      closeTools();
+      document.getElementById("cook-steps-sheet")?.close();
+      document.getElementById("cook-timer-sheet")?.close();
       document.getElementById("cook-confirm").close();
       document.getElementById("meal-picker")?.close();
       document.getElementById("help-dialog")?.close();
@@ -801,12 +1003,12 @@ const CookMode = (() => {
       checkpoint();
     } else if(!alert) setText(announcement,"");
   }
-  function adjustTimer(index,seconds) {
-    const timer=state.timers.get(index);
+  function setTimerSeconds(dish,index,seconds) {
+    const timer=dish.timers.get(index);
     const now=Date.now();
-    timer.remaining=Math.min(Number.MAX_SAFE_INTEGER,Math.max(0,secondsLeft(timer,now)+seconds));
+    timer.remaining=Math.min(Number.MAX_SAFE_INTEGER,Math.max(0,seconds));
     if(timer.startedAt!==null) timer.startedAt=timer.remaining>0?now:null;
-    if(timer.startedAt===null&&(timer.finished||!state.plan)) timer.paused=true;
+    if(timer.startedAt===null&&(timer.finished||!dish.plan||timer.remaining===0)) timer.paused=true;
     timer.finished=false;
     timer.alert=false;
     updateTimers();
@@ -851,8 +1053,8 @@ const CookMode = (() => {
     session.alarmSource.disconnect();
     session.alarmSource=null;
   }
-  function toggleTimer(index) {
-    const timer=state.timers.get(index);
+  function toggleTimer(index,dish=state) {
+    const timer=dish.timers.get(index);
     const now=Date.now();
     if(timer.startedAt!==null) {
       const remaining=secondsLeft(timer,now);
@@ -863,10 +1065,11 @@ const CookMode = (() => {
       }
     } else {
       enableTimerAudio(meal);
-      if(timer.remaining<=0) timer.remaining=stepDuration(index);
+      if(timer.remaining<=0) timer.remaining=stepDuration(index,dish);
       timer.startedAt=now;
       timer.finished=false;
       timer.alert=false;
+      TimerAlerts.onTimerStart();
     }
     updateTimers();
     checkpoint();
@@ -911,9 +1114,9 @@ const CookMode = (() => {
     close();
     onExit();
   }
-  function finish() {
-    state.timers.clear();
-    state.finished=true;
+  function finish(dish=state) {
+    dish.timers.clear();
+    dish.finished=true;
     if(allFinished()) releaseWakeLock(meal);
     redraw();
   }
@@ -957,7 +1160,7 @@ const CookMode = (() => {
     };
     document.getElementById("cook-back").onclick=()=>{
       state.finished=false;
-      showPreview(0);
+      redraw();
     };
     document.getElementById("cook-next").onclick=()=>{
       const next=meal.dishes.find(dish=>!dish.finished);

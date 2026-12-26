@@ -10,15 +10,16 @@ const source=["shoppingList.js","cookSession.js","cookMealView.js","timerAlerts.
 
 function cooking(durations=[5,2,0],options={}) {
   const elements=new Map(),rendered=new Set(),intervals=new Map();
-  const storage=new Map([["lecoookboook.settings.v1",JSON.stringify(options.settings||{})]]);
-  const documentEvents=new Map(),toasts=[];
+  const storage=options.storage||new Map([["lecoookboook.settings.v1",JSON.stringify(options.settings||{})]]);
+  const documentEvents=new Map(),toasts=[],timeouts=new Map();
   let intervalId=0,exits=0,markup="",now=1000;
   function node(tagName="div",attributes={},text="") {
     const listeners=new Map(),classes=new Set();
     return {
-      tagName:tagName.toUpperCase(),style:{},dataset:{},textContent:text,disabled:attributes.disabled!==undefined,hidden:false,
+      tagName:tagName.toUpperCase(),style:{setProperty(key,value){this[key]=value;}},dataset:{},textContent:text,disabled:attributes.disabled!==undefined,hidden:false,
       setAttribute:(name,value)=>{attributes[name]=String(value);},
       getAttribute:name=>attributes[name]??null,
+      querySelector:()=>null,
       classList:{toggle(name,force){if(force) classes.add(name);else classes.delete(name);}},
       focus(){this.focused=true;},
       addEventListener(type,listener){
@@ -59,7 +60,9 @@ function cooking(durations=[5,2,0],options={}) {
     App:{toast:message=>toasts.push(message)},
     localStorage:{getItem:key=>storage.get(key)??null,setItem:(key,value)=>{options.beforeWrite?.();storage.set(key,value);}},
     setInterval(callback,delay){assert.equal(delay,1000);intervals.set(++intervalId,callback);return intervalId;},
-    clearInterval:id=>intervals.delete(id)
+    clearInterval:id=>intervals.delete(id),
+    setTimeout(callback,delay){timeouts.set(callback,delay);return callback;},
+    clearTimeout:id=>timeouts.delete(id)
   });
   const recipe={id:"pasta",ingredients:[],steps:durations.map(duration=>({stage:"cook",action:"Cook the pasta",duration})),...options.recipe};
   function open(saved) {
@@ -71,7 +74,7 @@ function cooking(durations=[5,2,0],options={}) {
   open();
   function element(id){const value=elements.get(id);assert.ok(value,`Expected #${id} to be rendered`);return value;}
   return {
-    api,recipe,intervals,element,documentEvents,toasts,
+    api,recipe,intervals,element,documentEvents,toasts,timeouts,
     read:(scope=options.scope)=>CookSession.read(scope),
     reload(seconds=0){api.close();now+=seconds*1000;open(CookSession.read(options.scope));},
     cookCount:id=>Inventory.cookCount(id),
@@ -560,6 +563,114 @@ test("exiting or replacing a session releases late grants without changing the n
   assert.equal(newLock.releases,1);
 });
 
+function dragTimer(ui,turns,{prefix="",release="pointerup",pointerType="mouse"}={}) {
+  const dial=ui.element(prefix+"timer-dial");
+  const handle=ui.element(prefix+"timer-handle");
+  dial.getBoundingClientRect=()=>({left:80,top:150,width:100,height:100});
+  handle.setPointerCapture=id=>assert.equal(id,1);
+  function pointer(turn) {
+    const radians=turn*2*Math.PI;
+    return {pointerId:1,pointerType,button:0,clientX:130+47*Math.sin(radians),clientY:200-47*Math.cos(radians)};
+  }
+  handle.onpointerdown(pointer(turns[0]));
+  for(const turn of turns.slice(1)) handle.onpointermove(pointer(turn));
+  handle["on"+release]({...pointer(turns.at(-1)),type:release});
+}
+
+test("an eight-minute dial adds a quarter turn, snaps back across the top and supports extra laps",()=>{
+  const ui=cooking([8]);
+  ui.click("cook-next");
+  dragTimer(ui,[0,.25]);
+  assert.equal(ui.text(),"10:00");
+  assert.equal(ui.element("timer-dial").style["--arc"],"0.25turn");
+  assert.equal(ui.element("timer-dial").dataset.lap,"extra");
+  assert.equal(ui.element("timer-handle").getAttribute("aria-valuenow"),"600");
+  assert.equal(ui.intervals.size,0);
+  dragTimer(ui,[.25,0,-.08]);
+  assert.equal(ui.text(),"07:30");
+  dragTimer(ui,[-.0625,0,.25,.5,.75,1,1.25]);
+  assert.equal(ui.text(),"18:00");
+  assert.equal(ui.element("timer-dial").dataset.lap,"repeat");
+  assert.equal(ui.recipe.steps[0].duration,8);
+});
+
+test("each distinct touch snap pulses once and briefly shows the difference from the recipe",()=>{
+  const ticks=[],animations=[];
+  const ui=cooking([8],{navigator:{vibrate:ms=>ticks.push(ms)}});
+  ui.click("cook-next");
+  for(const id of ["timer-ripple","timer-text"]) {
+    ui.element(id).animate=()=>animations.push(id);
+  }
+  const label=ui.element("timer-change");
+  dragTimer(ui,[0,.02,.06,.07,.125],{pointerType:"touch"});
+  assert.deepEqual(ticks,[8,8]);
+  assert.deepEqual(animations,["timer-ripple","timer-text","timer-ripple","timer-text"]);
+  assert.equal(label.textContent,"+1:00");
+  dragTimer(ui,[.125,0,-.0625]);
+  assert.equal(label.textContent,"−0:30");
+  assert.equal(ticks.length,2);
+  assert.equal(ui.timeouts.size,1);
+  const [[hide,delay]]=ui.timeouts;
+  assert.equal(delay,700);
+  hide();
+  assert.equal(label.textContent,"");
+  assert.equal(ui.text(),"07:30");
+  dragTimer(ui,[-.0625,0]);
+  assert.equal(label.textContent,"Original");
+  ui.click("timer-toggle");
+  assert.equal(label.textContent,"");
+  assert.equal(ui.timeouts.size,0);
+  ui.tick(1);
+  assert.equal(animations.length,10);
+});
+
+test("reduced motion keeps the dial difference without animation and cancellation clears it",()=>{
+  const ui=cooking([8],{alertGlobals:{matchMedia:()=>({matches:true})}});
+  ui.click("cook-next");
+  for(const id of ["timer-ripple","timer-text"]) ui.element(id).animate=()=>assert.fail("Unexpected snap animation");
+  dragTimer(ui,[0,.25]);
+  assert.equal(ui.element("timer-change").textContent,"+2:00");
+  dragTimer(ui,[.25,0],{release:"pointercancel"});
+  assert.equal(ui.element("timer-change").textContent,"");
+  assert.equal(ui.text(),"10:00");
+  assert.equal(ui.timeouts.size,0);
+});
+
+test("cancelled drags leave the countdown running and releasing on zero stops it",()=>{
+  const ui=cooking([2]);
+  ui.click("cook-next");
+  ui.click("timer-toggle");
+  ui.tick(30);
+  dragTimer(ui,[.75,1],{release:"pointercancel"});
+  assert.equal(ui.text(),"01:30");
+  dragTimer(ui,[.75,1]);
+  ui.tick(30);
+  assert.equal(ui.text(),"01:30");
+  dragTimer(ui,[.75,.5,.25,0,-.25]);
+  assert.equal(ui.text(),"00:00");
+  assert.equal(ui.intervals.size,0);
+  let prevented=false;
+  ui.element("timer-handle").onkeydown({key:"ArrowUp",preventDefault(){prevented=true;}});
+  assert.ok(prevented);
+  assert.equal(ui.text(),"00:30");
+  assert.equal(ui.intervals.size,0);
+});
+
+test("the background dial uses the selected step’s original duration and preserves the active countdown",()=>{
+  const ui=pastaSession();
+  ui.click("cook-meanwhile");
+  ui.click("timer-toggle");
+  ui.click("meal-timer-1-2");
+  dragTimer(ui,[0,.25],{prefix:"background-"});
+  assert.equal(ui.element("background-timer-change").textContent,"+2:30");
+  assert.equal(ui.element("timer-change").textContent,"");
+  ui.tick(5);
+  assert.equal(ui.element("background-timer-text").textContent,"12:25");
+  assert.equal(ui.text(),"01:55");
+  ui.click("cook-timer-sheet-back");
+  assert.equal(ui.element("meal-time-1-2").textContent,"12:25");
+});
+
 test("minute adjustments preserve seconds and the running or paused state",()=>{
   const session=cooking();
   session.click("cook-next");
@@ -745,19 +856,20 @@ test("written-order recipes keep running and paused timers across Next, Back and
   session.click("cook-next");
   assert.equal(session.intervals.size,1);
   assert.equal(session.text(),"02:00");
-  assert.equal(session.element("cook-timer-value-1").textContent,"05:59");
+  assert.equal(session.element("meal-time-1-1").textContent,"05:59");
   session.click("timer-toggle");
   session.tick(5);
   session.click("timer-toggle");
   session.click("cook-back");
   assert.equal(session.text(),"05:54");
   assert.equal(session.element("timer-toggle").getAttribute("aria-pressed"),"true");
-  assert.equal(session.element("cook-timer-value-2").textContent,"Paused · 01:55");
+  assert.equal(session.element("meal-time-1-2").textContent,"Paused · 01:55");
   session.click("cook-back");
   session.tick(10);
-  session.click("cook-timer-return-2");
+  session.click("meal-timer-1-2");
+  session.click("background-open");
   assert.equal(session.text(),"01:55");
-  assert.equal(session.element("cook-timer-value-1").textContent,"05:44");
+  assert.equal(session.element("meal-time-1-1").textContent,"05:44");
   session.click("cook-next");
   session.click("cook-next");
   assert.equal(session.element("cook-confirm").open,true);
@@ -878,44 +990,58 @@ test("Space toggles only the current step timer and respects focused controls an
   session.key("ArrowRight");
   assert.equal(session.key(" "),false);
   session.tick();
-  assert.equal(session.element("background-1-timer-text").textContent,"01:56");
+  assert.equal(session.element("meal-time-1-1").textContent,"01:56");
 });
 
-test("Look ahead can be repeated from prep or an untimed step with Resume above the preview",()=>{
+test("Steps is a read-only overview from prep through the last step, with a single path to finish",()=>{
   const session=cooking([0,2,3,4]);
-  for(const start of [0,1]) {
-    session.click("cook-ahead");
-    for(let index=start+1;index<=4;index++) {
-      assert.match(session.html,new RegExp(`Preview · Step ${index}\\b`));
-      assert.equal(session.element("cook-timers").hidden,false);
-      assert.match(session.html,/id="cook-resume"[\s\S]*<strong>Resume<\/strong>[\s\S]*id="cook-step-heading"/);
-      assert.equal(session.element("cook-next").textContent,"Look ahead →");
-      assert.equal(session.element("cook-next").disabled,index===4);
-      session.click("cook-next");
-    }
-    session.click("cook-resume");
-    assert.match(session.html,start?/Step 1 of 4/:/Prepare ingredients/);
-    assert.equal(session.element("cook-timers").hidden,true);
+  for(let index=0;index<=4;index++) {
+    assert.doesNotMatch(session.html,/id="cook-ahead"|id="cook-resume"/);
+    const action=session.element("cook-next");
+    assert.equal(action.textContent,index===0?"Next →":index===4?"Finish recipe":"Complete step");
+    session.click("cook-steps");
+    assert.equal(session.element("cook-steps-sheet").open,true);
+    const html=session.element("cook-steps-sheet-body").innerHTML;
+    assert.equal((html.match(/<details/g)||[]).length,4);
+    assert.equal((html.match(/aria-current="step"/g)||[]).length,index?1:0);
+    assert.match(html,/4 min/);
+    assert.doesNotMatch(html,/<button/);
+    for(const key of ["ArrowRight","ArrowDown","ArrowLeft","ArrowUp"," "]) assert.equal(session.key(key),false);
+    assert.equal(session.element("cook-next"),action);
+    assert.equal(session.element("cook-steps-sheet-back").textContent,index?`Back to step ${index}`:"Back to prep");
+    session.click("cook-steps-sheet-back");
+    assert.equal(session.element("cook-steps-sheet").open,false);
+    assert.equal(action.disabled,false);
     assert.equal(session.count(),0);
     session.click("cook-next");
   }
+  session.click("cook-record");
+  assert.equal(session.count(),1);
 });
 
-test("a written-order timer can ring during a preview without advancing or recording the recipe",()=>{
+test("a written-order timer interrupts Steps without changing the current step",()=>{
   const session=cooking([1,2]);
   session.click("cook-next");
   session.click("timer-toggle");
-  session.click("cook-ahead");
-  assert.match(session.html,/Preview · Step 2 · 2 min/);
-  assert.equal(session.element("cook-next").disabled,true);
-  session.key("ArrowRight");
+  session.click("cook-steps");
   session.tick(60);
-  assert.match(session.element("cook-due-text").textContent,/Check step 1/);
-  session.click("cook-silence");
-  session.click("cook-resume");
+  assert.equal(session.element("cook-steps-sheet").open,false);
   assert.equal(session.text(),"00:00");
-  assert.equal(session.element("timer-alarm-stop").hidden,true);
+  assert.equal(session.element("timer-alarm-stop").hidden,false);
+  session.click("timer-alarm-stop");
   assert.equal(session.count(),0);
+  assert.match(session.html,/Step 1 of 2/);
+});
+
+test("the compact header menu keeps keyboard navigation on hold until dismissed",()=>{
+  const session=cooking([1]);
+  session.click("cook-more");
+  assert.equal(session.element("cook-more").getAttribute("aria-expanded"),"true");
+  assert.equal(session.key("ArrowRight"),false);
+  session.key("Escape");
+  assert.equal(session.element("cook-more").getAttribute("aria-expanded"),"false");
+  assert.equal(session.key("ArrowRight"),true);
+  assert.equal(session.text(),"01:00");
 });
 
 function pastaSession(options={}) {
@@ -956,52 +1082,115 @@ test("Meanwhile background controls adjust only the selected countdown",()=>{
   session.click("cook-meanwhile");
   session.click("timer-toggle");
   session.tick(10);
-  session.click("background-2-timer-toggle");
-  session.click("background-2-timer-plus");
-  session.click("background-2-timer-minus-seconds");
+  assert.equal(session.element("cook-timer-sheet").open,false);
+  session.click("meal-timer-1-2");
+  assert.equal(session.element("cook-timer-sheet").open,true);
+  assert.equal(session.element("cook-timer-sheet-title").textContent,"Step 2");
+  assert.equal(session.element("background-open").textContent,"Go to step 2");
+  assert.equal(session.element("background-finish").textContent,"Finish step 2");
+  assert.equal(session.element("cook-timer-sheet-back").textContent,"Resume step 4");
+  assert.equal(session.key("ArrowRight"),false);
+  assert.equal(session.key(" "),false);
+  session.click("background-timer-toggle");
+  session.click("background-timer-plus");
+  session.click("background-timer-minus-seconds");
   session.tick(5);
-  assert.equal(session.element("background-2-timer-text").textContent,"10:40");
-  assert.equal(session.element("background-2-timer-action").textContent,"Start");
+  assert.equal(session.element("background-timer-text").textContent,"10:40");
+  assert.equal(session.element("background-timer-action").textContent,"Start");
   assert.equal(session.text(),"01:45");
-  session.click("background-2-timer-toggle");
+  session.click("background-timer-toggle");
+  session.click("cook-timer-sheet-back");
+  assert.equal(session.element("cook-timer-sheet").open,false);
   session.tick(10);
-  session.click("cook-timer-return-2");
+  session.click("meal-timer-1-2");
+  session.click("background-open");
   assert.equal(session.text(),"10:30");
-  assert.equal(session.element("background-4-timer-text").textContent,"01:35");
+  assert.equal(session.element("meal-time-1-4").textContent,"01:35");
 });
 
-test("looking ahead during Meanwhile previews pending steps without completing either active step",()=>{
+test("finishing an early background wait confirms before the immediate check and preserves the side timer",()=>{
+  const ui=pastaSession();
+  ui.click("cook-meanwhile");
+  ui.click("timer-toggle");
+  ui.tick(10);
+  ui.click("meal-timer-1-2");
+  ui.click("background-finish");
+  assert.equal(ui.element("cook-confirm-title").textContent,"Finish step 2?");
+  assert.match(ui.element("cook-confirm-message").textContent,/09:50/);
+  ui.click("cook-confirm-cancel");
+  ui.tick(5);
+  assert.equal(ui.text(),"01:45");
+  assert.equal(ui.element("meal-time-1-2").textContent,"09:45");
+  ui.click("meal-timer-1-2");
+  ui.click("background-finish");
+  ui.click("cook-confirm-action");
+  assert.match(ui.html,/<h2[^>]+>Check and drain/);
+  assert.equal(ui.element("meal-time-1-4").textContent,"01:45");
+  ui.click("cook-next");
+  assert.match(ui.html,/<h2[^>]+>Fry the onions/);
+  assert.equal(ui.text(),"01:45");
+  ui.tick(105);
+  ui.click("cook-next");
+  assert.match(ui.html,/<h2[^>]+>Toss the onions/);
+});
+
+test("finishing an expired Meanwhile task leaves the original wait running",()=>{
+  const ui=pastaSession();
+  ui.click("cook-meanwhile");
+  ui.click("timer-toggle");
+  ui.click("meal-timer-1-2");
+  ui.click("background-open");
+  ui.returnAfter(120);
+  ui.click("meal-timer-1-4");
+  ui.click("background-finish");
+  assert.equal(ui.element("cook-confirm").open,false);
+  assert.equal(ui.element("cook-due").hidden,true);
+  assert.equal(ui.text(),"08:00");
+  ui.returnAfter(480);
+  ui.click("cook-next");
+  ui.click("cook-next");
+  assert.match(ui.html,/<h2[^>]+>Toss the onions/);
+});
+
+test("finishing an earlier written-order countdown does not rewind the current step",()=>{
+  const ui=cooking([1,3,0]);
+  ui.click("cook-next");
+  ui.click("timer-toggle");
+  ui.click("cook-next");
+  ui.click("timer-toggle");
+  ui.returnAfter(60);
+  ui.click("meal-timer-1-1");
+  ui.click("background-finish");
+  assert.match(ui.html,/Step 2 of 3/);
+  assert.equal(ui.text(),"02:00");
+  assert.equal(ui.element("cook-timers").hidden,true);
+});
+
+test("Steps shows both Meanwhile tasks in written order and keeps timers and progress intact",()=>{
   const session=pastaSession();
   session.click("cook-meanwhile");
-  assert.equal(session.key(" "),true);
-  session.click("cook-ahead");
+  session.key(" ");
+  session.click("cook-steps");
+  const steps=session.element("cook-steps-sheet-body").innerHTML;
+  assert.match(steps,/Set out the saucepan.*?<small>Done/s);
+  assert.match(steps,/Boil the pasta.*?Timer running.*?Check and drain.*?aria-current="step".*?Fry the onions.*?Toss the onions/s);
+  assert.match(steps,/id="step-clock-2">10:00/);
   assert.equal(session.key(" "),false);
-  assert.match(session.html,/id="cook-resume"[\s\S]*Step 4 · Fry the onions[\s\S]*id="cook-timer-return-2"/);
-  assert.match(session.html,/Preview · Step 3/);
-  assert.match(session.html,/<h2[^>]+>Check and drain/);
-  assert.doesNotMatch(session.html,/id="timer-toggle"/);
+  assert.equal(session.key("ArrowRight"),false);
   session.tick(5);
-  assert.equal(session.element("cook-timer-value-2").textContent,"09:55");
-  assert.equal(session.element("cook-timer-value-4").textContent,"01:55");
-  session.key("ArrowRight");
-  assert.match(session.html,/Preview · Step 5/);
-  session.key("ArrowDown");
-  assert.equal(session.count(),0);
-  session.key("ArrowUp");
-  assert.match(session.html,/Preview · Step 3/);
-  session.key("ArrowLeft");
-  assert.match(session.html,/<h2[^>]+>Fry the onions/);
+  assert.equal(session.element("meal-time-1-2").textContent,"09:55");
   assert.equal(session.text(),"01:55");
-  session.click("cook-ahead");
+  session.click("cook-steps-sheet-close");
+  assert.equal(session.element("cook-next").textContent,"Complete step");
+  session.click("cook-steps");
   session.returnAfter(115);
+  assert.equal(session.element("cook-steps-sheet").open,false);
   assert.match(session.element("cook-due-text").textContent,/Check step 4/);
-  session.click("cook-resume");
   session.click("cook-next");
   assert.equal(session.text(),"08:00");
-  session.click("cook-ahead");
-  session.click("cook-next");
-  session.click("cook-resume");
-  assert.equal(session.text(),"08:00");
+  session.click("cook-steps");
+  assert.match(session.element("cook-steps-sheet-body").innerHTML,/Fry the onions.*?<small>Done/s);
+  session.click("cook-steps-sheet-back");
   assert.equal(session.element("cook-next").textContent,"Check and complete");
 });
 
@@ -1017,12 +1206,12 @@ test("Meanwhile leaves the pasta timer running while onions cook and assembly wa
   assert.equal(session.element("cook-step-heading").focused,true);
   assert.match(session.html,/Fry the onions/);
   assert.equal(session.element("cook-meanwhile").hidden,true);
-  assert.equal(session.element("cook-timer-value-2").textContent,"09:50");
+  assert.equal(session.element("meal-time-1-2").textContent,"09:50");
   session.click("timer-toggle");
   session.tick(120);
   assert.equal(session.text(),"00:00");
   assert.equal(session.element("cook-silence").hidden,false);
-  assert.equal(session.element("cook-timer-value-2").textContent,"07:50");
+  assert.equal(session.element("meal-time-1-2").textContent,"07:50");
   assert.match(session.element("cook-timer-announcement").textContent,/step 4/);
   session.click("cook-next");
   assert.match(session.html,/Boil the pasta/);
@@ -1053,11 +1242,12 @@ test("an overrun leaves the cook in control and puts an urgent untimed follow-up
   session.returnAfter(605);
   assert.match(session.html,/Fry the onions/);
   assert.equal(session.text(),"00:55");
-  assert.equal(session.element("cook-timer-value-2").textContent,"Check now →");
+  assert.equal(session.element("meal-time-1-2").textContent,"Check now");
   assert.match(session.element("cook-due-text").textContent,/Check step 2/);
-  session.click("cook-timer-return-2");
+  session.click("meal-timer-1-2");
+  session.click("background-open");
   assert.equal(session.element("cook-silence").hidden,false);
-  assert.equal(session.element("cook-timer-value-4").textContent,"00:55");
+  assert.equal(session.element("meal-time-1-4").textContent,"00:55");
   session.click("cook-next");
   assert.match(session.html,/<h2[^>]+>Check and drain the pasta/);
   session.tick(5);
@@ -1106,7 +1296,7 @@ test("confirming early completion stops only the current timer",()=>{
   session.click("cook-confirm-action");
   assert.match(session.html,/<h2[^>]+>Boil the pasta/);
   assert.equal(session.text(),"09:55");
-  assert.doesNotMatch(session.html,/id="cook-timer-row-4"/);
+  assert.doesNotMatch(session.html,/id="meal-timer-1-4"/);
   assert.equal(session.count(),0);
 });
 
@@ -1159,11 +1349,12 @@ test("both expiries share an alarm and remain visible after one tap silences the
   session.click("cook-silence");
   assert.equal(session.element("cook-silence").hidden,true);
   assert.equal(session.element("cook-due").hidden,false);
-  assert.equal(session.element("cook-timer-value-2").textContent,"Check now →");
+  assert.equal(session.element("meal-time-1-2").textContent,"Check now");
   assert.equal(session.text(),"00:00");
   assert.equal(session.count(),0);
   assert.deepEqual(audio.calls,["open","resume","play","stop","disconnect"]);
-  session.click("cook-timer-return-2");
+  session.click("meal-timer-1-2");
+  session.click("background-open");
   assert.equal(session.text(),"00:00");
   assert.equal(session.element("cook-silence").hidden,true);
 });
@@ -1229,10 +1420,11 @@ test("one tap starts the wait without starting the frying timer, including from 
     session.click("cook-meanwhile");
     session.tick(5);
     assert.equal(session.text(),"02:00");
-    assert.equal(session.element("cook-timer-value-2").textContent,paused?"09:30":"09:55");
-    session.click("cook-timer-return-2");
+    assert.equal(session.element("meal-time-1-2").textContent,paused?"09:30":"09:55");
+    session.click("meal-timer-1-2");
+    session.click("background-open");
     assert.equal(session.element("cook-meanwhile").hidden,true);
-    assert.match(session.element("cook-timer-value-4").textContent,/Ready/);
+    assert.match(session.element("meal-time-1-4").textContent,/Ready/);
   }
 });
 
@@ -1284,7 +1476,8 @@ test("early start protects setup and the immediate check, then resumes unfinishe
   session.returnAfter(1201);
   assert.match(session.html,/Finish ingredient prep/);
   session.click("cook-silence");
-  session.click("cook-timer-return-2");
+  session.click("meal-timer-1-2");
+  session.click("background-open");
   assert.equal(session.element("cook-return").textContent,"Return to prep");
   session.click("cook-next");
   assert.match(session.html,/<h2[^>]+>Remove from heat/);
@@ -1387,11 +1580,12 @@ function dinner(options={}) {
   });
 }
 
-test("combined ingredients include water and keep each dish's scaled portions and prep separate",()=>{
+test("shopping list dishes start at the first selection's servings and can be resized separately",()=>{
   const ui=dinner();
   assert.match(ui.html,/Shared ingredients/);
-  assert.match(ui.html,/3 total/);
-  assert.match(ui.html,/750 mL total/);
+  assert.deepEqual(Array.from(ui.read().dishes,dish=>dish.servings),[4,4]);
+  assert.match(ui.html,/4 total/);
+  assert.match(ui.html,/1 L total/);
   assert.match(ui.html,/Dice/);
   assert.match(ui.html,/Slice/);
   ui.element("meal-items").fire("change",{target:{checked:true,dataset:{dish:"1",item:"0"}}});
@@ -1409,6 +1603,46 @@ test("combined ingredients include water and keep each dish's scaled portions an
   ui.click("dish-tab-2");
   ui.click("cook-next");
   assert.match(ui.html,/step-ingredient-quantity">3</);
+});
+
+test("added dishes use the first dish's current servings and scale from their own original quantities",()=>{
+  const rice={id:"rice",title:"Rice",servings:8,
+    ingredients:[{id:"rice",name:"Rice",quantity:"400 g",prep:"Rinse"}],
+    steps:[{action:"Boil the rice",ingredient_ids:["rice"]}]};
+  const salad={id:"salad",title:"Salad",servings:2,ingredients:[{name:"Onion",quantity:"1"}]};
+  const ui=dinner({selections:undefined,catalog:[rice,salad],
+    settings:{defaultServings:3,recipeServingCounts:{soup:4,rice:10}}});
+  ui.click("meal-add");
+  assert.match(ui.element("meal-results").innerHTML,/Rice<small>4 servings/);
+  ui.choose(0);
+  assert.equal(ui.element("dish-servings-2").getAttribute("value"),"4");
+  assert.match(ui.html,/200 g/);
+  ui.click("dish-tab-2");
+  assert.match(ui.html,/prep-quantity">200 g</);
+  ui.click("cook-next");
+  assert.match(ui.html,/step-ingredient-quantity">200 g</);
+
+  ui.click("meal-ingredients");
+  ui.element("dish-servings-1").value="6";
+  ui.element("dish-form-1").onsubmit({preventDefault(){}});
+  ui.reload();
+  ui.click("meal-add");
+  ui.choose(0);
+  assert.deepEqual(Array.from(ui.read().dishes,dish=>dish.servings),[6,4,6]);
+  assert.match(ui.html,/6 total/);
+  assert.equal(rice.servings,8);
+  assert.equal(rice.ingredients[0].quantity,"400 g");
+});
+
+test("adding a dish without a serving count keeps the original amounts",()=>{
+  const sauce={id:"sauce",title:"Sauce",ingredients:[{name:"Butter",quantity:"50 g"}]};
+  const ui=dinner({selections:undefined,catalog:[sauce],settings:{defaultServings:4}});
+  ui.click("meal-add");
+  assert.doesNotMatch(ui.element("meal-results").innerHTML,/servings/);
+  ui.choose(0);
+  assert.equal(ui.read().dishes[1].servings,null);
+  assert.match(ui.html,/Original amounts/);
+  assert.match(ui.html,/50 g/);
 });
 
 test("adding a favourite from the picker preserves progress, alerts interrupt picking, and timers return to their dish",()=>{
@@ -1431,10 +1665,69 @@ test("adding a favourite from the picker preserves progress, alerts interrupt pi
   assert.match(ui.element("cook-due-text").textContent,/Soup · Step 1/);
   assert.match(ui.html,/Start Salad/);
   ui.click("meal-timer-1-1");
+  ui.click("background-open");
   assert.equal(ui.text(),"00:00");
   ui.click("cook-next");
   ui.click("dish-tab-2");
   assert.match(ui.html,/Start Salad/);
+});
+
+test("a strip controls another dish without changing focus and closes when a timer expires",()=>{
+  const ui=dinner();
+  for(const key of [1,2]) {
+    ui.click("dish-tab-"+key);
+    ui.click("cook-next");
+    ui.click("timer-toggle");
+  }
+  ui.click("meal-timer-1-1");
+  assert.equal(ui.element("cook-timer-sheet-title").textContent,"Soup · Step 1");
+  assert.equal(ui.element("background-open").textContent,"Go to step 1");
+  assert.equal(ui.element("cook-timer-sheet-back").textContent,"Resume step 1 in Rice");
+  ui.click("background-timer-plus");
+  ui.tick(5);
+  assert.equal(ui.element("background-timer-text").textContent,"01:55");
+  assert.equal(ui.text(),"00:25");
+  ui.returnAfter(25);
+  assert.equal(ui.element("cook-timer-sheet").open,false);
+  assert.equal(ui.element("meal-time-1-1").textContent,"01:30");
+  assert.equal(ui.read().active,2);
+  assert.match(ui.element("cook-due-text").textContent,/Rice/);
+});
+
+test("finishing another dish's step advances only that dish and saves both positions",()=>{
+  const ui=dinner();
+  for(const key of [2,1]) {
+    ui.click("dish-tab-"+key);
+    ui.click("cook-next");
+    ui.click("timer-toggle");
+  }
+  ui.returnAfter(30);
+  ui.click("meal-timer-2-1");
+  ui.click("background-finish");
+  assert.equal(ui.read().active,1);
+  assert.equal(ui.text(),"00:30");
+  assert.deepEqual(Array.from(ui.read().dishes,dish=>dish.index),[1,2]);
+  ui.reload();
+  ui.click("dish-tab-2");
+  assert.match(ui.html,/Serve Rice/);
+  assert.equal(ui.element("meal-time-1-1").textContent,"00:30");
+});
+
+test("Steps uses this meal's scaled amounts and reload returns to the active task",()=>{
+  const ui=dinner();
+  ui.click("dish-tab-2");
+  ui.click("cook-next");
+  const before=ui.read();
+  ui.click("cook-steps");
+  const steps=ui.element("cook-steps-sheet-body").innerHTML;
+  assert.match(steps,/Start Rice/);
+  assert.match(steps,/step-ingredient-quantity">2</);
+  assert.doesNotMatch(steps,/Start Soup/);
+  assert.deepEqual(ui.read(),before);
+  ui.reload();
+  assert.equal(ui.element("cook-steps-sheet").open,false);
+  assert.match(ui.html,/Start Rice/);
+  assert.equal(ui.read().active,2);
 });
 
 test("same step numbers have independent deadlines, one alarm and separate completion records",()=>{
@@ -1449,7 +1742,7 @@ test("same step numbers have independent deadlines, one alarm and separate compl
   assert.equal(ui.intervals.size,1);
   ui.tick(2);
   assert.equal(ui.text(),"00:28");
-  assert.equal(ui.element("meal-time-1-1").textContent,"00:58 →");
+  assert.equal(ui.element("meal-time-1-1").textContent,"00:58");
   ui.returnAfter(70);
   assert.equal(audio.calls.filter(call=>call==="play").length,1);
   assert.match(ui.element("cook-due-text").textContent,/Soup · Step 1.*Rice · Step 1/);
@@ -1460,7 +1753,7 @@ test("same step numbers have independent deadlines, one alarm and separate compl
   assert.equal(ui.cookCount("rice"),1);
   assert.equal(ui.cookCount("soup"),0);
   assert.deepEqual(rated,["rice"]);
-  assert.equal(ui.element("meal-time-1-1").textContent,"Check now →");
+  assert.equal(ui.element("meal-time-1-1").textContent,"Check now");
   ui.click("cook-next");
   assert.equal(ui.text(),"00:00");
   ui.click("dish-tab-2");
@@ -1483,7 +1776,7 @@ test("reload restores the focused dish, paused and overdue timers, snapshots and
   ui.reload(40);
   assert.match(ui.html,/Start Rice/);
   assert.equal(ui.text(),"00:00");
-  assert.equal(ui.element("meal-time-1-1").textContent,"Paused · 00:55 →");
+  assert.equal(ui.element("meal-time-1-1").textContent,"Paused · 00:55");
   assert.match(ui.element("cook-due-text").textContent,/Rice/);
   ui.click("dish-tab-1");
   assert.equal(ui.text(),"00:55");
@@ -1518,7 +1811,7 @@ test("removing or finishing one recipe never stops another dish's countdown",()=
   ui.click("cook-next");
   ui.tick(5);
   assert.equal(ui.intervals.size,1);
-  assert.equal(ui.element("meal-time-1-1").textContent,"00:55 →");
+  assert.equal(ui.element("meal-time-1-1").textContent,"00:55");
   ui.click("cook-next");
   assert.equal(ui.text(),"00:55");
 });
@@ -1537,7 +1830,7 @@ test("an earlier check on another dish limits Meanwhile without changing the ord
   ui.returnAfter(70);
   assert.equal(ui.element("cook-meanwhile").hidden,true);
   assert.equal(ui.text(),"08:50");
-  assert.equal(ui.element("meal-time-2-1").textContent,"03:50 →");
+  assert.equal(ui.element("meal-time-2-1").textContent,"03:50");
 });
 
 test("shared prep can open the first step directly and stays usable when storage rejects writes",()=>{
@@ -1550,32 +1843,36 @@ test("shared prep can open the first step directly and stays usable when storage
   assert.match(ui.html,/data-prep-item="0" checked/);
 });
 
-function timerNotifications(permission="default") {
+const notificationKey="lecoookboook.timer-alerts.v1";
+function timerNotifications(permission="default",answer="granted") {
   const calls=[],shown=[];
   const Notification={permission,async requestPermission(){
     calls.push("permission");
-    return Notification.permission="granted";
+    return Notification.permission=answer;
   }};
   const registration={async showNotification(title,options){shown.push({title,...options});}};
   return {
     calls,shown,options:{
-      hidden:true,navigator:{serviceWorker:{async register(script){calls.push(script);},ready:Promise.resolve(registration)}},
+      hidden:true,storage:new Map(),navigator:{serviceWorker:{async register(script){calls.push(script);},ready:Promise.resolve(registration)}},
       alertGlobals:{Notification,isSecureContext:true}
     }
   };
 }
 const settleAlerts=()=>new Promise(resolve=>setImmediate(resolve));
 
-test("local timer alerts require opt-in and only fire once per hidden countdown",async()=>{
+test("first timer requests permission once and hidden countdowns notify once",async()=>{
   const {calls,shown,options}=timerNotifications();
   const ui=cooking([1],{...options,recipe:{title:"Pasta"}});
   ui.click("cook-next");
-  ui.click("timer-toggle");
+  assert.doesNotMatch(ui.html,/timer-alert-toggle|timer-alert-note/);
   assert.deepEqual(calls,[]);
-  ui.click("timer-alert-toggle");
+  ui.click("timer-toggle");
+  assert.equal(ui.element("timer-action").textContent,"Pause");
   await settleAlerts();
+  assert.equal(options.storage.get(notificationKey),"on");
+  ui.click("timer-toggle");
+  ui.click("timer-toggle");
   assert.deepEqual(calls,["permission","./timer-worker.js"]);
-  assert.equal(ui.element("timer-alert-toggle").getAttribute("aria-pressed"),"true");
   ui.click("timer-plus-seconds");
   ui.returnAfter(65);
   await settleAlerts();
@@ -1584,25 +1881,52 @@ test("local timer alerts require opt-in and only fire once per hidden countdown"
   ui.returnAfter(2);
   await settleAlerts();
   assert.deepEqual(shown.map(item=>item.body),["Pasta · Step 1"]);
-  ui.click("timer-alert-toggle");
-  ui.click("timer-toggle");
-  ui.returnAfter(65);
-  await settleAlerts();
-  assert.equal(shown.length,1);
+});
+
+test("dismissing or declining the first Meanwhile timer prompt is remembered across visits",async()=>{
+  for(const answer of ["default","denied"]) {
+    const {calls,shown,options}=timerNotifications("default",answer);
+    const ui=pastaSession(options);
+    ui.click("cook-meanwhile");
+    ui.click("timer-toggle");
+    await settleAlerts();
+    assert.equal(options.storage.get(notificationKey),"off");
+    assert.doesNotMatch(ui.html,/timer-alert-toggle|timer-alert-note/);
+    const next=cooking([1],options);
+    next.click("cook-next");
+    next.click("timer-toggle");
+    next.returnAfter(65);
+    await settleAlerts();
+    assert.deepEqual(calls,["permission"]);
+    assert.deepEqual(shown,[]);
+    assert.equal(next.element("timer-alarm-stop").hidden,false);
+  }
+});
+
+test("previous timer notification choices survive a new session with browser permission",async()=>{
+  for(const value of ["on","off"]) {
+    const {calls,shown,options}=timerNotifications("granted");
+    options.storage.set(notificationKey,value);
+    const ui=cooking([1],options);
+    ui.click("cook-next");
+    ui.click("timer-toggle");
+    ui.returnAfter(65);
+    await settleAlerts();
+    assert.deepEqual(calls,value==="on"?["./timer-worker.js"]:[]);
+    assert.equal(shown.length,value==="on"?1:0);
+  }
 });
 
 test("simultaneous hidden timers show both dishes in one notification",async()=>{
-  const {options,shown}=timerNotifications();
+  const {options,shown,calls}=timerNotifications();
   const ui=dinner(options);
   for(const key of [1,2]) {
     ui.click("dish-tab-"+key);
     ui.click("cook-next");
     ui.click("timer-toggle");
-    if(key===1) {
-      ui.click("timer-alert-toggle");
-      await settleAlerts();
-    }
   }
+  await settleAlerts();
+  assert.deepEqual(calls,["permission","./timer-worker.js"]);
   ui.returnAfter(65);
   await settleAlerts();
   assert.deepEqual(shown.map(item=>item.body),["Soup · Step 1\nRice · Step 1"]);
@@ -1613,10 +1937,8 @@ test("visible and permission-blocked timers keep the in-app alarm without system
     const {calls,shown,options}=timerNotifications(permission);
     const ui=cooking([1],{...options,hidden:permission==="denied"});
     ui.click("cook-next");
-    assert.equal(ui.element("timer-alert-toggle").disabled,permission==="denied");
-    ui.click("timer-alert-toggle");
-    await settleAlerts();
     ui.click("timer-toggle");
+    await settleAlerts();
     ui.returnAfter(65);
     await settleAlerts();
     assert.equal(ui.element("timer-action").textContent,"Finished");

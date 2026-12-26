@@ -16,7 +16,7 @@ function storage() {
   return {getItem:key=>entries.get(key)??null,setItem:(key,value)=>entries.set(key,String(value)),removeItem:key=>entries.delete(key)};
 }
 
-function page({path="", hash="#/recipe/a%20b", neonBackendUrl="", legacyGuestFavouritesScope="", sessionStorage=storage(), localStorage=storage(), render, settingsPage=false, now=Date.now, navigationType="navigate",
+function page({path="", hash="#/recipe/a%20b", neonBackendUrl="", legacyGuestFavouritesScope="", sessionStorage=storage(), localStorage=storage(), render, settingsPage=false, Notification, now=Date.now, navigationType="navigate",
   recordVisitor=async()=>response({recorded:true}), fetchImpl=async()=>{throw new Error("Unexpected request");}, navigator={onLine:true}}={}) {
   const navigations = [];
   const location = new URL(frontend+path+hash);
@@ -40,6 +40,8 @@ function page({path="", hash="#/recipe/a%20b", neonBackendUrl="", legacyGuestFav
       documentElement:{dataset:{},style:{setProperty(){},removeProperty(){}}}
     });
     if(settingsPage) {
+      scripts.unshift(source("timerAlerts.js"));
+      Object.assign(browser,{isSecureContext:true,Notification});
       const elements=new Map();
       const lookup=browser.document.getElementById;
       const app={set innerHTML(markup) {
@@ -728,13 +730,13 @@ test("Neon session bootstrap validates a warm public catalog in the same request
 const favouriteReader={sub:"reader-account",email:"reader@example.org",role:"reader"};
 
 function neonFavouriteSession({localStorage,origin=neonBackendUrl,actor=favouriteReader,sessionToken=token,
-  legacyGuestFavouritesScope="",settingsPage=false,preferences,navigator,verifiedActor=actor,write=async()=>{}}) {
+  legacyGuestFavouritesScope="",settingsPage=false,preferences,navigator,Notification,verifiedActor=actor,write=async()=>{}}) {
   const published=[neonSoup,neonSalad,{id:"toast",title:"Toast",contentVersion:"1"}];
   const requests=[];
   localStorage.setItem("lecoookboook.neon-session.v1",JSON.stringify({
     token:sessionToken,origin,expiresAt:Date.now()+60000,actor
   }));
-  const ui=page({neonBackendUrl:origin,legacyGuestFavouritesScope,localStorage,settingsPage,navigator,hash:settingsPage?"#/settings":"#/",render:()=>{},
+  const ui=page({neonBackendUrl:origin,legacyGuestFavouritesScope,localStorage,settingsPage,navigator,Notification,hash:settingsPage?"#/settings":"#/",render:()=>{},
     fetchImpl:async(url,options)=>{
       const {pathname,search}=new URL(url);
       if(pathname==="/api/visitors") return response({recorded:true});
@@ -756,6 +758,44 @@ function neonFavouriteSession({localStorage,origin=neonBackendUrl,actor=favourit
     }});
   return {...ui,requests};
 }
+
+test("Settings toggles timer notifications in this browser without syncing account preferences",async()=>{
+  const key="lecoookboook.timer-alerts.v1";
+  const localStorage=storage(),calls=[];
+  localStorage.setItem(key,"off");
+  const Notification={permission:"default",async requestPermission(){
+    calls.push("permission");
+    return Notification.permission="granted";
+  }};
+  const navigator={onLine:true,serviceWorker:{async register(script){calls.push(script);},ready:Promise.resolve({})}};
+  const open=()=>neonFavouriteSession({localStorage,settingsPage:true,Notification,navigator,preferences:{}});
+  const first=open();
+  await first.app.init();
+  const toggle=first.document.getElementById("timer-alert-toggle");
+  assert.equal(toggle.checked,false);
+  assert.deepEqual(calls,[]);
+  toggle.checked=true;
+  toggle.dispatchEvent(new Event("change"));
+  await nextTurn();
+  assert.equal(toggle.checked,true);
+  assert.equal(localStorage.getItem(key),"on");
+  assert.deepEqual(calls,["permission","./timer-worker.js"]);
+  const second=open();
+  await second.app.init();
+  const restored=second.document.getElementById("timer-alert-toggle");
+  assert.equal(restored.checked,true);
+  restored.checked=false;
+  restored.dispatchEvent(new Event("change"));
+  await nextTurn();
+  assert.equal(localStorage.getItem(key),"off");
+  assert.equal(restored.checked,false);
+  assert.ok([...first.requests,...second.requests].every(([,method])=>method==="GET"));
+  Notification.permission="denied";
+  const blocked=open();
+  await blocked.app.init();
+  assert.equal(blocked.document.getElementById("timer-alert-toggle").disabled,true);
+  assert.match(blocked.document.getElementById("timer-alert-note").textContent,/browser or device settings/);
+});
 
 test("importing existing guest favourites from Settings sends only missing hearts in one preferences patch",async()=>{
   const localStorage=storage();
