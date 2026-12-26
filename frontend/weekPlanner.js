@@ -55,9 +55,7 @@ const WeekPlanner = (() => {
   }
 
   function newPlan(length = 7) {
-    const tomorrow = new Date();
-    tomorrow.setDate(tomorrow.getDate()+1);
-    const start = localDate(tomorrow);
+    const start = localDate(new Date());
     return {id:crypto.randomUUID(),version:0,name:"",status:"active",start,days:Array(length).fill(null),
       source:"all",meat:[],category:["Main"],ingredients:""};
   }
@@ -289,40 +287,42 @@ const WeekPlanner = (() => {
       </div>
       <div class="planner-layout">
         <section class="card plan-controls">
-          <h1>Week planner</h1>
-          <label>Plan name<input class="input" id="plan-name" maxlength="100" required placeholder="e.g. Week 2" value="${escape(plan.name)}"></label>
-          <div class="plan-dates">
-            <label>Starts<input class="input" id="plan-start" type="date" min="1000-01-01" max="9999-12-31" required value="${escape(plan.start)}"></label>
-            <label>Days<input class="input" id="plan-length" type="number" min="1" max="90" required value="${plan.days.length}"></label>
-          </div>
-          <h2>Recipe filters</h2>
-          <label>Source<select id="plan-source"><option value="all">All recipes</option><option value="favourites" ${plan.source==="favourites"?"selected":""}>Favourites</option></select></label>
-          <div class="plan-filters">${filterSelect("meat","Meat",CookbookSettings.meatTypes,plan)}
-            ${filterSelect("category","Category",CookbookSettings.categories(),plan)}</div>
-          <form id="plan-ingredient-form">
-            <label for="plan-ingredients">Ingredients</label>
-            <div class="plan-ingredient-add">
-              <input class="input" id="plan-ingredients" list="plan-ingredient-options" maxlength="500" placeholder="Ingredient or tag" autocomplete="off">
-              <datalist id="plan-ingredient-options">${suggestions}</datalist>
-              <button type="submit" class="button button-ghost">Add</button>
+          <div class="card plan-fields">
+            <h1>Week planner</h1>
+            <label>Plan name<input class="input" id="plan-name" maxlength="100" required placeholder="World Nomination" value="${escape(plan.name)}"></label>
+            <div class="plan-dates">
+              <label>Starts<input class="input" id="plan-start" type="date" min="1000-01-01" max="9999-12-31" required value="${escape(plan.start)}"></label>
+              <label>Days<input class="input" id="plan-length" type="number" min="1" max="90" required value="${plan.days.length}"></label>
             </div>
-            <ul class="plan-ingredient-list" aria-label="Ingredient filters" aria-describedby="plan-ingredient-tip"></ul>
-            <p id="plan-ingredient-tip">Tap 👍 to switch to 👎 and exclude an ingredient. Filters only apply to empty days.</p>
-          </form>
-          <p role="status" id="plan-matches"></p>
-          <button class="button button-primary" id="plan-fill"></button>
-          <button type="button" class="button button-ghost" id="save-plan" aria-describedby="plan-scope">Save</button>
-          <p id="plan-scope">${token?`Drafts sync to your cookbook account (${escape(accountEmail)}).`:"Drafts stay in this tab. Save to keep a plan in this browser."}</p>
-          <div id="plan-feedback" role="status"></div>
+            <h2>Recipe filters</h2>
+            <label>Source<select id="plan-source"><option value="all">All recipes</option><option value="favourites" ${plan.source==="favourites"?"selected":""}>Favourites</option></select></label>
+            <div class="plan-filters">${filterSelect("meat","Meat",CookbookSettings.meatTypes,plan)}
+              ${filterSelect("category","Category",CookbookSettings.categories(),plan)}</div>
+            <form id="plan-ingredient-form">
+              <label for="plan-ingredients">Ingredients</label>
+              <div class="plan-ingredient-add">
+                <input class="input" id="plan-ingredients" list="plan-ingredient-options" maxlength="500" placeholder="Ingredient or tag" autocomplete="off">
+                <datalist id="plan-ingredient-options">${suggestions}</datalist>
+                <button type="submit" class="button button-ghost">Add</button>
+              </div>
+              <ul class="plan-ingredient-list" aria-label="Ingredient filters" aria-describedby="plan-ingredient-tip"></ul>
+              <p id="plan-ingredient-tip">Tap 👍 to switch to 👎 and exclude an ingredient. Filters only apply to empty days.</p>
+            </form>
+            <p role="status" id="plan-matches"></p>
+          </div>
+          <div class="card plan-submit">
+            <button class="button button-primary" id="plan-fill"></button>
+            <button type="button" class="button button-ghost" id="save-plan">Save</button>
+            <div id="plan-feedback" role="status"></div>
+          </div>
         </section>
         <section class="card plan-schedule">
           <div class="plan-heading"><h2 id="plan-progress"></h2>
             <div class="plan-actions">
-              <button class="button button-ghost" id="plan-clear">Clear all</button>
+              <button class="button button-ghost" id="plan-clear" aria-haspopup="dialog">Clear all</button>
               <button class="button button-ghost" id="plan-shop">Shopping list</button>
               ${calendarAvailable?'<button type="button" class="button button-ghost" id="plan-calendar" aria-haspopup="dialog">Add to calendar</button>':""}
             </div></div>
-          <p id="plan-tip">Drag the handle, date or photo to swap days, or select two dates. Tap the text to open a recipe.</p>
           <ol id="plan-days"></ol>
           ${plan.version?`<div class="plan-actions plan-history">
             ${plan.status==="active" ? `<button type="button" data-mark="completed">Mark completed</button>
@@ -330,7 +330,15 @@ const WeekPlanner = (() => {
               `<button type="button" data-mark="active">Reopen plan</button>`}
           </div>`:""}
         </section>
-      </div>`;
+      </div>
+      <dialog class="confirm-dialog" id="plan-clear-dialog" aria-labelledby="plan-clear-title" aria-describedby="plan-clear-message">
+        <h2 id="plan-clear-title">Clear all recipes?</h2>
+        <p id="plan-clear-message">This removes every recipe from the plan. Your dates and filters will stay the same.</p>
+        <form method="dialog" class="confirm-actions">
+          <button type="submit" class="button button-ghost" autofocus>Cancel</button>
+          <button type="button" class="button button-primary" id="plan-clear-confirm">Clear all</button>
+        </form>
+      </dialog>`;
       const picker = find("#plan-picker");
       picker.onclick = event => {
         const button = event.target.closest("[data-plan]");
@@ -377,17 +385,21 @@ const WeekPlanner = (() => {
       };
       const list = find("#plan-days");
       Forms.bindRowReordering(list,{rowSelector:".plan-day",handleSelector:".ingredient-drag-handle",swap:true},swap);
-      find("#plan-clear").onclick = () => {
-        if(!confirm("Clear all recipes from this plan? Your dates and filters will stay the same.")) return;
+      const clearDialog = find("#plan-clear-dialog");
+      find("#plan-clear").onclick = () => clearDialog.showModal();
+      find("#plan-clear-confirm").onclick = () => {
+        clearDialog.close();
         removed = plan.days;
         plan.days = Array(plan.days.length).fill(null);
         drawDays();
+        (find(".plan-empty:enabled") || find("#save-plan")).focus();
       };
       find("#plan-fill").onclick = () => {
         if(!validDates() || !commitIngredients()) return;
         plan.days = fillDays(availableDays(),matches(),removed);
         removed = [];
         drawDays();
+        if(find("#plan-fill").hidden) find("#save-plan").focus({preventScroll:true});
       };
       find("#save-plan").onclick = () => save();
       for(const button of root.querySelectorAll("[data-mark]")) {
@@ -437,8 +449,11 @@ const WeekPlanner = (() => {
       find("#plan-matches").textContent = ids.length
         ? `${ids.length} matching recipe${ids.length===1?"":"s"}.${repeats?" Some recipes will repeat.":""}`
         : "No recipes match. Try changing the source or filters.";
-      find("#plan-fill").disabled = !gaps || !ids.length;
-      find("#plan-fill").textContent = !gaps ? "All days filled" : gaps===days.length ? "Generate plan" : "Fill empty days";
+      const fill = find("#plan-fill");
+      fill.hidden = !gaps;
+      fill.disabled = !ids.length;
+      fill.textContent = gaps===days.length ? "Generate plan" : "Fill empty days";
+      find("#save-plan").className = gaps ? "button button-ghost" : "button button-primary";
       find("#plan-progress").textContent = `${days.length-gaps} of ${days.length} days filled`;
       find("#plan-clear").disabled = !plan.days.some(Boolean);
       find("#plan-shop").disabled = gaps===days.length;
@@ -550,7 +565,7 @@ const WeekPlanner = (() => {
         if(!root.isConnected) return;
         plans = [saved,...plans.filter(item => item.id!==saved.id)];
         open(saved);
-        toast(token?"Plan saved to your cookbook account.":"Plan saved in this browser.");
+        toast("Plan saved.");
       } catch(error) {
         feedback.textContent = "Could not save. "+error.message;
         if(error.reason==="planConflict") {

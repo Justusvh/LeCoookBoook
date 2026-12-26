@@ -152,7 +152,7 @@ const App = (() => {
       restorePendingFavouriteChanges(authorization);
       managedExpired=false;
       sessionExpiryTimer=setTimeout(()=>expireManagedConnection(authorization.token),Math.max(0,authorization.expiresAt-Date.now()));
-      if(handoff) toast("Signed in to sync favourites, plans and shopping lists.");
+      if(handoff) toast("Signed in to the cookbook.");
     } catch(error) {
       if(managedAuthorization) expireManagedConnection(managedAuthorization.token);
       else toast(error.message);
@@ -324,8 +324,7 @@ const App = (() => {
     return managedExpired?"Sign in again":"Sign in with Google";
   }
   function connectionStatusText() {
-    if(stLuciaMode) return managedAuthorization
-      ? `Favourites, plans and shopping lists sync to ${managedAuthorization.actor.email}.` : "Sign in to sync favourites, plans and shopping lists across devices.";
+    if(stLuciaMode) return managedAuthorization ? `Signed in as ${managedAuthorization.actor.email}.` : "";
     if(signedInReader()) return `Signed in as ${managedAuthorization.actor.email}. Ask a cookbook admin for contributor access.`;
     if(catalogConnected||(connectingCookbook&&neonSessionReady)) {
       return `Signed in as ${managedAuthorization.actor.email} (${managedAuthorization.actor.role}).`;
@@ -1720,10 +1719,7 @@ const App = (() => {
     syncDraftWarning();
     const status=document.getElementById("planning-sync");
     if(!status || !planningAccount) return;
-    const pending=planningAccount.pending();
-    const failed=pending.find(entry=>entry.error);
-    const progress=document.getElementById("planning-progress");
-    if(progress) progress.textContent=failed?"Sync paused":pending.length?"Saving changes…":"Changes sync to your account";
+    const failed=planningAccount.pending().find(entry=>entry.error);
     status.hidden=!failed;
     if(!failed) return;
     const label=failed.slot==="planner"?"planner draft":failed.slot==="shopping"?"shopping list":"plan shopping list";
@@ -1747,7 +1743,7 @@ const App = (() => {
     const tabs=`<nav class="planning-tabs" aria-label="Planning">
       <a class="recipe-tab" href="${appHash("#/shopping-list")}" ${week?"":'aria-current="page"'}>Shopping list</a>
       <a class="recipe-tab" href="${appHash("#/planning")}" ${week?'aria-current="page"':""}>Week planner</a>
-    </nav>${planningAccount?'<p class="small" id="planning-progress" role="status"></p>':""}`;
+    </nav>`;
     const loading=connectingCookbook||managedCatalogStatus==="loading";
     if(loading || week || managedAuthorization) {
       app.innerHTML=shell(tabs+'<main class="main planner-page" id="week-planner"><p class="card planner-message" role="status">Loading…</p></main>');
@@ -1798,12 +1794,12 @@ const App = (() => {
       case "draft":
         return canAddRecipe()?helpCard("Recovering a recipe draft",`<p>Choose <strong>Edit draft</strong> to reopen your submitted changes and photos. Review the error before trying <strong>Save Recipe</strong> again.</p>`):helpTopicContent("access");
       case "shopping":
-        return helpCard("Week planner",`<p>New plans start with <strong>Main</strong> selected. Choose a start date, length, recipe source and filters. Add an ingredient name or tag, then tap 👍 to exclude it or 👎 to include it again. You can also type <strong>!sugar</strong> to exclude sugar. Choose <strong>Generate plan</strong> to fill the days.</p>
+        return helpCard("Week planner",`<p>New plans start today with <strong>Main</strong> selected. You can change the start date, length, recipe source and filters. Add an ingredient name or tag, then tap 👍 to exclude it or 👎 to include it again. You can also type <strong>!sugar</strong> to exclude sugar. Choose <strong>Generate plan</strong> to fill the days.</p>
           <p>Drag the handle, date or photo onto another day, or select two dates to swap them. Select the recipe text to open it. Use the back arrow to return to the same plan. Remove recipes with ×, adjust the filters and choose <strong>Fill empty days</strong>. Use <strong>Clear all</strong> to empty every day while keeping your filters.</p>
           <p>Open the plan’s <strong>Shopping list</strong> for a separate checklist. The list starts in alphabetical order. Choose <strong>Priority by date</strong> to group ingredients by the first day you need them. Select <strong>Show days needed</strong> to see every date next to each ingredient. Dates are green for days 1–3 of the plan, orange for days 4–5 and red from day 6. Consider buying perishables for later meals closer to the day you’ll cook them.</p>
           ${managedAuthorization&&!sessionExpired()?'<p>Choose <strong>Add to calendar</strong> to put each recipe on the <strong>coooking</strong> calendar in Google Calendar. Each event lists the ingredients and amounts for that day and links to the recipe. Adding the same plan again updates matching dates and leaves other events alone.</p>':""}
-          <p>Name your plan and choose <strong>Save</strong>. In <strong>Your plans</strong>, grey means past, white includes today and mint means upcoming. Your unfinished plan stays in this tab and syncs across devices when signed in. Save a named plan to keep it when you start another. You can mark a saved plan completed or old below the schedule. To bring a browser plan into your account, choose it under <strong>Copy from this browser</strong> and save.</p>`)
-          +helpCard("Using the shopping list",`<p>Search for recipes to add and adjust their servings. The list combines compatible ingredient amounts. When signed in, your lists, checked items, units and display options sync to your cookbook account. Signed-out lists stay in this browser.</p>
+          <p>Name your plan and choose <strong>Save</strong>. In <strong>Your plans</strong>, grey means past, white includes today and mint means upcoming. Save a named plan to keep it when you start another. You can mark a saved plan completed or old below the schedule. To bring a browser plan into your account, choose it under <strong>Copy from this browser</strong> and save.</p>`)
+          +helpCard("Using the shopping list",`<p>Search for recipes to add and adjust their servings. The list combines compatible ingredient amounts.</p>
           <p>Check off items as you shop. Use <strong>Show relevant recipe</strong> to see which recipes use each ingredient. Choose <strong>Copy list</strong> for unchecked items or <strong>Print</strong> for a paper list.</p>`);
       case "cooking":
         return helpCard("Coooking mode",`<p>Check off prep tasks, then choose <strong>Next</strong> to begin coooking. Each step shows its ingredients when they’re linked to the instructions.</p>
@@ -1815,17 +1811,12 @@ const App = (() => {
           <p>Select the step name above your task to return to it. On a phone, you can also pause or adjust its timer right there. <strong>Silence</strong> quiets the sound and keeps finished timers visible. Mark the wait complete and follow any immediate check. Your unfinished task will still be there.</p>
           <p>Use <strong>Screen awake</strong> to keep the screen on when supported.</p>
           <p>Choose <strong>Finish</strong> at the end to record the recipe in coooking history on this device.</p>`);
-      case "settings": {
-        const preferenceScope=stLuciaMode||!neonCookbook()?"Your preferences are saved in this browser."
-          :managedAuthorization&&!sessionExpired()?"Changes sync to your cookbook account."
-          :"Sign in with Google to sync your preferences across devices.";
+      case "settings":
         return helpCard("Your preferences",`<p>Set your default units and servings, change the background, or customize how ingredients, times, and temperatures are highlighted.</p>
-          <p>${preferenceScope}</p>
           ${canInstallCookbook()?"<p>Choose <strong>Download</strong> at the top of Settings to add the cookbook icon to your home screen or desktop.</p>":""}
           ${neonCookbook()&&!stLuciaMode?"<p>Choose <strong>Share cookbook</strong> at the top of Settings. Select <strong>Main cookbook</strong> or <strong>St Lucia</strong> to copy the link or download its QR code.</p>":""}
           ${neonCookbook()?"<p>After signing in, choose <strong>Import browser favourites</strong> to add hearts saved while signed out.</p>":""}`)
           +(canManageContributors()?helpCard("Administration",`<p>In Settings, expand <strong>Contributors</strong> to manage access. Ask the person to sign in with Google once, then find their email in <strong>Sign-in history</strong> and choose <strong>Add</strong>. They can sign out before you add them. Ask them to reload the cookbook to see their new access. Use <strong>Remove</strong> under <strong>Current access</strong> to revoke access.</p>`):"");
-      }
       case "import":
         return helpCard("Import a recipe with AI",`<ol>
           <li>Select <strong>Copy prompt</strong> and send it to your AI tool with the recipe link, text, or photos. If clipboard access is unavailable, copy the selected prompt and choose <strong>I’ve copied the prompt</strong>.</li>
@@ -2017,8 +2008,7 @@ const App = (() => {
   function updateAccountPreferencesStatus() {
     const status=document.getElementById("preferences-save-status");
     if(!status) return;
-    status.textContent=sendingAccountPreferences
-      ? (stLuciaMode?"Syncing favourites…":"Saving preferences to your cookbook account…") : accountPreferencesMessage;
+    status.textContent=sendingAccountPreferences ? "Saving…" : accountPreferencesMessage;
     document.getElementById("retry-preferences-save").hidden=!pendingAccountPreferences||!accountPreferencesFailed;
     const importButton=document.getElementById("import-guest-favourites");
     if(importButton) {
@@ -2075,7 +2065,7 @@ const App = (() => {
       useAccountPreferences(result,authorization);
       acknowledgeFavouriteChanges(authorization,submission.favouriteRecipes);
       previousFavourites=favouritesBeforeSave;
-      accountPreferencesMessage=stLuciaMode?"Favourites synced to your cookbook account.":"Preferences saved to your cookbook account.";
+      accountPreferencesMessage=stLuciaMode?"Favourites saved.":"Preferences saved.";
       if(previousUnitSystem!==RecipeUnits.defaultSystem()) {
         try { ShoppingList.resetUnitsToDefault(); }
         catch { accountPreferencesMessage="Preferences saved. Could not update shopping list units."; }
@@ -2578,7 +2568,6 @@ const App = (() => {
         ${renderAdminSettings()}
         <section class="card settings-card" aria-labelledby="personal-settings-heading">
           <h2 id="personal-settings-heading">Your preferences</h2>
-          <p class="settings-scope">${stLuciaMode||!neonCookbook()?"Saved in this browser.":managedAuthorization?"Changes sync to your cookbook account.":"Sign in with Google to sync preferences across devices."}</p>
           <div class="settings-preferences" id="personal-preferences" ${connectingCookbook||managedCatalogStatus==="loading"?"inert":""}>
             <div>
               <div class="field"><label for="theme">Color mode</label><select id="theme" class="input">${[["system","System"],["light","Light"],["dark","Dark"]].map(([value,label])=>`<option value="${value}" ${settings.theme===value?"selected":""}>${label}</option>`).join("")}</select></div>
@@ -2610,7 +2599,7 @@ const App = (() => {
           ${managedAuthorization?'<button type="button" class="button button-ghost" id="import-guest-favourites" hidden>Import browser favourites</button>':""}
           <p class="small" id="preferences-save-status" role="status"></p>
           <button type="button" class="button button-ghost" id="retry-preferences-save" hidden>Retry sync</button>
-          ${neonCookbook()?`<h3>${stLuciaMode?"Sync across devices":"Google sign-in"}</h3>
+          ${neonCookbook()?`<h3>Google sign-in</h3>
             <p class="small" id="cookbook-connection-status">${Forms.escapeHtml(connectionStatusText())}</p>
             <button type="button" class="button button-primary" id="settings-cookbook-auth" ${signInBusy()?"disabled":""}>${connectionButtonLabel()}</button>`:""}
         </section>

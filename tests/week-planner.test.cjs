@@ -11,7 +11,7 @@ const planner = runInNewContext(source+"\nWeekPlanner;",{Intl,crypto});
 function plannerPage() {
   const nodes = new Map();
   function querySelector(selector) {
-    if(!nodes.has(selector)) nodes.set(selector,{value:"",querySelector,addEventListener(){}});
+    if(!nodes.has(selector)) nodes.set(selector,{value:"",querySelector,addEventListener(){},focus(){},reportValidity:()=>true});
     return nodes.get(selector);
   }
   const root = {isConnected:true,querySelector,querySelectorAll:()=>[]};
@@ -54,8 +54,13 @@ test("gap filling respects occupied days, avoids removed recipes and swaps just 
   assert.deepEqual(planner.fillDays(filled,["cake"]),filled);
 });
 
-test("new plans start with Main only and preserve the chosen length", () => {
-  const plan = planner.newPlan(5);
+test("new plans start today with Main only and preserve the chosen length", () => {
+  class LocalDate extends Date {
+    constructor(...args) { super(...(args.length ? args : ["2026-12-31T23:59:59"])); }
+  }
+  const ui = runInNewContext(source+"\nWeekPlanner;",{Intl,crypto,Date:LocalDate});
+  const plan = ui.newPlan(5);
+  assert.equal(plan.start,"2026-12-31");
   assert.deepEqual([...plan.category],["Main"]);
   assert.equal(plan.days.length,5);
   assert.deepEqual(planner.matchingIds(plan,[{id:"a",category:"Starter"},{id:"b",category:"Dinner"}],{}),["b"]);
@@ -96,6 +101,61 @@ test("the grip, date and photo swap days while the full recipe text opens the re
   const link = row.match(/<a [^>]*href="#\/recipe\/soup"[^>]*>(.*?)<\/a>/s)[1];
   assert.match(link,/Pea soup<small>Vegan · 20 min<\/small>/);
   assert.doesNotMatch(link,/plan-photo|plan-date|<img/);
+});
+
+test("Clear all waits for confirmation and keeps the dates and filters",async()=>{
+  const saved = {...structuredClone(planner.newPlan(2)),name:"Week",start:"2027-01-11",days:["soup","soup"],version:1,meat:["Vegan"]};
+  const localStorage = {getItem:()=>JSON.stringify([saved])};
+  let draft;
+  const sessionStorage = {getItem:()=>null,setItem:(key,value)=>{ draft=JSON.parse(value).draft; }};
+  const ui = runInNewContext(source+"\nWeekPlanner;",{Intl,structuredClone,localStorage,sessionStorage});
+  const {root,nodes} = plannerPage();
+  await ui.mount(root,{collection:"family",favourites:()=>({}),filterSelect:()=>"",onDirty(){},
+    recipes:[{id:"soup",category:"Main",title:"Soup",meat_type:"Vegan"}],
+    recipeURL:id=>"#/recipe/"+id,artwork:()=>"",formatTime:()=>""});
+  const dialog = nodes.get("#plan-clear-dialog");
+  dialog.showModal = () => { dialog.open=true; };
+  dialog.close = () => { dialog.open=false; };
+  assert.match(root.innerHTML,/<form method="dialog"[^>]*>\s*<button[^>]*autofocus>Cancel/);
+  nodes.get("#plan-clear").onclick();
+  assert.equal(dialog.open,true);
+  dialog.close();
+  assert.equal(nodes.get("#plan-progress").textContent,"2 of 2 days filled");
+  assert.equal(draft,undefined);
+
+  nodes.get("#plan-clear").onclick();
+  nodes.get("#plan-clear-confirm").onclick();
+  assert.equal(dialog.open,false);
+  assert.deepEqual(draft,{...saved,days:[null,null]});
+  assert.equal(nodes.get("#plan-clear").disabled,true);
+  assert.equal(nodes.get("#plan-fill").textContent,"Generate plan");
+});
+
+test("removing a meal offers Fill empty days and filling the last gap restores Save",async()=>{
+  const localStorage = {getItem:()=>null};
+  const ui = runInNewContext(source+"\nWeekPlanner;",{Intl,crypto,localStorage});
+  const {root,nodes} = plannerPage();
+  await ui.mount(root,{collection:"family",favourites:()=>({}),filterSelect:()=>"",onDirty(){},
+    recipes:[{id:"soup",category:"Main",title:"Soup"}],
+    recipeURL:id=>"#/recipe/"+id,artwork:()=>"",formatTime:()=>""});
+  const fill = nodes.get("#plan-fill"), save = nodes.get("#save-plan");
+  assert.match(root.innerHTML,/placeholder="World Nomination" value=""/);
+  assert.doesNotMatch(root.innerHTML,/plan-tip|plan-scope/);
+  assert.equal(fill.textContent,"Generate plan");
+  fill.onclick();
+  assert.equal(fill.hidden,true);
+  assert.match(save.className,/button-primary/);
+  nodes.get("#plan-days").onclick({target:{closest:selector=>selector==="[data-remove]"?{dataset:{remove:"5"}}:null}});
+  assert.equal(fill.hidden,false);
+  assert.equal(fill.disabled,false);
+  assert.equal(fill.textContent,"Fill empty days");
+  assert.match(save.className,/button-ghost/);
+  assert.equal(nodes.get("#plan-progress").textContent,"6 of 7 days filled");
+  fill.onclick();
+  assert.equal(nodes.get("#plan-progress").textContent,"7 of 7 days filled");
+  assert.equal(fill.hidden,true);
+  assert.match(save.className,/button-primary/);
+  assert.equal(save.disabled,false);
 });
 
 test("planner includes or excludes direct and nested tags, preserving multiword filters", () => {
@@ -176,6 +236,7 @@ test("Add to calendar is restricted to the current session and disabled for an e
     await ui.mount(root,{token,collection:"family",recipes:[],isSignedIn:value=>value==="current",
       favourites:()=>({}),filterSelect:()=>"",onDirty(){},accountEmail:"reader@example.com"});
     assert.equal(root.innerHTML.includes("Add to calendar"),token==="current");
+    assert.doesNotMatch(root.innerHTML,/reader@example.com|Drafts sync|Drafts stay/);
     if(token==="current") assert.equal(nodes.get("#plan-calendar").disabled,true);
   }
 });

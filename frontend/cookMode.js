@@ -384,10 +384,10 @@ const CookMode = (() => {
           <button class="button ${state.preview?"button-ghost":"button-primary"}" id="cook-next" aria-keyshortcuts="ArrowRight ArrowDown"
             ${state.preview&&previewPosition===upcoming.length-1?"disabled":""}>${state.preview?"Look ahead →":nextLabel()}</button>
         </footer>
-        <dialog class="cook-confirm-dialog" id="cook-confirm" aria-labelledby="cook-confirm-title" aria-describedby="cook-confirm-message">
+        <dialog class="confirm-dialog" id="cook-confirm" aria-labelledby="cook-confirm-title" aria-describedby="cook-confirm-message">
           <h2 id="cook-confirm-title"></h2>
           <p id="cook-confirm-message"></p>
-          <div class="cook-confirm-actions">
+          <div class="confirm-actions">
             <button type="button" class="button button-ghost" id="cook-confirm-cancel" aria-keyshortcuts="ArrowLeft ArrowUp" autofocus>Cancel</button>
             <button type="button" class="button button-primary" id="cook-confirm-action" aria-keyshortcuts="ArrowRight ArrowDown"></button>
           </div>

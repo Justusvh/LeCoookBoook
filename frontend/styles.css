@@ -65,6 +65,7 @@ button { cursor:pointer; }
 .main { max-width:1200px; margin:auto; padding:32px 24px 64px; }
 .privacy-footer { padding:16px 24px calc(40px + env(safe-area-inset-bottom,0px)); text-align:center; background:var(--surface); }
 .privacy-footer a { color:var(--text-primary); }
+#app:has(.planning-tabs) + .privacy-footer span { display:none; }
 h1,h2,h3,p { margin-top:0; }
 h1 { font-size:32px; line-height:1.3; }
 h2 { font-size:24px; line-height:1.4; }
@@ -475,7 +476,6 @@ textarea { min-height:96px; padding:12px; resize:vertical; }
 .planning-tabs { display:flex; gap:4px; margin:20px auto 0; width:fit-content; padding:4px; border:1px solid var(--border); border-radius:12px; background:var(--surface); }
 #planning-sync { max-width:860px; margin:12px auto; }
 #planning-sync button { margin:4px; }
-#planning-progress { width:fit-content; margin:6px auto 0; color:var(--text-secondary); background:var(--surface); padding:2px 10px; border-radius:8px; }
 .planning-tabs a { padding-inline:20px; font-size:15px; }
 .planner-page { max-width:1100px; padding-top:20px; scroll-margin-top:var(--navbar-height); }
 .planner-toolbar { display:flex; gap:12px; align-items:center; padding:12px 16px; margin-bottom:16px; overflow:visible; }
@@ -495,12 +495,15 @@ textarea { min-height:96px; padding:12px; resize:vertical; }
 .planner-page button:disabled { opacity:.55; cursor:default; }
 .planner-layout { display:grid; grid-template-columns:minmax(320px,.82fr) minmax(0,1.4fr); gap:20px; align-items:start; }
 .plan-controls,.plan-schedule,.planner-message { padding:clamp(16px,2vw,24px); }
-.plan-controls { display:grid; gap:12px; overflow:visible; min-width:0; grid-template-columns:minmax(0,1fr); }
+.plan-controls { display:grid; }
+.plan-controls,.plan-fields { gap:12px; overflow:visible; min-width:0; grid-template-columns:minmax(0,1fr); }
+.plan-fields,.plan-submit { display:contents; }
+.plan-submit .button-primary { color:#1c1917; }
 .plan-controls h1 { margin:0; font-size:24px; }
 .plan-controls h2 { margin:4px 0 0; border-top:1px solid var(--border); padding-top:14px; font-size:17px; }
 .plan-controls label:not(.filter-choice) { display:grid; gap:4px; font-size:13px; font-weight:600; min-width:0; }
 .plan-controls :is(input.input,select,.filter-summary) { font-size:16px; font-weight:400; min-width:0; min-height:44px; }
-.plan-controls p,.plan-schedule p,#plan-feedback { margin:0; color:var(--text-secondary); font-size:13px; line-height:1.5; }
+.plan-controls p,#plan-feedback { margin:0; color:var(--text-secondary); font-size:13px; line-height:1.5; }
 #plan-feedback:empty { display:none; }
 #plan-matches { color:var(--text-primary); font-weight:600; }
 .plan-dates,.plan-filters { display:grid; grid-template-columns:minmax(0,1fr) 80px; gap:10px; align-items:end; }
@@ -522,7 +525,6 @@ textarea { min-height:96px; padding:12px; resize:vertical; }
 .plan-ingredient button:hover { background:var(--surface); }
 .plan-ingredient:has([aria-pressed="false"]) { border-color:color-mix(in srgb,var(--accent) 55%,var(--border)); background:color-mix(in srgb,var(--accent) 9%,var(--surface)); }
 .plan-ingredient:has([aria-pressed="true"]) { border-color:color-mix(in srgb,var(--danger) 55%,var(--border)); background:color-mix(in srgb,var(--danger) 9%,var(--surface)); }
-#plan-scope { text-align:center; overflow-wrap:anywhere; }
 .plan-history { border-top:1px solid var(--border); justify-content:flex-end; padding-top:8px; }
 .plan-history button { background:none; color:var(--text-secondary); font-size:14px; border:0; }
 .plan-history button:hover { text-decoration:underline; }
@@ -558,7 +560,23 @@ textarea { min-height:96px; padding:12px; resize:vertical; }
 .plan-calendar-dialog .plan-actions { justify-content:flex-end; margin-top:20px; }
 .plan-calendar-dialog .button-primary { color:#1c1917; }
 @media(max-width:850px) {
-  .planner-layout { grid-template-columns:minmax(0,1fr); gap:16px; }
+  .planner-layout { display:flex; flex-direction:column; align-items:stretch; gap:16px; }
+  .plan-controls { display:contents; }
+  .plan-fields { display:grid; padding:16px; }
+  .plan-submit {
+    position:sticky;
+    top:var(--navbar-height);
+    z-index:10;
+    display:flex;
+    flex-wrap:wrap;
+    gap:8px;
+    padding:8px;
+    border-radius:var(--radius-md);
+  }
+  .plan-submit .button-primary { flex:1; }
+  #plan-feedback { flex-basis:100%; overflow-wrap:anywhere; }
+  .plan-fields :is(input,select) { scroll-margin-top:calc(var(--navbar-height) + 12px); }
+  .plan-schedule :is(button,a,select) { scroll-margin-top:calc(var(--navbar-height) + 80px); }
   .planner-toolbar { flex-wrap:wrap; gap:8px; }
   #plan-picker-label { flex-basis:100%; font-size:14px; }
 }
@@ -575,7 +593,7 @@ textarea { min-height:96px; padding:12px; resize:vertical; }
   .planning-tabs a { padding-inline:12px; }
 }
 @media print {
-  .planning-tabs,#planning-progress,#planning-sync,#back-to-plan { display:none; }
+  .planning-tabs,#planning-sync,#back-to-plan { display:none; }
   .planner-page:has(.plan-list) { padding:0; }
 }
 
@@ -817,7 +835,6 @@ textarea { min-height:96px; padding:12px; resize:vertical; }
 #default-unit-system:has(option[value="original"]:checked),
 #default-unit-system option[value="original"],
 #default-target-servings::placeholder { color:var(--settings-default-color); opacity:1; }
-.settings-scope { margin-top:-8px; margin-bottom:20px; color:var(--text-secondary); font-size:13px; }
 .settings-card h3 { margin:24px 0 12px; }
 .background-settings { container-type:inline-size; margin-top:24px; }
 .background-settings .field:last-child { margin-bottom:0; }
@@ -1038,7 +1055,7 @@ body:has(.cooking-overlay) .help-dialog button:focus-visible { outline:none; }
 .cooking-footer { --primary-foreground:#1C1917; flex-shrink:0; min-height:88px; border-top:1px solid var(--border); background:var(--surface); display:grid; grid-template-columns:1fr 1fr; gap:16px; padding:12px 24px; }
 .cooking-footer:has(#cook-ahead) { grid-template-columns:repeat(3,minmax(0,1fr)); }
 .cooking-footer .button { height:64px; }
-.cooking-footer .button-primary,.cook-confirm-actions .button-primary { color:var(--primary-foreground); }
+.cooking-footer .button-primary,.confirm-actions .button-primary { color:var(--primary-foreground); }
 .cooking-footer .cook-step-jump { grid-column:1 / -1; height:auto; min-width:0; padding-inline:12px; justify-content:flex-start; }
 .cook-step-jump strong { flex-shrink:0; }
 #cook-meanwhile { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:3px 12px; align-items:center; padding:10px 16px; background:color-mix(in srgb,var(--accent) 9%,var(--surface)); border-color:color-mix(in srgb,var(--accent) 55%,var(--border)); line-height:1.35; text-align:left; }
@@ -1047,10 +1064,10 @@ body:has(.cooking-overlay) .help-dialog button:focus-visible { outline:none; }
 #cook-meanwhile::after { content:"→"; grid-area:1 / 2 / 3; font-size:22px; }
 .cook-window-note { grid-column:1 / -1; margin:0; color:var(--text-secondary); font-size:14px; text-align:center; }
 .cooking-footer .button:disabled { opacity:.65; cursor:default; }
-.cook-confirm-dialog h2 { margin-bottom:8px; }
-.cook-confirm-dialog p { color:var(--text-secondary); margin-bottom:24px; }
-.cook-confirm-actions { --primary-foreground:#1C1917; display:flex; flex-wrap:wrap; justify-content:flex-end; gap:12px; }
-.cook-confirm-actions .button { padding-inline:16px; }
+.confirm-dialog h2 { margin-bottom:8px; }
+.confirm-dialog p { color:var(--text-secondary); margin-bottom:24px; }
+.confirm-actions { --primary-foreground:#1C1917; display:flex; flex-wrap:wrap; justify-content:flex-end; gap:12px; }
+.confirm-actions .button { padding-inline:16px; }
 .toast-region { position:fixed; right:16px; bottom:16px; z-index:300; display:grid; gap:8px; pointer-events:none; }
 .app-version { position:fixed; left:12px; bottom:calc(8px + env(safe-area-inset-bottom,0px)); z-index:25; max-width:calc(100vw - 24px); padding:3px 8px; border:1px solid var(--border); border-radius:999px; background:var(--surface); color:var(--text-secondary); font:500 11px/1.5 var(--font-sans); font-variant-numeric:tabular-nums; white-space:nowrap; box-shadow:var(--shadow-sm); }
 .app-version a { color:inherit; text-decoration:none; }
@@ -1275,7 +1292,7 @@ body:has(.cooking-overlay) .app-version { display:none; }
   .cookbook-share-dialog .cookbook-share-qr img { width:128px; }
 }
 
-.plan-calendar-dialog,.install-dialog,.recipe-share-dialog,.cookbook-share-dialog,.cook-confirm-dialog {
+.plan-calendar-dialog,.install-dialog,.recipe-share-dialog,.cookbook-share-dialog,.confirm-dialog {
   width:min(440px,calc(100% - 32px));
   max-height:calc(100dvh - 32px);
   margin:auto;
@@ -1286,7 +1303,7 @@ body:has(.cooking-overlay) .app-version { display:none; }
   color:var(--text-primary);
   box-shadow:var(--shadow-lg);
 }
-.plan-calendar-dialog::backdrop,.install-dialog::backdrop,.recipe-share-dialog::backdrop,.cookbook-share-dialog::backdrop,.cook-confirm-dialog::backdrop { background:rgba(28,25,23,.64); }
+.plan-calendar-dialog::backdrop,.install-dialog::backdrop,.recipe-share-dialog::backdrop,.cookbook-share-dialog::backdrop,.confirm-dialog::backdrop { background:rgba(28,25,23,.64); }
 .cookbook-share-dialog { width:min(580px,calc(100% - 32px)); }
 .cookbook-share-header { display:flex; justify-content:space-between; align-items:center; gap:12px; margin-bottom:12px; }
 .cookbook-share-header h2 { margin:0; }
