@@ -510,18 +510,27 @@ test("a plan shows each ingredient date once and keeps both toggles across unit 
   const list = shopping();
   const soup = recipe("soup",[["Tomato","100 g"],["Tomatoes","50 g"]]);
   const rice = recipe("rice",[["Rice","200 g"]]);
-  const meals = [{recipe:soup,day:"Mon 4 Jan"},{recipe:rice,day:"Wed 6 Jan"},{recipe:soup,day:"Thu 7 Jan"}];
+  const meals = [
+    {recipe:soup,dayNumber:1,day:"Mon 4 Jan",start:"2027-01-04"},
+    {recipe:rice,dayNumber:3,day:"Wed 6 Jan",start:"2027-01-06"},
+    {recipe:soup,dayNumber:4,day:"Thu 7 Jan",start:"2027-01-07"}
+  ];
   const page = planPage();
   list.showPlanList(page,{name:"Week",id:"week"},meals,assert.fail);
   assert.match(page.html,/id="shopping-show-days">Show days needed/);
-  assert.match(page.html,/300 g<\/span>\s*<small class="shopping-item-days">Mon 4 Jan, Thu 7 Jan<\/small>/);
-  assert.match(page.html,/200 g<\/span>\s*<small class="shopping-item-days">Wed 6 Jan<\/small>/);
+  assert.match(page.html,/300 g<\/span>/);
+  const dates = () => Array.from(page.html.matchAll(/<small class="shopping-item-days">(.*?)<\/small>/g),match => match[1]);
+  assert.deepEqual(dates(),[
+    '<time datetime="2027-01-06" data-timing="early">Wed 6 Jan</time>',
+    '<time datetime="2027-01-04" data-timing="early">Mon 4 Jan</time> <time datetime="2027-01-07" data-timing="middle">Thu 7 Jan</time>'
+  ]);
+  const before = dates();
   page.querySelector("#shopping-show-days").checked = true;
   page.querySelector("#shopping-show-recipes").checked = true;
   page.querySelector("#shopping-unit-toggle").click();
   assert.equal(page.querySelector("#shopping-show-days").checked,true);
   assert.equal(page.querySelector("#shopping-show-recipes").checked,true);
-  assert.match(page.html,/Mon 4 Jan, Thu 7 Jan/);
+  assert.deepEqual(dates(),before);
   assert.doesNotMatch(list.render([]),/shopping-show-days|shopping-item-days|shopping-sort/);
 });
 
@@ -532,8 +541,8 @@ test("plan shopping lists sort by first use, retain checks and copy in the chose
   const page = planPage();
   const plan = {id:"new-year",name:"New Year"};
   const meals = [
-    {recipe:recipe("soup",[["Tomato","1"],["Onion","2"]]),day:"Thu 31 Dec"},
-    {recipe:recipe("salad",[["Carrot","3"],["Tomato","2"]]),day:"Fri 1 Jan"}
+    {recipe:recipe("soup",[["Tomato","1"],["Onion","2"]]),dayNumber:5,day:"Thu 31 Dec",start:"2026-12-31"},
+    {recipe:recipe("salad",[["Carrot","3"],["Tomato","2"]]),dayNumber:6,day:"Fri 1 Jan",start:"2027-01-01"}
   ];
   const names = () => Array.from(page.html.matchAll(/<strong>([^<]+)<\/strong>/g),match => match[1]);
   function sortBy(value) {
@@ -544,12 +553,20 @@ test("plan shopping lists sort by first use, retain checks and copy in the chose
   list.showPlanList(page,plan,meals,() => {});
   assert.match(page.html,/value="name" selected>Alphabetically/);
   assert.deepEqual(names(),["Carrot","Onion","Tomato"]);
+  assert.doesNotMatch(page.html,/shopping-day-heading/);
   sortBy("date");
   assert.deepEqual(names(),["Onion","Tomato","Carrot"]);
+  const sections = page.html.split('<h3 class="shopping-day-heading">').slice(1);
+  assert.equal(sections.length,2);
+  assert.match(sections[0],/data-timing="middle">Day 5 · Thu 31 Dec<\/time><\/h3>.*Onion.*Tomato/s);
+  assert.match(sections[1],/data-timing="late">Day 6 · Fri 1 Jan<\/time><\/h3>.*Carrot/s);
   const onion = list.generate([],meals.map(meal => meal.recipe)).find(item => item.name === "Onion");
   page.querySelector(".shopping-items").change({target:{matches:() => true,dataset:{shoppingItemId:onion.id},checked:true}});
   await page.querySelector("#shopping-copy").click();
   assert.equal(copied,"Tomato — 3\nCarrot — 3");
+  page.querySelector("#shopping-show-days").checked = true;
+  await page.querySelector("#shopping-copy").click();
+  assert.equal(copied,"Tomato — 3 · Thu 31 Dec, Fri 1 Jan\nCarrot — 3 · Fri 1 Jan");
 
   shopping({storage}).showPlanList(page,plan,meals,assert.fail);
   assert.match(page.html,/value="date" selected>Priority by date/);

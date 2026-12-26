@@ -146,8 +146,8 @@ test("scheduled meals keep the original day of repeated recipes across gaps and 
   const plan = {start:"2026-12-31",days:["soup",null,"missing","soup"]};
   const meals = planner.scheduledMeals(plan,new Map([[soup.id,soup]]));
   assert.deepEqual(JSON.parse(JSON.stringify(meals)),[
-    {recipe:soup,day:"Thu 31 Dec",start:"2026-12-31",end:"2027-01-01"},
-    {recipe:soup,day:"Sun 3 Jan",start:"2027-01-03",end:"2027-01-04"}
+    {recipe:soup,dayNumber:1,day:"Thu 31 Dec",start:"2026-12-31",end:"2027-01-01"},
+    {recipe:soup,dayNumber:4,day:"Sun 3 Jan",start:"2027-01-03",end:"2027-01-04"}
   ]);
 });
 

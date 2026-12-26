@@ -88,11 +88,7 @@ const ShoppingList = (() => {
           ? `Check amount for ${recipe.servings} servings` : "";
         if(!groups.has(id)) groups.set(id,{id,name:info.name || ingredient.name,amount:0,dimension:safe ? dimension : null,quantity,sourceUnits:[],sources:[],warning:"",checked:false});
         const group = groups.get(id);
-        if(days[index]) {
-          // The planner supplies meals in calendar order, even across year boundaries.
-          group.firstDayIndex ??= index;
-          (group.days ??= new Set()).add(days[index]);
-        }
+        if(days[index]) (group.days ??= new Set()).add(days[index]);
         if(safe) {
           group.amount += parsed.amount * scale;
           group.sourceUnits.push(parsed.unit);
@@ -104,7 +100,7 @@ const ShoppingList = (() => {
     return [...groups.values()].map(group => ({
       id:group.id,name:group.name,quantity:group.dimension ? RecipeUnits.formatShoppingAmount(group.amount,group.dimension,unitSystem,{ingredient:group.name,sourceUnits:group.sourceUnits}) : group.quantity || "As needed",
       sources:group.sources,warning:group.warning,checked:false,
-      ...(group.days && {days:[...group.days].join(", "),firstDayIndex:group.firstDayIndex})
+      ...(group.days && {days:[...group.days]})
     })).sort((a,b) => a.name.localeCompare(b.name) || a.quantity.localeCompare(b.quantity));
   }
   function generatedState(recipes,selections,previous,unitSystem = "metric") {
@@ -154,7 +150,7 @@ const ShoppingList = (() => {
     const items = generate([],state.selections,shoppingSystem(state),state.days);
     if(state.sortBy === "date") {
       // Keep same-day items alphabetical and put undated items last.
-      const priority = item => item.firstDayIndex ?? state.selections.length;
+      const priority = item => item.days?.[0].number ?? Infinity;
       items.sort((a,b) => priority(a) - priority(b));
     }
     return items.map(item => ({...item,checked:checks.get(item.id) === true}));
@@ -170,21 +166,40 @@ const ShoppingList = (() => {
   }
   function listText(state = getState(),showDays = false) {
     const text = displayItems(state).filter(item => !item.checked).map(item =>
-      `${item.name} — ${item.quantity}${showDays && item.days ? " · "+item.days : ""}`).join("\n");
+      `${item.name} — ${item.quantity}${showDays && item.days ? " · "+item.days.map(day => day.label).join(", ") : ""}`).join("\n");
     return Forms.displayText(text);
   }
   function sourceText(item) {
     return item.sources.map(source => `${source.title}: ${source.quantity}${source.note ? ` (${source.note})` : ""}`).join(" · ");
   }
-  function renderItems(items) {
-    return items.map((item,index) => `<li class="shopping-item">
-      <label class="shopping-item-label"><input type="checkbox" data-shopping-check="${index}" data-shopping-item-id="${escape(item.id)}" ${item.checked ? "checked" : ""}><span>
-        <strong>${Forms.escapeDisplayText(item.name)}</strong> <span class="shopping-item-quantity">${Forms.escapeDisplayText(item.quantity)}</span>
-        ${item.days ? `<small class="shopping-item-days">${escape(item.days)}</small>` : ""}
-        <small class="shopping-item-warning"${item.warning ? "" : " hidden"}>${Forms.escapeDisplayText(item.warning)}</small>
-        <small class="shopping-item-sources">${Forms.escapeDisplayText(sourceText(item))}</small>
-      </span></label>
-    </li>`).join("");
+  function renderDay(day,heading = false) {
+    const timing = day.number <= 3 ? "early" : day.number <= 5 ? "middle" : "late";
+    const label = heading ? `Day ${day.number} · ${day.label}` : day.label;
+    return `<time datetime="${escape(day.date)}" data-timing="${timing}">${escape(label)}</time>`;
+  }
+  function renderItem(item,index) {
+    return `<li class="shopping-item">
+      <label class="shopping-item-label">
+        <input type="checkbox" data-shopping-check="${index}" data-shopping-item-id="${escape(item.id)}" ${item.checked ? "checked" : ""}><span>
+          <strong>${Forms.escapeDisplayText(item.name)}</strong> <span class="shopping-item-quantity">${Forms.escapeDisplayText(item.quantity)}</span>
+          <small class="shopping-item-warning"${item.warning ? "" : " hidden"}>${Forms.escapeDisplayText(item.warning)}</small>
+          <small class="shopping-item-sources">${Forms.escapeDisplayText(sourceText(item))}</small>
+        </span>
+        ${item.days ? `<small class="shopping-item-days">${item.days.map(day => renderDay(day)).join(" ")}</small>` : ""}
+      </label>
+    </li>`;
+  }
+  function renderList(items,sortBy) {
+    if(sortBy !== "date") return `<ul class="shopping-items" role="list">${items.map(renderItem).join("")}</ul>`;
+    const groups = new Map();
+    items.forEach((item,index) => {
+      const firstDay = item.days?.[0];
+      if(!groups.has(firstDay)) groups.set(firstDay,[]);
+      groups.get(firstDay).push(renderItem(item,index));
+    });
+    return `<div class="shopping-items">${[...groups].map(([day,rows]) => `
+      <h3 class="shopping-day-heading">${day ? renderDay(day,true) : "Undated"}</h3>
+      <ul role="list">${rows.join("")}</ul>`).join("")}</div>`;
   }
   function progressText(items) {
     return `${items.filter(item => item.checked).length} of ${items.length} picked up`;
@@ -211,7 +226,7 @@ const ShoppingList = (() => {
             <label class="shopping-source-control"><input type="checkbox" id="shopping-show-recipes">Show relevant recipe</label>
             ${fixed ? '<label class="shopping-source-control"><input type="checkbox" id="shopping-show-days">Show days needed</label>' : ""}
           </div>
-          <ul class="shopping-items" role="list">${renderItems(items)}</ul>
+          ${renderList(items,state.sortBy)}
           ${items.length ? "" : `<p class="shopping-empty">${state.selections.length ? "No ingredients to shop for." : "Search for a recipe to start your list."}</p>`}
           <textarea class="input shopping-copy-fallback" id="shopping-copy-fallback" aria-label="Shopping list to copy" readonly hidden></textarea>
         </section>`;
@@ -267,7 +282,7 @@ const ShoppingList = (() => {
 
     function refreshAmounts() {
       const items = displayItems(getState());
-      if(checklist.children.length !== items.length) checklist.innerHTML = renderItems(items);
+      if(checklist.children.length !== items.length) checklist.innerHTML = items.map(renderItem).join("");
       else items.forEach((item,index) => {
         // A serving edit can commit when the user presses a checklist row.
         // Keep its elements in place so the click can finish.
@@ -402,7 +417,8 @@ const ShoppingList = (() => {
     const selections = meals.map(({recipe}) => snapshot(recipe,RecipeUnits.recipeServings(recipe)));
     const units = saved && ["metric","imperial"].includes(saved.unitSystem) ? shoppingSystem(saved) : defaultShoppingSystem();
     const sortBy = saved?.sortBy === "date" ? "date" : "name";
-    let state = {...generatedState([],selections,previous,units),days:meals.map(meal => meal.day),sortBy};
+    const days = meals.map(meal => ({number:meal.dayNumber,label:meal.day,date:meal.start}));
+    let state = {...generatedState([],selections,previous,units),days,sortBy};
     function write(next) {
       const items = next.items.filter(item => item.checked).map(({id,quantity,checked}) => ({id,quantity,checked}));
       localStorage.setItem(storageKey,JSON.stringify({items,unitSystem:next.unitSystem,defaultUnitSystem:next.defaultUnitSystem,sortBy:next.sortBy}));

@@ -49,7 +49,7 @@ const WeekPlanner = (() => {
       const recipe = byId.get(id);
       if(!recipe) return [];
       const date = dateAt(plan.start,index);
-      return [{recipe,day:weekday.format(date)+" "+dateLabel.format(date),
+      return [{recipe,dayNumber:index+1,day:weekday.format(date)+" "+dateLabel.format(date),
         start:localDate(date),end:localDate(dateAt(plan.start,index+1))}];
     });
   }
