@@ -24,6 +24,12 @@ function recipe(fields={}) {
   };
 }
 
+function promptExample(prompt) {
+  const match=/Example:\s*\n\x60{3}json\n([\s\S]*?)\n\x60{3}/.exec(prompt);
+  assert.ok(match,"Expected a fenced JSON recipe example");
+  return JSON.parse(match[1]);
+}
+
 function markdownClipboard(source, whitespace="&#x20;") {
   const lines=source.split("\n");
   return '"'+lines.map((line,index)=>
@@ -135,9 +141,8 @@ test("imports start unrated even when the JSON supplies a rating",()=>{
     }
   }
   const prompt=api.getPrompt();
-  assert.match(prompt,/Leave out recipe ratings and review counts/);
-  const example=/Example:\s*\n(\x60{3}json\n[\s\S]*?\n\x60{3})/.exec(prompt)[1];
-  assert.equal(Object.hasOwn(api.parse(example),"rating"),false);
+  assert.match(prompt,/Ignore .*ratings and reviews/);
+  assert.equal(Object.hasOwn(promptExample(prompt),"rating"),false);
 });
 
 test("import accepts explicit Spicy booleans and ignores Human flags",()=>{
@@ -151,16 +156,16 @@ test("import accepts explicit Spicy booleans and ignores Human flags",()=>{
   for(const spicy of ["true",1,null,{}]) {
     assert.throws(()=>parse(recipe({spicy})),/spicy must be a boolean when provided/);
   }
-  assert.match(api.getPrompt(),/spicy: optional boolean\. Set true if the source describes the dish as spicy/);
+  assert.match(api.getPrompt(),/spicy .*true for spicy, false for mild, omit if unclear/);
 });
 
 test("the prompt uses cuisine and imports accept both cuisine and the legacy origin key",()=>{
   const {api,parse}=importer();
   const prompt=api.getPrompt();
-  assert.match(prompt,/- cuisine: the full English name/);
-  const example=JSON.parse(/Example:\s*\n\x60{3}json\n([\s\S]*?)\n\x60{3}/.exec(prompt)[1]);
-  assert.equal(example.cuisine,"Italian");
-  assert.equal(parse(example).origin,"Italian");
+  assert.match(prompt,/- cuisine: full English country or region/);
+  const example=promptExample(prompt);
+  assert.equal(example.cuisine,"Japan");
+  assert.equal(parse(example).origin,"Japan");
   assert.equal(parse(recipe()).origin,"France");
   assert.equal(parse(recipe({cuisine:"US"})).origin,"United States");
   for(const cuisine of [null,7," "]) {
@@ -172,8 +177,8 @@ test("the prompt recommends existing cookbook cuisines and allows a new cuisine"
   const {api,parse}=importer();
   const prompt=api.getPrompt([{origin:"West African"},{origin:"US"},{origin:"Spain"},{origin:"USA"},{origin:"Unspecified"}]);
   assert.match(prompt,/Existing cookbook cuisines are "Spain", "United States", "West African"\./);
-  assert.match(prompt,/Reuse an existing name exactly when it fits\. If none fits, use a new cuisine name/);
-  assert.match(prompt,/Use "Unspecified" if the cuisine is unknown\./);
+  assert.match(prompt,/Reuse a match or add a new cuisine/);
+  assert.match(prompt,/"Unspecified" if unknown/);
   assert.equal(parse(recipe({cuisine:"Ethiopian"})).origin,"Ethiopian");
 });
 
@@ -257,10 +262,10 @@ test("import accepts whole pot counts without a cookbook limit",()=>{
 test("the import prompt explains categories and the parser accepts old category names",()=>{
   const {api,parse}=importer();
   const prompt=api.getPrompt();
-  assert.match(prompt,/Use "Main" for main courses/);
+  assert.match(prompt,/Main covers all main courses/);
   assert.doesNotMatch(prompt,/"Dinner"/);
   assert.equal(parse(recipe({category:"Dinner"})).category,"Main");
-  assert.match(prompt,/Use "Bread and Toppings" for bread recipes and standalone toppings or spreads intended for bread\./);
+  assert.match(prompt,/Bread and Toppings includes bread spreads/);
   assert.equal(parse(recipe({category:"Bread and Toppings"})).category,"Bread and Toppings");
   assert.equal(parse(recipe({category:"Bread"})).category,"Bread and Toppings");
   assert.equal(parse(recipe({category:"Drink"})).category,"Drinks");
@@ -273,22 +278,19 @@ test("the copied prompt and its example use the fixed recipe categories and meat
   assert.match(prompt,/- category: exactly one of "Main", "Starter", "Dessert", "Sauce", "Breakfast", "Bread and Toppings", "Drinks", "Uncategorized"\./);
   assert.match(prompt,/- meat_type: one of Poultry, Beef, Pork, Fish, Vegetarian, Vegan\./);
   assert.throws(()=>parse(recipe({meat_type:"Other"})),/meat_type must be one of/);
-  assert.match(prompt,/- pot_count: a nonnegative whole number/);
+  assert.match(prompt,/- pot_count: whole number of pots and pans, including 0/);
   assert.doesNotMatch(prompt,/maximum pot count/);
-  const example=JSON.parse(/Example:\s*\n\x60{3}json\n([\s\S]*?)\n\x60{3}/.exec(prompt)[1]);
-  assert.equal(example.category,"Main");
-  assert.equal(example.pot_count,2);
-  assert.equal(parse(example).title,"Pasta with Fried Onions");
-  assert.equal(example.ingredients.find(ingredient=>ingredient.name==="Olive oil").quantity,"1 tbsp");
+  const example=promptExample(prompt);
+  assert.equal(example.category,"Starter");
+  assert.equal(example.pot_count,1);
+  assert.equal(parse(example).title,example.title);
 });
 
 test("the prompt requests an easily copied JSON code block without encoded wrapping",()=>{
   const {api}=importer();
   const prompt=api.getPrompt();
-  assert.match(prompt,/exactly one fenced code block labeled json/);
-  assert.match(prompt,/code block[’']s Copy button/);
-  assert.match(prompt,/Do not wrap the object in quotation marks, serialize it as a JSON string, or add Markdown escaping or HTML entities/);
-  assert.doesNotMatch(prompt,/no Markdown fences/);
+  assert.match(prompt,/one valid JSON object in a fenced json code block/);
+  assert.match(prompt,/No string wrapping, Markdown escapes, HTML entities or commentary/);
   const example=/Example:\s*\n(\x60{3}json\n[\s\S]*?\n\x60{3})/.exec(prompt)[1];
   assert.doesNotThrow(()=>api.parse(example));
 });
@@ -296,10 +298,10 @@ test("the prompt requests an easily copied JSON code block without encoded wrapp
 test("the prompt requires explicit ingredient IDs and an estimated serving count when needed",()=>{
   const {api,parse}=importer();
   const prompt=api.getPrompt();
-  assert.match(prompt,/- servings: required positive whole number.*stated serving count.*range.*midpoint.*yield.*estimate from the ingredient amounts/i);
-  assert.match(prompt,/Give every ingredient row an explicit id/i);
-  assert.match(prompt,/ingredient_ids[^\n]*verbatim|verbatim[^\n]*ingredient_ids/i);
-  const example=JSON.parse(/Example:\s*\n\x60{3}json\n([\s\S]*?)\n\x60{3}/.exec(prompt)[1]);
+  assert.match(prompt,/- servings: positive integer.*stated count.*range midpoint rounded up.*yield.*estimate from amounts/i);
+  assert.match(prompt,/ingredients, steps and components unique lowercase ASCII IDs/);
+  assert.match(prompt,/Reference IDs exactly/);
+  const example=promptExample(prompt);
   const ids=new Set(example.ingredients.map(ingredient=>ingredient.id));
   assert.equal(ids.size,example.ingredients.length);
   for(const id of ids) assert.match(id,/^[a-z0-9]+(?:-[a-z0-9]+)*$/);
@@ -317,79 +319,52 @@ test("imports require a positive whole number of servings",()=>{
 
 test("the prompt limits ingredients and instructions to the supplied recipe",()=>{
   const prompt=importer().api.getPrompt();
-  assert.match(prompt,/every ingredient explicitly named in the recipe's ingredient list or method/);
-  assert.match(prompt,/Never add, infer, substitute, or replace ingredients on your own/);
-  assert.match(prompt,/Salt, pepper, oil, water, garnishes, and sides are included only when the recipe explicitly calls for them as ingredients/);
-  assert.match(prompt,/Always translate the recipe into English and use generic ingredient names/);
-  assert.match(prompt,/mixed-language sources[^\n]*section titles, prep notes, advanced prep notes, step instructions, and prepared-component names in English/);
-  assert.match(prompt,/Keep generic culinary terms already established in English/);
-  assert.match(prompt,/generic English ingredient name everywhere the ingredient appears, including ingredients mentioned only in the method/);
-  assert.match(prompt,/Remove manufacturer names, retailer names, brands, and product lines from every ingredient reference[^\n]*steps, tags, and IDs/);
-  assert.match(prompt,/"Chicken breast" for "WIESENHOF Hähnchenbrust" and "Sear the chicken breast\." for "WIESENHOF-Hähnchenbrust anbraten\."/);
-  assert.match(prompt,/If the source names only a brand, use its generic ingredient name when the product is clear\. Ask me to clarify an ambiguous product/);
-  assert.match(prompt,/Preserve the ingredient's exact identity, including significant qualifiers/);
-  assert.match(prompt,/Ignore suggested substitutions, variations, serving suggestions/);
-  assert.match(prompt,/Never copy example ingredients, amounts, or instructions/);
-  assert.match(prompt,/Keep the ingredient rows in source order/);
-  assert.match(prompt,/Preserve the source's sequence and dependencies, even when stage labels alternate or repeat/);
-  assert.match(prompt,/check every ingredient row, prep note, and step against the source/);
-  assert.match(prompt,/Reread the complete recipe for untranslated text and verify that every ingredient reference uses a generic English name/);
+  assert.match(prompt,/only the supplied recipe or linked recipe card and my explicit changes/);
+  assert.match(prompt,/all and only ingredients in the list or method, in order/);
+  assert.match(prompt,/Never assume staples/);
+  assert.match(prompt,/Preserve cuts, qualifiers, alternatives and optionality/);
+  assert.match(prompt,/generic English names everywhere.*Remove brands.*tags and IDs/);
+  assert.match(prompt,/example's structure only/);
+  assert.match(prompt,/Preserve order and dependencies even if stages repeat/);
 });
 
-test("the prompt distinguishes solid mass from liquid volume and prioritizes source metric amounts",()=>{
+test("the prompt distinguishes solid mass from liquid volume and keeps cup references",()=>{
   const prompt=importer().api.getPrompt();
-  assert.match(prompt,/measured solids in g or kg.*liquids in mL or L/);
-  assert.match(prompt,/Prefer metric weights or volumes supplied by the source recipe for larger measurements/);
-  assert.match(prompt,/ingredient-specific weight equivalent or density/);
-  assert.match(prompt,/1 cup of plain\/all-purpose flour is approximately 120 g.*US cup with a matching reference/);
-  assert.match(prompt,/1 cup of stock is approximately 237 mL/);
-  assert.match(prompt,/Never use water's density to convert flour/);
-  assert.match(prompt,/US customary cup is about 237 mL.*250 mL for a standard metric cup/);
-  assert.match(prompt,/Do not assume a convention from the dish's cuisine/);
-  assert.match(prompt,/Every ingredient measured in cups must have a metric amount in quantity and its cup measure in prep/);
-  assert.match(prompt,/Look for the recipe card's metric toggle or printed metric equivalent first/);
-  assert.match(prompt,/quantity "237 mL" and prep "Source measure for the original batch: 1 US cup\."/);
-  assert.match(prompt,/Do not repeat this fixed reference amount in prep instructions or cooking steps/);
-  assert.match(prompt,/If a cup conversion cannot be verified, ask me.*Wait for the answer before returning JSON\. Never put a cup-only amount in quantity/);
-  assert.match(prompt,/Keep quantities consistent in prep notes, advanced prep notes, and step instructions.*including preserved tsp and tbsp/);
-  assert.match(prompt,/When a step uses the full listed amount, refer to the ingredient by name and link its ID/);
-  assert.match(prompt,/preserve the split using a fraction of the total.*Reconcile those portions with the listed total/);
+  assert.match(prompt,/prefer source metric values.*solids in g or kg and liquids in mL or L/);
+  assert.match(prompt,/cups .*metric quantity AND original measure appended to prep/);
+  assert.match(prompt,/Source measure for the original batch: 1 US cup/);
+  assert.match(prompt,/US ≈237 mL, metric 250 mL.*Never infer from cuisine/);
+  assert.match(prompt,/weight reference matching ingredient, form and cup size.*Ask and wait if unverifiable/);
+  assert.match(prompt,/For splits give fractions or portions matching the total/);
 });
 
-test("the prompt preserves practical spoon measures for solids and liquids",()=>{
-  const prompt=importer().api.getPrompt();
-  assert.match(prompt,/Preserve source teaspoon and tablespoon amounts as tsp and tbsp for both solids and liquids/);
-  assert.match(prompt,/keep "1\/2 tsp black pepper" and "1 tbsp olive oil" rather than replacing them with grams or mL/);
-  assert.match(prompt,/"1 heaped tsp" or "1 Australian tbsp" when the source specifies a 20 mL tablespoon/);
-  assert.match(prompt,/Do not invent spoon equivalents when the source supplies only a weight or metric volume/);
-});
-
-test("the prompt keeps counts, metric package sizes and practical spoon measures",()=>{
+test("source spoons take priority over metric equivalents throughout the prompt and example",()=>{
   const {api,parse}=importer();
   const prompt=api.getPrompt();
-  assert.match(prompt,/Preserve useful counts such as eggs, onions, cloves, cans, and pinches/);
-  assert.match(prompt,/keep "to taste"/);
-  assert.match(prompt,/"1 can \(400 g\)" or "1 bottle \(500 mL\)"/);
-  assert.match(prompt,/For half of a 20 g pack, write "1\/2 pack \(20 g\)".*or "10 g"/);
-  assert.match(prompt,/For an upper limit, use a number first, such as "120 mL \(maximum\)"/);
-  assert.match(prompt,/Keep genuine source ranges with one unit.*Do not put two equivalents such as "1 cup \(250 mL\)" in quantity/);
-  assert.match(prompt,/For "juice of 1\/2 lemon", use name "Lemon", quantity "1\/2"/);
-  const example=JSON.parse(/Example:\s*\n\x60{3}json\n([\s\S]*?)\n\x60{3}/.exec(prompt)[1]);
-  assert.doesNotThrow(()=>parse(example));
-  assert.equal(example.ingredients.find(ingredient=>ingredient.name==="Onion").quantity,"1");
-  assert.equal(example.ingredients.find(ingredient=>ingredient.name==="Olive oil").quantity,"1 tbsp");
-  for(const ingredient of example.ingredients) assert.doesNotMatch(ingredient.quantity,/\b(?:cups?|oz|lb)\b/i);
+  const rule=prompt.slice(0,prompt.indexOf("prefer source metric values"));
+  assert.match(rule,/teaspoons as tsp and tablespoons as tbsp for solids and liquids/);
+  assert.match(rule,/Never convert them to grams, mL or other units, even if a metric equivalent is given/);
+  assert.match(rule,/fractions, ranges and qualifiers .*in quantities, notes and steps/);
+  assert.match(rule,/Never infer spoons from metric amounts/);
+  assert.match(prompt,/Except for spoons and counts, prefer source metric values/);
+  const result=parse(promptExample(prompt));
+  assert.equal(result.ingredients.find(item=>item.name==="Toasted sesame seeds").quantity,"2 tbsp");
+  assert.equal(result.ingredients.find(item=>item.name==="Salt").quantity,"1/2 tsp");
+});
+
+test("the prompt keeps counts, ranges and metric package sizes",()=>{
+  const prompt=importer().api.getPrompt();
+  assert.match(prompt,/One amount per quantity.*"2–3 g".*"120 mL \(maximum\)"/);
+  assert.match(prompt,/counts, pinches, known pack sizes.*"1\/2 pack \(20 g\)".*"to taste"/);
+  assert.equal(promptExample(prompt).ingredients.find(item=>item.name==="Sweet potatoes").quantity,"2");
 });
 
 test("the prompt models reusable components without adding them to the ingredient list",()=>{
   const {api,parse}=importer();
-  const prompt=api.getPrompt();
-  assert.match(prompt,/produces\.id to prepared_ids, an array of strings even for one component/i);
-  assert.match(prompt,/Do not repeat the component's ingredients unless the step adds more of them separately/);
-  const example=JSON.parse(/Example:\s*\n\x60{3}json\n([\s\S]*?)\n\x60{3}/.exec(prompt)[1]);
+  const example=promptExample(api.getPrompt());
   const result=parse(example);
   const maker=result.steps.find(step=>step.produces);
-  assert.deepEqual(Array.from(maker.ingredient_ids),["olive-oil","onion"]);
+  assert.deepEqual(Array.from(maker.ingredient_ids),["seeds","salt"]);
   assert.equal(result.ingredients.some(ingredient=>ingredient.id===maker.produces.id),false);
   const consumers=result.steps.filter(step=>step.prepared_ids?.includes(maker.produces.id));
   assert.equal(consumers.length,1);
@@ -594,67 +569,45 @@ test("schema 5 imports keep advance waits separate from the reviewed elapsed tim
 test("the schema 5 prompt describes sections, ingredient tags, Celsius and natural timing",()=>{
   const {api,parse}=importer();
   const prompt=api.getPrompt();
-  assert.match(prompt,/- advance_prep: a boolean/);
-  assert.match(prompt,/- advance_prep_note: optional string/);
+  assert.match(prompt,/advance_prep true only for separate make-ahead waits/);
+  assert.match(prompt,/timing "advance-wait", timer 0.*action and advance_prep_note.*Never invent waits/);
   assert.doesNotMatch(prompt,/cook_time_excludes_advance_wait/);
-  assert.match(prompt,/A section title alone does not imply advanced prep/);
-  assert.match(prompt,/separate amounts in different sections[^\n]*unique[^\n]*IDs/i);
-  assert.match(prompt,/Automatically add a tags array of useful alternate names for each ingredient/);
-  assert.match(prompt,/\["chicken"\] for "Chicken thighs" or \["sugar", "superfine sugar"\] for "Caster sugar"/);
-  assert.match(prompt,/Each tag refers to the existing ingredient\. Preserve the full ingredient name and use its ID in ingredient_ids/);
-  assert.match(prompt,/The stage label describes the individual step/);
-  assert.match(prompt,/checklist of only ingredients with nonblank prep notes/);
-  assert.match(prompt,/Do not invent a waiting time/);
-  assert.match(prompt,/Use 30 for a 30-second whisk and 300 for a 5-minute simmer/);
-  assert.match(prompt,/Include any heat level, oven temperature, or appliance power from the recipe in action/);
-  assert.match(prompt,/total elapsed minutes as a positive integer.*Use 90 for 1 hour 30 minutes/);
-  assert.match(prompt,/cook_time: .*Count hands-on advanced prep.*Exclude passive advanced prep waits, including marinating and overnight refrigeration/);
-  assert.match(prompt,/Write all temperatures in °C in step instructions, ingredient prep and advanced prep notes/);
-  assert.match(prompt,/Convert Fahrenheit using \(°F − 32\) × 5 ÷ 9/);
-  assert.match(prompt,/with fan always 20°C below conventional/);
-  assert.match(prompt,/Convert to Celsius first, round the conventional setting to the nearest 10°C, and subtract 20°C for fan/);
-  assert.match(prompt,/If the source gives only a fan setting, convert it to Celsius, round it to the nearest 10°C, and add 20°C for conventional/);
-  assert.match(prompt,/350°F conventional becomes "180°C conventional or 160°C fan"/);
-  assert.match(prompt,/Keep concrete times and ranges in natural text even when the step has a timer/);
-  assert.match(prompt,/Give each frying, baking, roasting, simmering, or other cooking step a countdown/);
-  assert.match(prompt,/"Roast for 15–18 minutes until crisp", set duration_seconds to 900/);
-  assert.match(prompt,/For 24 hours of marinating plus 2 hours of cooking, cook_time is 120/);
-  assert.match(prompt,/For a required 3-day wait plus 30 minutes of prep and cooking, cook_time is 30/);
-  assert.match(prompt,/Keep the required wait in the action and advance_prep_note/);
-  assert.match(prompt,/one cook doing one focused task alongside a single hands-off wait/);
-  assert.match(prompt,/at least 2 minutes to switch back/);
-  assert.match(prompt,/twice the usual prep time/);
-  assert.match(prompt,/independent bake, soak or covered rice simmer/);
-  assert.match(prompt,/Never treat frying.*as hands-off/);
-  assert.match(prompt,/untimed return action immediately after the wait/);
-  assert.match(prompt,/ask me for an elapsed-time estimate before returning JSON/);
-  const sample=JSON.parse(/Example:\s*\n\x60{3}json\n([\s\S]*?)\n\x60{3}/.exec(prompt)[1]);
+  assert.match(prompt,/separate rows and IDs for amounts in different sections/);
+  assert.match(prompt,/tags for useful aliases and short names/);
+  assert.match(prompt,/prep goes on the initial checklist/);
+  assert.match(prompt,/heat, power, times, ranges and doneness cues in action/);
+  assert.match(prompt,/cook_time: elapsed minutes rounded up.*hands-on advance prep.*Count overlap once.*Exclude passive advance waits.*Ask if unknown/);
+  assert.match(prompt,/°C throughout.*\(°F − 32\) × 5\/9/);
+  assert.match(prompt,/conventional .*nearest 10°C then subtract 20°C for fan/);
+  assert.match(prompt,/fan only, round to nearest 10°C then add 20°C/);
+  assert.match(prompt,/first turn, stir or check \(lower range bound\)/);
+  assert.match(prompt,/one independent hands-on task.*double chopping time.*at least 2 minutes to switch back/);
+  assert.match(prompt,/immediate untimed return\/check.*Frying.*need attention/);
+  const sample=promptExample(prompt);
   assert.equal(sample.schema_version,5);
   assert.equal(sample.advance_prep,false);
-  assert.ok(sample.ingredients.every(item=>item.section));
-  assert.deepEqual(sample.ingredients.find(item=>item.name==="Dried spaghetti").tags,["pasta","spaghetti"]);
-  assert.ok(sample.steps.some(step=>step.action.includes("spaghetti")&&step.ingredient_ids.includes("dried-spaghetti")));
-  assert.ok(sample.steps.every(item=>item.section));
-  assert.deepEqual(sample.steps.slice(0,3).map(step=>[step.section,step.stage]),[
-    ["Cooking","prep"],["Cooking","cook"],["Cooking","cook"]
-  ]);
+  const seeds=sample.ingredients.find(item=>item.id==="seeds");
+  assert.deepEqual(seeds.tags,["sesame seeds"]);
+  assert.ok(sample.steps.some(step=>step.section===seeds.section&&step.action.includes(seeds.tags[0])&&step.ingredient_ids.includes(seeds.id)));
+  assert.match(sample.steps[0].action,/200°C conventional or 180°C fan/);
+  assert.deepEqual(sample.steps.map(step=>step.stage).filter(Boolean),["prep","cook","finish"]);
   assert.ok(sample.steps.every(item=>!Object.hasOwn(item,"duration")&&!Object.hasOwn(item,"heat")));
   assert.deepEqual(JSON.parse(JSON.stringify(parse(sample).steps)),sample.steps);
 });
 
 test("the example joins the Meanwhile task to the main recipe and rejects a conflicting link",()=>{
   const {api,parse}=importer();
-  const sample=JSON.parse(/Example:\s*\n\x60{3}json\n([\s\S]*?)\n\x60{3}/.exec(api.getPrompt())[1]);
+  const sample=promptExample(api.getPrompt());
   const {steps}=sample;
-  const host=steps.find(step=>step.id==="boil-pasta");
-  const side=steps.find(step=>step.id==="fry-onions");
+  const host=steps.find(step=>step.id==="bake");
+  const side=steps.find(step=>step.id==="grind");
   assert.equal(host.timing,"hands-off");
-  assert.equal(host.duration_seconds,600);
-  assert.equal(side.duration_seconds,120);
-  assert.deepEqual(side.meanwhile,{step_id:host.id,minimum_seconds:300});
-  assert.deepEqual(side.after,["start-pasta"]);
-  assert.ok(steps.findIndex(step=>step.id==="drain-pasta")<steps.indexOf(side));
-  assert.deepEqual(steps.at(-1).after,["drain-pasta",side.id]);
+  assert.equal(host.duration_seconds,2700);
+  assert.equal(side.duration_seconds,30);
+  assert.deepEqual(side.meanwhile,{step_id:host.id,minimum_seconds:240});
+  assert.deepEqual(side.after,["heat"]);
+  assert.ok(steps.findIndex(step=>step.id==="check")<steps.indexOf(side));
+  assert.deepEqual(steps.at(-1).after,["check",side.id]);
   assert.throws(()=>parse({...sample,schema_version:4}),/Use "schema_version": 5/);
   assert.throws(()=>parse({...sample,steps:steps.map(step=>step===side?{...side,after:[host.id]}:step)}),/depends on the hands-off wait finishing/);
 });

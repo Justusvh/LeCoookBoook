@@ -102,6 +102,22 @@ test("copying the prompt refreshes its preview and clipboard text with current c
   assert.equal(copied,nodes["recipe-prompt"].textContent);
 });
 
+test("copy keeps the whole prompt under 8000 characters even with many cuisine suggestions",async()=>{
+  const recipes=Array.from({length:300},(_,i)=>({origin:"Region "+i}));
+  let copied="";
+  const {api,nodes}=importer({
+    getRecipes:()=>recipes,
+    writeText:async text=>{copied=text;}
+  });
+  await nodes["copy-recipe-prompt"].fire("click");
+  assert.ok(copied.length<8000,"Copied "+copied.length+" characters");
+  assert.equal(copied,nodes["recipe-prompt"].textContent);
+  assert.match(copied,/Existing cookbook cuisines are "Region \d+"(?:, "Region \d+")*\.\n/);
+  assert.match(copied,/Never convert them to grams/);
+  const example=/\x60{3}json\n([\s\S]*?)\n\x60{3}/.exec(copied)[1];
+  assert.doesNotThrow(()=>api.parse(example));
+});
+
 test("import submits interleaved steps and second-resolution timers from schema version 4",async()=>{
   const {form,json,saves}=importer();
   const data=recipe();
