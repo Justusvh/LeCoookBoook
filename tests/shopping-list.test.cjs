@@ -687,3 +687,26 @@ test("each account plan has its own checkmarks, units, sort and recipe and date 
   assert.match(separate.html,/0 of 1 picked up/);
   assert.equal(separate.querySelector("#shopping-show-days").checked,false);
 });
+
+test("coooking from the main shopping list uses the selected servings without changing shopping checks",()=>{
+  const page=shoppingPage();
+  const storage=new Map();
+  const list=shopping({storage,document:{getElementById:()=>page}});
+  const dishes=[recipe("rice",[["Rice","200 g"]]),recipe("soup",[["Tomato","100 g"]]),recipe("pie",[["Flour","80 g"]])];
+  dishes.forEach((dish,i)=>list.setRecipe(dish,i+2));
+  const html=list.render(dishes);
+  assert.match(html,/data-cook-selection="rice"/);
+  assert.match(html,/id="shopping-cook" disabled/);
+  const choices=dishes.map(({id})=>({dataset:{cookSelection:id},checked:false,addEventListener(type,fn){this[type]=fn;}}));
+  page.querySelectorAll=selector=>selector==="[data-cook-selection]"?choices:[];
+  let selected;
+  const before=storage.get(KEY);
+  list.bind(dishes,{onCook:items=>selected=items});
+  choices[0].checked=choices[2].checked=true;
+  choices[2].change();
+  const button=page.querySelector("#shopping-cook");
+  assert.equal(button.disabled,false);
+  button.click();
+  assert.deepEqual(Array.from(selected,item=>[item.id,item.servings]),[["rice",2],["pie",4]]);
+  assert.equal(storage.get(KEY),before);
+});

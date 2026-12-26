@@ -1369,3 +1369,94 @@ body:has(.cooking-overlay) .help-dialog button:focus-visible { outline:none; }
 .install-steps { margin:0 0 20px; padding-inline-start:24px; }
 .install-steps li + li { margin-top:8px; }
 .install-actions { display:flex; justify-content:flex-end; }
+
+/* Coook together */
+.meal-bar,.dish-tabs,.meal-line,.meal-portions,.meal-portions label,.meal-filter,.shopping-cook-choice,.meal-reminder {
+  display:flex; align-items:center; gap:8px;
+}
+.meal-bar {
+  flex:none; justify-content:center; padding:5px max(8px,calc((100% - 980px)/2));
+  border-bottom:1px solid var(--border); background:var(--surface);
+}
+.meal-bar .button { padding-inline:12px; font-size:14px; white-space:nowrap; }
+.dish-tabs { min-width:0; overflow-x:auto; gap:6px; flex:auto; overscroll-behavior-inline:contain; }
+.dish-tab {
+  flex:1 0 124px; min-width:0; text-align:center; line-height:1.35; font-size:14px; font-weight:700;
+  padding:6px 8px; border:1px solid var(--border); border-radius:10px; background:var(--surface); color:var(--text-primary);
+}
+.dish-tab > span,.dish-tab small { display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.dish-tab small { color:var(--text-secondary); font-size:12px; font-weight:600; font-variant-numeric:tabular-nums; }
+.meal-bar [aria-pressed=true] {
+  border-color:var(--primary); background:color-mix(in srgb,var(--primary) 10%,var(--surface));
+  box-shadow:inset 0 -3px var(--primary);
+}
+.meal-dish-name { color:var(--text-secondary); font-weight:700; font-size:15px; overflow-wrap:anywhere; margin:0 0 8px; }
+.cooking-overlay .meal-bar button:focus-visible,.cooking-overlay .meal-picker button:focus-visible,
+.cooking-overlay .meal-overview button:focus-visible,.cooking-overlay .meal-timer:focus-visible { outline:2px solid var(--text-primary); outline-offset:-3px; }
+.meal-line { justify-content:space-between; }
+.meal-picker[open] { display:flex; flex-direction:column; width:min(520px,calc(100% - 24px)); }
+.meal-picker .meal-line { margin-bottom:12px; }
+.meal-picker h2 { margin:0; }
+.meal-picker .input { flex:none; }
+.meal-filter,.shopping-cook-choice { min-height:44px; cursor:pointer; }
+.meal-filter input,.meal-source input,.shopping-cook-choice input { flex:none; width:20px; height:20px; accent-color:var(--text-green); }
+#meal-results { overflow:auto; overscroll-behavior:contain; }
+.meal-match {
+  width:100%; display:grid; grid-template-columns:auto minmax(0,1fr) auto; gap:12px; align-items:center;
+  text-align:left; color:inherit; font-weight:700; padding:12px 6px; overflow-wrap:anywhere;
+  border:0; border-top:1px solid var(--border); background:var(--surface);
+}
+.meal-match:hover,.meal-source:hover { background:var(--surface-raised); }
+.meal-match span:first-child,.meal-match span:last-child { font-size:22px; }
+.meal-match small,.meal-source small { color:var(--text-secondary); display:block; font-size:14px; font-weight:500; }
+.meal-warning,.meal-match .meal-warning,.meal-source .meal-warning { color:var(--text-orange); font-weight:650; }
+#cook-restore-sound { flex:none; background:var(--surface); color:var(--text-orange); }
+#cook-storage-warning { text-align:center; background:var(--surface); margin:0; }
+.meal-overview .step-card { overflow-wrap:anywhere; }
+.meal-overview h2 { font-size:24px; margin-bottom:12px; }
+.meal-overview p { color:var(--text-secondary); font-size:14px; margin:12px 0; }
+.meal-dish { display:grid; grid-template-columns:minmax(0,1fr) auto auto; align-items:center; gap:6px; padding:8px 0; border-top:1px solid var(--border); }
+.meal-dish .meal-warning { grid-column:1/-1; }
+.meal-dish .icon-button { color:var(--text-red); }
+.meal-portions { flex-wrap:wrap; font-size:14px; }
+.meal-portions .input { width:82px; min-height:44px; padding:6px; }
+.meal-portions .button { padding-inline:8px; }
+#meal-items { list-style:none; padding:0; margin:0; }
+#meal-items li { border-top:1px solid var(--border); padding-top:12px; margin-top:8px; }
+#meal-items .meal-line { flex-wrap:wrap; }
+.meal-total { color:var(--text-green); }
+.meal-source { display:flex; align-items:center; gap:10px; min-height:48px; padding:6px 0; cursor:pointer; font-size:14px; }
+.meal-source > span { flex:1; }
+.meal-source strong { max-width:42%; text-align:right; }
+.meal-source input:checked + span { text-decoration:line-through; color:var(--text-secondary); }
+.cook-timers .meal-timer { grid-column:1/-1; width:min(100%,760px); margin:auto; justify-content:space-between; padding:4px 10px; font-size:14px; }
+.cook-timers .cook-due { order:-2; overflow-wrap:anywhere; }
+.meal-timer .cook-timer-name { text-align:left; }
+.meal-timer.is-due { border-color:var(--primary); }
+.dish-tab .is-due,.meal-timer.is-due .cook-timer-value { color:var(--text-red); }
+.meal-reminder { flex-wrap:wrap; justify-content:center; gap:6px 12px; padding:10px 16px; background:var(--surface); border-bottom:1px solid var(--border); }
+.meal-reminder strong { overflow-wrap:anywhere; }
+.meal-reminder small { flex:1 1 100%; text-align:center; color:var(--text-secondary); }
+.meal-reminder .button { font-size:14px; padding-inline:12px; }
+.shopping-cook-choice { flex:1 1 100%; overflow-wrap:anywhere; }
+#shopping-cook { margin-top:12px; width:100%; color:#1C1917; padding:8px; }
+#shopping-cook:disabled { opacity:.55; cursor:default; }
+@media(max-width:680px) {
+  .meal-bar:has(.dish-tabs) .meal-tool-label { display:none; }
+  .meal-bar:has(.dish-tabs) .button { font-size:21px; padding:0; }
+  .meal-bar { gap:4px; padding-inline:4px; }
+  .dish-tabs { gap:4px; }
+  .dish-tab { flex-basis:clamp(78px,22vw,115px); font-size:13px; padding:6px 3px; }
+  .dish-tab > span > span { display:none; }
+  .meal-dish { grid-template-columns:minmax(0,1fr) auto; }
+  .meal-dish strong { grid-column:1/-1; }
+  .meal-overview .step-card { padding:14px; }
+  .meal-overview { padding:10px; }
+  .cook-timers:has(.meal-timer) { padding:4px 8px; gap:4px; max-height:26dvh; }
+}
+@media(max-height:650px) {
+  .cooking-overlay { overflow-y:auto; }
+  .cooking-overlay .cooking-body,.cooking-overlay .cook-finish-body { min-height:160px; }
+  .cooking-overlay .cook-timers { max-height:25dvh; }
+}
+@media print { .meal-reminder { display:none; } }

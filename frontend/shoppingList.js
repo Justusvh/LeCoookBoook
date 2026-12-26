@@ -99,13 +99,21 @@ const ShoppingList = (() => {
     return RecipeUnits.ingredientAmount(quantity,name,info.unit);
   }
   function generate(recipes,selections,unitSystem = "metric",days = []) {
-    const plan = currentPlan(recipes,selections);
+    return aggregate(currentPlan(recipes,selections),unitSystem,days,false);
+  }
+  function cookingIngredients(dishes) {
+    // Use the original rows so each checkbox still addresses the recipe's prep item.
+    const plan=dishes.map(({recipe,servings})=>({...recipe,baseServings:recipe.servings,servings}));
+    return aggregate(plan,defaultShoppingSystem(),[],true);
+  }
+  function aggregate(plan,unitSystem,days,cooking) {
     const groups = new Map();
     for(const [index,recipe] of plan.entries()) {
       const scale = recipe.baseServings ? recipe.servings / recipe.baseServings : 1;
       for(const [ingredientIndex,ingredient] of recipe.ingredients.entries()) {
+        if(!ingredient?.name) continue;
         const info = Inventory.ingredientInfo(ingredient.name);
-        if(plainWaterId.test(info.id)) continue;
+        if(!cooking && plainWaterId.test(info.id)) continue;
         const parsed = measure(ingredient.quantity,ingredient.name);
         const quantity = String(RecipeUnits.formatShoppingQuantity(ingredient.quantity,unitSystem,scale,ingredient) ?? "").trim();
         const originalQuantity = String(RecipeUnits.formatShoppingQuantity(ingredient.quantity,"original",scale) ?? "").trim();
@@ -121,7 +129,7 @@ const ShoppingList = (() => {
           group.amount += parsed.amount * scale;
           group.sourceUnits.push(parsed.unit);
         }
-        group.sources.push({title:recipe.title,quantity:quantity || "As needed",note});
+        group.sources.push({title:recipe.title,quantity:quantity || "As needed",note,...(cooking?{dishIndex:index,ingredientIndex}:{})});
         if(note) group.warning = "Check recipe amounts";
       }
     }
@@ -288,16 +296,17 @@ const ShoppingList = (() => {
           <p class="shopping-search-status" id="shopping-search-status" role="status"></p>
           <ul class="shopping-search-results" id="shopping-search-results" aria-label="Recipe search results" role="list" hidden></ul>
           ${plan.length ? `<ul class="shopping-selected" aria-label="Selected recipes" role="list">${plan.map(recipe => `<li class="shopping-recipe">
-            <strong>${Forms.escapeDisplayText(recipe.title)}</strong>
+            <label class="shopping-cook-choice"><input type="checkbox" data-cook-selection="${escape(recipe.id)}" ${recipes.some(item=>item.id===recipe.id)?"":"disabled"}><strong>${Forms.escapeDisplayText(recipe.title)}</strong></label>
             ${recipe.baseServings ? `<label class="shopping-recipe-controls">Servings<input class="input" data-shopping-servings="${escape(recipe.id)}" aria-label="Servings for ${Forms.escapeDisplayText(recipe.title)}" type="number" min="1" max="1000000" step="1" value="${recipe.servings}" required></label>` : `<small class="shopping-recipe-controls">Original amounts</small>`}
             <button type="button" class="button button-ghost shopping-recipe-action" data-shopping-remove="${escape(recipe.id)}" aria-label="Remove ${Forms.escapeDisplayText(recipe.title)}">Remove</button>
           </li>`).join("")}</ul>` : ""}
+          ${plan.length?'<button type="button" class="button button-primary" id="shopping-cook" disabled>Coook selected dishes</button>':""}
         </section>
         ${renderChecklist(state,"Your list",syncError)}
       </div>
     </main>`;
   }
-  function bind(recipes = [],{toast = () => {},onChange = () => {}} = {}) {
+  function bind(recipes = [],{toast = () => {},onChange = () => {},onCook} = {},checkedDishes = new Set()) {
     const page = document.getElementById("shopping-page");
     if(!page) return;
     const search = page.querySelector("#shopping-search");
@@ -342,11 +351,31 @@ const ShoppingList = (() => {
       onChange();
     }
 
+    const cookButton=page.querySelector("#shopping-cook");
+    const choices=[...page.querySelectorAll("[data-cook-selection]")];
+    const chosen=()=>new Set(choices.filter(input=>input.checked).map(input=>input.dataset.cookSelection));
+    function updateCookButton() {
+      if(!cookButton) return;
+      const count=chosen().size;
+      cookButton.disabled=!count;
+      cookButton.textContent=count?`Coook selected dishes (${count})`:"Coook selected dishes";
+    }
+    for(const input of choices) {
+      input.checked=!input.disabled&&checkedDishes.has(input.dataset.cookSelection);
+      input.addEventListener("change",updateCookButton);
+    }
+    cookButton?.addEventListener("click",()=>{
+      const ids=chosen();
+      const selected=getState().selections.filter(item=>ids.has(item.id));
+      if(selected.length) onCook(selected);
+    });
+    updateCookButton();
     function redraw(focus) {
+      const current=chosen();
       const query = search.value;
       page.outerHTML = render(recipes);
       document.getElementById("shopping-search").value = query;
-      bind(recipes,{toast,onChange});
+      bind(recipes,{toast,onChange,onCook},current);
       if(focus) document.querySelector(focus)?.focus();
       onChange();
     }
@@ -518,5 +547,5 @@ const ShoppingList = (() => {
     }
     redraw();
   }
-  return {render,bind,showPlanList,removePlanList,setAccount,loadAccount,setGuestCollection,setGuestRecipes,setRecipe,hasRecipe,setUnitSystem,resetUnitsToDefault,getState,generate,listText};
+  return {render,bind,showPlanList,removePlanList,setAccount,loadAccount,setGuestCollection,setGuestRecipes,setRecipe,hasRecipe,setUnitSystem,resetUnitsToDefault,getState,generate,cookingIngredients,listText};
 })();

@@ -7,7 +7,7 @@ const projectRoot = resolve(__dirname, "..");
 const configFile = "frontend/config.js";
 const publicFiles = [
   "index.html", "privacy.html", "manifest.webmanifest", "version.js",
-  "frontend/app.js", "frontend/appInstall.js", configFile, "frontend/cookMode.js",
+  "frontend/app.js", "frontend/appInstall.js", configFile, "frontend/cookMode.js", "frontend/cookSession.js", "frontend/cookMealView.js",
   "frontend/cookbookConnection.js", "frontend/cookbookSettings.js", "frontend/devRefresh.js",
   "frontend/emojiPicker.js", "frontend/forms.js", "frontend/inventory.js",
   "frontend/recipeImport.js", "frontend/recipePhotos.js", "frontend/recipeSchedule.js", "frontend/recipeService.js", "frontend/recipeUnits.js",

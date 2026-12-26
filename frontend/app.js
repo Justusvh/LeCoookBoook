@@ -99,8 +99,9 @@ const App = (() => {
       stLuciaStatus="available";
       stLuciaSnapshot=signature;
       if(managedAuthorization) retryAccountPreferences();
-      if(document.getElementById("cooking-overlay")&&recipes.some(recipe=>appHash(`#/cook/${encodeURIComponent(recipe.id)}`)===location.hash)) return;
+      if(document.getElementById("cooking-overlay")) return;
     } catch {
+      if(document.getElementById("cooking-overlay")) return;
       stLuciaStatus="error";
       stLuciaSnapshot=null;
       recipes=[];
@@ -374,6 +375,22 @@ const App = (() => {
     if(origin===appHash("#/planning")) return origin;
     return recipeTab(origin===true?"#/":origin??null)?.hash;
   }
+  function pendingCooking() {
+    const saved=CookSession.read(planningCollection());
+    if(!saved) return null;
+    if(stLuciaMode&&saved.dishes.some(dish=>!recipes.some(r=>r.id===dish.recipe.id))) return null;
+    return saved;
+  }
+  function cookingReminder() {
+    const saved=pendingCooking();
+    if(!saved) return "";
+    const titles=saved.dishes.map(dish=>Forms.escapeDisplayText(dish.recipe.title)).join(" · ");
+    return `<aside class="meal-reminder"><strong>${titles}</strong>
+      <button class="button button-primary" id="resume-meal">Resume coooking</button>
+      <button class="button button-ghost" id="discard-meal">Discard</button>
+      <small>Reopen coooking mode to hear timer alarms.</small>
+    </aside>`;
+  }
   function shell(content) {
     const helpActive=isActive("/help");
     const planner={hash:appHash("#/planning"),label:"Planner",icon:plannerIcon};
@@ -392,10 +409,20 @@ const App = (() => {
         </div>
       </nav></div></header>
       ${planningAccount?'<div id="planning-sync" class="card shopping-warning" role="status" hidden></div>':""}
+      ${cookingReminder()}
       ${content}</div>`;
   }
   function bindShell(helpTopic="home",context) {
     if(planningAccount) updatePlanningStatus();
+    document.getElementById("resume-meal")?.addEventListener("click",()=>{
+      const saved=pendingCooking();
+      if(saved&&canLeaveDraft()) startCooking(saved.anchor);
+    });
+    document.getElementById("discard-meal")?.addEventListener("click",event=>{
+      if(!confirm("Discard the saved coooking progress and timers for this meal?")) return;
+      CookSession.discard(planningCollection());
+      event.currentTarget.closest(".meal-reminder").remove();
+    });
     document.querySelectorAll("[data-nav]").forEach(link=>link.addEventListener("click",event=>{
       if(link.tagName==="A"&&(event.altKey||event.ctrlKey||event.metaKey||event.shiftKey)) return;
       event.preventDefault();
@@ -1535,8 +1562,7 @@ const App = (() => {
     const cookButton=document.getElementById("cook-detail");
     cookButton.addEventListener("click",()=>{
       if(locked) return;
-      history.pushState({fromRecipeDetail:id},"",appHash(`#/cook/${encodeURIComponent(id)}`));
-      route();
+      startCooking(id);
     });
     const stickyTop=document.querySelector(".navbar").offsetHeight+document.querySelector(".detail-header").offsetHeight;
     if("IntersectionObserver" in window) {
@@ -1786,7 +1812,13 @@ const App = (() => {
     if(!week) {
       app.innerHTML=shell(tabs+ShoppingList.render(recipes));
       bindShell("shopping");
-      return ShoppingList.bind(recipes,{toast});
+      return ShoppingList.bind(recipes,{toast,onCook:selected=>{
+        if(selected.some(item=>submittedRecipeDrafts.has(item.id)||recipeWritePending(item.id))) {
+          toast("Finish saving those recipes before coooking.");
+          return;
+        }
+        startCooking(selected[0].id,selected.map(({id,servings})=>({id,servings})));
+      }});
     }
     void WeekPlanner.mount(root,{
       collection:planningCollection(),token:managedAuthorization?.token,account:planningAccount,scrollY,
@@ -1867,6 +1899,9 @@ const App = (() => {
     return helpCard("Coooking mode",`<p>Check off the prep tasks as you go. ${steps?"Choose <strong>Next</strong> to start. Follow the button at the bottom right to complete each step.":""} On the last page, choose <strong>I cooked this</strong> to update the count on the recipe page. A tick confirms it was saved in this browser. You’ll also see the same rating options as on the recipe page.</p>
       ${steps?"<p><strong>Look ahead</strong> previews upcoming steps without completing your current one. Use <strong>Back</strong> to move back one step or <strong>Resume</strong> at the top to return to your task.</p>":""}
       <p>Press → or ↓ to advance or confirm. Press ← or ↑ to go back or cancel a confirmation. ${awake?"<strong>Screen awake</strong> keeps the screen on when supported.":""}</p>`)
+    +helpCard("Coook together",`<p>Use <strong>+ Add dish</strong> to find another recipe. You can also tick recipes on your shopping list and choose <strong>Coook selected dishes</strong>.</p>
+      <p>Open <strong>Ingredients</strong> to see totals and prepare each dish’s share. Change servings here for this meal only. Select a dish tab to follow its steps. Tap a timer to return to its dish.</p>
+      <p>Reloading restores this meal in the same tab. If you navigate away, choose <strong>Resume coooking</strong>. Keep coooking mode open to hear alarms. The exit arrow ends the meal.</p>`)
     +(timers?helpCard("Timers",`<p>Tap the timer or press <strong>Space</strong> to start or pause it. Adjust it by one minute or ten seconds at a time. Timers keep running while you look ahead.</p>
       <p>Tap a step name at the top to return to its timer. Use <strong>Silence</strong> or <strong>Stop alarm</strong> when the countdown ends. Check the food before completing the step. Exiting coooking mode stops the timers.</p>`):"")
     +(early||parallel?helpCard("Working ahead",`<p>You can always follow the steps in order.</p>
@@ -2894,32 +2929,52 @@ const App = (() => {
     app.innerHTML=shell(`<main class="main">${notice}</main>`);
     bindShell("missing");
   }
+  function startCooking(id,selections) {
+    const previous=pendingCooking();
+    if(previous&&(previous.anchor!==id||selections)) {
+      if(!confirm("Start a new meal? This will discard the previous meal’s progress and timers.")) return;
+      CookSession.discard(planningCollection());
+    }
+    watchDraft();
+    history.pushState({cookOrigin:locationHash(),cookDishes:selections},"",appHash(`#/cook/${encodeURIComponent(id)}`));
+    route();
+  }
   function renderCook(id) {
     if(!stLuciaMode&&submittedRecipeDrafts.has(id)) {
       history.replaceState({recipeRouteIndex:routeIndex},"",`#/recipe/${encodeURIComponent(id)}`);
       route();
       return;
     }
-    const r=recipes.find(x=>x.id===id);
+    const previous=pendingCooking();
+    const saved=previous?.anchor===id?previous:null;
+    const r=recipes.find(x=>x.id===id)||(saved&&{id});
     const goHome=()=>{
-      history.replaceState({recipeRouteIndex:routeIndex},"","#/");
+      history.replaceState({recipeRouteIndex:routeIndex},"",appHash("#/"));
       route();
     };
     if(!r){if(stLuciaMode||managedCatalogNotice()||(neonCookbook()&&connectingCookbook)) renderMissingRecipe(); else goHome(); return;}
+    if(previous&&!saved&&!confirm("Replace the previous meal and its timers with this recipe?")) return goHome();
     const leaveCooking=()=>{
-      if(history.state?.fromRecipeDetail===id) history.back();
+      if(history.state?.cookOrigin) history.back();
       else {
         history.replaceState({recipeRouteIndex:routeIndex},"",appHash(`#/recipe/${encodeURIComponent(id)}`));
         route();
       }
     };
+    const catalog=()=>recipes.filter(item=>!submittedRecipeDrafts.has(item.id)&&!recipeWritePending(item.id));
+    const selections=!saved&&history.state?.cookDishes?.map(({id,servings})=>({recipe:recipes.find(item=>item.id===id),servings}));
+    if(selections&&selections.some(item=>!item.recipe)) {
+      if(managedCatalogStatus==="loading") return renderMissingRecipe();
+      toast("A selected recipe is no longer available. Choose dishes again.");
+      return leaveCooking();
+    }
     app.replaceChildren();
-    CookMode.open(r,leaveCooking,features=>openHelp("cooking",{features}),container=>{
-      const recipe=recipes.find(item=>item.id===id);
+    CookMode.open(r,leaveCooking,features=>openHelp("cooking",{features}),(container,dishId=id)=>{
+      const recipe=recipes.find(item=>item.id===dishId);
       if(!recipe) return;
-      container.innerHTML=renderRecipeRating(recipe,stLuciaMode||submittedRecipeDrafts.has(id)||recipeWritePending(id)||!RecipeService.canRateRecipe(recipe));
-      bindRecipeRating(id);
-    });
+      container.innerHTML=renderRecipeRating(recipe,stLuciaMode||submittedRecipeDrafts.has(dishId)||recipeWritePending(dishId)||!RecipeService.canRateRecipe(recipe));
+      bindRecipeRating(dishId);
+    },{scope:planningCollection(),saved,selections,catalog,favourites:favouriteRecipes});
   }
   async function persistRecipe(recipe,options) {
     const names=cuisineOptions();
@@ -3091,10 +3146,7 @@ const App = (() => {
       document.querySelector("#help-dialog[open]")?.close();
       return;
     }
-    if(neonCookbook()&&location.hash===renderedHash&&document.getElementById("cooking-overlay")) {
-      const id=decodeURIComponent(renderedHash.split("/")[2]);
-      if(managedCatalogStatus==="loading"||recipes.some(recipe=>recipe.id===id)) return;
-    }
+    if(neonCookbook()&&location.hash===renderedHash&&document.getElementById("cooking-overlay")) return;
     route();
   }
   async function loadAccountPreferences(authorization,restored) {

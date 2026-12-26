@@ -4,7 +4,7 @@ const {join} = require("node:path");
 const {test} = require("node:test");
 const {runInNewContext} = require("node:vm");
 
-const dependencies = ["inventory.js","cookbookSettings.js","recipeUnits.js","forms.js"]
+const dependencies = ["inventory.js","cookbookSettings.js","recipeUnits.js","forms.js","cookSession.js"]
   .map(file => readFileSync(join(__dirname,"..","frontend",file),"utf8")).join("\n");
 const appSource = readFileSync(join(__dirname,"..","frontend","app.js"),"utf8");
 const instrumented = appSource.replace("return {init,toast};",

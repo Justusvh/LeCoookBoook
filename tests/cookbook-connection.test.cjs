@@ -25,7 +25,7 @@ function page({path="", hash="#/recipe/a%20b", neonBackendUrl="", legacyGuestFav
   const scripts = ["inventory.js","cookbookSettings.js","cookbookConnection.js","recipeSchedule.js","recipeService.js"].map(source);
   const browser = {document:Object.assign(new EventTarget(),{baseURI:location.href})};
   if(render) {
-    scripts.push(source("recipeUnits.js"),source("forms.js"),source("planningSync.js"),source("shoppingList.js"),source("app.js").replace("  function route() {",`  function route() {
+    scripts.push(source("recipeUnits.js"),source("forms.js"),source("planningSync.js"),source("shoppingList.js"),source("cookSession.js"),source("app.js").replace("  function route() {",`  function route() {
     ${settingsPage ? "renderSettings();" : ""}
     render({recipes,canAdd:canAddRecipe(),signInLabel:connectionButtonLabel()});
   }

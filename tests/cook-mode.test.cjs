@@ -5,7 +5,7 @@ const {test} = require("node:test");
 const {runInNewContext} = require("node:vm");
 
 const source=readFileSync(join(__dirname,"..","frontend","cookMode.js"),"utf8");
-const dependencies=["inventory.js","recipeUnits.js","recipeSchedule.js","forms.js"].map(file=>readFileSync(join(__dirname,"..","frontend",file),"utf8")).join("\n");
+const dependencies=["inventory.js","recipeUnits.js","recipeSchedule.js","forms.js","shoppingList.js","cookSession.js","cookMealView.js"].map(file=>readFileSync(join(__dirname,"..","frontend",file),"utf8")).join("\n");
 
 function cooking(durations=[5,2,0],options={}) {
   const elements=new Map(),rendered=new Set(),intervals=new Map();
@@ -15,7 +15,7 @@ function cooking(durations=[5,2,0],options={}) {
   function node(tagName="div",attributes={},text="") {
     const listeners=new Map(),classes=new Set();
     return {
-      tagName:tagName.toUpperCase(),dataset:{},textContent:text,disabled:attributes.disabled!==undefined,hidden:false,
+      tagName:tagName.toUpperCase(),style:{},dataset:{},textContent:text,disabled:attributes.disabled!==undefined,hidden:false,
       setAttribute:(name,value)=>{attributes[name]=String(value);},
       getAttribute:name=>attributes[name]??null,
       classList:{toggle(name,force){if(force) classes.add(name);else classes.delete(name);}},
@@ -51,20 +51,30 @@ function cooking(durations=[5,2,0],options={}) {
     addEventListener(type,listener){documentEvents.set(type,listener);},
     removeEventListener(type,listener){if(documentEvents.get(type)===listener) documentEvents.delete(type);}
   };
-  const {CookMode:api,Inventory}=runInNewContext(dependencies+"\n"+source+"\n({CookMode,Inventory});",{
+  const {CookMode:api,Inventory,CookSession}=runInNewContext(dependencies+"\n"+source+"\n({CookMode,Inventory,CookSession});",{
     document,navigator:{userActivation:{isActive:false},...options.navigator},
     Date:class extends Date {static now(){return now;}},
-    AudioContext:options.AudioContext,
+    AudioContext:options.AudioContext,sessionStorage:options.sessionStorage,
     App:{toast:message=>toasts.push(message)},
     localStorage:{getItem:key=>storage.get(key)??null,setItem:(key,value)=>{options.beforeWrite?.();storage.set(key,value);}},
     setInterval(callback,delay){assert.equal(delay,1000);intervals.set(++intervalId,callback);return intervalId;},
     clearInterval:id=>intervals.delete(id)
   });
   const recipe={id:"pasta",ingredients:[],steps:durations.map(duration=>({stage:"cook",action:"Cook the pasta",duration})),...options.recipe};
-  api.open(recipe,()=>{exits++;},options.onHelp,options.showRating);
+  function open(saved) {
+    api.open(recipe,()=>{exits++;},options.onHelp,options.showRating,{
+      catalog:()=>options.catalog||[],favourites:()=>options.favourites||{},scope:options.scope,saved,
+      selections:options.selections
+    });
+  }
+  open();
   function element(id){const value=elements.get(id);assert.ok(value,`Expected #${id} to be rendered`);return value;}
   return {
     api,recipe,intervals,element,documentEvents,toasts,
+    read:(scope=options.scope)=>CookSession.read(scope),
+    reload(seconds=0){api.close();now+=seconds*1000;open(CookSession.read(options.scope));},
+    cookCount:id=>Inventory.cookCount(id),
+    choose(choice){element("meal-results").onclick({target:{closest:()=>({dataset:{choice}})}});},
     get html(){return markup;},
     count:()=>Inventory.cookCount(recipe.id),
     reopen:nextRecipe=>api.open(nextRecipe,()=>{exits++;}),
@@ -1359,4 +1369,182 @@ test("finishing saved prep only offers a linked task if the remaining time still
     assert.equal(session.element("cook-meanwhile").hidden,elapsed===1000);
     if(elapsed===60) assert.match(session.element("cook-meanwhile-step").textContent,/Mix everything/);
   }
+});
+
+function dinner(options={}) {
+  const dishes=["Soup","Rice","Salad"].map((title,i)=>({
+    id:title.toLowerCase(),title,servings:2,schema_version:5,
+    ingredients:[{id:"onion",name:"Onion",quantity:"1",prep:i?"Slice":"Dice"},{id:"water",name:"Water",quantity:"250 mL"}],
+    steps:[{id:"step-1",action:"Start "+title,ingredient_ids:["onion"],duration_seconds:[60,30,0][i]},
+      {id:"serve",action:"Serve "+title,duration_seconds:0}]
+  }));
+  const tab=new Map();
+  return cooking([],{
+    recipe:dishes[0],catalog:dishes,favourites:{salad:true},scope:"family",
+    sessionStorage:{getItem:key=>tab.get(key)??null,setItem:(key,value)=>tab.set(key,value),removeItem:key=>tab.delete(key)},
+    selections:[{recipe:dishes[0],servings:4},{recipe:dishes[1],servings:2}],...options
+  });
+}
+
+test("combined ingredients include water and keep each dish's scaled portions and prep separate",()=>{
+  const ui=dinner();
+  assert.match(ui.html,/Shared ingredients/);
+  assert.match(ui.html,/3 total/);
+  assert.match(ui.html,/750 mL total/);
+  assert.match(ui.html,/Dice/);
+  assert.match(ui.html,/Slice/);
+  ui.element("meal-items").fire("change",{target:{checked:true,dataset:{dish:"1",item:"0"}}});
+  ui.click("dish-tab-2");
+  assert.doesNotMatch(ui.html,/data-prep-item="0" checked/);
+  ui.click("dish-tab-1");
+  assert.match(ui.html,/data-prep-item="0" checked/);
+  assert.match(ui.html,/prep-quantity">2</);
+  ui.click("meal-ingredients");
+  ui.element("dish-servings-2").value="6";
+  ui.element("dish-form-2").onsubmit({preventDefault(){}});
+  assert.match(ui.html,/5 total/);
+  assert.match(ui.html,/data-dish="1" data-item="0" checked/);
+  assert.equal(ui.recipe.servings,2);
+  ui.click("dish-tab-2");
+  ui.click("cook-next");
+  assert.match(ui.html,/step-ingredient-quantity">3</);
+});
+
+test("adding a favourite from the picker preserves progress, alerts interrupt picking, and timers return to their dish",()=>{
+  const ui=dinner({selections:undefined});
+  ui.click("cook-next");
+  ui.click("timer-toggle");
+  ui.click("meal-add");
+  ui.element("meal-hearts").checked=true;
+  ui.element("meal-hearts").onchange();
+  assert.match(ui.element("meal-results").innerHTML,/Salad/);
+  assert.doesNotMatch(ui.element("meal-results").innerHTML,/Rice|Soup/);
+  ui.choose(1);
+  assert.match(ui.html,/Shared ingredients/);
+  ui.click("dish-tab-2");
+  ui.click("cook-next");
+  ui.click("meal-add");
+  assert.equal(ui.element("meal-picker").open,true);
+  ui.returnAfter(65);
+  assert.equal(ui.element("meal-picker").open,false);
+  assert.match(ui.element("cook-due-text").textContent,/Soup · Step 1/);
+  assert.match(ui.html,/Start Salad/);
+  ui.click("meal-timer-1-1");
+  assert.equal(ui.text(),"00:00");
+  ui.click("cook-next");
+  ui.click("dish-tab-2");
+  assert.match(ui.html,/Start Salad/);
+});
+
+test("same step numbers have independent deadlines, one alarm and separate completion records",()=>{
+  const audio=timerAudio();
+  const rated=[];
+  const ui=dinner({...audio,showRating:(node,id)=>rated.push(id)});
+  for(const key of [1,2]) {
+    ui.click("dish-tab-"+key);
+    ui.click("cook-next");
+    ui.click("timer-toggle");
+  }
+  assert.equal(ui.intervals.size,1);
+  ui.tick(2);
+  assert.equal(ui.text(),"00:28");
+  assert.equal(ui.element("meal-time-1-1").textContent,"00:58 →");
+  ui.returnAfter(70);
+  assert.equal(audio.calls.filter(call=>call==="play").length,1);
+  assert.match(ui.element("cook-due-text").textContent,/Soup · Step 1.*Rice · Step 1/);
+  ui.click("cook-silence");
+  ui.click("cook-next");
+  ui.click("cook-next");
+  ui.click("cook-record");
+  assert.equal(ui.cookCount("rice"),1);
+  assert.equal(ui.cookCount("soup"),0);
+  assert.deepEqual(rated,["rice"]);
+  assert.equal(ui.element("meal-time-1-1").textContent,"Check now →");
+  ui.click("cook-next");
+  assert.equal(ui.text(),"00:00");
+  ui.click("dish-tab-2");
+  assert.equal(ui.element("cook-record").disabled,true);
+});
+
+test("reload restores the focused dish, paused and overdue timers, snapshots and prep in the same collection",()=>{
+  const ui=dinner();
+  ui.click("dish-tab-1");
+  ui.element("prep-checklist").fire("change",{target:{dataset:{prepItem:"0"},checked:true}});
+  ui.click("cook-next");
+  ui.click("timer-toggle");
+  ui.tick(5);
+  ui.click("timer-toggle");
+  ui.click("dish-tab-2");
+  ui.click("cook-next");
+  ui.click("timer-toggle");
+  ui.recipe.title="New version";
+  assert.equal(ui.read("st-lucia"),null);
+  ui.reload(40);
+  assert.match(ui.html,/Start Rice/);
+  assert.equal(ui.text(),"00:00");
+  assert.equal(ui.element("meal-time-1-1").textContent,"Paused · 00:55 →");
+  assert.match(ui.element("cook-due-text").textContent,/Rice/);
+  ui.click("dish-tab-1");
+  assert.equal(ui.text(),"00:55");
+  ui.click("cook-back");
+  assert.match(ui.html,/data-prep-item="0" checked/);
+  assert.doesNotMatch(ui.html,/New version/);
+  ui.click("cook-close");
+  ui.click("cook-confirm-action");
+  assert.equal(ui.read(),null);
+});
+
+test("removing or finishing one recipe never stops another dish's countdown",()=>{
+  const ui=dinner();
+  ui.click("dish-tab-1");
+  ui.click("cook-next");
+  ui.click("timer-toggle");
+  ui.click("dish-tab-2");
+  ui.click("cook-next");
+  ui.click("timer-toggle");
+  ui.click("meal-ingredients");
+  ui.click("dish-remove-2");
+  ui.click("cook-confirm-cancel");
+  assert.equal(ui.read().dishes.length,2);
+  ui.click("dish-remove-2");
+  ui.click("cook-confirm-action");
+  assert.equal(ui.read().dishes.length,1);
+  ui.click("meal-add");
+  ui.choose(1);
+  ui.click("dish-tab-3");
+  ui.click("cook-next");
+  ui.click("cook-next");
+  ui.click("cook-next");
+  ui.tick(5);
+  assert.equal(ui.intervals.size,1);
+  assert.equal(ui.element("meal-time-1-1").textContent,"00:55 →");
+  ui.click("cook-next");
+  assert.equal(ui.text(),"00:55");
+});
+
+test("an earlier check on another dish limits Meanwhile without changing the order of either recipe",()=>{
+  const ui=pastaSession({catalog:[{id:"rice",title:"Rice",schema_version:5,
+    steps:[{id:"boil",action:"Rest rice",timing:"hands-off",duration_seconds:300}]}]});
+  ui.click("timer-toggle");
+  ui.click("meal-add");
+  ui.choose(0);
+  ui.click("dish-tab-2");
+  ui.click("cook-next");
+  ui.click("timer-toggle");
+  ui.click("dish-tab-1");
+  assert.equal(ui.element("cook-meanwhile").hidden,false);
+  ui.returnAfter(70);
+  assert.equal(ui.element("cook-meanwhile").hidden,true);
+  assert.equal(ui.text(),"08:50");
+  assert.equal(ui.element("meal-time-2-1").textContent,"03:50 →");
+});
+
+test("shared prep can open the first step directly and stays usable when storage rejects writes",()=>{
+  const ui=dinner({sessionStorage:{setItem(){throw Error("full");},removeItem(){}}});
+  assert.equal(ui.element("cook-storage-warning").hidden,false);
+  ui.element("meal-items").fire("change",{target:{checked:true,dataset:{dish:"1",item:"0"}}});
+  ui.click("cook-next");
+  assert.match(ui.html,/Start Soup/);
+  ui.click("cook-back");
+  assert.match(ui.html,/data-prep-item="0" checked/);
 });
