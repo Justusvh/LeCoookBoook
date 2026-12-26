@@ -106,6 +106,16 @@ CREATE TABLE IF NOT EXISTS cookbook_write_receipts (
 CREATE INDEX IF NOT EXISTS cookbook_write_receipts_by_age
 ON cookbook_write_receipts (created_at);
 
+CREATE TABLE IF NOT EXISTS cookbook_meal_plans (
+  subject text NOT NULL,
+  collection text NOT NULL CHECK (collection IN ('family', 'st-lucia')),
+  id uuid NOT NULL,
+  version integer NOT NULL DEFAULT 1 CHECK (version > 0),
+  plan jsonb NOT NULL CHECK (jsonb_typeof(plan) = 'object'),
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (subject, collection, id)
+);
+
 CREATE TABLE IF NOT EXISTS cookbook_preferences (
   subject text PRIMARY KEY,
   preferences jsonb CHECK (jsonb_typeof(preferences) = 'object')

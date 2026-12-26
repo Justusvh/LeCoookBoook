@@ -1,0 +1,465 @@
+const WeekPlanner = (() => {
+  const escape = value => Forms.escapeHtml(value);
+  const statuses = {active:"Active",completed:"Completed",old:"Old"};
+  const dateLabel = new Intl.DateTimeFormat("en-GB",{day:"numeric",month:"short"});
+  const weekday = new Intl.DateTimeFormat("en-GB",{weekday:"short"});
+  const dateAt = (start,index) => {
+    const date = new Date(start + "T12:00:00");
+    date.setDate(date.getDate()+index);
+    return date;
+  };
+
+  function newPlan(length = 7) {
+    const tomorrow = new Date();
+    tomorrow.setDate(tomorrow.getDate()+1);
+    const start = [tomorrow.getFullYear(),String(tomorrow.getMonth()+1).padStart(2,"0"),String(tomorrow.getDate()).padStart(2,"0")].join("-");
+    return {id:crypto.randomUUID(),version:0,name:"",status:"active",start,days:Array(length).fill(null),
+      source:"all",meat:[],category:["Dinner"],ingredients:""};
+  }
+
+  // Keep the search syntax in saved plans, including quotes around multiword ingredients.
+  function ingredientQuery(filters,input = "") {
+    const terms = new Map(filters.map(filter => [filter.term.toLowerCase(),filter]));
+    for(const entry of input.split(/,|\s+(?=!)/)) {
+      const value = entry.trim();
+      const exclude = value.startsWith("!");
+      const term = value.replace(/^!+/,"").replaceAll('"',"").trim().replace(/\s+/g," ");
+      if(term) terms.set(term.toLowerCase(),{term,exclude});
+    }
+    return [...terms.values()].map(({term,exclude}) =>
+      (exclude ? "!" : "") + (/\s|,/.test(term) ? `"${term}"` : term)
+    ).join(" ");
+  }
+
+  function bindIngredients(form,plan,changed) {
+    const input = form.querySelector("#plan-ingredients");
+    const list = form.querySelector(".plan-ingredient-list");
+    const add = form.querySelector("button[type=submit]");
+    let filters = Forms.recipeSearchTerms(plan.ingredients);
+    function render() {
+      list.innerHTML = filters.map(({term,exclude},index) => `<li class="plan-ingredient">
+        <button type="button" class="plan-preference" data-toggle="${index}" aria-pressed="${exclude}"
+          aria-label="Exclude ${escape(term)}" title="${exclude?"Include":"Exclude"} ${escape(term)}">
+          <span aria-hidden="true">${exclude?"👎":"👍"}</span><span>${escape(term)}</span>
+        </button>
+        <button type="button" data-delete="${index}" aria-label="Remove ${escape(term)} filter">×</button>
+      </li>`).join("");
+      add.disabled = !input.value.trim();
+    }
+    function sync(next) {
+      const query = ingredientQuery(next,input.value);
+      input.setCustomValidity(query.length>500 ? "Shorten the ingredient filters to 500 characters." : "");
+      if(!input.reportValidity()) return false;
+      plan.ingredients = query;
+      changed();
+      return true;
+    }
+    function commit() {
+      if(!input.value.trim()) return true;
+      if(!sync(filters)) return false;
+      filters = Forms.recipeSearchTerms(plan.ingredients);
+      input.value = "";
+      render();
+      return true;
+    }
+    input.oninput = () => {
+      add.disabled = !input.value.trim();
+      sync(filters);
+    };
+    input.onkeydown = event => {
+      if(event.key==="," && !event.isComposing) {
+        event.preventDefault();
+        commit();
+      }
+    };
+    form.onsubmit = event => {
+      event.preventDefault();
+      if(commit()) input.focus();
+    };
+    list.onclick = event => {
+      const button = event.target.closest("button");
+      if(!button) return;
+      const index = Number(button.dataset.toggle ?? button.dataset.delete);
+      const next = filters.slice();
+      const toggle = button.hasAttribute("data-toggle");
+      if(toggle) next[index] = {...filters[index],exclude:!filters[index].exclude};
+      else next.splice(index,1);
+      if(!sync(next)) return;
+      filters = next;
+      render();
+      (toggle ? list.querySelector(`[data-toggle="${index}"]`) : input).focus({preventScroll:true});
+    };
+    render();
+    return commit;
+  }
+
+  function matchingIds(plan,recipes,favourites) {
+    const matches = Forms.recipeSearch(plan.ingredients);
+    return recipes.filter(recipe =>
+      (plan.source==="all" || favourites[recipe.id]===true) &&
+      (!plan.meat.length || plan.meat.includes(recipe.meat_type)) &&
+      (!plan.category.length || plan.category.includes(CookbookSettings.categoryName(recipe.category))) &&
+      matches(recipe)
+    ).map(recipe => recipe.id);
+  }
+
+  function fillDays(days,ids,removed = []) {
+    const used = new Set(days);
+    let pool = ids.filter(id => !used.has(id));
+    return days.map((day,index) => {
+      if(day || !ids.length) return day;
+      if(!pool.length) pool = ids.slice();
+      const alternatives = pool.filter(id => id!==removed[index]);
+      const choices = alternatives.length ? alternatives : pool;
+      const pick = choices[Math.floor(Math.random()*choices.length)];
+      pool.splice(pool.indexOf(pick),1);
+      return pick;
+    });
+  }
+
+  function swapDays(days,from,to) {
+    [days[from],days[to]] = [days[to],days[from]];
+  }
+
+  function storage(collection,token) {
+    const key = "lecoookboook.plans.v1."+collection;
+    const endpoint = "/api/plans?collection="+collection;
+    function localPlans() {
+      const plans = JSON.parse(localStorage.getItem(key) || "[]");
+      if(!Array.isArray(plans)) throw new Error("Could not read the plans in this browser.");
+      return plans;
+    }
+    return {
+      localPlans,
+      async load() {
+        if(!token) return localPlans();
+        return (await CookbookConnection.request(endpoint,{token})).plans;
+      },
+      async save(plan) {
+        if(token) return (await CookbookConnection.request(endpoint,{token,method:"PUT",body:plan})).plan;
+        const plans = localPlans();
+        const previous = plans.find(item => item.id===plan.id);
+        if((previous?.version || 0)!==plan.version) {
+          throw Object.assign(new Error("This plan changed in another tab. Reload it or save a copy."),{reason:"planConflict"});
+        }
+        const saved = {...plan,version:plan.version+1};
+        localStorage.setItem(key,JSON.stringify([saved,...plans.filter(item => item.id!==plan.id)]));
+        return saved;
+      }
+    };
+  }
+
+  async function mount(root,options) {
+    const {collection,token,recipes,favourites,filterSelect,updateFilterSelection,artwork,recipeURL,
+      formatTime,toast,onDirty,accountEmail} = options;
+    const store = storage(collection,token);
+    const byId = new Map(recipes.map(recipe => [recipe.id,recipe]));
+    const suggestions = Forms.ingredientTerms(recipes.flatMap(Forms.recipeIngredientNames))
+      .sort((a,b) => a.localeCompare(b)).map(name => `<option value="${escape(name)}"></option>`).join("");
+    const find = selector => root.querySelector(selector);
+    let plans, browserPlans = [];
+    let plan, baseline, removed, selectedDay, saving = false;
+    root.innerHTML = '<p class="card planner-message" role="status">Loading plans…</p>';
+    try {
+      plans = await store.load();
+      if(token) {
+        try { browserPlans = store.localPlans(); }
+        catch { /* Browser storage is optional for signed-in accounts. */ }
+      }
+    } catch(error) {
+      if(!root.isConnected) return;
+      root.innerHTML = `<div class="card planner-message"><p role="alert">Could not load plans. ${escape(error.message)}</p>
+        <button class="button button-ghost">Retry</button></div>`;
+      find("button").onclick = () => mount(root,options);
+      return;
+    }
+    if(!root.isConnected) return;
+
+    const dirty = () => saving || JSON.stringify(plan)!==baseline;
+    const matches = () => matchingIds(plan,recipes,favourites());
+    const availableDays = () => plan.days.map(id => byId.has(id) ? id : null);
+    function open(saved,copy = false) {
+      // Plans are sorted by last save, so new plans inherit the last saved length.
+      plan = saved ? structuredClone(saved) : newPlan(plans[0]?.days.length);
+      if(copy) plan = {...plan,id:crypto.randomUUID(),version:0,status:"active"};
+      baseline = copy ? "" : JSON.stringify(plan);
+      removed = [];
+      selectedDay = null;
+      draw();
+    }
+    function planOptions(group) {
+      return group.map(item => `<option value="${escape(item.id)}" ${item.id===plan.id?"selected":""}>${escape(item.name)} · ${escape(item.start)}</option>`).join("");
+    }
+    function draw() {
+      root.innerHTML = `<div class="planner-toolbar card">
+        <label for="plan-picker">Your plans</label>
+        <select id="plan-picker">
+          ${plan.version?"":'<option value="">New plan</option>'}
+          ${Object.entries(statuses).map(([key,title]) => {
+            const group = plans.filter(item => item.status===key);
+            return group.length ? `<optgroup label="${title}">${planOptions(group)}</optgroup>` : "";
+          }).join("")}
+          ${browserPlans.length?`<optgroup label="Copy from this browser">${planOptions(browserPlans)}</optgroup>`:""}
+        </select>
+        <button class="button button-ghost" id="new-plan">+ New plan</button>
+      </div>
+      <div class="planner-layout">
+        <section class="card plan-controls">
+          <h1>Week planner</h1>
+          <label>Plan name<input class="input" id="plan-name" maxlength="100" required placeholder="e.g. Week 2" value="${escape(plan.name)}"></label>
+          <div class="plan-dates">
+            <label>Starts<input class="input" id="plan-start" type="date" min="1000-01-01" max="9999-12-31" required value="${escape(plan.start)}"></label>
+            <label>Days<input class="input" id="plan-length" type="number" min="1" max="90" required value="${plan.days.length}"></label>
+          </div>
+          <h2>Recipe filters</h2>
+          <label>Source<select id="plan-source"><option value="all">All recipes</option><option value="favourites" ${plan.source==="favourites"?"selected":""}>Favourites</option></select></label>
+          <div class="plan-filters">${filterSelect("meat","Meat",CookbookSettings.meatTypes,plan)}
+            ${filterSelect("category","Category",CookbookSettings.categories(),plan)}</div>
+          <form id="plan-ingredient-form">
+            <label for="plan-ingredients">Ingredients</label>
+            <div class="plan-ingredient-add">
+              <input class="input" id="plan-ingredients" list="plan-ingredient-options" maxlength="500" placeholder="Ingredient or tag" autocomplete="off" aria-describedby="plan-ingredient-tip">
+              <datalist id="plan-ingredient-options">${suggestions}</datalist>
+              <button type="submit" class="button button-ghost">Add</button>
+            </div>
+            <ul class="plan-ingredient-list" aria-label="Ingredient filters"></ul>
+            <p id="plan-ingredient-tip">Tap 👍 to switch to 👎 and exclude an ingredient. Filters only apply to empty days.</p>
+          </form>
+          <p role="status" id="plan-matches"></p>
+          <button class="button button-primary" id="plan-fill"></button>
+          <button type="button" class="button button-ghost" id="save-plan" aria-describedby="plan-scope">Save</button>
+          <p id="plan-scope">${token?`Saves to your cookbook account (${escape(accountEmail)}).`:"Saves in this browser on this device."}</p>
+          <div id="plan-feedback" role="status"></div>
+        </section>
+        <section class="card plan-schedule">
+          <div class="plan-heading"><h2 id="plan-progress"></h2>
+            <div class="plan-actions">
+              <button class="button button-ghost" id="plan-clear">Clear all</button>
+              <button class="button button-ghost" id="plan-shop">Shopping list</button>
+            </div></div>
+          <p id="plan-tip">Drag the handles to swap days, or select two handles.</p>
+          <ol id="plan-days"></ol>
+          ${plan.version?`<div class="plan-actions plan-history">
+            ${plan.status==="active" ? `<button type="button" data-mark="completed">Mark completed</button>
+              <button type="button" data-mark="old">Mark as old</button>` :
+              `<button type="button" data-mark="active">Reopen plan</button>`}
+          </div>`:""}
+        </section>
+      </div>`;
+      find("#plan-picker").onchange = event => {
+        const id = event.target.value;
+        if(!discard()) { event.target.value = plan.version ? plan.id : ""; return; }
+        const local = browserPlans.find(item => item.id===id);
+        open(local || plans.find(item => item.id===id),Boolean(local));
+      };
+      find("#new-plan").onclick = () => {
+        if(discard()) { open(); find("#plan-name").focus(); }
+      };
+      find("#plan-name").oninput = event => { plan.name = event.target.value; updateSave(); };
+      find("#plan-start").onchange = event => {
+        if(!event.target.reportValidity()) return;
+        plan.start = event.target.value;
+        drawDays();
+      };
+      find("#plan-length").onchange = resize;
+      const commitIngredients = bindIngredients(find("#plan-ingredient-form"),plan,changed);
+      find("#plan-source").onchange = event => { plan.source = event.target.value; changed(); };
+      const menus = find(".plan-filters");
+      menus.onchange = event => {
+        const {dataset,value,checked} = event.target;
+        const key = dataset.filterOption;
+        updateFilterSelection(key,value,checked,plan);
+        const menu = event.target.closest("details");
+        for(const input of menu.querySelectorAll("input")) input.checked = plan[key].includes(input.value);
+        menu.querySelector(".filter-clear").disabled = !plan[key].length;
+        refreshSummary(menu,key);
+      };
+      menus.onclick = event => {
+        const key = event.target.dataset.clearFilter;
+        if(!key) return;
+        plan[key] = [];
+        const menu = event.target.closest("details");
+        for(const input of menu.querySelectorAll("input")) input.checked = false;
+        event.target.disabled = true;
+        refreshSummary(menu,key);
+        menu.open = false;
+        menu.querySelector("summary").focus();
+      };
+      const list = find("#plan-days");
+      Forms.bindRowReordering(list,{rowSelector:".plan-day",handleSelector:".ingredient-drag-handle",swap:true},swap);
+      find("#plan-clear").onclick = () => {
+        if(!confirm("Clear all recipes from this plan? Your dates and filters will stay the same.")) return;
+        removed = plan.days;
+        plan.days = Array(plan.days.length).fill(null);
+        drawDays();
+      };
+      find("#plan-fill").onclick = () => {
+        if(!validDates() || !commitIngredients()) return;
+        plan.days = fillDays(availableDays(),matches(),removed);
+        removed = [];
+        drawDays();
+      };
+      find("#save-plan").onclick = () => save();
+      for(const button of root.querySelectorAll("[data-mark]")) {
+        button.onclick = () => save({status:button.dataset.mark});
+      }
+      find("#plan-shop").onclick = () => { if(commitIngredients()) shop(); };
+      drawDays();
+    }
+
+    function refreshSummary(menu,key) {
+      const label = key==="meat" ? "Meat" : "Category";
+      const chosen = plan[key];
+      const summary = menu.querySelector("summary");
+      summary.title = label+" ("+(chosen.join(", ") || "any")+")";
+      summary.querySelector("span").textContent = chosen.length>1 ? label+" ("+chosen.length+")" : summary.title;
+      changed();
+    }
+    function discard() {
+      return !saving && (!dirty() || confirm("Discard unsaved changes to this plan?"));
+    }
+    function validDates() {
+      return find("#plan-start").reportValidity() && find("#plan-length").reportValidity();
+    }
+    function resize(event) {
+      const input = event.target;
+      if(!input.reportValidity()) return;
+      const length = input.valueAsNumber;
+      if(plan.days.slice(length).some(Boolean) && !confirm("Remove the recipes after day "+length+"?")) {
+        input.value = plan.days.length;
+        return;
+      }
+      plan.days = Array.from({length},(_,i) => plan.days[i] ?? null);
+      removed = removed.slice(0,length);
+      drawDays();
+    }
+    function changed() {
+      const ids = matches();
+      const days = availableDays();
+      const gaps = days.filter(id => !id).length;
+      const used = new Set(days);
+      const repeats = ids.filter(id => !used.has(id)).length < gaps;
+      find("#plan-matches").textContent = ids.length
+        ? `${ids.length} matching recipe${ids.length===1?"":"s"}.${repeats?" Some recipes will repeat.":""}`
+        : "No recipes match. Try changing the source or filters.";
+      find("#plan-fill").disabled = !gaps || !ids.length;
+      find("#plan-fill").textContent = !gaps ? "All days filled" : gaps===days.length ? "Generate plan" : "Fill empty days";
+      find("#plan-progress").textContent = `${days.length-gaps} of ${days.length} days filled`;
+      find("#plan-clear").disabled = !plan.days.some(Boolean);
+      find("#plan-shop").disabled = gaps===days.length;
+      for(const select of root.querySelectorAll(".plan-empty")) {
+        select.disabled = !ids.length;
+        select.options.length = 1;
+      }
+      updateSave();
+    }
+    function updateSave() {
+      find("#save-plan").disabled = saving || (plan.version>0 && !dirty());
+      const history = find(".plan-history");
+      if(history) history.hidden = dirty();
+      onDirty(dirty);
+    }
+    function drawDays() {
+      selectedDay = null;
+      const list = find("#plan-days");
+      list.innerHTML = plan.days.map((id,index) => {
+        const recipe = byId.get(id);
+        const date = dateAt(plan.start,index);
+        const label = weekday.format(date)+" "+dateLabel.format(date);
+        const time = recipe && formatTime(Forms.recipeCookMinutes(recipe));
+        return `<li class="plan-day" data-day="${index}">
+          <button class="ingredient-drag-handle" type="button" draggable="true" aria-label="Swap ${label}" aria-pressed="false" title="Drag or select two days">⠿</button>
+          <div class="plan-date"><strong>${weekday.format(date)}</strong><small>${dateLabel.format(date)}</small></div>
+          ${recipe?`<a class="plan-recipe" href="${escape(recipeURL(id))}" target="_blank" rel="noopener">
+              <span class="plan-photo">${artwork(recipe,"plan-emoji",{lazy:true})}</span>
+              <span>${Forms.escapeDisplayText(recipe.title)}<small>${escape([recipe.meat_type,time].filter(Boolean).join(" · "))}</small></span></a>`
+            : `<select class="plan-empty" aria-label="Choose a recipe for ${label}"><option value="">${id?"Recipe unavailable":"Choose recipe…"}</option></select>`}
+          ${id?`<button type="button" class="plan-remove" data-remove="${index}" aria-label="Remove recipe for ${label}" title="Remove recipe">×</button>`:""}
+        </li>`;
+      }).join("");
+      list.onclick = event => {
+        const remove = event.target.closest("[data-remove]");
+        if(remove) {
+          const index = Number(remove.dataset.remove);
+          removed[index] = plan.days[index];
+          plan.days[index] = null;
+          drawDays();
+          return;
+        }
+        const handle = event.target.closest(".ingredient-drag-handle");
+        if(!handle) return;
+        const row = handle.closest(".plan-day");
+        if(selectedDay) swap(selectedDay,row);
+        else {
+          selectedDay = row;
+          handle.setAttribute("aria-pressed","true");
+        }
+      };
+      // Populate just the picker being opened, even on long plans.
+      function populate(event) {
+        const select = event.target.closest(".plan-empty");
+        if(!select || select.options.length>1) return;
+        const choices = matches().map(id => byId.get(id)).sort((a,b) => a.title.localeCompare(b.title));
+        for(const recipe of choices) select.add(new Option(Forms.displayText(recipe.title),recipe.id));
+      }
+      list.onpointerdown = populate;
+      list.onkeydown = populate;
+      list.onchange = event => {
+        if(!event.target.matches(".plan-empty") || !event.target.value) return;
+        const index = Number(event.target.closest(".plan-day").dataset.day);
+        plan.days[index] = event.target.value;
+        removed[index] = null;
+        drawDays();
+      };
+      changed();
+    }
+    function swap(a,b) {
+      const from = Number(a.dataset.day), to = Number(b.dataset.day);
+      swapDays(plan.days,from,to);
+      swapDays(removed,from,to);
+      drawDays();
+      find(`[data-day="${to}"] button`).focus({preventScroll:true});
+    }
+    function shop() {
+      const selections = plan.days.map(id => byId.get(id)).filter(Boolean);
+      root.innerHTML = `<div class="plan-list-header"><button class="button button-ghost" id="back-to-plan">← Week planner</button>
+        <span>${selections.length} of ${plan.days.length} days included</span></div><div class="shopping-page plan-list"></div>`;
+      find("#back-to-plan").onclick = draw;
+      ShoppingList.showPlanList(find(".plan-list"),plan,selections,toast);
+      root.scrollIntoView({block:"start"});
+    }
+    async function save({copy = false,status = plan.status} = {}) {
+      if(saving || !validDates() || !find("#plan-ingredients").reportValidity()) return;
+      const name = find("#plan-name");
+      name.value = name.value.trim();
+      if(!name.reportValidity()) return;
+      const submission = {...plan,name:name.value,status};
+      if(copy) Object.assign(submission,{id:crypto.randomUUID(),version:0});
+      saving = true;
+      onDirty(dirty);
+      root.inert = true;
+      const feedback = find("#plan-feedback");
+      feedback.textContent = "Saving…";
+      try {
+        const saved = await store.save(submission);
+        if(!root.isConnected) return;
+        plans = [saved,...plans.filter(item => item.id!==saved.id)];
+        open(saved);
+        toast(token?"Plan saved to your cookbook account.":"Plan saved in this browser.");
+      } catch(error) {
+        feedback.textContent = "Could not save. "+error.message;
+        if(error.reason==="planConflict") {
+          feedback.insertAdjacentHTML("beforeend",'<button class="button button-ghost" id="plan-reload">Reload plans</button> <button class="button button-ghost" id="plan-copy">Save a copy</button>');
+          find("#plan-copy").onclick = () => save({copy:true});
+          find("#plan-reload").onclick = () => { if(discard()) mount(root,options); };
+        }
+      } finally {
+        saving = false;
+        root.inert = false;
+        if(root.isConnected) updateSave();
+      }
+    }
+    open(plans.find(item => item.status==="active"));
+  }
+  return {mount,newPlan,ingredientQuery,matchingIds,fillDays,swapDays};
+})();

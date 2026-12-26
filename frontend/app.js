@@ -78,7 +78,7 @@ const App = (() => {
   }
   function stLuciaPagePath(hash) {
     const path=hash.slice(ST_LUCIA_ROOT.length);
-    if(!/^\/(?:favourites|shopping-list|settings|help|(?:recipe|cook)\/[^/]+)$/.test(path)) return "/";
+    if(!/^\/(?:favourites|planning|shopping-list|settings|help|(?:recipe|cook)\/[^/]+)$/.test(path)) return "/";
     try { decodeURIComponent(path); return path; }
     catch { return "/"; }
   }
@@ -121,7 +121,7 @@ const App = (() => {
   function refreshStLuciaAccountView() {
     updateConnectionControls();
     if(stLuciaStatus!=="available"||document.getElementById("cooking-overlay")) return;
-    if(isActive("/settings")) route();
+    if(isActive("/settings")||isActive("/planning")) route();
     else refreshFavouriteView();
   }
   async function connectStLuciaOnLoad(handoff) {
@@ -285,7 +285,7 @@ const App = (() => {
     syncDraftWarning();
   }
   function canLeaveDraft() {
-    return !draftCheck?.() || confirm(discardMessage);
+    return !draftCheck?.() || confirm(renderedHash===appHash("#/planning")?"Discard unsaved changes to this plan?":discardMessage);
   }
   function navigate(hash) {
     hash=appHash(hash);
@@ -372,7 +372,7 @@ const App = (() => {
       </nav>
       <button class="hamburger" id="menu-toggle" aria-label="Navigation" aria-controls="nav-links" aria-expanded="false">☰</button>
       <nav class="nav-links" id="nav-links" aria-label="Cookbook tools">
-        <button class="nav-link ${isActive("/shopping-list")?"active":""}" data-nav="${appHash("#/shopping-list")}">Shopping list</button>
+        <button class="nav-link ${isActive("/planning")||isActive("/shopping-list")?"active":""}" data-nav="${appHash("#/planning")}">Planning</button>
         <button class="nav-link ${isActive("/settings")?"active":""}" data-nav="${appHash("#/settings")}">Settings</button>
         ${helpActive?'<span class="nav-link active help-current" aria-current="page">Help</span>':'<button type="button" class="nav-link" id="page-help" aria-haspopup="dialog">Help</button>'}
         ${!stLuciaMode&&appInstall?.available()?'<button class="nav-link nav-install" type="button" data-install-entry aria-haspopup="dialog">Install app</button>':""}
@@ -514,7 +514,10 @@ const App = (() => {
         }
       }
     } else if(hash.startsWith("/cook/"))renderCook(decodeURIComponent(hash.split("/")[2]));
-    else if(hash==="/shopping-list")renderShoppingList();
+    else if(hash==="/planning"||hash==="/shopping-list") {
+      renderPlanning(hash==="/planning");
+      if(routeChanged&&!hasRouteIndex) window.scrollTo(0,0);
+    }
     else if(hash==="/settings")renderSettings();
     else if(hash==="/help")renderHelp();
     else {
@@ -556,16 +559,15 @@ const App = (() => {
     const visibleRecipes=recipes.filter(recipe=>favouritesOnly
       ? favourites[recipe.id]===true
       : stLuciaMode||(recipe.experimental===true)===experimentalOnly);
-    const query=filter.search.toLowerCase();
+    const matchesSearch=Forms.recipeSearch(filter.search);
     const searchMatches=visibleRecipes.map(recipe=>{
       const cuisine=Inventory.originName(recipe.origin,cuisineNames);
       const minutes=Forms.recipeCookMinutes(recipe);
       const cookMinutes=Number.isSafeInteger(minutes)&&minutes>=0?minutes:Infinity;
       return {recipe,cuisine,cuisineKey:Inventory.originKey(cuisine),potCount:recipePotCount(recipe),category:CookbookSettings.categoryName(recipe.category),cookMinutes};
     }).filter(({recipe,cuisine,category})=>{
-      if(!query) return true;
       const text=`${recipe.title} ${recipe.origin} ${cuisine} ${dietaryLabels(recipe.meat_type).join(" ")} ${category}`;
-      return text.toLowerCase().includes(query)||Forms.displayText(text).toLowerCase().includes(query);
+      return matchesSearch(recipe,text);
     }).map(item=>({
       ...item,
       excludedBy:activeFilters.filter(key=>!filter[key].some(value=>filterGroups[key].matches(item,value)))
@@ -627,7 +629,7 @@ const App = (() => {
       ${stLuciaMode?"":renderSubmittedRecipeDrafts()}
       <div class="recipe-search">
         <div class="search-toolbar">
-          <div class="search"><span class="search-icon" aria-hidden="true">⌕</span><input id="search" class="input" aria-label="Search recipes" placeholder="Search recipes…" value="${Forms.escapeHtml(filter.search)}"></div>
+          <div class="search"><span class="search-icon" aria-hidden="true">⌕</span><input id="search" class="input" aria-label="Search recipes" placeholder="Search recipes or ingredients…" title="Try sugar or !sugar to exclude it" value="${Forms.escapeHtml(filter.search)}"></div>
           <div class="filter-actions">
             <button type="button" class="button button-ghost filter-toggle" id="toggle-filters" aria-controls="recipe-filters" aria-expanded="${filtersExpanded}">Filters${activeFilterCount ? ` (${activeFilterCount})` : ""}</button>
             <button type="button" class="button button-ghost filter-reset" id="clear-filters" ${activeFilterCount?"":"disabled"}>Clear filters</button>
@@ -712,17 +714,17 @@ const App = (() => {
     }));
     bindFavouriteButtons();
   }
-  function updateFilterSelection(key,value,checked) {
+  function updateFilterSelection(key,value,checked,selection=filter) {
     if(thresholdFilters.has(key)) {
-      filter[key]=checked?[value]:[];
+      selection[key]=checked?[value]:[];
       return;
     }
-    const selected=new Set(filter[key]);
+    const selected=new Set(selection[key]);
     if(checked) {
       selected.add(value);
       if(key==="meat"&&value==="Vegetarian") selected.add("Vegan");
     } else selected.delete(value);
-    filter[key]=[...selected];
+    selection[key]=[...selected];
   }
   function filterOptionLabel(key,value) {
     if(key==="time") return `Up to ${formatRecipeLength(value,{long:true})}`;
@@ -742,8 +744,8 @@ const App = (() => {
     if(minutes||!hours) parts.push(`${minutes} ${minuteLabel}`);
     return parts.join(" ");
   }
-  function filterSelect(key,label,options) {
-    const selected=filter[key];
+  function filterSelect(key,label,options,selection=filter) {
+    const selected=selection[key];
     const selectedLabels=selected.map(value=>filterOptionLabel(key,value));
     const summary=`${label} (${selectedLabels.length>1?selectedLabels.length:selectedLabels[0]||"any"})`;
     const title=selectedLabels.length>1?`${label} (${selectedLabels.join(", ")})`:summary;
@@ -1670,10 +1672,25 @@ const App = (() => {
     );
     watchDraft(()=>manualDirty() || importDirty());
   }
-  function renderShoppingList() {
-    app.innerHTML=shell(ShoppingList.render(recipes));
+  function renderPlanning(week) {
+    const tabs=`<nav class="planning-tabs" aria-label="Planning">
+      <a class="recipe-tab" href="${appHash("#/shopping-list")}" ${week?"":'aria-current="page"'}>Shopping list</a>
+      <a class="recipe-tab" href="${appHash("#/planning")}" ${week?'aria-current="page"':""}>Week planner</a>
+    </nav>`;
+    app.innerHTML=shell(tabs+(week?'<main class="main planner-page" id="week-planner"></main>':ShoppingList.render(recipes)));
     bindShell("shopping");
-    ShoppingList.bind(recipes,{toast});
+    if(!week) return ShoppingList.bind(recipes,{toast});
+    const root=document.getElementById("week-planner");
+    if(connectingCookbook||managedCatalogStatus==="loading") {
+      root.innerHTML='<p class="card planner-message" role="status">Loading recipes…</p>';
+      return;
+    }
+    void WeekPlanner.mount(root,{
+      collection:stLuciaMode?ST_LUCIA_COLLECTION:"family",token:managedAuthorization?.token,
+      recipes,favourites:favouriteRecipes,filterSelect,updateFilterSelection,artwork:recipeArtwork,
+      recipeURL:id=>appHash(`#/recipe/${encodeURIComponent(id)}`),formatTime:formatRecipeLength,toast,
+      onDirty:check=>watchDraft(check()?check:null),accountEmail:managedAuthorization?.actor.email
+    });
   }
   function helpCard(title,content) {
     return `<section class="card help-card"><h2>${title}</h2>${content}</section>`;
@@ -1681,7 +1698,7 @@ const App = (() => {
   function helpTopicContent(topic,{shortcuts=false}={}) {
     switch(topic) {
       case "home":
-        return helpCard("Finding recipes",`<p>Search by recipe name, cuisine, or category. Open <strong>Filters</strong> to narrow results by time, rating, or other details. Use <strong>Clear filters</strong> to remove the selected filters. Choose a heart on a recipe to save it to <strong>Favourites</strong>.${stLuciaMode?"":" Browse approved recipes in <strong>Family favourites</strong> and new recipes awaiting approval in <strong>Experimental</strong>."}</p>
+        return helpCard("Finding recipes",`<p>Search by recipe name, cuisine, category or ingredient. Try <strong>garlic !sugar</strong> to find garlic and exclude recipes listing sugar. Use quotes for a phrase like <strong>!"brown sugar"</strong>. Open <strong>Filters</strong> to narrow results by time, rating, or other details. Use <strong>Clear filters</strong> to remove the selected filters. Choose a heart on a recipe to save it to <strong>Favourites</strong>.${stLuciaMode?"":" Browse approved recipes in <strong>Family favourites</strong> and new recipes awaiting approval in <strong>Experimental</strong>."}</p>
           <p>Switch between <strong>Grid view</strong> and <strong>List view</strong> next to the search box. Select a recipe to see its ingredients and steps.</p>
           ${canAddRecipe()?"<p>Choose <strong>Add Recipe</strong> to import a recipe or enter one manually.</p>":""}
           ${!stLuciaMode&&appInstall?.available()?'<button class="button button-ghost" type="button" data-install-entry aria-haspopup="dialog">Add to Home Screen</button>':""}`);
@@ -1691,7 +1708,10 @@ const App = (() => {
       case "draft":
         return canAddRecipe()?helpCard("Recovering a recipe draft",`<p>Choose <strong>Edit draft</strong> to reopen your submitted changes and photos. Review the error before trying <strong>Save Recipe</strong> again.</p>`):helpTopicContent("access");
       case "shopping":
-        return helpCard("Using the shopping list",`<p>Search for recipes to add and adjust their servings. The list combines compatible ingredient amounts and saves in this browser.</p>
+        return helpCard("Week planner",`<p>New plans start with <strong>Dinner</strong> selected. Choose a start date, length, recipe source and filters. Add an ingredient name or tag, then tap 👍 to exclude it or 👎 to include it again. You can also type <strong>!sugar</strong> to exclude sugar. Choose <strong>Generate plan</strong> to fill the days.</p>
+          <p>Drag a handle onto another day or select two handles to swap them. Remove recipes with ×, adjust the filters and choose <strong>Fill empty days</strong>. Use <strong>Clear all</strong> to empty every day while keeping your filters. Open the plan’s <strong>Shopping list</strong> for a separate checklist.</p>
+          <p>Name your plan and choose <strong>Save</strong>. Signed-in plans save to your cookbook account. Signed-out plans stay in this browser. You can mark a saved plan completed or old below the schedule. To bring a browser plan into your account, choose it under <strong>Copy from this browser</strong> and save.</p>`)
+          +helpCard("Using the shopping list",`<p>Search for recipes to add and adjust their servings. The list combines compatible ingredient amounts and saves in this browser.</p>
           <p>Check off items as you shop. Use <strong>Show relevant recipe</strong> to see which recipes use each ingredient. Choose <strong>Copy list</strong> for unchecked items or <strong>Print</strong> for a paper list.</p>`);
       case "cooking":
         return helpCard("Coooking mode",`<p>Check off prep tasks, then choose <strong>Next</strong> to begin coooking. Each step shows its ingredients when they’re linked to the instructions.</p>
@@ -3050,7 +3070,7 @@ const App = (() => {
     catch(error) { leavingForGoogle=false; connectingCookbook=false; updateConnectionControls(); toast(error.message); }
   }
   async function connectStLuciaAccount() {
-    if(stLuciaStatus!=="available") return;
+    if(stLuciaStatus!=="available"||!canLeaveDraft()) return;
     if(!canSignOut()) {
       await startGoogleSignIn();
       return;

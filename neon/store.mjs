@@ -236,6 +236,28 @@ function viewRecipe(row, actor = null, myRating = undefined) {
 }
 
 const percent = (value, limit) => value === null || (Number.isInteger(value) && value >= 0 && value <= limit);
+function requirePlanCollection(collection) {
+  if (collection !== "family" && collection !== "st-lucia") {
+    throw failure(400, "invalidCollection", "Choose a cookbook collection.");
+  }
+}
+
+function validatedPlan({name, start, days, source, meat, category, ingredients, status, id, version}) {
+  const validOptions = (values, options) => textList(values) && values.length <= options.length &&
+    values.every(value => options.includes(value)) && new Set(values).size === values.length;
+  if (!uuid(id) || !Number.isSafeInteger(version) || version < 0 ||
+      !validId(name) || name.length > 100 ||
+      !text(start) || !/^[1-9]\d{3}-\d{2}-\d{2}$/.test(start) || !Number.isFinite(Date.parse(start)) ||
+      new Date(start).toISOString().slice(0, 10) !== start ||
+      !Array.isArray(days) || !days.length || days.length > 90 || !days.every(day => day === null || validId(day)) ||
+      !["all", "favourites"].includes(source) || !["active", "completed", "old"].includes(status) ||
+      !validOptions(meat, CookbookSettings.meatTypes) || !validOptions(category, CookbookSettings.categories()) ||
+      !text(ingredients) || ingredients.length > 500) {
+    throw failure(400, "invalidPlan", "Check the plan name, start date, days and filters.");
+  }
+  return {name:name.trim(), start, days, source, meat, category, ingredients, status};
+}
+
 const preferenceFields = {
   theme: value => ["system", "light", "dark"].includes(value),
   backgroundFile: value => [null, "", "default.png", "easter.png", "christmas.png"].includes(value),
@@ -665,6 +687,40 @@ export function createNeonStore(pool) {
     });
   }
 
+  async function getPlans(actor, collection) {
+    requireActor(actor);
+    requirePlanCollection(collection);
+    const {rows} = await pool.query(
+      `SELECT id, version, plan FROM cookbook_meal_plans
+       WHERE subject = $1 AND collection = $2 ORDER BY updated_at DESC, id`,
+      [actor.sub, collection]
+    );
+    return {plans:rows.map(({id, version, plan}) => ({...plan, id, version}))};
+  }
+
+  async function savePlan(actor, collection, input) {
+    requireActor(actor);
+    requirePlanCollection(collection);
+    const plan = validatedPlan(input);
+    const {id, version} = input;
+    const values = [actor.sub, collection, id, json(plan)];
+    // A stale edit must never overwrite a plan saved on another device.
+    const {rows:[saved]} = version === 0
+      ? await pool.query(
+        `INSERT INTO cookbook_meal_plans (subject, collection, id, plan) VALUES ($1, $2, $3, $4)
+         ON CONFLICT DO NOTHING RETURNING version`, values)
+      : await pool.query(
+        `UPDATE cookbook_meal_plans SET plan = $4, version = version + 1, updated_at = now()
+         WHERE subject = $1 AND collection = $2 AND id = $3 AND version = $5 RETURNING version`,
+        [...values, version]);
+    if (saved) return {plan:{...plan, id, version:saved.version}};
+    const {rows:[current]} = await pool.query(
+      "SELECT version, plan FROM cookbook_meal_plans WHERE subject = $1 AND collection = $2 AND id = $3",
+      values.slice(0, 3));
+    if (current && isDeepStrictEqual(current.plan, plan)) return {plan:{...plan, id, version:current.version}};
+    throw failure(409, "planConflict", "This plan changed on another device. Reload it or save your edits as a new plan.");
+  }
+
   async function getPreferences(actor) {
     requireActor(actor);
     const {rows: [row]} = await pool.query(
@@ -960,7 +1016,7 @@ export function createNeonStore(pool) {
   }
 
   return {
-    manifest, batch, changes, overlay, bootstrap, getPreferences, savePreferences,
+    manifest, batch, changes, overlay, bootstrap, getPreferences, savePreferences, getPlans, savePlan,
     stLuciaCatalog, getStLuciaAccess, setStLuciaRecipe,
     assertRecipeWritable, createRecipe, updateRecipe, removeRecipe, confirmSave, rateRecipe,
     putAuthRecord, getAuthRecord, getSessionIdentity, consumeAuthRecord, deleteAuthRecord, isContributor, listContributors, setContributor,

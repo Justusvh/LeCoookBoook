@@ -213,6 +213,14 @@ export function createNeonHandler({frontendURL, backendOrigin, googleClientId, g
         return send(200, {actor:publicActor(actor), ...bootstrap});
       }
       if (method === "GET" && pathname === "/api/overlay") return send(200, await store.overlay(actor));
+      if (pathname === "/api/plans") {
+        const collection = searchParams.get("collection") ?? "family";
+        if (method === "GET") return send(200, await store.getPlans(actor, collection));
+        if (method === "PUT") {
+          requireWritable();
+          return send(200, await store.savePlan(actor, collection, await readJson(request, 256 * 1024)));
+        }
+      }
       if (method === "GET" && pathname === "/api/preferences") return send(200, await store.getPreferences(actor));
       if (method === "PUT" && pathname === "/api/preferences") {
         requireWritable();

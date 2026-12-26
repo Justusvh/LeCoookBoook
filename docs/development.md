@@ -12,7 +12,7 @@ npm run preview
 
 Run `node scripts/preview.mjs` to start the same launcher directly.
 
-Open the [local cookbook](http://127.0.0.1:8000/) or [shopping list](http://127.0.0.1:8000/#/shopping-list). The launcher builds a fresh Pages snapshot and serves the current backend. Recipe saves and preference changes use `cookbook-staging`. Stop with Ctrl+C, rerun the command, and reload the tab to pick up subsequent edits. [Neon staging](neon.md#stage-and-preview) · [Contributor sign-in](neon.md#contributor-sign-in)
+Open the [local cookbook](http://127.0.0.1:8000/), [week planner](http://127.0.0.1:8000/#/planning) or [shopping list](http://127.0.0.1:8000/#/shopping-list). The launcher builds a fresh Pages snapshot and serves the current backend. Recipe saves and preference changes use `cookbook-staging`. Stop with Ctrl+C, rerun the command, and reload the tab to pick up subsequent edits. [Neon staging](neon.md#stage-and-preview) · [Contributor sign-in](neon.md#contributor-sign-in)
 
 The bottom-left badge shows the release version, such as `v0.2.01`. Hover for build details or select the published badge to open its commit.
 
@@ -80,6 +80,12 @@ The details below describe behavior to preserve when changing the app. Signed-in
 - **Save Recipe** and **Import recipe** open the submitted recipe while it saves in the background. Choose **Add another recipe** to start a fresh entry using the same method. The recipe browser shows pending drafts and drafts that need attention. **Edit draft** recovers submitted changes and photos after a failed save. If a form has newer edits, it stays open so those edits can be saved separately.
 - Manual and AI-imported recipes start as **Experimental** when added. On a shared recipe page, administrators can choose **Approve recipe** to move it to **Family favourites** or **Mark experimental** to send it back. Ordinary edits preserve the recipe's approval status.
 - When finalising or deploying recipe field or photo changes, verify the editor or import, save and reload, signed-out recipe details, and cooking mode as applicable. In Neon staging, try a stale edit from a second tab and an interrupted save to check version conflicts and save confirmation. [Neon save and catalog behavior](neon.md#where-work-happens)
+
+### Planning
+
+- Recipe searches match ingredient names and tags as well as recipe details. Planner ingredient suggestions and searches use ingredient names and tags, including nested tags. Add an ingredient with **Add** or Enter. Toggle 👍 to 👎 to exclude it. Each positive term must match. Prefix a term with `!` to exclude it from the ingredients, or use quotes for a phrase.
+- New plans default to Dinner, start tomorrow and use seven days or the most recently saved plan length (1–90 days). The planner draws without replacement until matches run out. Filters affect only open slots. **Clear all** removes the scheduled recipes while preserving dates, length and filters. The plan stores a start date, ordered recipe IDs, gaps and filters. Missing recipes can be replaced.
+- Signed-in readers and contributors use the private `/api/plans` endpoint. Saves check the version for each plan. Family and St Lucia plans stay separate. Signed-out plans and shopping checks stay in this browser. The checklist uses current recipes and servings and counts repeat meals.
 
 ### Measurements, shopping, and cooking
 

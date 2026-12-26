@@ -75,6 +75,14 @@ function fixture({bootstrapFailure, ...overrides} = {}) {
       calls.push(["overlay", actor.sub]);
       return {catalogRevision:"7", editableIds:[], drafts:[], ratings:{}};
     },
+    async getPlans(actor,collection) {
+      calls.push(["plans",actor.sub,collection]);
+      return {plans:[]};
+    },
+    async savePlan(actor,collection,plan) {
+      calls.push(["savePlan",actor.sub,collection,plan]);
+      return {plan};
+    },
     async getPreferences(actor) {
       calls.push(["preferences", actor.sub]);
       return {preferences:{defaultServings:actor.sub === "google-user-42" ? 4 : 2}};
@@ -384,4 +392,21 @@ test("only contributors can send media writes, and ownership is checked before u
   assert.equal(textOnly.status, 200);
   assert.deepEqual(steps, ["soup"]);
   assert.equal(Object.hasOwn(await textOnly.json(), "image_paths"), false);
+});
+
+test("private plans require sign-in, allow readers and respect read-only mode", async () => {
+  const {makeHandler,calls} = fixture();
+  const handler = makeHandler();
+  const path = "/api/plans";
+  assert.equal((await handler(request(path))).status,401);
+  assert.equal((await handler(request(path,{method:"PUT",body:{}}))).status,401);
+  const {code,verifier} = await handoff(makeHandler);
+  const exchange = await handler(request("/auth/exchange",{method:"POST",body:{code,verifier}}));
+  const {token,actor} = await exchange.json();
+  assert.equal(actor.role,"reader");
+  const change = () => request(path,{token,method:"PUT",body:{name:"Week 2"}});
+  assert.equal((await makeHandler({readOnly:true})(change())).status,503);
+  assert.deepEqual(await (await handler(change())).json(),{plan:{name:"Week 2"}});
+  assert.deepEqual(await (await handler(request(path+"?collection=st-lucia",{token}))).json(),{plans:[]});
+  assert.deepEqual(calls.slice(1),[["savePlan",actor.sub,"family",{name:"Week 2"}],["plans",actor.sub,"st-lucia"]]);
 });

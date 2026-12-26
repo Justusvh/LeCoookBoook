@@ -11,7 +11,7 @@ const publicFiles = [
   "frontend/cookbookConnection.js", "frontend/cookbookSettings.js", "frontend/devRefresh.js",
   "frontend/emojiPicker.js", "frontend/forms.js", "frontend/inventory.js",
   "frontend/recipeImport.js", "frontend/recipePhotos.js", "frontend/recipeSchedule.js", "frontend/recipeService.js", "frontend/recipeUnits.js",
-  "frontend/shoppingList.js", "frontend/styles.css", "frontend/versionBadge.js",
+  "frontend/shoppingList.js", "frontend/weekPlanner.js", "frontend/styles.css", "frontend/versionBadge.js",
   "assets/recipes-title.webp", "assets/settings.webp", "assets/shopping-list.webp",
   "assets/app-icon-192.png", "assets/app-icon-512.png", "assets/app-icon-maskable-512.png", "assets/apple-touch-icon.png",
   "assets/backgrounds/christmas.webp", "assets/backgrounds/default.webp", "assets/backgrounds/easter.webp",

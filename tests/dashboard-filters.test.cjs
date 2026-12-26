@@ -971,3 +971,17 @@ test("recipe details point from a wait to the optional work and back to the mini
   assert.match(html,/Start this timer to work on step 3/);
   assert.match(html,/Meanwhile during step 1 with at least 5 min left/);
 });
+
+test("ingredient terms match names and tags, while ! excludes only listed ingredients", () => {
+  const page=dashboard([
+    recipe("cookies",{ingredients:[{name:"Brown sugar"},{name:"Oats"}]}),
+    recipe("sugar-free",{ingredients:[{name:"Oats"},{name:"Cacao",tags:["chocolate"]}]}),
+    recipe("rice",{ingredients:[{name:"White sugar"}]})
+  ]);
+  const search=query=>{page.api.getFilter().search=query; return page.ids();};
+  assert.deepEqual(search("SUGAR"),["cookies","rice","sugar-free"]);
+  assert.deepEqual(search("!sugar"),["sugar-free"]);
+  assert.deepEqual(search("oats !sugar"),["sugar-free"]);
+  assert.deepEqual(search('!"brown sugar" !chocolate'),["rice"]);
+  assert.deepEqual(search("oats chocolate"),["sugar-free"]);
+});

@@ -138,6 +138,29 @@ function recipeId(value="") {
     }
     return [...terms.values()];
   }
+  function recipeIngredientNames(recipe) {
+    return (recipe.ingredients||[]).flatMap(item=>[
+      item.name,...ingredientTerms(item.tags),...ingredientTerms(item.ingredient?.tags)
+    ]);
+  }
+  function recipeSearchTerms(query) {
+    const terms=[];
+    for(const match of query.matchAll(/(!?)(?:"([^"]+)"|([^\s,"]+))/g)) {
+      const term=(match[2]||match[3]).trim();
+      if(term&&term!=="!") terms.push({term,exclude:match[1]==="!"});
+    }
+    return terms;
+  }
+  function recipeSearch(query) {
+    const terms=recipeSearchTerms(query.toLowerCase());
+    return (recipe,description="")=>{
+      if(!terms.length) return true;
+      const names=recipeIngredientNames(recipe).join("\n").toLowerCase();
+      const ingredients=names+"\n"+displayText(names);
+      const searchable=ingredients+"\n"+description.toLowerCase()+"\n"+displayText(description).toLowerCase();
+      return terms.every(({term,exclude})=>exclude?!ingredients.includes(term):searchable.includes(term));
+    };
+  }
   function permanentIngredients(settings=Inventory.getSettings()) {
     const terms=settings?.permanentIngredients;
     return Array.isArray(terms)?ingredientTerms(terms):["Salt","Pepper"];
@@ -496,9 +519,14 @@ function recipeId(value="") {
       </details>
     </div>`;
   }
-  function bindRowReordering(manager,{rowSelector,handleSelector},onMove) {
+  function bindRowReordering(manager,{rowSelector,handleSelector,swap=false},onMove) {
     function move(row,target,after,focusHandle=false) {
-      if(!target||target===row||(after?target.nextElementSibling:target.previousElementSibling)===row) return;
+      if(!target||target===row) return;
+      if(swap) {
+        onMove(row,target);
+        return;
+      }
+      if((after?target.nextElementSibling:target.previousElementSibling)===row) return;
       const handle=row.querySelector(handleSelector);
       const restoreFocus=focusHandle||document.activeElement===handle;
       if(after) target.after(row);
@@ -1184,5 +1212,5 @@ function recipeId(value="") {
     });
     return hasUnsavedChanges;
   }
-  return {deleteIcon,renderEditor,renderEditorActions,bindEditor,bindSaveFeedback,bindRowReordering,openSelector,escapeHtml,displayText,escapeDisplayText,recipeId,ingredientId,ingredientName,ingredientTerms,permanentIngredients,stepIngredients,preparedComponents,stepPreparedInputs,stepOutput,stepStageLabel,stepDurationSeconds,formatStepDuration,recipeCookMinutes,stepInstruction,normalizeTemperatures,hasTemperatures,highlightRecipeText,highlightIngredients,mentionedIngredients,sectionName,sectionGroups};
+  return {deleteIcon,renderEditor,renderEditorActions,bindEditor,bindSaveFeedback,bindRowReordering,openSelector,escapeHtml,displayText,escapeDisplayText,recipeId,ingredientId,ingredientName,ingredientTerms,recipeIngredientNames,recipeSearchTerms,recipeSearch,permanentIngredients,stepIngredients,preparedComponents,stepPreparedInputs,stepOutput,stepStageLabel,stepDurationSeconds,formatStepDuration,recipeCookMinutes,stepInstruction,normalizeTemperatures,hasTemperatures,highlightRecipeText,highlightIngredients,mentionedIngredients,sectionName,sectionGroups};
 })();

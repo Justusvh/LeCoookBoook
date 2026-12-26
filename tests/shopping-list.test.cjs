@@ -483,3 +483,14 @@ test("stored user content is escaped on the page and copied as ingredient and am
   assert.equal(list.getState().selections[0].title,"<img src=x> Cook");
   assert.equal(list.getState().selections[0].ingredients[0].quantity,"see Book");
 });
+
+test("repeat meals count separately without changing the main shopping list",() => {
+  const list = shopping();
+  list.setRecipe(recipe("pasta",[["Onion","1"]]),2);
+  const soup = recipe("soup",[["Tomato","200 g"]]);
+  const rows = list.generate([soup],[{id:"soup",servings:2},{id:"soup",servings:2}]);
+  assert.equal(rows[0].quantity,"400 g");
+  assert.equal(rows[0].sources.length,2);
+  assert.equal(list.getState().selections.length,1);
+  assert.equal(list.getState().selections[0].id,"pasta");
+});
