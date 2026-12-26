@@ -35,11 +35,11 @@
     <div class="install-heading">
       <img src="assets/apple-touch-icon.png" width="56" height="56" alt="">
       <div>
-        <h2 id="install-title">Add to Home Screen</h2>
+        <h2 id="install-title">Add a shortcut</h2>
         <p>Le CoookBoook</p>
       </div>
     </div>
-    <p id="install-description">Open your recipes and shopping list in one tap.</p>
+    <p id="install-description">Use the cookbook icon to open your recipes and shopping list.</p>
     <ol id="install-apple" class="install-steps" hidden>
       <li>Open this cookbook in <strong>Safari</strong>.</li>
       <li>Tap <strong>Share</strong>. If you don’t see it, look in the Page Menu.</li>
@@ -50,10 +50,19 @@
       <li>Tap the three-dot menu and choose <strong>Install and create shortcut</strong> or <strong>Add to Home screen</strong>.</li>
       <li>Choose <strong>Install</strong> if offered and follow the prompts.</li>
     </ol>
-    <div class="install-actions">
-      <form method="dialog"><button class="button button-ghost" autofocus>Close</button></form>
-      <button id="install-native" class="button button-primary" type="button" hidden>Install app</button>
-    </div>
+    <ol id="install-desktop" class="install-steps" hidden>
+      <li>Open this cookbook in <strong>Chrome</strong> and click <strong>Install</strong> in the address bar. You can also use the three-dot menu → <strong>Cast, save, and share</strong> → <strong>Install page as app</strong>.</li>
+      <li>If the icon is missing from your desktop, open <strong>chrome://apps</strong> in a new tab. Right-click Le CoookBoook, choose <strong>Create shortcut</strong> and select <strong>Desktop</strong>.</li>
+    </ol>
+    <ol id="install-edge" class="install-steps" hidden>
+      <li>Open the three-dot menu in <strong>Edge</strong> and choose <strong>More tools</strong> → <strong>Apps</strong> → <strong>Install this site as an app</strong>.</li>
+      <li>To add the desktop icon, open <strong>edge://apps</strong> in a new tab. Under Le CoookBoook, choose <strong>Details</strong> → <strong>Create Desktop shortcut</strong>.</li>
+    </ol>
+    <ol id="install-safari" class="install-steps" hidden>
+      <li>In <strong>Safari</strong>, choose <strong>File</strong> → <strong>Add to Dock</strong>.</li>
+      <li>Click <strong>Add</strong> to keep the cookbook icon in your Dock.</li>
+    </ol>
+    <form method="dialog" class="install-actions"><button class="button button-ghost" autofocus>Close</button></form>
   </dialog>
   <span id="app-version" class="app-version" title="Local development build">v0.2.01</span>
 

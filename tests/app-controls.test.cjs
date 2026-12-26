@@ -9,7 +9,7 @@ const formsSource=readFileSync(join(__dirname,"..","frontend","forms.js"),"utf8"
 const exposed=source.replace("return {init,toast};",`route=()=>{};
 return {
   renderRecipeRating,bindRecipeRating,setRatingControls,bindDevRefresh,applyCookingTextColors,bindPermanentIngredients,bindGlobal,updateConnectionControls,
-  renderAdminSettings,bindContributorSettings,bindVisitorSettings,bindNeonUsageSettings,helpTopicContent,refreshViewAfterConnection,
+  renderSettingsActions,renderAdminSettings,bindContributorSettings,bindVisitorSettings,bindNeonUsageSettings,helpTopicContent,refreshViewAfterConnection,
   applyTheme,
   configure(options) {
     if(Object.hasOwn(options,"recipes")) recipes=options.recipes;
@@ -81,7 +81,7 @@ function controls(options={}) {
   const initial=options.recipes??[recipe()];
   const browserEvents=new Map();
   const api=runInNewContext(formsSource+"\n"+exposed+"\nApp;",{
-    document,location,URL,Error,confirm:options.confirm,setTimeout:()=>0,window:{
+    document,location,URL,Error,AppInstall:options.appInstall,confirm:options.confirm,setTimeout:()=>0,window:{
       LECOOOKBOOOK_CONFIG:options.config??(options.neon?{neonBackendUrl:"https://cookbook-api.neon.example"}:{}),
       addEventListener(name,listener){browserEvents.set(name,listener);},
       removeEventListener(name){browserEvents.delete(name);}
@@ -126,6 +126,17 @@ function controls(options={}) {
     checked:()=>buttons.filter(button=>button.getAttribute("aria-checked")==="true").map(button=>Number(button.dataset.rating))
   };
 }
+
+test("Settings offers Download beside Share cookbook while installation is available",()=>{
+  let available=true;
+  const appInstall={available:()=>available};
+  const {api}=controls({neon:true,appInstall});
+  assert.match(api.renderSettingsActions(),/Share cookbook<\/button>\s*<button [^>]*data-install-entry[^>]*>.*Download<\/button>/);
+  assert.match(controls({appInstall}).api.renderSettingsActions(),/data-install-entry/);
+  available=false;
+  assert.match(api.renderSettingsActions(),/Share cookbook/);
+  assert.doesNotMatch(api.renderSettingsActions(),/data-install-entry/);
+});
 
 test("returning from Google through the browser back-forward cache re-enables both sign-in buttons",()=>{
   const {api,node,browserEvents}=controls();

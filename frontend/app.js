@@ -21,6 +21,7 @@ const App = (() => {
   const timeOptions=["15","30","45","60"];
   const favouriteHeart=`<svg class="favourite-heart" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M12 20.5C9.4 18.5 3 14.4 3 9.2a4.7 4.7 0 0 1 9-1.9 4.7 4.7 0 0 1 9 1.9c0 5.2-6.4 9.3-9 11.3Z"/></svg>`;
   const shareIcon=`<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 16V3m-4 4 4-4 4 4M7 11H5v10h14V11h-2"/></svg>`;
+  const downloadIcon=`<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 15v6h16v-6"/></svg>`;
   const recipeTabs=[
     {hash:"#/favourites",label:"Favourites"},
     {hash:"#/",label:"Family favourites"},
@@ -54,6 +55,7 @@ const App = (() => {
   let stLuciaAccountFavourites=null;
 
   function neonCookbook() { return Boolean(window.LECOOOKBOOOK_CONFIG?.neonBackendUrl); }
+  function canInstallCookbook() { return !stLuciaMode&&appInstall?.available(); }
   function signedInReader() { return managedAuthorization?.actor.role==="reader"; }
   function canAddRecipe() { return !stLuciaMode&&(!neonCookbook()||(catalogConnected&&!sessionExpired()&&RecipeService.canCreateRecipe())); }
   function sessionExpiredMessage() { return "Your cookbook session expired. Sign in again and retry."; }
@@ -375,7 +377,7 @@ const App = (() => {
         <button class="nav-link ${isActive("/planning")||isActive("/shopping-list")?"active":""}" data-nav="${appHash("#/planning")}">Planning</button>
         <button class="nav-link ${isActive("/settings")?"active":""}" data-nav="${appHash("#/settings")}">Settings</button>
         ${helpActive?'<span class="nav-link active help-current" aria-current="page">Help</span>':'<button type="button" class="nav-link" id="page-help" aria-haspopup="dialog">Help</button>'}
-        ${!stLuciaMode&&appInstall?.available()?'<button class="nav-link nav-install" type="button" data-install-entry aria-haspopup="dialog">Install app</button>':""}
+        ${canInstallCookbook()?'<button class="nav-link nav-install" type="button" data-install-entry aria-haspopup="dialog">Install app</button>':""}
         ${!stLuciaMode&&neonCookbook()?`<button class="button button-ghost auth-button" id="cookbook-auth" ${canSignOut()?"hidden":""} ${signInBusy()?"disabled":""}>${connectionButtonLabel()}</button>`:""}
       </nav></div></header>${content}</div>`;
   }
@@ -1702,7 +1704,7 @@ const App = (() => {
         return helpCard("Finding recipes",`<p>Search by recipe name, cuisine, category or ingredient. Try <strong>garlic !sugar</strong> to find garlic and exclude recipes listing sugar. Use quotes for a phrase like <strong>!"brown sugar"</strong>. Open <strong>Filters</strong> to narrow results by time, rating, or other details. Use <strong>Clear filters</strong> to remove the selected filters. Choose a heart on a recipe to save it to <strong>Favourites</strong>.${stLuciaMode?"":" Browse approved recipes in <strong>Family favourites</strong> and new recipes awaiting approval in <strong>Experimental</strong>."}</p>
           <p>Switch between <strong>Grid view</strong> and <strong>List view</strong> next to the search box. Select a recipe to see its ingredients and steps.</p>
           ${canAddRecipe()?"<p>Choose <strong>Add Recipe</strong> to import a recipe or enter one manually.</p>":""}
-          ${!stLuciaMode&&appInstall?.available()?'<button class="button button-ghost" type="button" data-install-entry aria-haspopup="dialog">Add to Home Screen</button>':""}`);
+          ${canInstallCookbook()?'<button class="button button-ghost" type="button" data-install-entry aria-haspopup="dialog">Download cookbook</button>':""}`);
       case "recipe":
         return helpCard("Reading a recipe",`<p>When available, adjust <strong>Servings</strong> to scale ingredient quantities or use the units button to change how amounts are displayed.</p>
           <p>Select an ingredient to highlight the steps that use it. Choose <strong>Add to shopping list</strong> to add amounts for the current servings, or <strong>Start coooking</strong> to follow the steps one at a time.</p>`);
@@ -1731,6 +1733,7 @@ const App = (() => {
           :"Sign in with Google to sync your preferences across devices.";
         return helpCard("Your preferences",`<p>Set your default units and servings, change the background, or customize how ingredients, times, and temperatures are highlighted.</p>
           <p>${preferenceScope}</p>
+          ${canInstallCookbook()?"<p>Choose <strong>Download</strong> at the top of Settings to add the cookbook icon to your home screen or desktop.</p>":""}
           ${neonCookbook()&&!stLuciaMode?"<p>Choose <strong>Share cookbook</strong> at the top of Settings. Select <strong>Main cookbook</strong> or <strong>St Lucia</strong> to copy the link or download its QR code.</p>":""}
           ${neonCookbook()?"<p>After signing in, choose <strong>Import browser favourites</strong> to add hearts saved while signed out.</p>":""}`)
           +(canManageContributors()?helpCard("Administration",`<p>In Settings, expand <strong>Contributors</strong> to manage access. Ask the person to sign in with Google once, then find their email in <strong>Sign-in history</strong> and choose <strong>Add</strong>. They can sign out before you add them. Ask them to reload the cookbook to see their new access. Use <strong>Remove</strong> under <strong>Current access</strong> to revoke access.</p>`):"");
@@ -2463,6 +2466,15 @@ const App = (() => {
       </div>
     </section>`;
   }
+  function renderSettingsActions() {
+    const share=neonCookbook()&&!stLuciaMode;
+    const download=canInstallCookbook();
+    if(!share&&!download) return "";
+    return `<div class="settings-actions">
+      ${share?`<button type="button" class="button button-ghost" id="share-cookbook" aria-haspopup="dialog" aria-controls="cookbook-share-dialog">${shareIcon}Share cookbook</button>`:""}
+      ${download?`<button type="button" class="button button-ghost" data-install-entry aria-haspopup="dialog" aria-controls="install-dialog">${downloadIcon}Download</button>`:""}
+    </div>`;
+  }
   function renderSettings() {
     const settings=!stLuciaMode&&managedAuthorization
       ? previewPreferences(Inventory.getSettings(),mergePreferenceChanges(sendingAccountPreferences,pendingAccountPreferences))
@@ -2472,7 +2484,7 @@ const App = (() => {
     app.innerHTML=shell(`<main class="main settings-page">
       <header class="settings-head">
         <h1 class="page-title-art"><img src="assets/settings.webp" alt="Settings"></h1>
-        ${neonCookbook()&&!stLuciaMode?`<button type="button" class="button button-ghost" id="share-cookbook" aria-haspopup="dialog" aria-controls="cookbook-share-dialog">${shareIcon}Share cookbook</button>`:""}
+        ${renderSettingsActions()}
       </header>
       <div class="settings-grid">
         ${renderAdminSettings()}

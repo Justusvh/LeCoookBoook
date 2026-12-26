@@ -20,7 +20,7 @@ You can browse recipes, plan your shopping, and cook along without signing in.
 
 In **Settings → Your preferences**, choose your default servings, units, and appearance. Sign in with Google to sync your preferences and favourites across devices. Your shopping list and cooking history stay in your browser.
 
-On iPhone, iPad, or Android, choose **Install app** when it appears to get instructions for adding the cookbook to your home screen. [In-app Help](https://justusvh.github.io/LeCoookBoook/#/help)
+Choose **Settings → Download** next to **Share cookbook** to add the cookbook icon to your home screen or desktop. Confirm the browser’s install prompt or follow the steps shown for your device. [In-app Help](https://justusvh.github.io/LeCoookBoook/#/help)
 
 ## Share the cookbook or a recipe
 

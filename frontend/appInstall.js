@@ -4,13 +4,12 @@ const AppInstall = (() => {
   const android = /Android/.test(navigator.userAgent);
   const standalone = matchMedia("(display-mode: standalone)");
   const dialog = document.getElementById("install-dialog");
-  const instructions = document.getElementById(apple ? "install-apple" : "install-android");
-  const install = document.getElementById("install-native");
   let deferredPrompt = null;
+  let prompting = false;
   let installed = false;
 
   function available() {
-    return (apple || android) && !installed && !standalone.matches && !navigator.standalone;
+    return !installed && !standalone.matches && !navigator.standalone;
   }
 
   window.addEventListener("beforeinstallprompt", event => {
@@ -26,27 +25,31 @@ const AppInstall = (() => {
     document.querySelectorAll("[data-install-entry]").forEach(entry => { entry.hidden = true; });
   });
 
-  install.addEventListener("click", async () => {
-    const prompt = deferredPrompt;
-    deferredPrompt = null;
-    if (!prompt) return;
-    install.disabled = true;
-    try {
-      await prompt.prompt();
-      dialog.close();
-    } catch {
-      install.hidden = true;
-      instructions.hidden = false;
-      if (dialog.open) dialog.querySelector("[autofocus]").focus();
-    } finally {
-      install.disabled = false;
-    }
-  });
+  function instructionId() {
+    if (apple) return "install-apple";
+    if (android) return "install-android";
+    if (/Edg\//.test(navigator.userAgent)) return "install-edge";
+    if (/Version\/.*Safari\//.test(navigator.userAgent)) return "install-safari";
+    return "install-desktop";
+  }
 
-  function open() {
-    if (!available() || dialog.open) return;
-    install.hidden = !deferredPrompt;
-    instructions.hidden = Boolean(deferredPrompt);
+  async function open() {
+    if (!available() || dialog.open || prompting) return;
+    if (deferredPrompt) {
+      const prompt = deferredPrompt;
+      deferredPrompt = null;
+      prompting = true;
+      try {
+        await prompt.prompt();
+        return;
+      } catch {
+        // If the browser can no longer show its prompt, offer the manual steps.
+        if (!available()) return;
+      } finally {
+        prompting = false;
+      }
+    }
+    document.getElementById(instructionId()).hidden = false;
     dialog.showModal();
   }
 
