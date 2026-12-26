@@ -75,6 +75,14 @@ function fixture({bootstrapFailure, ...overrides} = {}) {
       calls.push(["overlay", actor.sub]);
       return {catalogRevision:"7", editableIds:[], drafts:[], ratings:{}};
     },
+    async getPlanCalendar(actor) {
+      calls.push(["calendar",actor.sub]);
+      return null;
+    },
+    async savePlanCalendar(actor,{calendarId}) {
+      calls.push(["saveCalendar",actor.sub,calendarId]);
+      return calendarId;
+    },
     async getPlans(actor,collection) {
       calls.push(["plans",actor.sub,collection]);
       return {plans:[]};
@@ -392,6 +400,23 @@ test("only contributors can send media writes, and ownership is checked before u
   assert.equal(textOnly.status, 200);
   assert.deepEqual(steps, ["soup"]);
   assert.equal(Object.hasOwn(await textOnly.json(), "image_paths"), false);
+});
+
+test("calendar settings require a writable cookbook and use the signed-in reader's account", async () => {
+  const {makeHandler,calls} = fixture();
+  const handler = makeHandler();
+  const path = "/api/plan-calendar";
+  assert.equal((await handler(request(path))).status,401);
+  assert.equal((await handler(request(path,{method:"PUT",body:{}}))).status,401);
+  const {code,verifier} = await handoff(makeHandler);
+  const exchange = await handler(request("/auth/exchange",{method:"POST",body:{code,verifier}}));
+  const {token,actor} = await exchange.json();
+  const calendarId = "test@group.calendar.google.com";
+  const change = () => request(path,{token,method:"PUT",body:{subject:"other",calendarId,previousId:null}});
+  assert.equal((await makeHandler({readOnly:true})(change())).status,503);
+  assert.deepEqual(await (await handler(request(path,{token}))).json(),{subject:actor.sub,googleClientId,calendarId:null});
+  assert.deepEqual(await (await handler(change())).json(),{calendarId});
+  assert.deepEqual(calls.slice(-2),[["calendar",actor.sub],["saveCalendar",actor.sub,calendarId]]);
 });
 
 test("private plans require sign-in, allow readers and respect read-only mode", async () => {

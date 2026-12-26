@@ -1,7 +1,8 @@
 const WeekPlanner = (() => {
   const escape = value => Forms.escapeHtml(value);
-  const statuses = {active:"Active",completed:"Completed",old:"Old"};
+  const statuses = {completed:"Completed",old:"Old"};
   const dateLabel = new Intl.DateTimeFormat("en-GB",{day:"numeric",month:"short"});
+  const rangeLabel = new Intl.DateTimeFormat("en-GB",{day:"numeric",month:"short",year:"numeric"});
   const weekday = new Intl.DateTimeFormat("en-GB",{weekday:"short"});
   const dateAt = (start,index) => {
     const date = new Date(start + "T12:00:00");
@@ -9,10 +10,54 @@ const WeekPlanner = (() => {
     return date;
   };
 
+  function localDate(date) {
+    return [date.getFullYear(),String(date.getMonth()+1).padStart(2,"0"),String(date.getDate()).padStart(2,"0")].join("-");
+  }
+  function planPeriod(plan,today = new Date()) {
+    const now = localDate(today);
+    if(plan.start>now) return "future";
+    return localDate(dateAt(plan.start,plan.days.length-1))<now ? "past" : "current";
+  }
+  function planPicker(plans,browserPlans,plan) {
+    const saved = plans.find(item => item.id===plan.id);
+    function label(item) {
+      const range = rangeLabel.formatRange(dateAt(item.start,0),dateAt(item.start,item.days.length-1));
+      return `<span>${escape(item.name)}</span><small>${range}</small>`;
+    }
+    function options(group,title = "",copy = false) {
+      if(!group.length) return "";
+      const buttons = group.map(item => `<button type="button" data-plan="${escape(item.id)}"
+        data-period="${planPeriod(item)}" ${copy?'data-copy':""} ${item===saved?'aria-current="true"':""}>
+        ${label(item)}</button>`).join("");
+      return title ? `<div role="group" aria-label="${title}"><h3>${title}</h3>${buttons}</div>` : buttons;
+    }
+    return `<span id="plan-picker-label">Your plans</span>
+      <details class="filter-select" id="plan-picker">
+        <summary class="input filter-summary" aria-labelledby="plan-picker-label plan-selected" data-period="${saved?planPeriod(saved):""}">
+          <span id="plan-selected">${saved?label(saved):"New plan"}</span>
+        </summary>
+        <div class="filter-menu">
+          ${!plans.length && !browserPlans.length?'<p class="filter-empty">No saved plans yet.</p>':""}
+          ${options(plans.filter(item => item.status==="active"))}
+          ${Object.entries(statuses).map(([key,title]) => options(plans.filter(item => item.status===key),title)).join("")}
+          ${options(browserPlans,"Copy from this browser",true)}
+        </div>
+      </details>`;
+  }
+  function scheduledMeals(plan,byId) {
+    return plan.days.flatMap((id,index) => {
+      const recipe = byId.get(id);
+      if(!recipe) return [];
+      const date = dateAt(plan.start,index);
+      return [{recipe,day:weekday.format(date)+" "+dateLabel.format(date),
+        start:localDate(date),end:localDate(dateAt(plan.start,index+1))}];
+    });
+  }
+
   function newPlan(length = 7) {
     const tomorrow = new Date();
     tomorrow.setDate(tomorrow.getDate()+1);
-    const start = [tomorrow.getFullYear(),String(tomorrow.getMonth()+1).padStart(2,"0"),String(tomorrow.getDate()).padStart(2,"0")].join("-");
+    const start = localDate(tomorrow);
     return {id:crypto.randomUUID(),version:0,name:"",status:"active",start,days:Array(length).fill(null),
       source:"all",meat:[],category:["Dinner"],ingredients:""};
   }
@@ -187,20 +232,10 @@ const WeekPlanner = (() => {
       selectedDay = null;
       draw();
     }
-    function planOptions(group) {
-      return group.map(item => `<option value="${escape(item.id)}" ${item.id===plan.id?"selected":""}>${escape(item.name)} · ${escape(item.start)}</option>`).join("");
-    }
     function draw() {
+      const calendarAvailable = token && options.isSignedIn(token);
       root.innerHTML = `<div class="planner-toolbar card">
-        <label for="plan-picker">Your plans</label>
-        <select id="plan-picker">
-          ${plan.version?"":'<option value="">New plan</option>'}
-          ${Object.entries(statuses).map(([key,title]) => {
-            const group = plans.filter(item => item.status===key);
-            return group.length ? `<optgroup label="${title}">${planOptions(group)}</optgroup>` : "";
-          }).join("")}
-          ${browserPlans.length?`<optgroup label="Copy from this browser">${planOptions(browserPlans)}</optgroup>`:""}
-        </select>
+        ${planPicker(plans,browserPlans,plan)}
         <button class="button button-ghost" id="new-plan">+ New plan</button>
       </div>
       <div class="planner-layout">
@@ -236,6 +271,7 @@ const WeekPlanner = (() => {
             <div class="plan-actions">
               <button class="button button-ghost" id="plan-clear">Clear all</button>
               <button class="button button-ghost" id="plan-shop">Shopping list</button>
+              ${calendarAvailable?'<button type="button" class="button button-ghost" id="plan-calendar" aria-haspopup="dialog">Add to calendar</button>':""}
             </div></div>
           <p id="plan-tip">Drag the handles to swap days, or select two handles.</p>
           <ol id="plan-days"></ol>
@@ -246,11 +282,16 @@ const WeekPlanner = (() => {
           </div>`:""}
         </section>
       </div>`;
-      find("#plan-picker").onchange = event => {
-        const id = event.target.value;
-        if(!discard()) { event.target.value = plan.version ? plan.id : ""; return; }
-        const local = browserPlans.find(item => item.id===id);
-        open(local || plans.find(item => item.id===id),Boolean(local));
+      const picker = find("#plan-picker");
+      picker.onclick = event => {
+        const button = event.target.closest("[data-plan]");
+        if(!button) return;
+        picker.open = false;
+        if(!button.hasAttribute("aria-current") && discard()) {
+          const copy = button.hasAttribute("data-copy");
+          open((copy ? browserPlans : plans).find(item => item.id===button.dataset.plan),copy);
+        }
+        find("#plan-picker summary").focus({preventScroll:true});
       };
       find("#new-plan").onclick = () => {
         if(discard()) { open(); find("#plan-name").focus(); }
@@ -303,7 +344,12 @@ const WeekPlanner = (() => {
       for(const button of root.querySelectorAll("[data-mark]")) {
         button.onclick = () => save({status:button.dataset.mark});
       }
-      find("#plan-shop").onclick = () => { if(commitIngredients()) shop(); };
+      find("#plan-shop").onclick = () => { if(validDates() && commitIngredients()) shop(); };
+      if(calendarAvailable) find("#plan-calendar").onclick = () => {
+        if(validDates()) PlanCalendar.open(root,{
+          token,collection,planId:plan.id,meals:scheduledMeals(plan,byId),recipeURL,accountEmail
+        });
+      };
       drawDays();
     }
 
@@ -347,6 +393,8 @@ const WeekPlanner = (() => {
       find("#plan-progress").textContent = `${days.length-gaps} of ${days.length} days filled`;
       find("#plan-clear").disabled = !plan.days.some(Boolean);
       find("#plan-shop").disabled = gaps===days.length;
+      const calendar = find("#plan-calendar");
+      if(calendar) calendar.disabled = gaps===days.length;
       for(const select of root.querySelectorAll(".plan-empty")) {
         select.disabled = !ids.length;
         select.options.length = 1;
@@ -421,7 +469,7 @@ const WeekPlanner = (() => {
       find(`[data-day="${to}"] button`).focus({preventScroll:true});
     }
     function shop() {
-      const selections = plan.days.map(id => byId.get(id)).filter(Boolean);
+      const selections = scheduledMeals(plan,byId);
       root.innerHTML = `<div class="plan-list-header"><button class="button button-ghost" id="back-to-plan">← Week planner</button>
         <span>${selections.length} of ${plan.days.length} days included</span></div><div class="shopping-page plan-list"></div>`;
       find("#back-to-plan").onclick = draw;
@@ -461,5 +509,5 @@ const WeekPlanner = (() => {
     }
     open(plans.find(item => item.status==="active"));
   }
-  return {mount,newPlan,ingredientQuery,matchingIds,fillDays,swapDays};
+  return {mount,newPlan,ingredientQuery,matchingIds,fillDays,swapDays,planPeriod,planPicker,scheduledMeals};
 })();

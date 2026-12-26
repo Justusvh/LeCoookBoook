@@ -93,3 +93,47 @@ test("Save keeps guest plans in this browser and sends signed-in changes only to
   await assert.rejects(storage("family","expired").save(accountPlan),/Session expired/);
   assert.deepEqual(Array.from(await guest.load(),plan=>plan.name),["Guest week"]);
 });
+
+test("picker uses inclusive local dates independently of saved status", () => {
+  const plan = {id:"week",name:"New Year",status:"active",start:"2026-12-30",days:Array(4).fill(null)};
+  const period = date => planner.planPeriod(plan,new Date(date));
+  assert.equal(period("2026-12-29T23:59:59"),"future");
+  assert.equal(period("2026-12-30T00:00:00"),"current");
+  assert.equal(period("2027-01-02T23:59:59"),"current");
+  assert.equal(period("2027-01-03T00:00:00"),"past");
+  const completed = {...plan,name:"Old & done",id:"past",status:"completed",start:"2001-01-02"};
+  const local = {...plan,name:"Browser",id:"future",start:"2999-01-01"};
+  const html = planner.planPicker([plan,completed],[local],plan);
+  assert.doesNotMatch(html,/Active/);
+  assert.match(html,/aria-current="true"/);
+  assert.match(html,/Completed[\s\S]*data-period="past"[\s\S]*Old &amp; done/);
+  assert.match(html,/Copy from this browser[\s\S]*data-period="future" data-copy/);
+});
+
+test("scheduled meals keep the original day of repeated recipes across gaps and month ends", () => {
+  const soup = {id:"soup",title:"Soup"};
+  const plan = {start:"2026-12-31",days:["soup",null,"missing","soup"]};
+  const meals = planner.scheduledMeals(plan,new Map([[soup.id,soup]]));
+  assert.deepEqual(JSON.parse(JSON.stringify(meals)),[
+    {recipe:soup,day:"Thu 31 Dec",start:"2026-12-31",end:"2027-01-01"},
+    {recipe:soup,day:"Sun 3 Jan",start:"2027-01-03",end:"2027-01-04"}
+  ]);
+});
+
+test("Add to calendar is restricted to the current session and disabled for an empty plan", async () => {
+  const localStorage = {getItem:()=>null};
+  const CookbookConnection = {request:async()=>({plans:[]})};
+  const ui = runInNewContext(source+"\nWeekPlanner;",{Intl,crypto,localStorage,CookbookConnection});
+  for(const token of [null,"expired","current"]) {
+    const nodes = new Map();
+    function querySelector(selector) {
+      if(!nodes.has(selector)) nodes.set(selector,{value:"",querySelector,addEventListener(){}});
+      return nodes.get(selector);
+    }
+    const root = {isConnected:true,querySelector,querySelectorAll:()=>[]};
+    await ui.mount(root,{token,collection:"family",recipes:[],isSignedIn:value=>value==="current",
+      favourites:()=>({}),filterSelect:()=>"",onDirty(){},accountEmail:"reader@example.com"});
+    assert.equal(root.innerHTML.includes("Add to calendar"),token==="current");
+    if(token==="current") assert.equal(nodes.get("#plan-calendar").disabled,true);
+  }
+});

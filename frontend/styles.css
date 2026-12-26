@@ -476,8 +476,19 @@ textarea { min-height:96px; padding:12px; resize:vertical; }
 .planning-tabs a { padding-inline:20px; font-size:15px; }
 .planner-page { max-width:1100px; padding-top:20px; scroll-margin-top:var(--navbar-height); }
 .planner-toolbar,.plan-list-header { display:flex; gap:12px; align-items:center; padding:12px 16px; margin-bottom:16px; }
-.planner-toolbar label { font-weight:700; white-space:nowrap; }
-.planner-toolbar select { flex:1; min-width:0; }
+.planner-toolbar { overflow:visible; }
+#plan-picker-label { font-weight:700; white-space:nowrap; }
+#plan-picker { flex:1; min-width:0; max-width:none; }
+#plan-picker .filter-menu { min-width:min(300px,calc(100vw - 72px)); }
+#plan-picker h3 { margin:10px 8px 4px; font-size:13px; color:var(--text-secondary); }
+#plan-picker button,#plan-selected { display:flex; flex-wrap:wrap; align-items:center; gap:0 10px; min-width:0; width:100%; overflow-wrap:anywhere; text-align:left; font-weight:600; }
+#plan-picker button { padding:8px 12px; border:0; border-radius:6px; margin-block:2px; }
+#plan-picker small { font-weight:400; margin-left:auto; }
+#plan-picker button[aria-current] { box-shadow:inset 4px 0 var(--primary); }
+#plan-picker button:is(:hover,:focus-visible) { outline:2px solid var(--primary); outline-offset:-2px; }
+#plan-picker [data-period="past"] { background:#e7e5e4; color:#57534e; }
+#plan-picker [data-period="current"] { background:white; color:#1c1917; }
+#plan-picker [data-period="future"] { background:#d1fae5; color:#065f46; }
 .planner-page .button { padding-inline:14px; font-size:14px; }
 .planner-page button:disabled { opacity:.55; cursor:default; }
 .planner-layout { display:grid; grid-template-columns:minmax(320px,.82fr) minmax(0,1.4fr); gap:20px; align-items:start; }
@@ -536,10 +547,15 @@ textarea { min-height:96px; padding:12px; resize:vertical; }
 .plan-list-header { justify-content:space-between; border-radius:12px; background:var(--surface); font-size:14px; }
 .plan-list.shopping-page { padding-top:0; }
 .plan-list h2 { overflow-wrap:anywhere; }
+.plan-calendar-dialog h2 { margin:0; font-size:20px; }
+.plan-calendar-dialog p { margin:12px 0; overflow-wrap:anywhere; }
+.plan-calendar-dialog [role=status] { font-size:14px; font-weight:600; }
+.plan-calendar-dialog .plan-actions { justify-content:flex-end; margin-top:20px; }
+.plan-calendar-dialog .button-primary { color:#1c1917; }
 @media(max-width:850px) {
   .planner-layout { grid-template-columns:minmax(0,1fr); gap:16px; }
   .planner-toolbar { flex-wrap:wrap; gap:8px; }
-  .planner-toolbar label { flex-basis:100%; font-size:14px; }
+  #plan-picker-label { flex-basis:100%; font-size:14px; }
 }
 @media(max-width:520px) {
   .plan-schedule { padding-inline:10px; }
@@ -596,6 +612,8 @@ textarea { min-height:96px; padding:12px; resize:vertical; }
 .shopping-item-label input { margin-top:2px; }
 .shopping-item-label > span { flex:1; min-width:0; }
 .shopping-item-quantity { margin-inline-start:6px; color:var(--text-secondary); font-weight:600; }
+.shopping-item-days { margin-inline-start:6px; color:var(--cook-ingredient-color); font-weight:600; font-size:13px; }
+.shopping-page:not(:has(#shopping-show-days:checked)) .shopping-item-days { display:none; }
 .shopping-item-warning,.shopping-item-sources { display:block; margin-top:4px; font-size:13px; }
 .shopping-item-warning { color:var(--text-secondary); }
 @media screen {
@@ -1227,7 +1245,7 @@ body:has(.cooking-overlay) .app-version { display:none; }
   .cookbook-share-dialog .cookbook-share-qr img { width:128px; }
 }
 
-.install-dialog,.recipe-share-dialog,.cookbook-share-dialog,.cook-confirm-dialog {
+.plan-calendar-dialog,.install-dialog,.recipe-share-dialog,.cookbook-share-dialog,.cook-confirm-dialog {
   width:min(440px,calc(100% - 32px));
   max-height:calc(100dvh - 32px);
   margin:auto;
@@ -1238,7 +1256,7 @@ body:has(.cooking-overlay) .app-version { display:none; }
   color:var(--text-primary);
   box-shadow:var(--shadow-lg);
 }
-.install-dialog::backdrop,.recipe-share-dialog::backdrop,.cookbook-share-dialog::backdrop,.cook-confirm-dialog::backdrop { background:rgba(28,25,23,.64); }
+.plan-calendar-dialog::backdrop,.install-dialog::backdrop,.recipe-share-dialog::backdrop,.cookbook-share-dialog::backdrop,.cook-confirm-dialog::backdrop { background:rgba(28,25,23,.64); }
 .cookbook-share-dialog { width:min(580px,calc(100% - 32px)); }
 .cookbook-share-header { display:flex; justify-content:space-between; align-items:center; gap:12px; margin-bottom:12px; }
 .cookbook-share-header h2 { margin:0; }

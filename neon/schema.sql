@@ -116,6 +116,11 @@ CREATE TABLE IF NOT EXISTS cookbook_meal_plans (
   PRIMARY KEY (subject, collection, id)
 );
 
+CREATE TABLE IF NOT EXISTS cookbook_plan_calendars (
+  subject text PRIMARY KEY,
+  calendar_id text NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS cookbook_preferences (
   subject text PRIMARY KEY,
   preferences jsonb CHECK (jsonb_typeof(preferences) = 'object')

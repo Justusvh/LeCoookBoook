@@ -15,7 +15,7 @@ function shopping({storage = new Map(),failRead = false,failWrite = false} = {})
     getItem:key => { if(failRead) throw Error("Denied"); return storage.get(key) ?? null; },
     setItem:(key,value) => { if(failWrite) throw Error("Quota exceeded"); storage.set(key,value); }
   };
-  return runInNewContext(`${unitsSource}\n${inventorySource}\n${formsSource}\n${shoppingSource}\nShoppingList;`,{localStorage,Intl});
+  return runInNewContext(`${unitsSource}\n${inventorySource}\n${formsSource}\n${shoppingSource}\nShoppingList;`,{localStorage,Intl,structuredClone});
 }
 const recipe = (id,ingredients,servings = 2) => ({id,title:id,servings,ingredients:ingredients.map(([name,quantity]) => ({name,quantity}))});
 
@@ -493,4 +493,30 @@ test("repeat meals count separately without changing the main shopping list",() 
   assert.equal(rows[0].sources.length,2);
   assert.equal(list.getState().selections.length,1);
   assert.equal(list.getState().selections[0].id,"pasta");
+});
+
+test("a plan shows each ingredient date once and keeps both toggles across unit changes", () => {
+  const list = shopping();
+  const soup = recipe("soup",[["Tomato","100 g"],["Tomatoes","50 g"]]);
+  const rice = recipe("rice",[["Rice","200 g"]]);
+  const meals = [{recipe:soup,day:"Mon 4 Jan"},{recipe:rice,day:"Wed 6 Jan"},{recipe:soup,day:"Thu 7 Jan"}];
+  const controls = new Map();
+  const page = {
+    set innerHTML(html) { this.html = html; controls.clear(); },
+    querySelector(selector) {
+      if(!controls.has(selector)) controls.set(selector,{addEventListener(type,fn){ this[type]=fn; },focus(){}});
+      return controls.get(selector);
+    }
+  };
+  list.showPlanList(page,{name:"Week",id:"week"},meals,assert.fail);
+  assert.match(page.html,/id="shopping-show-days">Show days needed/);
+  assert.match(page.html,/300 g<\/span>\s*<small class="shopping-item-days">Mon 4 Jan, Thu 7 Jan<\/small>/);
+  assert.match(page.html,/200 g<\/span>\s*<small class="shopping-item-days">Wed 6 Jan<\/small>/);
+  page.querySelector("#shopping-show-days").checked = true;
+  page.querySelector("#shopping-show-recipes").checked = true;
+  page.querySelector("#shopping-unit-toggle").click();
+  assert.equal(page.querySelector("#shopping-show-days").checked,true);
+  assert.equal(page.querySelector("#shopping-show-recipes").checked,true);
+  assert.match(page.html,/Mon 4 Jan, Thu 7 Jan/);
+  assert.doesNotMatch(list.render([]),/shopping-show-days|shopping-item-days/);
 });

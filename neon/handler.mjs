@@ -213,6 +213,15 @@ export function createNeonHandler({frontendURL, backendOrigin, googleClientId, g
         return send(200, {actor:publicActor(actor), ...bootstrap});
       }
       if (method === "GET" && pathname === "/api/overlay") return send(200, await store.overlay(actor));
+      if (pathname === "/api/plan-calendar") {
+        requireWritable();
+        if (method === "GET") return send(200, {
+          googleClientId, subject:actor.sub, calendarId:await store.getPlanCalendar(actor)
+        });
+        if (method === "PUT") return send(200, {
+          calendarId:await store.savePlanCalendar(actor, await readJson(request, 2048))
+        });
+      }
       if (pathname === "/api/plans") {
         const collection = searchParams.get("collection") ?? "family";
         if (method === "GET") return send(200, await store.getPlans(actor, collection));

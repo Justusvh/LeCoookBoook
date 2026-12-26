@@ -70,10 +70,10 @@ const ShoppingList = (() => {
     const info = Inventory.ingredientInfo(name);
     return RecipeUnits.ingredientAmount(quantity,name,info.unit);
   }
-  function generate(recipes,selections,unitSystem = "metric") {
+  function generate(recipes,selections,unitSystem = "metric",days = []) {
     const plan = currentPlan(recipes,selections);
     const groups = new Map();
-    for(const recipe of plan) {
+    for(const [index,recipe] of plan.entries()) {
       const scale = recipe.baseServings ? recipe.servings / recipe.baseServings : 1;
       for(const [ingredientIndex,ingredient] of recipe.ingredients.entries()) {
         const info = Inventory.ingredientInfo(ingredient.name);
@@ -88,6 +88,7 @@ const ShoppingList = (() => {
           ? `Check amount for ${recipe.servings} servings` : "";
         if(!groups.has(id)) groups.set(id,{id,name:info.name || ingredient.name,amount:0,dimension:safe ? dimension : null,quantity,sourceUnits:[],sources:[],warning:"",checked:false});
         const group = groups.get(id);
+        if(days[index]) (group.days ??= new Set()).add(days[index]);
         if(safe) {
           group.amount += parsed.amount * scale;
           group.sourceUnits.push(parsed.unit);
@@ -98,7 +99,8 @@ const ShoppingList = (() => {
     }
     return [...groups.values()].map(group => ({
       id:group.id,name:group.name,quantity:group.dimension ? RecipeUnits.formatShoppingAmount(group.amount,group.dimension,unitSystem,{ingredient:group.name,sourceUnits:group.sourceUnits}) : group.quantity || "As needed",
-      sources:group.sources,warning:group.warning,checked:false
+      sources:group.sources,warning:group.warning,checked:false,
+      ...(group.days && {days:[...group.days].join(", ")})
     })).sort((a,b) => a.name.localeCompare(b.name) || a.quantity.localeCompare(b.quantity));
   }
   function generatedState(recipes,selections,previous,unitSystem = "metric") {
@@ -145,7 +147,7 @@ const ShoppingList = (() => {
   }
   function displayItems(state) {
     const checks = new Map(state.items.map(item => [item.id,item.checked]));
-    return generate([],state.selections,shoppingSystem(state)).map(item => ({...item,checked:checks.get(item.id) === true}));
+    return generate([],state.selections,shoppingSystem(state),state.days).map(item => ({...item,checked:checks.get(item.id) === true}));
   }
   function sync(recipes) {
     const state = getState();
@@ -156,8 +158,9 @@ const ShoppingList = (() => {
     save(updated);
     return updated;
   }
-  function listText(state = getState()) {
-    const text = displayItems(state).filter(item => !item.checked).map(item => `${item.name} — ${item.quantity}`).join("\n");
+  function listText(state = getState(),showDays = false) {
+    const text = displayItems(state).filter(item => !item.checked).map(item =>
+      `${item.name} — ${item.quantity}${showDays && item.days ? " · "+item.days : ""}`).join("\n");
     return Forms.displayText(text);
   }
   function sourceText(item) {
@@ -167,6 +170,7 @@ const ShoppingList = (() => {
     return items.map((item,index) => `<li class="shopping-item">
       <label class="shopping-item-label"><input type="checkbox" data-shopping-check="${index}" data-shopping-item-id="${escape(item.id)}" ${item.checked ? "checked" : ""}><span>
         <strong>${Forms.escapeDisplayText(item.name)}</strong> <span class="shopping-item-quantity">${Forms.escapeDisplayText(item.quantity)}</span>
+        ${item.days ? `<small class="shopping-item-days">${escape(item.days)}</small>` : ""}
         <small class="shopping-item-warning"${item.warning ? "" : " hidden"}>${Forms.escapeDisplayText(item.warning)}</small>
         <small class="shopping-item-sources">${Forms.escapeDisplayText(sourceText(item))}</small>
       </span></label>
@@ -184,7 +188,13 @@ const ShoppingList = (() => {
             <div class="shopping-unit-control"><span class="${unitSystem === "metric" ? "is-active" : ""}" aria-hidden="true">Metric</span><button type="button" class="shopping-unit-toggle" id="shopping-unit-toggle" role="switch" aria-label="Use imperial units" aria-checked="${unitSystem === "imperial"}"><span class="shopping-unit-track" aria-hidden="true"><span class="shopping-unit-thumb"></span></span></button><span class="${unitSystem === "imperial" ? "is-active" : ""}" aria-hidden="true">Imperial</span></div>
           </div>
           ${syncError ? `<p class="shopping-warning" role="alert">Could not update your shopping list. Check that browser storage is available.</p>` : ""}
-          <div class="shopping-actions"><button class="button button-ghost" type="button" id="shopping-copy" ${items.some(item => !item.checked) ? "" : "disabled"}>Copy list</button><button class="button button-ghost" type="button" id="shopping-print" ${items.length ? "" : "disabled"}>Print</button><button class="button button-ghost" type="button" id="shopping-clear" ${fixed ? "hidden" : ""} ${items.length || state.selections.length ? "" : "disabled"}>Clear list</button><label class="shopping-source-control"><input type="checkbox" id="shopping-show-recipes">Show relevant recipe</label></div>
+          <div class="shopping-actions">
+            <button class="button button-ghost" type="button" id="shopping-copy" ${items.some(item => !item.checked) ? "" : "disabled"}>Copy list</button>
+            <button class="button button-ghost" type="button" id="shopping-print" ${items.length ? "" : "disabled"}>Print</button>
+            <button class="button button-ghost" type="button" id="shopping-clear" ${fixed ? "hidden" : ""} ${items.length || state.selections.length ? "" : "disabled"}>Clear list</button>
+            <label class="shopping-source-control"><input type="checkbox" id="shopping-show-recipes">Show relevant recipe</label>
+            ${fixed ? '<label class="shopping-source-control"><input type="checkbox" id="shopping-show-days">Show days needed</label>' : ""}
+          </div>
           <ul class="shopping-items" role="list">${renderItems(items)}</ul>
           ${items.length ? "" : `<p class="shopping-empty">${state.selections.length ? "No ingredients to shop for." : "Search for a recipe to start your list."}</p>`}
           <textarea class="input shopping-copy-fallback" id="shopping-copy-fallback" aria-label="Shopping list to copy" readonly hidden></textarea>
@@ -341,14 +351,15 @@ const ShoppingList = (() => {
       update(() => write({...state,unitSystem,defaultUnitSystem:RecipeUnits.defaultSystem()}),() => redraw("#shopping-unit-toggle"));
     });
     copyButton.addEventListener("click",async () => {
-      const text = listText(read());
+      const showDays = page.querySelector("#shopping-show-days")?.checked;
+      const text = listText(read(),showDays);
       if(!text) return;
       try {
         await navigator.clipboard.writeText(text);
         copyFallback.hidden = true;
         toast("Shopping list copied");
       } catch {
-        const remaining = listText(read());
+        const remaining = listText(read(),showDays);
         if(!page.isConnected || !remaining) return;
         copyFallback.value = remaining;
         copyFallback.hidden = false;
@@ -361,15 +372,15 @@ const ShoppingList = (() => {
     return {checklist,refreshProgress,update};
   }
 
-  function showPlanList(page,plan,recipes,toast) {
+  function showPlanList(page,plan,meals,toast) {
     const storageKey = `${key}.plan.${plan.id}`;
     let saved;
     try { saved = JSON.parse(localStorage.getItem(storageKey)); }
     catch { toast("Could not read the checks for this plan."); }
     const previous = Array.isArray(saved?.items) ? saved.items.filter(item => item && typeof item.quantity === "string") : [];
-    const selections = recipes.map(recipe => snapshot(recipe,RecipeUnits.recipeServings(recipe)));
+    const selections = meals.map(({recipe}) => snapshot(recipe,RecipeUnits.recipeServings(recipe)));
     const units = saved && ["metric","imperial"].includes(saved.unitSystem) ? shoppingSystem(saved) : defaultShoppingSystem();
-    let state = generatedState([],selections,previous,units);
+    let state = {...generatedState([],selections,previous,units),days:meals.map(meal => meal.day)};
     function write(next) {
       const items = next.items.filter(item => item.checked).map(({id,quantity,checked}) => ({id,quantity,checked}));
       localStorage.setItem(storageKey,JSON.stringify({items,unitSystem:next.unitSystem,defaultUnitSystem:next.defaultUnitSystem}));
@@ -377,8 +388,10 @@ const ShoppingList = (() => {
     }
     function redraw(focus) {
       const showRecipes = page.querySelector("#shopping-show-recipes")?.checked || false;
+      const showDays = page.querySelector("#shopping-show-days")?.checked || false;
       page.innerHTML = renderChecklist(state,plan.name || "Plan shopping list",false,true);
       page.querySelector("#shopping-show-recipes").checked = showRecipes;
+      page.querySelector("#shopping-show-days").checked = showDays;
       bindChecklist(page,{toast,onChange:() => {},redraw,read:() => structuredClone(state),write});
       if(focus) page.querySelector(focus)?.focus();
     }

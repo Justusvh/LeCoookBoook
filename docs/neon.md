@@ -29,6 +29,12 @@ Sign-in verifies the Google identity and restores the current role through an in
 
 The contributor directory in Administration keeps the latest verified Google sign-in for each account so an admin can grant contributor access after the person signs out or the session expires. The schema migration seeds the directory from session records still present in Neon. Accounts whose sessions were already deleted need to sign in again to appear in the history. Check that a test reader remains in the directory after logout and can be added as a contributor. The directory is available only to cookbook admins.
 
+## Week planner and Google Calendar
+
+Use the Google Cloud project for the cookbook’s web OAuth client. [Enable the Google Calendar API](https://developers.google.com/workspace/calendar/api/quickstart/js) and add the cookbook origin to the client’s authorized JavaScript origins. Use `https://justusvh.github.io` in production and `http://127.0.0.1:8000` for the local staging preview. Keep the existing sign-in redirect URI. Include [`https://www.googleapis.com/auth/calendar.app.created`](https://developers.google.com/workspace/calendar/api/auth) in the app’s OAuth data access settings.
+
+Apply the schema and release the Function before Pages. The authenticated `/api/plan-calendar` route returns the public OAuth client ID, the signed-in subject and that account’s secondary calendar ID. The browser requests Calendar access only during export, checks the Google subject and sends event data directly to Google. Neon stores the calendar ID in `cookbook_plan_calendars` so other devices can reuse it. Calendar access tokens stay in memory in the browser.
+
 ## Free plan usage in Settings
 
 Cookbook admins can see the connected Postgres branch’s storage in **Settings → Administration → Neon usage**. For monthly project estimates of compute and network transfer, set `COOKBOOK_NEON_USAGE_PROJECT_ID` and `COOKBOOK_NEON_USAGE_API_KEY` in the Function environment. Use a project-scoped Neon API key and keep it in the server-side environment file passed to `neon deploy --env`. For the local launcher, use the ignored `.env.neon-preview` for these usage settings. The settings panel links to the Neon Console for project-wide storage and Object Storage. [Free plan usage metrics](https://neon.com/docs/introduction/usage-calculations#tracking-usage-on-the-free-plan) · [Object Storage usage](https://neon.com/docs/storage/overview#limits)

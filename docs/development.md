@@ -86,6 +86,8 @@ The details below describe behavior to preserve when changing the app. Signed-in
 - Recipe searches match ingredient names and tags as well as recipe details. Planner ingredient suggestions and searches use ingredient names and tags, including nested tags. Add an ingredient with **Add** or Enter. Toggle 👍 to 👎 to exclude it. Each positive term must match. Prefix a term with `!` to exclude it from the ingredients, or use quotes for a phrase.
 - New plans default to Dinner, start tomorrow and use seven days or the most recently saved plan length (1–90 days). The planner draws without replacement until matches run out. Filters affect only open slots. **Clear all** removes the scheduled recipes while preserving dates, length and filters. The plan stores a start date, ordered recipe IDs, gaps and filters. Missing recipes can be replaced.
 - Signed-in readers and contributors use the private `/api/plans` endpoint. Saves check the version for each plan. Family and St Lucia plans stay separate. Signed-out plans and shopping checks stay in this browser. The checklist uses current recipes and servings and counts repeat meals.
+- The picker compares local dates and includes both ends of each plan. **Show days needed** uses the original schedule positions, skips unavailable recipes and shows each date once per ingredient. The toggle applies to copies and printouts.
+- **Add to calendar** exports all-day events on demand. The browser matches events by collection, plan ID and date so a retry can update an existing event. Each event links to the recipe in its original collection. [Google Calendar setup](neon.md#week-planner-and-google-calendar)
 
 ### Measurements, shopping, and cooking
 

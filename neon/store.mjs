@@ -687,6 +687,28 @@ export function createNeonStore(pool) {
     });
   }
 
+  async function getPlanCalendar(actor) {
+    requireActor(actor);
+    const {rows:[row]} = await pool.query(
+      "SELECT calendar_id FROM cookbook_plan_calendars WHERE subject = $1", [actor.sub]);
+    return row?.calendar_id ?? null;
+  }
+
+  async function savePlanCalendar(actor, {calendarId, previousId}) {
+    requireActor(actor);
+    if (!text(calendarId) || calendarId.length > 512 || !/^[a-z0-9._-]+@group\.calendar\.google\.com$/i.test(calendarId) ||
+        (previousId !== null && !text(previousId))) {
+      throw failure(400, "invalidCalendar", "Expected a Google secondary calendar.");
+    }
+    // Another device may already have linked a calendar while Google was open.
+    const {rows:[saved]} = await pool.query(
+      `INSERT INTO cookbook_plan_calendars (subject, calendar_id) VALUES ($1, $2)
+       ON CONFLICT (subject) DO UPDATE SET calendar_id = EXCLUDED.calendar_id
+       WHERE cookbook_plan_calendars.calendar_id = $3 RETURNING calendar_id`,
+      [actor.sub, calendarId, previousId]);
+    return saved?.calendar_id ?? await getPlanCalendar(actor);
+  }
+
   async function getPlans(actor, collection) {
     requireActor(actor);
     requirePlanCollection(collection);
@@ -1017,6 +1039,7 @@ export function createNeonStore(pool) {
 
   return {
     manifest, batch, changes, overlay, bootstrap, getPreferences, savePreferences, getPlans, savePlan,
+    getPlanCalendar, savePlanCalendar,
     stLuciaCatalog, getStLuciaAccess, setStLuciaRecipe,
     assertRecipeWritable, createRecipe, updateRecipe, removeRecipe, confirmSave, rateRecipe,
     putAuthRecord, getAuthRecord, getSessionIdentity, consumeAuthRecord, deleteAuthRecord, isContributor, listContributors, setContributor,

@@ -509,6 +509,23 @@ test("private Drive import preserves preferences, visitor IDs, and verified edit
   }
 });
 
+test("calendar IDs are private to each account and a stale link cannot replace another device's calendar", async () => {
+  const db = new PGlite();
+  try {
+    await db.exec(await readFile(new URL("../neon/schema.sql", import.meta.url), "utf8"));
+    const store = createNeonStore(db);
+    const actor = {sub:"reader",email:"reader@example.com",role:"reader"};
+    const link = (calendarId,previousId=null) => store.savePlanCalendar(actor,{calendarId,previousId});
+    const first = "first@group.calendar.google.com", second = "second@group.calendar.google.com";
+    await assert.rejects(link("primary"),{reason:"invalidCalendar"});
+    assert.equal(await link(first),first);
+    assert.equal(await link(second),first);
+    assert.equal(await store.getPlanCalendar({...actor,sub:"other"}),null);
+    assert.equal(await link(second,first),second);
+    assert.equal(await store.getPlanCalendar(actor),second);
+  } finally { await db.close(); }
+});
+
 test("plans belong to one account and collection and reject stale edits", async () => {
   const db = new PGlite();
   try {
