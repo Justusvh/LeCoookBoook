@@ -463,7 +463,7 @@ function recipeId(value="") {
           <div class="field"><label for="origin">Cuisine</label><input id="origin" class="input" value="${escapeHtml(origin)}" list="origin-list" required><datalist id="origin-list">${originNames.map(name=>`<option value="${escapeHtml(name)}"></option>`).join("")}</datalist></div>
           <div class="field"><label for="category">Category</label><select id="category" class="input">${CookbookSettings.categories().map(name=>`<option value="${escapeHtml(name)}" ${name===category?"selected":""}>${escapeDisplayText(name)}</option>`).join("")}</select></div>
           <div class="field"><label for="meat-type">Meat type</label><select id="meat-type" class="input">${CookbookSettings.meatTypes.map(v=>`<option ${v===r.meat_type?"selected":""}>${v}</option>`).join("")}</select></div>
-          <div class="field"><label for="servings">Servings (optional)</label><input id="servings" type="number" min="1" max="${Number.MAX_SAFE_INTEGER}" step="1" class="input" value="${escapeHtml(r.servings??"")}" placeholder="e.g. 4"></div>
+          <div class="field"><label for="servings">Servings</label><input id="servings" type="number" required min="1" max="${Number.MAX_SAFE_INTEGER}" step="1" class="input" value="${escapeHtml(r.servings??"")}" placeholder="e.g. 4"></div>
           <div class="field recipe-time-field">
             <label for="cook-time">Recipe time (minutes)</label>
             <div class="recipe-time-input">
@@ -972,7 +972,7 @@ function recipeId(value="") {
         category:field("category"),
         origin:field("origin").trim(),
         cook_time:Number(cookTime.value),
-        ...(field("servings") ? {servings:Number(field("servings"))} : {}),
+        servings:Number(field("servings")),
         meat_type:field("meat-type"),
         pot_count:field("pot-count")===""?null:Number(field("pot-count")),
         imageEmoji:field("emoji").trim(),
@@ -983,7 +983,6 @@ function recipeId(value="") {
       });
       if(usesSchedule) draft.schema_version=RecipeSchedule.scheduleVersion;
       else if(usesSeconds&&draft.schema_version<4) draft.schema_version=4;
-      if(!field("servings")) delete draft.servings;
       if(usesSchedule||!timing.advance_prep) delete draft.cook_time_excludes_advance_wait;
       if(timing.advance_prep&&timing.advance_prep_note) draft.advance_prep_note=timing.advance_prep_note;
       else delete draft.advance_prep_note;

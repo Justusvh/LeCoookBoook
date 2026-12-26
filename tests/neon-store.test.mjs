@@ -153,9 +153,9 @@ test("St Lucia guests see only admin-tagged recipes while the normal catalog is 
     const schema = await readFile(new URL("../neon/schema.sql", import.meta.url), "utf8");
     await db.exec(schema);
     await db.query("INSERT INTO cookbook_contributors (subject, email) VALUES ($1, $2)", [writer.sub, writer.email]);
-    const soup = {id:"soup", title:"Soup"};
+    const soup = {id:"soup", title:"Soup", servings:4};
     await store.createRecipe(writer, soup);
-    await store.createRecipe(writer, {id:"salad", title:"Salad", stLucia:true});
+    await store.createRecipe(writer, {id:"salad", title:"Salad", servings:2, stLucia:true});
     const normal = await store.manifest(null, {includeRecipes:true});
     assert.deepEqual(normal.recipes.map(recipe => recipe.id), ["salad", "soup"]);
     assert.deepEqual(await store.getStLuciaAccess(admin), {recipeIds:[]});
@@ -192,6 +192,29 @@ test("St Lucia guests see only admin-tagged recipes while the normal catalog is 
   }
 });
 
+test("recipe creation requires servings and partial edits cannot clear the count", async () => {
+  const db = new PGlite();
+  const query = (statement, values) => db.query(statement, values);
+  const store = createNeonStore({query, connect:async () => ({query, release(){}})});
+  const admin = {sub:"admin", email:"admin@example.com", role:"admin", authoritative:true};
+  const soup = {id:"soup", title:"Soup"};
+  const invalid = {status:400, reason:"invalidRecipe", message:/Servings/};
+  try {
+    await db.exec(await readFile(new URL("../neon/schema.sql", import.meta.url), "utf8"));
+    await assert.rejects(() => store.createRecipe(admin, soup), invalid);
+    for (const servings of [null, 0, -1, 1.5, "2", Number.MAX_SAFE_INTEGER + 1]) {
+      await assert.rejects(() => store.createRecipe(admin, {...soup, servings}), invalid);
+    }
+    const {recipe} = await store.createRecipe(admin, {...soup, servings:1});
+    await assert.rejects(() => store.updateRecipe(admin, soup.id, {...recipe, servings:null}), invalid);
+    const {recipe:edited} = await store.updateRecipe(admin, soup.id, {...soup, title:"Pea soup"},
+      {contentVersion:recipe.contentVersion});
+    assert.equal(edited.servings, 1);
+  } finally {
+    await db.close();
+  }
+});
+
 test("public catalog and recipe writes ignore stored cookbook settings", async () => {
   const db = new PGlite();
   const query = (statement, values) => db.query(statement, values);
@@ -203,9 +226,9 @@ test("public catalog and recipe writes ignore stored cookbook settings", async (
     await db.query("UPDATE cookbook_catalog SET revision = 2, settings = $1 WHERE singleton", [JSON.stringify(settings)]);
     assert.deepEqual(await store.manifest(), {revision:"2", entries:[]});
     assert.deepEqual(await store.changes("1"), {revision:"2", recipes:[], ratings:[], removed:[]});
-    const {recipe} = await store.createRecipe(admin, {id:"soup", title:"Soup", category:"Picnic"});
+    const {recipe} = await store.createRecipe(admin, {id:"soup", title:"Soup", servings:4, category:"Picnic"});
     assert.equal(recipe.category, "Uncategorized");
-    const {recipe:main} = await store.createRecipe(admin, {id:"curry", title:"Curry", category:"Dinner"});
+    const {recipe:main} = await store.createRecipe(admin, {id:"curry", title:"Curry", servings:4, category:"Dinner"});
     assert.equal(main.category, "Main");
     const {rows:[row]} = await db.query("SELECT settings FROM cookbook_catalog WHERE singleton");
     assert.deepEqual(row.settings, settings);
@@ -220,7 +243,7 @@ test("catalog deltas use a migration floor, preserve deletes, and send rating-on
   const store = createNeonStore({query, connect:async () => ({query, release(){}})});
   const schema = await readFile(new URL("../neon/schema.sql", import.meta.url), "utf8");
   const admin = {sub:"admin", email:"admin@example.com", role:"admin", authoritative:true};
-  const recipe = id => ({id, title:id});
+  const recipe = id => ({id, title:id, servings:4});
 
   try {
     await db.exec(`CREATE TABLE cookbook_catalog (singleton boolean PRIMARY KEY DEFAULT true,
@@ -272,7 +295,7 @@ test("Neon versions ratings separately from editable content and makes recipe wr
   const writer = {sub:"writer", email:"writer@example.com", role:"writer", authoritative:true};
   const id = "soup";
   const saveId = "create_photo_recipe_001";
-  const raw = {id, title:"Soup", image_paths:["data:image/webp;base64,ZW1wdHk="]};
+  const raw = {id, title:"Soup", servings:2, image_paths:["data:image/webp;base64,ZW1wdHk="]};
   const prepared = {...raw, image_paths:["https://photos.example/soup.webp"]};
 
   try {
@@ -313,7 +336,7 @@ test("Neon versions ratings separately from editable content and makes recipe wr
     assert.deepEqual(await store.removeRecipe(writer, id, removal), {recipe:null, publishedChanged:true});
     assert.deepEqual(await store.removeRecipe(writer, id, removal), {recipe:null, publishedChanged:true});
     assert.deepEqual(await store.confirmSave(writer, id, saveId), {recipe:null});
-    const {recipe:replacement} = await store.createRecipe(writer, {id, title:"New soup"});
+    const {recipe:replacement} = await store.createRecipe(writer, {id, title:"New soup", servings:4});
     assert.deepEqual(await store.removeRecipe(writer, id, removal), {recipe:replacement, publishedChanged:false});
     assert.deepEqual(await store.confirmSave(writer, id, saveId), {recipe:null});
     await db.query("DELETE FROM cookbook_contributors WHERE subject = $1", [writer.sub]);
@@ -330,7 +353,7 @@ test("new recipes are experimental and only an admin can change their experiment
   const store = createNeonStore({query, connect:async () => ({query, release(){}})});
   const admin = {sub:"admin", email:"admin@example.com", role:"admin", authoritative:true};
   const writer = {sub:"writer", email:"writer@example.com", role:"writer", authoritative:true};
-  const soup = {id:"soup", title:"Soup"};
+  const soup = {id:"soup", title:"Soup", servings:4};
   const bread = {id:"bread", title:"Bread"};
   const approvalRequired = {status:403, reason:"recipeApprovalAdminRequired"};
 
@@ -350,7 +373,7 @@ test("new recipes are experimental and only an admin can change their experiment
 
     const {recipe:created} = await store.createRecipe(writer, soup);
     assert.equal(created.experimental, true);
-    const {recipe:createdByAdmin} = await store.createRecipe(admin, {id:"salad", title:"Salad", experimental:false});
+    const {recipe:createdByAdmin} = await store.createRecipe(admin, {id:"salad", title:"Salad", servings:2, experimental:false});
     assert.equal(createdByAdmin.experimental, true);
     const {recipe:edited} = await store.updateRecipe(writer, soup.id, {...soup, title:"Winter soup"},
       {contentVersion:created.contentVersion});
@@ -394,7 +417,7 @@ test("Neon saves, edits and publishes a recipe's Meanwhile schedule and advance 
   const store = createNeonStore({query, connect:async () => ({query, release(){}})});
   const admin = {sub:"admin", email:"admin@example.com", role:"admin", authoritative:true};
   const recipe = {
-    id:"marinated-pasta", title:"Marinated pasta topping", schema_version:5, cook_time:20,
+    id:"marinated-pasta", title:"Marinated pasta topping", servings:4, schema_version:5, cook_time:20,
     advance_prep:true, advance_prep_note:"Marinate the topping for 24 hours.",
     steps:[
       {id:"marinate", action:"Marinate the topping for 24 hours.", timing:"advance-wait", duration_seconds:0},

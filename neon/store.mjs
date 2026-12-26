@@ -163,6 +163,9 @@ function recipeContent(id, input, {previous = {}, importing = false, creating = 
   if (!object(input) || input.id !== id || !validId(id) || !text(input.title) || !input.title.trim()) {
     throw invalidRecipe("A recipe needs its original ID and a title.");
   }
+  if ((creating || Object.hasOwn(input, "servings")) && (!Number.isSafeInteger(input.servings) || input.servings < 1)) {
+    throw invalidRecipe("Servings must be a whole number of at least 1.");
+  }
   const fields = {
     ...pickFields(input, ["category", "cuisine", "origin", "meat_type", "imageEmoji", "advance_prep_note"], text),
     ...pickFields(input, ["schema_version", "cook_time", "servings", "pot_count"], numeric),

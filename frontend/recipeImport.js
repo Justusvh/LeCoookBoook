@@ -48,7 +48,7 @@ English recipe text and ingredient names
 
 Source fidelity
 - Include every ingredient explicitly named in the recipe's ingredient list or method, subject to my explicit changes. Never add, infer, substitute, or replace ingredients on your own. This applies to every field, including prep notes and step instructions. Salt, pepper, oil, water, garnishes, and sides are included only when the recipe explicitly calls for them as ingredients. Keep water used only for rinsing or similar prep in the relevant instruction.
-- Preserve the ingredient's exact identity, including significant qualifiers like "unsalted" or "self-rising", specific cuts like "breast" or "thigh", and distinctions like "fresh" or "dried". Preserve source amounts, optional ingredients, and explicit either/or choices in the recipe itself. For an explicitly unmeasured ingredient, use the equivalent English wording, such as "to taste" or "as needed", or use an empty quantity string if the recipe supplies no amount for it. Never guess a quantity. Keep the ingredient rows in source order and preserve the method's dependencies. The examples below show the format only. Never copy example ingredients, amounts, or instructions into the imported recipe.
+- Preserve the ingredient's exact identity, including significant qualifiers like "unsalted" or "self-rising", specific cuts like "breast" or "thigh", and distinctions like "fresh" or "dried". Preserve source amounts, optional ingredients, and explicit either/or choices in the recipe itself. For an explicitly unmeasured ingredient, use the equivalent English wording, such as "to taste" or "as needed", or use an empty quantity string if the recipe supplies no amount for it. Never guess an ingredient quantity. Keep the ingredient rows in source order and preserve the method's dependencies. The examples below show the format only. Never copy example ingredients, amounts, or instructions into the imported recipe.
 - For a website link, use the specific recipe card's ingredient list, quantities, servings, and method. Use recipe notes only to clarify directions already present in the recipe. Ignore suggested substitutions, variations, serving suggestions, ads, comments, and other recipes unless I explicitly ask to use them. If you cannot open the link or the full card is missing, ask me to paste the ingredient list and method or attach screenshots. Do not invent missing details from the URL or page title.
 - Leave out recipe ratings and review counts.
 
@@ -58,7 +58,7 @@ Fields
 - category: exactly one of ${categories.map(name=>JSON.stringify(name)).join(", ")}. Choose the best fit, or "Uncategorized" when it is unclear. Use "Main" for main courses, regardless of the time of day. Use "Bread and Toppings" for bread recipes and standalone toppings or spreads intended for bread.
 - cuisine: the full English name of the country or region whose cuisine the recipe represents, such as "United States", "South Korea", or "Mediterranean". Use standard capitalization and country names, including "United States" for USA, US, and United States of America.${cuisineContext} Use "Unspecified" if the cuisine is unknown.
 - cook_time: total elapsed minutes as a positive integer. Count hands-on advanced prep, prep checklist work, and the time spent cooking and resting during the cooking session. Exclude passive advanced prep waits, including marinating and overnight refrigeration. Count overlapping time once and include work that has no timer. Round up to whole minutes and make sure the total covers the longest countdown. Use 90 for 1 hour 30 minutes. Use a total supported by the source or confirmed by me. If the total cannot be determined from those details, ask me for an elapsed-time estimate before returning JSON. Adding countdowns alone cannot give the recipe time.
-- servings: optional positive whole number. Use the number of people the amounts in the source recipe serve. Omit servings if the source gives only a range such as "serves 4–6", only a yield such as "makes 12 cookies", or no serving count.
+- servings: required positive whole number of portions the original quantities make. Use the stated serving count when available. For a range, use the midpoint rounded up (serves 4–6 gives 5). For a batch yield, divide by a typical portion size (12 muffins at one each gives 12). If no count or yield is given, estimate from the ingredient amounts, dish type and typical portion size. Round to the nearest whole serving, with a minimum of 1. Keep all original ingredient amounts unchanged.
 - meat_type: one of ${CookbookSettings.meatTypes.join(", ")}.
 - spicy: optional boolean. Set true if the source describes the dish as spicy. Set false if the source describes the flavor as mild. Omit the field when the spice level is unclear.
 - pot_count: a nonnegative whole number. Count the pots and pans needed for the source method. Use 0 if no pots or pans are needed.
@@ -104,7 +104,7 @@ Optional parallel work (Meanwhile)
 - For an early start, consider a long independent bake, soak or covered rice simmer before unrelated chopping. Keep setup and all prep needed for the timer and its first check up front. Link ingredients accurately. For a substantial independent prep task use a separate stage "prep" step with meanwhile instead of duplicating it in the checklist. Only rely on a finished component waiting if the method allows it, for example rice resting covered off the heat. Preserve the source's holding instructions. Never assume pasta can stay boiling after the timer.
 - In the example the onion is already diced. The 10-minute pasta timer allows a 2-minute fry with a 5-minute minimum including setup and return. If done in order, drain the pasta before frying. Serving requires both the drained pasta and fried onions.
 
-Before responding, check every ingredient row, prep note, and step against the source. Verify that every cup measure has a metric quantity and a cup reference in prep. Remove anything unsupported by the recipe or my explicit changes and check that all stated ingredients are accounted for. Reread the complete recipe for untranslated text and verify that every ingredient reference uses a generic English name. Verify that every tag and step link refers to the intended ingredient, all temperatures use °C, and every fan setting is 20°C below its conventional setting.
+Before responding, check every ingredient row, prep note, and step against the source. Verify that every cup measure has a metric quantity and a cup reference in prep. Verify that the servings field contains a positive whole number, estimated if necessary. Remove any other details unsupported by the recipe or my explicit changes and check that all stated ingredients are accounted for. Reread the complete recipe for untranslated text and verify that every ingredient reference uses a generic English name. Verify that every tag and step link refers to the intended ingredient, all temperatures use °C, and every fan setting is 20°C below its conventional setting.
 
 Example:
 ${fence}json
@@ -231,7 +231,7 @@ Recipe to convert:
     const origin = Inventory.originName(requiredText(Object.hasOwn(data,"cuisine") ? data.cuisine : data.origin, "cuisine"));
     if (!origin) throw new Error("cuisine must name a country or region, or be Unspecified.");
     const cook_time = integer(data.cook_time, "cook_time", 1);
-    const servings = data.servings === undefined ? undefined : integer(data.servings, "servings", 1);
+    const servings = integer(data.servings, "servings", 1);
     const pot_count = integer(data.pot_count, "pot_count", 0);
     if(data.spicy!==undefined && typeof data.spicy!=="boolean") {
       throw new Error("spicy must be a boolean when provided.");
@@ -329,8 +329,7 @@ Recipe to convert:
       throw new Error("imageEmoji must be a string.");
     }
     const recipe = {
-      schema_version: usesSeconds ? data.schema_version : 3, id: Forms.recipeId(title), title, category, origin, cook_time, meat_type: data.meat_type, pot_count,
-      ...(servings !== undefined ? {servings} : {}),
+      schema_version: usesSeconds ? data.schema_version : 3, id: Forms.recipeId(title), title, category, origin, cook_time, servings, meat_type: data.meat_type, pot_count,
       ...(data.spicy !== undefined ? {spicy:data.spicy} : {}),
       advance_prep, ...(advance_prep_note ? {advance_prep_note} : {}),
       ingredients, steps, image_paths: [], imageEmoji: data.imageEmoji?.trim() || ""

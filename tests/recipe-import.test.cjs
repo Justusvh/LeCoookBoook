@@ -293,10 +293,10 @@ test("the prompt requests an easily copied JSON code block without encoded wrapp
   assert.doesNotThrow(()=>api.parse(example));
 });
 
-test("the prompt specifies explicit ingredient IDs and omission of uncertain serving counts",()=>{
+test("the prompt requires explicit ingredient IDs and an estimated serving count when needed",()=>{
   const {api,parse}=importer();
   const prompt=api.getPrompt();
-  assert.match(prompt,/- servings: [^\n]*omit[^\n]*range[^\n]*yield/i);
+  assert.match(prompt,/- servings: required positive whole number.*stated serving count.*range.*midpoint.*yield.*estimate from the ingredient amounts/i);
   assert.match(prompt,/Give every ingredient row an explicit id/i);
   assert.match(prompt,/ingredient_ids[^\n]*verbatim|verbatim[^\n]*ingredient_ids/i);
   const example=JSON.parse(/Example:\s*\n\x60{3}json\n([\s\S]*?)\n\x60{3}/.exec(prompt)[1]);
@@ -304,7 +304,15 @@ test("the prompt specifies explicit ingredient IDs and omission of uncertain ser
   assert.equal(ids.size,example.ingredients.length);
   for(const id of ids) assert.match(id,/^[a-z0-9]+(?:-[a-z0-9]+)*$/);
   assert.ok(example.steps.every(step=>step.ingredient_ids.every(id=>ids.has(id))));
-  assert.equal(parse({...example,servings:undefined}).servings,undefined);
+  assert.equal(parse(example).servings,2);
+});
+
+test("imports require a positive whole number of servings",()=>{
+  const {parse}=importer();
+  for(const servings of [undefined,null,"",0,-1,1.5,"4",Number.MAX_SAFE_INTEGER+1]) {
+    assert.throws(()=>parse(recipe({servings})),/servings must be a whole number 1 or greater/);
+  }
+  assert.equal(parse(recipe({servings:1})).servings,1);
 });
 
 test("the prompt limits ingredients and instructions to the supplied recipe",()=>{

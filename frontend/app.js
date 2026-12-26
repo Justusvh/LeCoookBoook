@@ -1914,12 +1914,12 @@ const App = (() => {
         return helpCard("Import a recipe with AI",`<ol>
           <li>Choose <strong>Copy prompt</strong> and send it to your AI tool with the recipe link, text or photos. If copying fails, copy the selected prompt and choose <strong>I’ve copied the prompt</strong>.</li>
           <li>Copy the complete JSON reply and choose <strong>Paste output</strong>. You can also choose <strong>Paste manually or upload a file</strong>. Already have JSON? Choose <strong>I already have JSON</strong> on the first screen.</li>
-          <li>Check amounts, servings and times against the source. Add photos if you like and select <strong>Import recipe</strong>. If validation fails, use <strong>Copy error</strong> to ask your AI tool for a corrected reply.</li>
+          <li>Check amounts, servings and times against the source. If the source has no exact serving count, review the AI’s estimate. Add photos if you like and select <strong>Import recipe</strong>. If validation fails, use <strong>Copy error</strong> to ask your AI tool for a corrected reply.</li>
         </ol><p>New recipes start in <strong>Experimental</strong>. The recipe opens while it saves.</p>${overview?'<a class="button button-ghost" href="#/add">Open recipe import</a>':"<p>Prefer typing it in? Select <strong>Enter manually</strong>.</p>"}`);
       case "manual":
       case "editor":
         return helpCard(topic==="manual"?"Add a recipe manually":"Editing a recipe",`<ul>
-          <li>Enter the original <strong>Servings</strong> so quantities can scale. Use <strong>Add ingredient</strong> to enter amounts, units and prep notes. Add alternate ingredient names under <strong>Tags</strong> for highlighting. Section names group ingredients and steps.</li>
+          <li>Enter the number of <strong>Servings</strong> the listed amounts make. Use your best estimate if the recipe gives no count. Use <strong>Add ingredient</strong> to enter amounts, units and prep notes. Add alternate ingredient names under <strong>Tags</strong> for highlighting. Section names group ingredients and steps.</li>
           <li>Choose <strong>Add step</strong> for each instruction. Use <strong>Choose ingredients</strong> to link ingredients to that step. Name a component such as a sauce in <strong>Prepares (optional)</strong> so later steps can use it.</li>
           <li>Drag an ingredient handle or use its arrow keys to reorder ingredients. Expand a step and choose <strong>Move step up</strong> or <strong>Move step down</strong> to change the order.</li>
           <li>Upload a photo, choose <strong>Paste image</strong> or enter an image address and choose <strong>Add URL</strong>. Choose <strong>Save Recipe</strong> when finished.</li>

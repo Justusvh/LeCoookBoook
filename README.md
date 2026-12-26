@@ -35,6 +35,8 @@ Sign in with Google and ask a cookbook admin for contributor access. In **Settin
 
 **Sign-in history** shows reader accounts. **Current access** shows administrators and contributors, with their most recent sign-in when available.
 
+Every recipe needs a positive whole number of **Servings** so the cookbook can scale the ingredients. Enter the number of portions the original quantities make. If the source has no exact count, use your best estimate. The import prompt asks the AI to estimate it for you.
+
 Contributors can edit or remove recipes they created and rate shared recipes. Cookbook admins can edit any recipe, manage contributor access, and approve recipes.
 
 New recipes appear in **Experimental**. A cookbook admin can open a recipe and choose **Approve recipe** to move it to **Recipes**, or choose **Mark experimental** to move it back.

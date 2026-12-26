@@ -1147,14 +1147,27 @@ test("the editor accepts legacy and new whole pot counts without a cookbook limi
   assert.equal(saved[2].pot_count,0);
 });
 
-test("new rows do not inherit removed metadata and clearing servings removes the old override",async()=>{
-  const {ingredients,fields,form,saved}=editor(recipe({ingredients:[
+test("new and edited recipes require a positive whole number of servings",async()=>{
+  const {api,fields,form,saved}=editor(recipe());
+  for(const html of [api.renderEditor(),api.renderEditor(recipe())]) {
+    const input=html.match(/<input id="servings"[^>]*>/)[0];
+    assert.match(input,/\brequired\b/);
+    assert.match(input,/type="number"/);
+    assert.match(input,/min="1"/);
+    assert.match(input,/step="1"/);
+    assert.doesNotMatch(html,/Servings \(optional\)/);
+  }
+  fields.servings.value="1";
+  await form.fire("submit");
+  assert.equal(saved[0].servings,1);
+});
+
+test("new rows do not inherit removed metadata",async()=>{
+  const {ingredients,form,saved}=editor(recipe({ingredients:[
     {name:"Rice",quantity:"150 g",section:"side",future_flag:true}
   ]}));
   ingredients.splice(0,1,ingredientRow({name:"Pasta",quantity:"200 g"}));
-  fields.servings.value="";
   await form.fire("submit");
-  assert.equal(Object.hasOwn(saved[0],"servings"),false);
   assert.deepEqual(saved[0].ingredients,[{name:"Pasta",quantity:"200 g"}]);
 });
 
