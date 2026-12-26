@@ -1,12 +1,5 @@
 const App = (() => {
   const app=document.getElementById("app");
-  const policyLink=document.getElementById("privacy-policy");
-  if(policyLink && window.LECOOOKBOOOK_CONFIG?.privacyPolicyUrl) {
-    try {
-      const url=new URL(window.LECOOOKBOOOK_CONFIG.privacyPolicyUrl);
-      if(url.protocol==="https:"&&!url.username&&!url.password) policyLink.href=url.href;
-    } catch { /* Keep the bundled policy for invalid deployment overrides. */ }
-  }
   const appInstall=typeof AppInstall==="undefined"?null:AppInstall;
   let recipes=[], layout="grid", recipeSort="title-asc", catalogConnected=false, connectingCookbook=false, filter={search:"",category:[],time:[],rating:[],cuisine:[],meat:[],pots:[]};
   let draftCheck=null, renderedHash=null, routeIndex=0, cookActionObserver=null;
@@ -1426,6 +1419,7 @@ const App = (() => {
     const showSyncStatus=draft?draft.uploadFailed:deviceOnly&&!saving;
     const cuisine=Inventory.originName(r.origin,cuisineOptions());
     const potCount=recipePotCount(r);
+    const cooked=Inventory.cookCount(id);
     const length=formatRecipeLength(Forms.recipeCookMinutes(r));
     const photo=RecipePhotos.thumbnail(r)||RecipePhotos.cover(r);
     const system=RecipeUnits.recipeSystem(r);
@@ -1464,6 +1458,7 @@ const App = (() => {
               ${potCount===null?"":`<span class="tag">${potCount} ${potCount===1?"pot":"pots"}</span>`}
               ${r.experimental===true?'<span class="tag">Experimental</span>':""}
               ${approvalAction?`<button type="button" class="button button-ghost" id="recipe-approval" ${recipeWritePending(id)||pendingRatings.has(id)?"disabled":""}>${r.experimental===true?"Approve recipe":"Mark experimental"}</button>`:""}
+              ${cooked?`<span class="tag" title="Cooking history in this browser">${Inventory.cookCountLabel(cooked)}</span>`:""}
               ${renderRecipeRating(r,stLuciaMode||locked||recipeWritePending(id)||!RecipeService.canRateRecipe(r))}
             </div>
             ${author?`<p class="recipe-author">Created by ${Forms.escapeHtml(author)}</p>`:""}
@@ -1742,7 +1737,7 @@ const App = (() => {
     const failed=planningAccount.pending().find(entry=>entry.error);
     status.hidden=!failed;
     if(!failed) return;
-    const label=failed.slot==="planner"?"planner draft":failed.slot==="shopping"?"shopping list":"plan shopping list";
+    const label=failed.slot==="filters"?"planner filters":failed.slot==="planner"?"planner draft":failed.slot==="shopping"?"shopping list":"plan shopping list";
     const conflict=planningAccount.conflict(failed);
     status.innerHTML=`<span>Could not sync your ${label}. ${Forms.escapeHtml(failed.error.message)}</span>
       ${conflict?'<button class="button button-ghost" id="keep-planning">Keep my changes</button>':'<button class="button button-ghost" id="retry-planning">Retry sync</button>'}
@@ -1807,7 +1802,7 @@ const App = (() => {
   }
   function plannerHelp(signedIn,overview) {
     return helpCard("Week planner",`<ol>
-      <li>Choose <strong>New plan</strong> or open one in <strong>Your plans</strong>. New plans start today with <strong>Main</strong> selected. Set <strong>Starts</strong> and <strong>Days</strong> for a plan of 1–90 days.</li>
+      <li>Choose <strong>New plan</strong> or open one in <strong>Your plans</strong>. New plans start today. Your recipe filters stay the same until you change them. ${signedIn?"They sync across devices.":"They stay in this tab."} Set <strong>Starts</strong> and <strong>Days</strong> for a plan of 1–90 days.</li>
       <li>Pick <strong>All recipes</strong> or <strong>Favourites</strong> under <strong>Source</strong>. Narrow the choices by meat or category. <strong>Max time (min)</strong> limits cooking time per recipe and excludes advanced prep waits. Leave it blank for no limit.</li>
       <li>Under <strong>Ingredients</strong>, type a name or tag and choose <strong>Add</strong>. Tap 👍 to exclude it or 👎 to include it again. You can also type <strong>!sugar</strong> to exclude sugar.</li>
       <li>Choose <strong>Generate plan</strong> for one recipe per day, or use <strong>Choose recipe…</strong> on an empty day. If there are too few matches, broaden the filters to avoid repeats.</li>
@@ -1816,7 +1811,7 @@ const App = (() => {
       <p>Use × to free up a day, then pick a replacement or choose <strong>Fill empty days</strong>. Changing filters only affects empty days. <strong>Clear all</strong> removes every meal and keeps your dates and filters.</p>
       <p>Once you’ve added a meal, the <strong>Shopping list</strong> button beside the schedule opens a checklist just for this plan. The tab at the top opens your regular list.</p>`)
     +helpCard("Save and reopen plans",`<p>Enter a <strong>Plan name</strong> and choose <strong>Save</strong> before switching plans. ${signedIn?"Your account syncs drafts and checklists across devices. Save to update the named plan.":"Your draft stays in this tab. Saved plans stay in this browser."}</p>
-      <p>In <strong>Your plans</strong>, grey means past, white includes today and mint means upcoming. After saving, choose <strong>Mark completed</strong> or <strong>Mark as old</strong> below the schedule. Open a plan from either group and choose <strong>Reopen plan</strong> to make it active again.</p>
+      <p>In <strong>Your plans</strong>, grey means past, white includes today and mint means upcoming. Choose <strong>Delete</strong> beside a plan and confirm <strong>Delete plan</strong> to permanently remove it and its shopping list. Recipes and calendar events stay unchanged.</p>
       ${signedIn&&(overview||document.querySelector("#plan-picker [data-copy]"))?"<p>If you have plans saved locally, choose one under <strong>Copy from this browser</strong> and save it to your account.</p>":""}
       ${!overview&&document.getElementById("plan-copy")?"<p>This plan changed elsewhere. <strong>Save a copy</strong> keeps your edits separately. <strong>Reload plans</strong> discards your unsaved changes.</p>":""}`)
     +(signedIn&&(overview||document.getElementById("plan-calendar"))?helpCard("Google Calendar",`<p>With at least one meal in the plan, choose <strong>Add to calendar</strong>, then <strong>Continue with Google</strong>. Use the same Google account as the cookbook.</p>
@@ -1869,7 +1864,7 @@ const App = (() => {
   }
   function cookingHelp(features) {
     const {steps=true,timers=true,early=true,parallel=true,awake=true}=features||{};
-    return helpCard("Coooking mode",`<p>Check off the prep tasks as you go. ${steps?"Choose <strong>Next</strong> to start. Follow the button at the bottom right to complete each step.":""} Choose <strong>Finish</strong> to record the recipe in this browser’s coooking history.</p>
+    return helpCard("Coooking mode",`<p>Check off the prep tasks as you go. ${steps?"Choose <strong>Next</strong> to start. Follow the button at the bottom right to complete each step.":""} On the last page, choose <strong>I cooked this</strong> to update the count on the recipe page. A tick confirms it was saved in this browser. You’ll also see the same rating options as on the recipe page.</p>
       ${steps?"<p><strong>Look ahead</strong> previews upcoming steps without completing your current one. Use <strong>Back</strong> to move back one step or <strong>Resume</strong> at the top to return to your task.</p>":""}
       <p>Press → or ↓ to advance or confirm. Press ← or ↑ to go back or cancel a confirmation. ${awake?"<strong>Screen awake</strong> keeps the screen on when supported.":""}</p>`)
     +(timers?helpCard("Timers",`<p>Tap the timer or press <strong>Space</strong> to start or pause it. Adjust it by one minute or ten seconds at a time. Timers keep running while you look ahead.</p>
@@ -2659,6 +2654,16 @@ const App = (() => {
       ${download?`<button type="button" class="button button-ghost" data-install-entry aria-haspopup="dialog" aria-controls="install-dialog">${downloadIcon}Download</button>`:""}
     </div>`;
   }
+  function privacyPolicyUrl() {
+    const override=window.LECOOOKBOOOK_CONFIG?.privacyPolicyUrl;
+    if(override) {
+      try {
+        const url=new URL(override);
+        if(url.protocol==="https:"&&!url.username&&!url.password) return url.href;
+      } catch { /* Fall back to the bundled policy. */ }
+    }
+    return "privacy.html";
+  }
   function renderSettings() {
     const settings=!stLuciaMode&&managedAuthorization
       ? previewPreferences(Inventory.getSettings(),mergePreferenceChanges(sendingAccountPreferences,pendingAccountPreferences))
@@ -2710,6 +2715,7 @@ const App = (() => {
             <button type="button" class="button button-primary" id="settings-cookbook-auth" ${signInBusy()?"disabled":""}>${connectionButtonLabel()}</button>`:""}
         </section>
       </div>
+      <footer class="privacy-footer"><a id="privacy-policy" href="${Forms.escapeHtml(privacyPolicyUrl())}">Privacy policy</a></footer>
     </main>`);
     bindShell("settings");
     document.getElementById("share-cookbook")?.addEventListener("click",openCookbookShare);
@@ -2908,7 +2914,12 @@ const App = (() => {
       }
     };
     app.replaceChildren();
-    CookMode.open(r,leaveCooking,features=>openHelp("cooking",{features}));
+    CookMode.open(r,leaveCooking,features=>openHelp("cooking",{features}),container=>{
+      const recipe=recipes.find(item=>item.id===id);
+      if(!recipe) return;
+      container.innerHTML=renderRecipeRating(recipe,stLuciaMode||submittedRecipeDrafts.has(id)||recipeWritePending(id)||!RecipeService.canRateRecipe(recipe));
+      bindRecipeRating(id);
+    });
   }
   async function persistRecipe(recipe,options) {
     const names=cuisineOptions();

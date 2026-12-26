@@ -8,7 +8,7 @@ const dependencies = ["inventory.js","cookbookSettings.js","recipeUnits.js","for
   .map(file => readFileSync(join(__dirname,"..","frontend",file),"utf8")).join("\n");
 const appSource = readFileSync(join(__dirname,"..","frontend","app.js"),"utf8");
 const instrumented = appSource.replace("return {init,toast};",
-  `return {shell,renderDashboard,renderDetail,renderHelp,renderPlanning,helpTopicContent,card,dietaryLabels,ingredientRows,detailSteps,advancePrepNotice,updateFilterSelection,getFilter:()=>filter,setRecipes:value=>{recipes=value;},setSession:session=>{managedAuthorization=session;catalogConnected=Boolean(session);},
+  `return {shell,renderDashboard,renderDetail,renderCook,renderHelp,renderPlanning,helpTopicContent,card,dietaryLabels,ingredientRows,detailSteps,advancePrepNotice,updateFilterSelection,getFilter:()=>filter,setRecipes:value=>{recipes=value;},setSession:session=>{managedAuthorization=session;catalogConnected=Boolean(session);},
     setGuestMode:()=>{stLuciaMode=true;},setDraft:(recipe,error)=>submittedRecipeDrafts.set(recipe.id,{recipe,error})};`);
 const plain = value => JSON.parse(JSON.stringify(value));
 const cardIds = html => [...html.matchAll(/<article\b[^>]*\bdata-id="([^"]*)"/g)].map(match=>match[1]);
@@ -43,6 +43,7 @@ function dashboard(recipes = samples(), config, {
       fire(type,event={}) { return listeners.get(type)?.({target:this,currentTarget:this,...event}); },
       showModal() { this.open=true; },
       select() { this.selection=this.value; },
+      replaceChildren() { this.innerHTML=""; },
       classList:{toggle(){}},
       setAttribute(){},focus(){},querySelector(){return null;},querySelectorAll(){return [];}
     };
@@ -71,6 +72,7 @@ function dashboard(recipes = samples(), config, {
       isDeviceOnlyRecipe:id=>deviceOnly.has(id),
       canUploadDeviceOnlyRecipe:id=>deviceOnly.has(id)&&canCreateRecipe()
     },
+    CookMode:{open(recipe,exit,help,showRating){showRating(document.getElementById("cook-rating"));}},
     WeekPlanner:{mount(){}},
     ShoppingList:{hasRecipe:()=>false,render:()=>"<main>Shopping list</main>",bind(){}}
   });
@@ -166,6 +168,28 @@ test("Help opens over the rendered recipe with recipe-specific guidance",()=>{
   assert.doesNotMatch(help,/Finding recipes|Using the shopping list|Import a recipe/);
 });
 
+test("the last cooking page shares recipe rating controls and permissions",()=>{
+  const page=dashboard([recipe("soup",{myRating:4})],{neonBackendUrl:"https://cookbook-api.neon.example"});
+  const finish=()=>{
+    page.api.renderCook("soup");
+    return page.element("cook-rating").innerHTML;
+  };
+  assert.match(finish(),/recipe-rating-summary/);
+  assert.doesNotMatch(finish(),/role="radio"/);
+  page.signIn("writer");
+  assert.equal((finish().match(/role="radio"/g)||[]).length,5);
+  assert.match(finish(),/data-rating="4"[^>]*aria-checked="true"/);
+  page.api.setGuestMode();
+  assert.doesNotMatch(finish(),/role="radio"/);
+});
+
+test("recipe details show the number of cooks saved in this browser",()=>{
+  const storage=new Map([["lecoookboook.cooking-history.v1",JSON.stringify({"vegetarian-dinner":3})]]);
+  const page=dashboard(samples(),undefined,{storage});
+  assert.match(page.detail("vegetarian-dinner"),/Cooked 3 times/);
+  assert.doesNotMatch(page.detail("fish-starter"),/Cooked 3 times/);
+});
+
 test("the header keeps labelled Settings and Help icons outside the overflow menu",()=>{
   const page=dashboard();
   const header=page.api.shell("").split('id="menu-toggle"')[0];
@@ -185,7 +209,7 @@ test("Help follows the planner into its own checklist and back without changing 
     const plan=page.openHelp();
     assert.match(plan,/Max time \(min\)/);
     assert.match(plan,/Fill empty days/);
-    assert.match(plan,/Reopen plan/);
+    assert.match(plan,/Delete plan/);
     assert.doesNotMatch(plan,/Add to calendar|Copy from this browser|Clear list|Priority by date/);
 
     page.selectors.set("#week-planner .plan-list",{});

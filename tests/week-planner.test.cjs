@@ -35,7 +35,7 @@ test("planner combines source, multiple classifications, categories and ingredie
 });
 
 test("the planner uses saved cooking minutes up to the limit without adding advanced prep waits", () => {
-  const plan = planner.newPlan();
+  const plan = planner.recipeFilters();
   const recipes = [
     {id:"marinated",cook_time:30,advance_prep:true,advance_prep_note:"Marinate overnight.",
       steps:[{timing:"advance-wait",duration_seconds:0}]},
@@ -107,9 +107,10 @@ test("new plans start today with Main only and preserve the chosen length", () =
   const ui = runInNewContext(source+"\nWeekPlanner;",{Intl,crypto,Date:LocalDate});
   const plan = ui.newPlan(5);
   assert.equal(plan.start,"2026-12-31");
-  assert.deepEqual([...plan.category],["Main"]);
+  const filters = ui.recipeFilters();
+  assert.deepEqual([...filters.category],["Main"]);
   assert.equal(plan.days.length,5);
-  assert.deepEqual(planner.matchingIds(plan,[{id:"a",category:"Starter"},{id:"b",category:"Dinner"}],{}),["b"]);
+  assert.deepEqual(planner.matchingIds(filters,[{id:"a",category:"Starter"},{id:"b",category:"Dinner"}],{}),["b"]);
 });
 
 test("opening a saved Dinner filter selects Main without making the plan dirty",async()=>{
@@ -131,6 +132,63 @@ test("opening a saved Dinner filter selects Main without making the plan dirty",
     assert.equal(nodes.get("#save-plan").disabled,true);
   }
   assert.deepEqual(saved.category,["Dinner","Sauce"]);
+});
+
+test("signed-in filters persist independently when starting, reopening and reloading plans",async()=>{
+  const saved = {...planner.newPlan(1),name:"Previous",version:2,source:"all",category:["Starter"]};
+  const filters = {source:"favourites",category:[],meat:["Vegan"],ingredients:"!sugar",maxCookMinutes:40};
+  const state = new Map([["filters",filters]]);
+  const writes = [];
+  const account = {
+    load:async slot=>structuredClone(state.get(slot)),
+    save(slot,value) { state.set(slot,structuredClone(value)); writes.push(slot); }
+  };
+  const CookbookConnection = {request:async()=>({plans:[saved]})};
+  const ui = runInNewContext(source+"\nWeekPlanner;",{Intl,crypto,structuredClone,CookbookConnection});
+  let shown;
+  const options = {collection:"family",token:"user",account,isSignedIn:()=>true,onDirty(){},
+    filterSelect(key,label,list,settings){shown=structuredClone(settings);return "";},
+    recipes:[],favourites:()=>({})};
+  const {root,nodes} = plannerPage();
+  await ui.mount(root,options);
+  assert.deepEqual(shown,filters);
+  nodes.get("#plan-max-time").oninput({target:{value:"25",valueAsNumber:25,validity:{valid:true}}});
+  assert.equal(nodes.get("#save-plan").disabled,true);
+  nodes.get("#new-plan").onclick();
+  assert.deepEqual(shown,{...filters,maxCookMinutes:25});
+  assert.equal(state.get("planner").draft.name,"");
+  nodes.get("#plan-picker").onclick({target:{closest:selector=>selector==="[data-plan]"?
+    {dataset:{plan:saved.id},hasAttribute:()=>false}:null}});
+  assert.equal(state.get("planner").planId,saved.id);
+  await ui.mount(plannerPage().root,options);
+  assert.deepEqual(shown,{...filters,maxCookMinutes:25});
+  assert.deepEqual(writes,["filters","planner","planner"]);
+});
+
+test("deleting the open browser plan requires confirmation and leaves a new plan with the same filters",async()=>{
+  const saved = {...planner.newPlan(2),name:"My week",version:1,maxCookMinutes:35};
+  let plans = [saved], cleared, progress;
+  const localStorage = {getItem:()=>JSON.stringify(plans),setItem:(key,value)=>{plans=JSON.parse(value);}};
+  const sessionStorage = {getItem:()=>null,setItem:(key,value)=>{progress=JSON.parse(value);}};
+  const ShoppingList = {removePlanList:id=>{cleared=id;}};
+  const ui = runInNewContext(source+"\nWeekPlanner;",{Intl,crypto,structuredClone,localStorage,sessionStorage,ShoppingList});
+  const {root,nodes} = plannerPage();
+  await ui.mount(root,{collection:"family",recipes:[],favourites:()=>({}),filterSelect:()=>"",onDirty(){},toast(){}});
+  const dialog=root.querySelector("#plan-delete-dialog");
+  dialog.showModal=()=>{dialog.open=true;};
+  dialog.close=()=>{dialog.open=false;};
+  const remove={dataset:{deletePlan:saved.id}};
+  nodes.get("#plan-picker").onclick({target:{closest:()=>remove}});
+  assert.equal(dialog.open,true);
+  assert.match(nodes.get("#plan-delete-message").textContent,/My week/);
+  assert.deepEqual(plans,[saved]);
+  await nodes.get("#plan-delete-confirm").onclick();
+  assert.equal(dialog.open,false);
+  assert.deepEqual(plans,[]);
+  assert.equal(cleared,saved.id);
+  assert.notEqual(progress.planId,saved.id);
+  assert.equal(progress.filters.maxCookMinutes,35);
+  assert.doesNotMatch(root.innerHTML,/My week/);
 });
 
 test("the grip, date and photo swap days while the full recipe text opens the recipe",async () => {
@@ -172,7 +230,8 @@ test("Clear all waits for confirmation and keeps the dates and filters",async()=
   nodes.get("#plan-clear").onclick();
   nodes.get("#plan-clear-confirm").onclick();
   assert.equal(dialog.open,false);
-  assert.deepEqual(draft,{...saved,days:[null,null]});
+  const {meat,...schedule} = saved;
+  assert.deepEqual(draft,{...schedule,days:[null,null]});
   assert.equal(nodes.get("#plan-clear").disabled,true);
   assert.equal(nodes.get("#plan-fill").textContent,"Generate plan");
 });
@@ -205,7 +264,7 @@ test("removing a meal offers Fill empty days and filling the last gap restores S
 });
 
 test("planner includes or excludes direct and nested tags, preserving multiword filters", () => {
-  const plan = planner.newPlan();
+  const plan = planner.recipeFilters();
   const recipes = [
     {id:"a",category:"Main",ingredients:[{name:"Tamari",tags:["Soy Sauce"]}]},
     {id:"b",category:"Main",ingredients:[{name:"Seasoning",tags:["salt"],ingredient:{tags:["soy sauce"]}}]},
@@ -229,6 +288,7 @@ test("Save keeps guest plans in this browser and sends signed-in changes only to
   const CookbookConnection = {async request(path,{token,method,body}) {
     requests.push({path,token,method,body});
     if(token==="expired") throw new Error("Session expired");
+    if(method==="DELETE") return {deleted:true};
     return {plan:{...body,version:1}};
   }};
   const storage = runInNewContext(source.replace("return {mount,newPlan,", "return {storage,mount,newPlan,")+
@@ -243,6 +303,9 @@ test("Save keeps guest plans in this browser and sends signed-in changes only to
   assert.equal(requests[0].token,"signed-in");
   assert.equal(requests[0].method,"PUT");
   assert.equal(requests[0].body,accountPlan);
+  await storage("family","signed-in").remove({...accountPlan,version:1});
+  assert.equal(requests[1].method,"DELETE");
+  assert.deepEqual({...requests[1].body},{id:accountPlan.id,version:1});
   await assert.rejects(storage("family","expired").save(accountPlan),/Session expired/);
   assert.deepEqual(Array.from(await guest.load(),plan=>plan.name),["Guest week"]);
 });
@@ -257,9 +320,11 @@ test("picker uses inclusive local dates independently of saved status", () => {
   const completed = {...plan,name:"Old & done",id:"past",status:"completed",start:"2001-01-02"};
   const local = {...plan,name:"Browser",id:"future",start:"2999-01-01"};
   const html = planner.planPicker([plan,completed],[local],plan);
-  assert.doesNotMatch(html,/Active/);
+  assert.doesNotMatch(html,/Active|Completed|>Old</);
   assert.match(html,/aria-current="true"/);
-  assert.match(html,/Completed[\s\S]*data-period="past"[\s\S]*Old &amp; done/);
+  assert.match(html,/data-period="past"[\s\S]*Old &amp; done/);
+  assert.match(html,/data-delete-plan="past"/);
+  assert.doesNotMatch(html,/data-delete-plan="future"/);
   assert.match(html,/Copy from this browser[\s\S]*data-period="future" data-copy/);
 });
 

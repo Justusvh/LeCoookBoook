@@ -9,7 +9,7 @@ const formsSource=readFileSync(join(__dirname,"..","frontend","forms.js"),"utf8"
 const exposed=source.replace("return {init,toast};",`route=()=>{};
 return {
   renderRecipeRating,bindRecipeRating,setRatingControls,bindDevRefresh,applyCookingTextColors,bindPermanentIngredients,bindGlobal,updateConnectionControls,
-  renderSettingsActions,renderAdminSettings,bindContributorSettings,bindVisitorSettings,bindNeonUsageSettings,helpTopicContent,refreshViewAfterConnection,
+  privacyPolicyUrl,renderSettingsActions,renderAdminSettings,bindContributorSettings,bindVisitorSettings,bindNeonUsageSettings,helpTopicContent,refreshViewAfterConnection,
   applyTheme,
   configure(options) {
     if(Object.hasOwn(options,"recipes")) recipes=options.recipes;
@@ -126,6 +126,14 @@ function controls(options={}) {
     checked:()=>buttons.filter(button=>button.getAttribute("aria-checked")==="true").map(button=>Number(button.dataset.rating))
   };
 }
+
+test("Settings uses the bundled privacy policy unless given a public HTTPS link",()=>{
+  const policy=privacyPolicyUrl=>controls({config:{privacyPolicyUrl}}).api.privacyPolicyUrl();
+  for(const url of ["","not a URL","javascript:alert(1)","https://user@example.com/"]) {
+    assert.equal(policy(url),"privacy.html");
+  }
+  assert.equal(policy("https://example.com/policy"),"https://example.com/policy");
+});
 
 test("Settings offers Download beside Share cookbook while installation is available",()=>{
   let available=true;

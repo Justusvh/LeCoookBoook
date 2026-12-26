@@ -118,21 +118,35 @@ const Inventory = (() => {
   function deviceKey(key) {
     return guestCollection ? `${key}.${guestCollection}` : key;
   }
-  function getCookedHistory() {
+  function cookingCounts() {
     try {
       const saved=localStorage.getItem(deviceKey(HISTORY_KEY));
-      // Preserve cooking history from older versions without altering the legacy data.
       const history=saved===null&&!guestCollection ? JSON.parse(localStorage.getItem(LEGACY_HISTORY_KEY))?.cooked_history : JSON.parse(saved);
-      return [...new Set((Array.isArray(history)?history:[]).filter(id=>typeof id==="string"))];
-    } catch { return []; }
+      // Earlier histories recorded only whether a recipe had ever been cooked.
+      if(Array.isArray(history)) return new Map(history.filter(id=>typeof id==="string").map(id=>[id,1]));
+      if(saved && history && typeof history==="object") {
+        return new Map(Object.entries(history).filter(([,count])=>Number.isSafeInteger(count)&&count>0));
+      }
+    } catch { /* History may be unavailable in private browsing. */ }
+    return new Map();
+  }
+  function cookCount(recipeId) {
+    return cookingCounts().get(recipeId)||0;
+  }
+  function cookCountLabel(count) {
+    return count===1?"Cooked once":`Cooked ${count} times`;
   }
   function completeCooking(recipeId) {
-    const history=getCookedHistory();
-    if(!history.includes(recipeId)) history.push(recipeId);
-    localStorage.setItem(deviceKey(HISTORY_KEY),JSON.stringify(history));
+    const counts=cookingCounts();
+    const count=(counts.get(recipeId)||0)+1;
+    counts.set(recipeId,count);
+    localStorage.setItem(deviceKey(HISTORY_KEY),JSON.stringify(Object.fromEntries(counts)));
+    return count;
   }
   function removeCookedRecipe(recipeId) {
-    localStorage.setItem(deviceKey(HISTORY_KEY),JSON.stringify(getCookedHistory().filter(id=>id!==recipeId)));
+    const counts=cookingCounts();
+    counts.delete(recipeId);
+    localStorage.setItem(deviceKey(HISTORY_KEY),JSON.stringify(Object.fromEntries(counts)));
   }
   function getDeviceSettings() {
     const fallback = {theme:"system"};
@@ -252,7 +266,7 @@ const Inventory = (() => {
     return [...names.values()];
   }
   return {
-    ingredients,categories,ingredientInfo,setGuestCollection,getCookedHistory,completeCooking,removeCookedRecipe,
+    ingredients,categories,ingredientInfo,setGuestCollection,cookCount,cookCountLabel,completeCooking,removeCookedRecipe,
     getSettings,saveSettings,cachedAccountPreferences,setAccountPreferences,accountFavouriteRecipes,
     pendingFavouriteChanges,savePendingFavouriteChanges,
     deviceFavouriteRecipes,saveDeviceFavourite,originKey,originName,cuisineNames

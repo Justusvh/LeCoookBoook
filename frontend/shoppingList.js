@@ -467,6 +467,9 @@ const ShoppingList = (() => {
     return {checklist,refreshProgress,update};
   }
 
+  function removePlanList(id) {
+    localStorage.removeItem(`${key}.plan.${id}`);
+  }
   async function showPlanList(page,plan,meals,toast,backToPlan) {
     const storageKey = `${key}.plan.${plan.id}`;
     const current = account;
@@ -515,5 +518,5 @@ const ShoppingList = (() => {
     }
     redraw();
   }
-  return {render,bind,showPlanList,setAccount,loadAccount,setGuestCollection,setGuestRecipes,setRecipe,hasRecipe,setUnitSystem,resetUnitsToDefault,getState,generate,listText};
+  return {render,bind,showPlanList,removePlanList,setAccount,loadAccount,setGuestCollection,setGuestRecipes,setRecipe,hasRecipe,setUnitSystem,resetUnitsToDefault,getState,generate,listText};
 })();

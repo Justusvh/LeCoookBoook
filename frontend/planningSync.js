@@ -93,12 +93,18 @@ function createPlanningSync({origin,actor,token},collection,notify) {
     } catch { /* Online saves still work when browser storage is unavailable. */ }
     if(entries.size) retry();
   }
-  function discard(entry) {
-    if(entry.sending) return;
+  function forget(entry) {
     entry.state = null;
     persist(entry);
     entries.delete(entry.slot);
     notify();
+  }
+  function forgetChecklist(id) {
+    const entry = entries.get(id);
+    if(entry) forget(entry);
+  }
+  function discard(entry) {
+    if(!entry.sending) forget(entry);
   }
   async function replace(entry) {
     if(!active || entry.sending || !conflict(entry)) return;
@@ -112,5 +118,5 @@ function createPlanningSync({origin,actor,token},collection,notify) {
     } finally { entry.sending = false; }
     retry();
   }
-  return {load,save,restore,retry,pending,conflict,discard,replace,close(){ active = false; }};
+  return {load,save,restore,retry,pending,conflict,discard,forgetChecklist,replace,close(){ active = false; }};
 }

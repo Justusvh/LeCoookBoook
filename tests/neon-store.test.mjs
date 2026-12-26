@@ -535,13 +535,11 @@ test("plans belong to one account and collection and reject stale edits", async 
     const store = createNeonStore(db);
     const actor = {sub:"reader",email:"reader@example.com",role:"reader"};
     const other = {sub:"other",email:"other@example.com",role:"admin"};
-    const plan = {id:"2ff1298d-d4b4-4a82-bf45-5764fc33088b",version:0,name:"Week 2",status:"active",
-      start:"2027-01-11",days:["soup",null,"rice"],meat:["Vegetarian","Vegan"],category:["Main"],
-      source:"all",ingredients:"!sugar"};
+    const plan = {id:"2ff1298d-d4b4-4a82-bf45-5764fc33088b",version:0,name:"Week 2",
+      start:"2027-01-11",days:["soup",null,"rice"]};
     const save = input => store.savePlan(actor,"family",input);
     for(const invalid of [{days:[]},{days:[5]},{days:Array(91).fill(null)},{start:"2027-02-29"},
-      {status:"deleted"},{name:" "},{meat:["unknown"]},{source:"all users"},
-      {maxCookMinutes:0},{maxCookMinutes:1.5},{maxCookMinutes:"30"},{maxCookMinutes:null}]) {
+      {name:" "}]) {
       await assert.rejects(save({...plan,...invalid}),{reason:"invalidPlan"});
     }
     const first = (await save(plan)).plan;
@@ -551,11 +549,24 @@ test("plans belong to one account and collection and reject stale edits", async 
     assert.deepEqual(await store.getPlans(actor,"st-lucia"),{plans:[]});
     await assert.rejects(store.savePlan(other,"family",first),{reason:"planConflict"});
     const second = (await save({...plan,id:"d421df77-c28b-4481-a453-11a1b6419ccb",name:"Week 3"})).plan;
-    const edited = (await save({...first,days:["soup","beans","rice"],status:"completed",maxCookMinutes:30})).plan;
-    assert.equal(edited.maxCookMinutes,30);
-    await assert.rejects(save({...first,status:"old"}),{reason:"planConflict"});
+    const edited = (await save({...first,days:["soup","beans","rice"]})).plan;
+    await assert.rejects(save(first),{reason:"planConflict"});
     assert.equal(edited.version,2);
     assert.deepEqual(await store.getPlans(actor,"family"),{plans:[edited,second]});
+    const checklist = {unitSystem:"metric",defaultUnitSystem:"original",showRecipes:true,items:[],sortBy:"name",showDays:false};
+    for(const slot of [first.id,second.id]) {
+      await store.savePlanningState(actor,"family",slot,{version:0,state:checklist});
+    }
+    await assert.rejects(store.deletePlan(actor,"family",plan),{reason:"invalidPlan"});
+    for(const args of [[actor,"family",first],[actor,"st-lucia",edited],[other,"family",edited]]) {
+      await assert.rejects(store.deletePlan(...args),{reason:"planConflict"});
+    }
+    assert.equal((await store.getPlanningState(actor,"family",first.id)).version,1);
+    assert.deepEqual(await store.deletePlan(actor,"family",edited),{deleted:true});
+    assert.deepEqual(await store.getPlans(actor,"family"),{plans:[second]});
+    assert.equal((await store.getPlanningState(actor,"family",first.id)).state,null);
+    assert.deepEqual((await store.getPlanningState(actor,"family",second.id)).state,checklist);
+    await assert.rejects(save(edited),{reason:"planConflict"});
     assert.deepEqual(await store.getPreferences(actor),{preferences:null});
   } finally { await db.close(); }
 });
@@ -569,15 +580,15 @@ test("planner drafts and shopping lists are private, independently versioned and
     const read = slot => store.getPlanningState(actor,"family",slot);
     const save = (slot,state,version=0) => store.savePlanningState(actor,"family",slot,{state,version});
     const id = "2ff1298d-d4b4-4a82-bf45-5764fc33088b";
-    const draft = {id,version:0,name:"",status:"active",start:"2027-01-11",days:["soup",null,"soup"],
-      meat:[],category:["Main"],source:"all",ingredients:"!sugar",maxCookMinutes:45};
+    const draft = {id,version:0,name:"",start:"2027-01-11",days:["soup",null,"soup"]};
+    const filters = {meat:[],category:["Main"],source:"all",ingredients:"!sugar",maxCookMinutes:45};
     const progress = {planId:id,shopping:true,draft};
     const settings = {unitSystem:"imperial",defaultUnitSystem:"original",showRecipes:true,
       items:[{id:'["tomato","mass",""]',quantity:"100 g"}]};
     const planList = {...settings,sortBy:"date",showDays:true};
     const main = {...settings,selections:[{id:"soup",title:"Soup",servings:4,baseServings:2,
       ingredients:[{name:"Tomato",quantity:"50 g"}]}]};
-    for(const [slot,state] of [["planner",progress],["shopping",main],[id,planList]]) {
+    for(const [slot,state] of [["planner",progress],["filters",filters],["shopping",main],[id,planList]]) {
       assert.deepEqual(await save(slot,state),{version:1});
       assert.deepEqual(await save(slot,state),{version:1});
       assert.deepEqual(await read(slot),{version:1,state});
@@ -595,6 +606,10 @@ test("planner drafts and shopping lists are private, independently versioned and
     await assert.rejects(store.getPlanningState(actor,"other",id),{reason:"invalidCollection"});
     await assert.rejects(read("arbitrary"),{reason:"invalidPlanningSlot"});
     await assert.rejects(save(id,planList,-1),{reason:"invalidPlanningVersion"});
+    for(const invalid of [{meat:["unknown"]},{source:"all users"},{category:["unknown"]},
+      {maxCookMinutes:0},{maxCookMinutes:1.5},{maxCookMinutes:"30"},{maxCookMinutes:null}]) {
+      await assert.rejects(save("filters",{...filters,...invalid},1),{reason:"invalidPlanningState"});
+    }
     await assert.rejects(save("planner",{...progress,draft:{...draft,days:[]}}),{reason:"invalidPlan"});
     for(const [slot,state] of [["planner",{...progress,draft:{...draft,id:"wrong"}}],
       [id,{...planList,sortBy:"unknown"}],[id,{...planList,showDays:1}],[id,{...planList,items:[null]}],

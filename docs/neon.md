@@ -31,7 +31,7 @@ The contributor directory in Administration keeps the latest verified Google sig
 
 ## Week planner and Google Calendar
 
-Apply the schema and release the Function before Pages. The private `/api/planning` route uses `cookbook_planning_state` for the latest draft and shopping lists. Check that a reader can resume a draft, check off ingredients and reopen the same list in another session. Verify that a different account and the other collection each have separate lists.
+Apply the schema and release the Function before Pages. The private `/api/planning` route uses `cookbook_planning_state` for planner filters, the latest draft and shopping lists. Check that a reader can resume a draft, check off ingredients and reopen the same list in another session. Confirm that starting a plan preserves filters and that deleting a disposable plan via `DELETE /api/plans` removes its checklist. Verify that a different account and the other collection each have separate lists.
 
 Use the Google Cloud project for the cookbook’s web OAuth client. [Enable the Google Calendar API](https://developers.google.com/workspace/calendar/api/quickstart/js) and add the cookbook origin to the client’s authorized JavaScript origins. Use `https://justusvh.github.io` in production and `http://127.0.0.1:8000` for the local staging preview. Keep the existing sign-in redirect URI. Include [`https://www.googleapis.com/auth/calendar.app.created`](https://developers.google.com/workspace/calendar/api/auth) in the app’s OAuth data access settings.
 

@@ -82,3 +82,19 @@ test("a failed read cannot save a blank list, and a conflict waits for an explic
   assert.deepEqual(versions,[2,3]);
   assert.equal(values.size,0);
 });
+
+test("deleting a plan forgets its unsynced checklist without dropping filter changes",async()=>{
+  const {session,values} = setup(async(path,{method})=>{
+    if(!method) return {version:0,state:null};
+    throw Error("offline");
+  });
+  const sync=session();
+  await sync.load("filters");
+  await sync.load("plan-id");
+  sync.save("filters",{source:"favourites"});
+  sync.save("plan-id",{items:[]});
+  await nextTurn();
+  sync.forgetChecklist("plan-id");
+  assert.equal(values.size,1);
+  assert.deepEqual(Array.from(sync.pending(),entry=>entry.slot),["filters"]);
+});

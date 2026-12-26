@@ -2,7 +2,7 @@ const CookMode = (() => {
   // Keep the optional second checklist outside the recipe's numbered steps.
   const remainingPrep=-1;
   let state=null;
-  function open(recipe,onExit,onHelp) {
+  function open(recipe,onExit,onHelp,showRating) {
     close();
     const steps=Array.isArray(recipe.steps)?recipe.steps.filter(Boolean):[];
     let plan=null;
@@ -14,7 +14,7 @@ const CookMode = (() => {
       recipe,steps,plan,stepIndexes:new Map(plan?.map(({id},index)=>[id,index+1])),
       components:Forms.preparedComponents(steps),index:0,preview:0,prepared:new Set(),
       early:earlyStart(recipe,plan),deferred:null,completed:new Set(),resumeIndex:0,overlap:null,timers:new Map(),ticker:null,
-      onExit,onHelp,wakeLock:null,wakeRequest:null,wakeRelease:null,
+      onExit,onHelp,showRating,recorded:false,finished:false,wakeLock:null,wakeRequest:null,wakeRelease:null,
       wakeStatus:wakeLockSupported()?"off":"unavailable",fullscreen:false,audioContext:null,alarmSource:null,alarm:false
     };
     state=session;
@@ -529,7 +529,7 @@ const CookMode = (() => {
       event.altKey||event.ctrlKey||event.metaKey||event.shiftKey) return;
     if(document.getElementById("help-dialog")?.open||event.target?.isContentEditable||
       event.target?.matches?.("input:not([type=checkbox]),textarea,select")) return;
-    const confirming=document.getElementById("cook-confirm").open;
+    const confirming=document.getElementById("cook-confirm")?.open;
     if(space) {
       // Leave Space to the focused control when the cook has tabbed away from the instructions.
       if(confirming||(event.target!==document.body&&event.target!==document.getElementById("cook-step-heading"))) return;
@@ -666,7 +666,7 @@ const CookMode = (() => {
     setText(returnButton,other===remainingPrep?"Return to prep":other?`Return to step ${other}`:"");
   }
   function updateTimers() {
-    if(!state) return;
+    if(!state||state.finished) return;
     const now=Date.now();
     const expired=[];
     let running=false;
@@ -800,15 +800,51 @@ const CookMode = (() => {
     onExit();
   }
   function finish() {
-    try { Inventory.completeCooking(state.recipe.id); }
-    catch(error) {
-      const message=error?.name==="QuotaExceededError"||error?.name==="SecurityError" ?
-        "Could not save your cooking history in this browser." : error?.message||"Could not finish the recipe. Try again.";
-      App.toast(message);
-      return;
-    }
-    exitCooking();
-    App.toast("That’s a wrap! Recipe marked as cooked.");
+    clearTimers(state);
+    state.finished=true;
+    document.getElementById("cooking-overlay").remove();
+    releaseWakeLock(state);
+    const {id,title,imageEmoji}=state.recipe;
+    const count=Inventory.cookCount(id);
+    document.getElementById("app").insertAdjacentHTML("beforeend",`
+      <div class="cooking-overlay cook-finish" id="cooking-overlay" role="dialog" aria-modal="true" aria-labelledby="cook-step-heading">
+        <div class="cook-finish-body">
+          <section class="step-card cook-finish-card">
+            <span class="recipe-mark" aria-hidden="true">${Forms.escapeDisplayText(imageEmoji||"🍽️")}</span>
+            <h2 tabindex="-1" id="cook-step-heading">${Forms.escapeDisplayText(title||"Recipe complete")}</h2>
+            <button type="button" class="button button-primary" id="cook-record" aria-label="I cooked this"
+              aria-pressed="${state.recorded}" ${state.recorded?"disabled":""}>${state.recorded?"✓":"I cooked this"}</button>
+            <p id="cook-count" role="status">${count?Inventory.cookCountLabel(count)+" in this browser.":""}</p>
+            <div class="cook-finish-rating" id="cook-rating"></div>
+          </section>
+        </div>
+        <footer class="cooking-footer">
+          <button type="button" class="button button-ghost" id="cook-back" aria-keyshortcuts="ArrowLeft ArrowUp">← Back</button>
+          <button type="button" class="button button-ghost" id="cook-next" aria-keyshortcuts="ArrowRight ArrowDown">Return to recipe</button>
+        </footer>
+      </div>`);
+    state.showRating?.(document.getElementById("cook-rating"));
+    const record=document.getElementById("cook-record");
+    record.onclick=()=>{
+      if(state.recorded) return;
+      const status=document.getElementById("cook-count");
+      try {
+        const total=Inventory.completeCooking(id);
+        state.recorded=true;
+        record.textContent="✓";
+        record.setAttribute("aria-pressed","true");
+        record.disabled=true;
+        status.textContent=Inventory.cookCountLabel(total)+" in this browser.";
+      } catch {
+        status.textContent="Could not save your cooking history in this browser. Try again.";
+      }
+    };
+    document.getElementById("cook-back").onclick=()=>{
+      state.finished=false;
+      showPreview(0);
+    };
+    document.getElementById("cook-next").onclick=exitCooking;
+    document.getElementById("cook-step-heading").focus({preventScroll:true});
   }
   return {open,close};
 })();

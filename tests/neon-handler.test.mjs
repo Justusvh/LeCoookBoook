@@ -95,6 +95,10 @@ function fixture({bootstrapFailure, ...overrides} = {}) {
       calls.push(["plans",actor.sub,collection]);
       return {plans:[]};
     },
+    async deletePlan(actor,collection,plan) {
+      calls.push(["deletePlan",actor.sub,collection,plan]);
+      return {deleted:true};
+    },
     async savePlan(actor,collection,plan) {
       calls.push(["savePlan",actor.sub,collection,plan]);
       return {plan};
@@ -442,6 +446,11 @@ test("private plans require sign-in, allow readers and respect read-only mode", 
   assert.deepEqual(await (await handler(change())).json(),{plan:{name:"Week 2"}});
   assert.deepEqual(await (await handler(request(path+"?collection=st-lucia",{token}))).json(),{plans:[]});
   assert.deepEqual(calls.slice(1),[["savePlan",actor.sub,"family",{name:"Week 2"}],["plans",actor.sub,"st-lucia"]]);
+  const remove = token=>request(path+"?collection=st-lucia",{token,method:"DELETE",body:{id:"week",version:3}});
+  assert.equal((await handler(remove())).status,401);
+  assert.equal((await makeHandler({readOnly:true})(remove(token))).status,503);
+  assert.deepEqual(await (await handler(remove(token))).json(),{deleted:true});
+  assert.deepEqual(calls.at(-1),["deletePlan",actor.sub,"st-lucia",{id:"week",version:3}]);
 });
 
 test("planning data is private, scoped to the session and writable by readers outside read-only mode",async()=>{

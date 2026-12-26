@@ -1,6 +1,5 @@
 const WeekPlanner = (() => {
   const escape = value => Forms.escapeHtml(value);
-  const statuses = {completed:"Completed",old:"Old"};
   const dateLabel = new Intl.DateTimeFormat("en-GB",{day:"numeric",month:"short"});
   const rangeLabel = new Intl.DateTimeFormat("en-GB",{day:"numeric",month:"short",year:"numeric"});
   const weekday = new Intl.DateTimeFormat("en-GB",{weekday:"short"});
@@ -26,9 +25,11 @@ const WeekPlanner = (() => {
     }
     function options(group,title = "",copy = false) {
       if(!group.length) return "";
-      const buttons = group.map(item => `<button type="button" data-plan="${escape(item.id)}"
+      const buttons = group.map(item => `<div class="plan-option"><button type="button" data-plan="${escape(item.id)}"
         data-period="${planPeriod(item)}" ${copy?'data-copy':""} ${item===saved?'aria-current="true"':""}>
-        ${label(item)}</button>`).join("");
+        ${label(item)}</button>
+        ${copy?"":`<button type="button" class="plan-delete" data-delete-plan="${escape(item.id)}"
+          aria-label="Delete ${escape(item.name)}" aria-haspopup="dialog">Delete</button>`}</div>`).join("");
       return title ? `<div role="group" aria-label="${title}"><h3>${title}</h3>${buttons}</div>` : buttons;
     }
     return `<span id="plan-picker-label">Your plans</span>
@@ -38,8 +39,7 @@ const WeekPlanner = (() => {
         </summary>
         <div class="filter-menu">
           ${!plans.length && !browserPlans.length?'<p class="filter-empty">No saved plans yet.</p>':""}
-          ${options(plans.filter(item => item.status==="active"))}
-          ${Object.entries(statuses).map(([key,title]) => options(plans.filter(item => item.status===key),title)).join("")}
+          ${options(plans)}
           ${options(browserPlans,"Copy from this browser",true)}
         </div>
       </details>`;
@@ -56,11 +56,16 @@ const WeekPlanner = (() => {
 
   function newPlan(length = 7) {
     const start = localDate(new Date());
-    return {id:crypto.randomUUID(),version:0,name:"",status:"active",start,days:Array(length).fill(null),
-      source:"all",meat:[],category:["Main"],ingredients:""};
+    return {id:crypto.randomUUID(),version:0,name:"",start,days:Array(length).fill(null)};
   }
 
-  // Keep the search syntax in saved plans, including quotes around multiword ingredients.
+  function recipeFilters({source = "all",meat = [],category = ["Main"],ingredients = "",maxCookMinutes} = {}) {
+    const filters = {source,meat:[...meat],category:CookbookSettings.categoryFilter(category),ingredients};
+    if(maxCookMinutes!==undefined) filters.maxCookMinutes = maxCookMinutes;
+    return filters;
+  }
+
+  // Keep the search syntax in saved filters, including quotes around multiword ingredients.
   function ingredientQuery(filters,input = "") {
     const terms = new Map(filters.map(filter => [filter.term.toLowerCase(),filter]));
     for(const entry of input.split(/,|\s+(?=!)/)) {
@@ -74,11 +79,11 @@ const WeekPlanner = (() => {
     ).join(" ");
   }
 
-  function bindIngredients(form,plan,changed) {
+  function bindIngredients(form,settings,changed) {
     const input = form.querySelector("#plan-ingredients");
     const list = form.querySelector(".plan-ingredient-list");
     const add = form.querySelector("button[type=submit]");
-    let filters = Forms.recipeSearchTerms(plan.ingredients);
+    let filters = Forms.recipeSearchTerms(settings.ingredients);
     function render() {
       list.innerHTML = filters.map(({term,exclude},index) => `<li class="plan-ingredient">
         <button type="button" class="plan-preference" data-toggle="${index}" aria-pressed="${exclude}"
@@ -93,14 +98,16 @@ const WeekPlanner = (() => {
       const query = ingredientQuery(next,input.value);
       input.setCustomValidity(query.length>500 ? "Shorten the ingredient filters to 500 characters." : "");
       if(!input.reportValidity()) return false;
-      plan.ingredients = query;
-      changed();
+      if(settings.ingredients!==query) {
+        settings.ingredients = query;
+        changed();
+      }
       return true;
     }
     function commit() {
       if(!input.value.trim()) return true;
       if(!sync(filters)) return false;
-      filters = Forms.recipeSearchTerms(plan.ingredients);
+      filters = Forms.recipeSearchTerms(settings.ingredients);
       input.value = "";
       render();
       return true;
@@ -136,13 +143,13 @@ const WeekPlanner = (() => {
     return commit;
   }
 
-  function matchingIds(plan,recipes,favourites) {
-    const matches = Forms.recipeSearch(plan.ingredients);
+  function matchingIds(settings,recipes,favourites) {
+    const matches = Forms.recipeSearch(settings.ingredients);
     return recipes.filter(recipe =>
-      (plan.source==="all" || favourites[recipe.id]===true) &&
-      (plan.maxCookMinutes===undefined || Forms.recipeFilterMinutes(recipe)<=plan.maxCookMinutes) &&
-      (!plan.meat.length || plan.meat.includes(recipe.meat_type)) &&
-      (!plan.category.length || plan.category.includes(CookbookSettings.categoryName(recipe.category))) &&
+      (settings.source==="all" || favourites[recipe.id]===true) &&
+      (settings.maxCookMinutes===undefined || Forms.recipeFilterMinutes(recipe)<=settings.maxCookMinutes) &&
+      (!settings.meat.length || settings.meat.includes(recipe.meat_type)) &&
+      (!settings.category.length || settings.category.includes(CookbookSettings.categoryName(recipe.category))) &&
       matches(recipe)
     ).map(recipe => recipe.id);
   }
@@ -208,6 +215,19 @@ const WeekPlanner = (() => {
         if(!token) return localPlans();
         return (await CookbookConnection.request(endpoint,{token})).plans;
       },
+      async remove({id,version}) {
+        if(token) {
+          const result = await CookbookConnection.request(endpoint,{token,method:"DELETE",body:{id,version}});
+          if(!result?.deleted) throw new Error("Deletion was not confirmed. Reload your plans.");
+          return;
+        }
+        const plans = localPlans();
+        if(plans.find(item => item.id===id)?.version!==version) {
+          throw new Error("This plan changed in another tab. Reload before deleting it.");
+        }
+        localStorage.setItem(key,JSON.stringify(plans.filter(item => item.id!==id)));
+        ShoppingList.removePlanList(id);
+      },
       async save(plan) {
         if(token) return (await CookbookConnection.request(endpoint,{token,method:"PUT",body:plan})).plan;
         const plans = localPlans();
@@ -231,13 +251,15 @@ const WeekPlanner = (() => {
     const suggestions = Forms.ingredientTerms(recipes.flatMap(Forms.recipeIngredientNames))
       .sort((a,b) => a.localeCompare(b)).map(name => `<option value="${escape(name)}"></option>`).join("");
     const find = selector => root.querySelector(selector);
-    let plans, resume, browserPlans = [];
+    let plans, resume, settings, browserPlans = [];
     let plan, baseline, removed, selectedDay, saving = false;
     root.innerHTML = '<p class="card planner-message" role="status">Loading plans…</p>';
     try {
       const cached = options.scrollY!==undefined && recipeReturns.get(drafts);
-      if(cached) ({plans,resume} = cached);
-      else [plans,resume] = await Promise.all([store.load(),drafts?.load("planner")]);
+      if(cached) ({plans,resume,settings} = cached);
+      else [plans,resume,settings] = await Promise.all([
+        store.load(),drafts?.load("planner"),token && drafts?.load("filters")
+      ]);
       recipeReturns.delete(drafts);
       if(token) {
         try { browserPlans = store.localPlans(); }
@@ -252,10 +274,20 @@ const WeekPlanner = (() => {
     }
     if(!root.isConnected) return;
 
+    const selected = plans.find(item => item.id===resume?.planId);
+    // Seed the independent filters once from the last draft or saved schedule.
+    const previous = resume?.draft || selected || plans[0];
+    const stored = token ? settings : resume?.filters;
+    settings = recipeFilters(stored || previous);
+    if(token && drafts && !stored && previous?.source) drafts.save("filters",settings);
+    // A plan deleted in another tab must not reappear as an editable draft or checklist.
+    if(!selected && resume?.draft?.version!==0) resume = null;
+
     let lastBackup, backedUp = true;
     const modified = () => JSON.stringify(plan)!==baseline;
     const dirty = () => saving || modified();
-    const progress = shopping => ({planId:plan.id,draft:modified() || !plan.version ? plan : null,shopping});
+    const progress = shopping => ({planId:plan.id,draft:modified() || !plan.version ? plan : null,shopping,
+      ...(!token && {filters:settings})});
     function backup(shopping = false) {
       const state = progress(shopping);
       const value = JSON.stringify(state);
@@ -264,16 +296,21 @@ const WeekPlanner = (() => {
       try { backedUp = drafts.save("planner",state)!==false; }
       catch { backedUp = false; }
     }
-    const matches = () => matchingIds(plan,recipes,favourites());
+    const matches = () => matchingIds(settings,recipes,favourites());
     const availableDays = () => plan.days.map(id => byId.has(id) ? id : null);
     function open(saved,copy = false,restore = false) {
       // Plans are sorted by last save, so new plans inherit the last saved length.
       const draft = restore && resume?.draft;
-      plan = draft || saved ? structuredClone(draft || saved) : newPlan(plans[0]?.days.length);
-      plan.category = CookbookSettings.categoryFilter(plan.category);
-      if(copy) plan = {...plan,id:crypto.randomUUID(),version:0,status:"active"};
+      const source = draft || saved;
+      if(source) {
+        const {id,version,name,start,days} = source;
+        plan = {id,version,name,start,days:days.slice()};
+      } else plan = newPlan(plans[0]?.days.length);
+      if(copy) plan = {...plan,id:crypto.randomUUID(),version:0};
       // A restored draft still needs an explicit Save to replace its named plan.
-      baseline = copy || draft ? "" : JSON.stringify(plan);
+      const editedDraft = draft && (plan.version || plan.name || plan.days.some(Boolean) ||
+        plan.start!==localDate(new Date()) || plan.days.length!==(plans[0]?.days.length ?? 7));
+      baseline = copy || editedDraft ? "" : JSON.stringify(plan);
       if(restore) lastBackup = JSON.stringify(progress(resume?.shopping===true));
       removed = [];
       selectedDay = null;
@@ -297,13 +334,13 @@ const WeekPlanner = (() => {
             </div>
             <h2>Recipe filters</h2>
             <div class="plan-limits">
-              <label>Source<select id="plan-source"><option value="all">All recipes</option><option value="favourites" ${plan.source==="favourites"?"selected":""}>Favourites</option></select></label>
+              <label>Source<select id="plan-source"><option value="all">All recipes</option><option value="favourites" ${settings.source==="favourites"?"selected":""}>Favourites</option></select></label>
               <label>Max time (min)<input class="input" id="plan-max-time" type="number" inputmode="numeric" min="1" max="${Number.MAX_SAFE_INTEGER}" step="1"
-                placeholder="No limit" value="${escape(plan.maxCookMinutes??"")}" aria-describedby="plan-time-tip"></label>
+                placeholder="No limit" value="${escape(settings.maxCookMinutes??"")}" aria-describedby="plan-time-tip"></label>
               <p id="plan-time-tip">Cooking time excludes advanced prep waits.</p>
             </div>
-            <div class="plan-filters">${filterSelect("meat","Meat",CookbookSettings.meatTypes,plan)}
-              ${filterSelect("category","Category",CookbookSettings.categories(),plan)}</div>
+            <div class="plan-filters">${filterSelect("meat","Meat",CookbookSettings.meatTypes,settings)}
+              ${filterSelect("category","Category",CookbookSettings.categories(),settings)}</div>
             <form id="plan-ingredient-form">
               <label for="plan-ingredients">Ingredients</label>
               <div class="plan-ingredient-add">
@@ -330,13 +367,17 @@ const WeekPlanner = (() => {
               ${calendarAvailable?'<button type="button" class="button button-ghost" id="plan-calendar" aria-haspopup="dialog">Add to calendar</button>':""}
             </div></div>
           <ol id="plan-days"></ol>
-          ${plan.version?`<div class="plan-actions plan-history">
-            ${plan.status==="active" ? `<button type="button" data-mark="completed">Mark completed</button>
-              <button type="button" data-mark="old">Mark as old</button>` :
-              `<button type="button" data-mark="active">Reopen plan</button>`}
-          </div>`:""}
         </section>
       </div>
+      <dialog class="confirm-dialog" id="plan-delete-dialog" aria-labelledby="plan-delete-title" aria-describedby="plan-delete-message">
+        <h2 id="plan-delete-title">Delete saved plan?</h2>
+        <p id="plan-delete-message"></p>
+        <p id="plan-delete-error" role="alert"></p>
+        <form method="dialog" class="confirm-actions">
+          <button type="submit" class="button button-ghost" autofocus>Cancel</button>
+          <button type="button" class="button button-danger" id="plan-delete-confirm">Delete plan</button>
+        </form>
+      </dialog>
       <dialog class="confirm-dialog" id="plan-clear-dialog" aria-labelledby="plan-clear-title" aria-describedby="plan-clear-message">
         <h2 id="plan-clear-title">Clear all recipes?</h2>
         <p id="plan-clear-message">This removes every recipe from the plan. Your dates and filters will stay the same.</p>
@@ -347,6 +388,12 @@ const WeekPlanner = (() => {
       </dialog>`;
       const picker = find("#plan-picker");
       picker.onclick = event => {
+        const remove = event.target.closest("[data-delete-plan]");
+        if(remove) {
+          picker.open = false;
+          confirmDelete(plans.find(item => item.id===remove.dataset.deletePlan),remove);
+          return;
+        }
         const button = event.target.closest("[data-plan]");
         if(!button) return;
         picker.open = false;
@@ -366,29 +413,29 @@ const WeekPlanner = (() => {
         drawDays();
       };
       find("#plan-length").onchange = resize;
-      const commitIngredients = bindIngredients(find("#plan-ingredient-form"),plan,changed);
-      find("#plan-source").onchange = event => { plan.source = event.target.value; changed(); };
+      const commitIngredients = bindIngredients(find("#plan-ingredient-form"),settings,filtersChanged);
+      find("#plan-source").onchange = event => { settings.source = event.target.value; filtersChanged(); };
       find("#plan-max-time").oninput = ({target}) => {
         if(target.validity.valid) {
-          if(target.value==="") delete plan.maxCookMinutes;
-          else plan.maxCookMinutes = target.valueAsNumber;
-        }
-        changed();
+          if(target.value==="") delete settings.maxCookMinutes;
+          else settings.maxCookMinutes = target.valueAsNumber;
+          filtersChanged();
+        } else changed();
       };
       const menus = find(".plan-filters");
       menus.onchange = event => {
         const {dataset,value,checked} = event.target;
         const key = dataset.filterOption;
-        updateFilterSelection(key,value,checked,plan);
+        updateFilterSelection(key,value,checked,settings);
         const menu = event.target.closest("details");
-        for(const input of menu.querySelectorAll("input")) input.checked = plan[key].includes(input.value);
-        menu.querySelector(".filter-clear").disabled = !plan[key].length;
+        for(const input of menu.querySelectorAll("input")) input.checked = settings[key].includes(input.value);
+        menu.querySelector(".filter-clear").disabled = !settings[key].length;
         refreshSummary(menu,key);
       };
       menus.onclick = event => {
         const key = event.target.dataset.clearFilter;
         if(!key) return;
-        plan[key] = [];
+        settings[key] = [];
         const menu = event.target.closest("details");
         for(const input of menu.querySelectorAll("input")) input.checked = false;
         event.target.disabled = true;
@@ -415,9 +462,6 @@ const WeekPlanner = (() => {
         if(find("#plan-fill").hidden) find("#save-plan").focus({preventScroll:true});
       };
       find("#save-plan").onclick = () => save();
-      for(const button of root.querySelectorAll("[data-mark]")) {
-        button.onclick = () => save({status:button.dataset.mark});
-      }
       find("#plan-shop").onclick = () => { if(validFields() && commitIngredients()) shop(); };
       if(calendarAvailable) find("#plan-calendar").onclick = () => {
         if(validFields()) PlanCalendar.open(root,{
@@ -429,10 +473,17 @@ const WeekPlanner = (() => {
 
     function refreshSummary(menu,key) {
       const label = key==="meat" ? "Meat" : "Category";
-      const chosen = plan[key];
+      const chosen = settings[key];
       const summary = menu.querySelector("summary");
       summary.title = label+" ("+(chosen.join(", ") || "any")+")";
       summary.querySelector("span").textContent = chosen.length>1 ? label+" ("+chosen.length+")" : summary.title;
+      filtersChanged();
+    }
+    function filtersChanged() {
+      if(token) {
+        try { drafts.save("filters",settings); }
+        catch(error) { toast("Could not save your filters. "+error.message); }
+      }
       changed();
     }
     function discard() {
@@ -483,8 +534,6 @@ const WeekPlanner = (() => {
     }
     function updateSave() {
       find("#save-plan").disabled = saving || (plan.version>0 && !dirty());
-      const history = find(".plan-history");
-      if(history) history.hidden = dirty();
       backup();
       onDirty(() => saving || (!backedUp && modified()));
     }
@@ -512,7 +561,7 @@ const WeekPlanner = (() => {
         const link = event.target.closest(".plan-recipe");
         if(link && options.openRecipe && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey) {
           event.preventDefault();
-          if(token && drafts) recipeReturns.set(drafts,{plans,resume:structuredClone(progress(false))});
+          if(token && drafts) recipeReturns.set(drafts,{plans,settings,resume:structuredClone(progress(false))});
           options.openRecipe(link.getAttribute("href"));
           return;
         }
@@ -564,12 +613,53 @@ const WeekPlanner = (() => {
       ShoppingList.showPlanList(find(".plan-list"),plan,scheduledMeals(plan,byId),toast,draw);
       root.scrollIntoView({block:"start"});
     }
-    async function save({copy = false,status = plan.status} = {}) {
+    function confirmDelete(item,button) {
+      const dialog = find("#plan-delete-dialog");
+      const current = item.id===plan.id;
+      const edits = current && modified() ? " Unsaved changes to this plan will also be lost." : "";
+      const range = rangeLabel.formatRange(dateAt(item.start,0),dateAt(item.start,item.days.length-1));
+      find("#plan-delete-message").textContent =
+        `This permanently deletes “${item.name}” (${range}) and its shopping list.${edits} Recipes and calendar events stay unchanged.`;
+      const error = find("#plan-delete-error");
+      error.textContent = "";
+      dialog.oncancel = event => { if(saving) event.preventDefault(); };
+      dialog.onclose = () => { if(root.isConnected) find("#plan-picker summary").focus(); };
+      const confirmButton = find("#plan-delete-confirm");
+      confirmButton.onclick = async () => {
+        if(saving) return;
+        saving = true;
+        confirmButton.textContent = "Deleting…";
+        dialog.inert = true;
+        onDirty(dirty);
+        try {
+          await store.remove(item);
+          if(token) drafts.forgetChecklist(item.id);
+          if(!root.isConnected) return;
+          plans = plans.filter(other => other.id!==item.id);
+          dialog.close();
+          if(current) open();
+          else button.closest(".plan-option").remove();
+          if(!plans.length && !browserPlans.length && !current) {
+            find("#plan-picker .filter-menu").innerHTML = '<p class="filter-empty">No saved plans yet.</p>';
+          }
+          toast("Plan deleted.");
+        } catch(cause) {
+          error.textContent = "Could not delete the plan. "+cause.message;
+        } finally {
+          saving = false;
+          confirmButton.textContent = "Delete plan";
+          dialog.inert = false;
+          if(root.isConnected) updateSave();
+        }
+      };
+      dialog.showModal();
+    }
+    async function save({copy = false} = {}) {
       if(saving || !validFields() || !find("#plan-ingredients").reportValidity()) return;
       const name = find("#plan-name");
       name.value = name.value.trim();
       if(!name.reportValidity()) return;
-      const submission = {...plan,name:name.value,status};
+      const submission = {...plan,name:name.value};
       if(copy) Object.assign(submission,{id:crypto.randomUUID(),version:0});
       saving = true;
       onDirty(dirty);
@@ -589,7 +679,7 @@ const WeekPlanner = (() => {
           find("#plan-copy").onclick = () => save({copy:true});
           find("#plan-reload").onclick = () => {
             if(!discard()) return;
-            drafts?.save("planner",{planId:plan.id,draft:null,shopping:false});
+            drafts?.save("planner",{...progress(false),draft:null});
             mount(root,options);
           };
         }
@@ -599,11 +689,10 @@ const WeekPlanner = (() => {
         if(root.isConnected) updateSave();
       }
     }
-    const selected = plans.find(item => item.id===resume?.planId);
-    open(selected || (!resume?.draft && plans.find(item => item.status==="active")),false,true);
+    open(selected || (!resume?.draft && plans[0]),false,true);
     if(options.scrollY!==undefined) requestAnimationFrame(() => {
       if(root.isConnected) window.scrollTo(0,options.scrollY);
     });
   }
-  return {mount,newPlan,ingredientQuery,matchingIds,fillDays,swapDays,planPeriod,planPicker,scheduledMeals};
+  return {mount,newPlan,recipeFilters,ingredientQuery,matchingIds,fillDays,swapDays,planPeriod,planPicker,scheduledMeals};
 })();

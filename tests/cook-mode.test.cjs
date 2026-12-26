@@ -56,17 +56,17 @@ function cooking(durations=[5,2,0],options={}) {
     Date:class extends Date {static now(){return now;}},
     AudioContext:options.AudioContext,
     App:{toast:message=>toasts.push(message)},
-    localStorage:{getItem:key=>storage.get(key)??null,setItem:(key,value)=>storage.set(key,value)},
+    localStorage:{getItem:key=>storage.get(key)??null,setItem:(key,value)=>{options.beforeWrite?.();storage.set(key,value);}},
     setInterval(callback,delay){assert.equal(delay,1000);intervals.set(++intervalId,callback);return intervalId;},
     clearInterval:id=>intervals.delete(id)
   });
   const recipe={id:"pasta",ingredients:[],steps:durations.map(duration=>({stage:"cook",action:"Cook the pasta",duration})),...options.recipe};
-  api.open(recipe,()=>{exits++;},options.onHelp);
+  api.open(recipe,()=>{exits++;},options.onHelp,options.showRating);
   function element(id){const value=elements.get(id);assert.ok(value,`Expected #${id} to be rendered`);return value;}
   return {
     api,recipe,intervals,element,documentEvents,toasts,
     get html(){return markup;},
-    history:()=>Array.from(Inventory.getCookedHistory()),
+    count:()=>Inventory.cookCount(recipe.id),
     reopen:nextRecipe=>api.open(nextRecipe,()=>{exits++;}),
     click:id=>element(id).click(),
     key(key,options={}) {
@@ -128,7 +128,7 @@ test("Back on the opening prep screen returns without marking the recipe as cook
   assert.doesNotMatch(session.html,/id="cook-back"[^>]*disabled/);
   session.click("cook-back");
   assert.equal(session.exits,1);
-  assert.deepEqual(session.history(),[]);
+  assert.equal(session.count(),0);
   assert.throws(()=>session.element("cooking-overlay"),/Expected #cooking-overlay/);
 });
 
@@ -750,11 +750,57 @@ test("written-order recipes keep running and paused timers across Next, Back and
   session.click("cook-next");
   session.click("cook-next");
   assert.equal(session.element("cook-confirm").open,true);
-  assert.deepEqual(session.history(),[]);
+  assert.equal(session.count(),0);
   session.key("ArrowRight");
   assert.equal(session.intervals.size,0);
-  assert.deepEqual(session.history(),["pasta"]);
+  assert.equal(session.count(),0);
+  session.click("cook-record");
+  assert.equal(session.count(),1);
+  session.click("cook-next");
   assert.equal(session.exits,1);
+});
+
+test("the last page offers ratings and records at most one cook per session",()=>{
+  let rating;
+  const session=cooking([0],{recipe:{title:"Pasta"},showRating:node=>{ rating=node; }});
+  session.click("cook-next");
+  session.click("cook-next");
+  assert.equal(session.exits,0);
+  assert.equal(rating,session.element("cook-rating"));
+  assert.equal(session.element("cook-record").textContent,"I cooked this");
+  assert.equal(session.count(),0);
+  session.click("cook-record");
+  assert.equal(session.element("cook-record").textContent,"✓");
+  assert.match(session.element("cook-count").textContent,/Cooked once/);
+  session.click("cook-back");
+  session.click("cook-next");
+  assert.equal(session.element("cook-record").disabled,true);
+  session.click("cook-record");
+  assert.equal(session.count(),1);
+  session.click("cook-next");
+  session.reopen(session.recipe);
+  session.click("cook-next");
+  session.click("cook-next");
+  session.click("cook-record");
+  assert.match(session.element("cook-count").textContent,/Cooked 2 times/);
+  assert.equal(session.count(),2);
+});
+
+test("finishing without recording is optional and a failed write can be retried",()=>{
+  let full=true;
+  const session=cooking([],{beforeWrite(){if(full) throw Error("full");}});
+  session.click("cook-next");
+  session.click("cook-next");
+  assert.equal(session.exits,1);
+  assert.equal(session.count(),0);
+  session.reopen(session.recipe);
+  session.click("cook-next");
+  session.click("cook-record");
+  assert.match(session.element("cook-count").textContent,/Could not save/);
+  assert.equal(session.element("cook-record").disabled,false);
+  full=false;
+  session.click("cook-record");
+  assert.equal(session.count(),1);
 });
 
 test("exiting cooking confirms before clearing the active countdown",()=>{
@@ -788,7 +834,10 @@ test("arrow keys navigate from prep to Finish and leave browser shortcuts alone"
   session.key("ArrowDown");
   session.key("ArrowRight");
   session.key("ArrowDown");
-  assert.deepEqual(session.history(),["pasta"]);
+  assert.equal(session.count(),0);
+  session.click("cook-record");
+  assert.equal(session.count(),1);
+  session.key("ArrowRight");
   assert.equal(session.documentEvents.has("keydown"),false);
 });
 
@@ -836,7 +885,7 @@ test("Look ahead can be repeated from prep or an untimed step with Resume above 
     session.click("cook-resume");
     assert.match(session.html,start?/Step 1 of 4/:/Prepare ingredients/);
     assert.equal(session.element("cook-timers").hidden,true);
-    assert.deepEqual(session.history(),[]);
+    assert.equal(session.count(),0);
     session.click("cook-next");
   }
 });
@@ -855,7 +904,7 @@ test("a written-order timer can ring during a preview without advancing or recor
   session.click("cook-resume");
   assert.equal(session.text(),"00:00");
   assert.equal(session.element("timer-alarm-stop").hidden,true);
-  assert.deepEqual(session.history(),[]);
+  assert.equal(session.count(),0);
 });
 
 function pastaSession(options={}) {
@@ -926,7 +975,7 @@ test("looking ahead during Meanwhile previews pending steps without completing e
   session.key("ArrowRight");
   assert.match(session.html,/Preview · Step 5/);
   session.key("ArrowDown");
-  assert.deepEqual(session.history(),[]);
+  assert.equal(session.count(),0);
   session.key("ArrowUp");
   assert.match(session.html,/Preview · Step 3/);
   session.key("ArrowLeft");
@@ -968,7 +1017,7 @@ test("Meanwhile leaves the pasta timer running while onions cook and assembly wa
   assert.match(session.html,/Boil the pasta/);
   assert.equal(session.text(),"07:50");
   assert.equal(session.element("cook-meanwhile").hidden,true);
-  assert.deepEqual(session.history(),[]);
+  assert.equal(session.count(),0);
   session.returnAfter(470);
   assert.equal(session.text(),"00:00");
   assert.equal(session.element("cook-next").textContent,"Check and complete");
@@ -977,8 +1026,10 @@ test("Meanwhile leaves the pasta timer running while onions cook and assembly wa
   session.click("cook-next");
   assert.match(session.html,/Toss the onions and pasta/);
   session.click("cook-next");
-  assert.deepEqual(session.history(),["pasta"]);
-  assert.deepEqual(session.toasts,["That’s a wrap! Recipe marked as cooked."]);
+  assert.equal(session.count(),0);
+  session.click("cook-record");
+  assert.equal(session.count(),1);
+  session.click("cook-next");
   assert.equal(session.exits,1);
 });
 
@@ -1045,7 +1096,7 @@ test("confirming early completion stops only the current timer",()=>{
   assert.match(session.html,/<h2[^>]+>Boil the pasta/);
   assert.equal(session.text(),"09:55");
   assert.doesNotMatch(session.html,/id="cook-timer-row-4"/);
-  assert.deepEqual(session.history(),[]);
+  assert.equal(session.count(),0);
 });
 
 test("an alarm dismisses pending confirmation without completing the step",()=>{
@@ -1099,7 +1150,7 @@ test("both expiries share an alarm and remain visible after one tap silences the
   assert.equal(session.element("cook-due").hidden,false);
   assert.equal(session.element("cook-timer-value-2").textContent,"Check now →");
   assert.equal(session.text(),"00:00");
-  assert.deepEqual(session.history(),[]);
+  assert.equal(session.count(),0);
   assert.deepEqual(audio.calls,["open","resume","play","stop","disconnect"]);
   session.click("cook-timer-return-2");
   assert.equal(session.text(),"00:00");
@@ -1233,7 +1284,9 @@ test("early start protects setup and the immediate check, then resumes unfinishe
   session.click("cook-next");
   assert.match(session.html,/Mix everything/);
   session.click("cook-next");
-  assert.deepEqual(session.history(),["pasta"]);
+  assert.equal(session.count(),0);
+  session.click("cook-record");
+  assert.equal(session.count(),1);
   assert.deepEqual(recipe,riceRecipe());
 });
 

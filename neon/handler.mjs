@@ -234,6 +234,10 @@ export function createNeonHandler({frontendURL, backendOrigin, googleClientId, g
       if (pathname === "/api/plans") {
         const collection = searchParams.get("collection") ?? "family";
         if (method === "GET") return send(200, await store.getPlans(actor, collection));
+        if (method === "DELETE") {
+          requireWritable();
+          return send(200, await store.deletePlan(actor, collection, await readJson(request)));
+        }
         if (method === "PUT") {
           requireWritable();
           return send(200, await store.savePlan(actor, collection, await readJson(request, 256 * 1024)));

@@ -31,10 +31,8 @@ test("the Pages CLI stages browser-only preview assets and preserves default con
   assert.deepEqual(readFileSync(join(output, "frontend", "config.js")), readFileSync(join(root, "frontend", "config.js")));
   const html = readFileSync(join(output, "index.html"), "utf8");
   assert.match(html, /<meta name="google-site-verification" content="[\w-]+">/);
-  const footer = html.match(/<footer\b[^>]*>(.*?)<\/footer>/s)?.[1];
-  assert.match(footer, /^\s*<a id="privacy-policy" href="privacy\.html">Privacy policy<\/a>\s*$/);
-  const help = html.match(/<dialog id="help-dialog"[^>]*>(.*?)<\/dialog>/s)?.[1];
-  assert.match(help, /id="app-version"/);
+  assert.doesNotMatch(html, /id="privacy-policy"/);
+  assert.match(html, /<div id="app"><\/div>\s*<span id="app-version"/);
   const policy = readFileSync(join(output, "privacy.html"), "utf8");
   assert.match(policy, /Google Calendar/);
   assert.match(policy, /href="mailto:/);

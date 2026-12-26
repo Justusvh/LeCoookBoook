@@ -242,29 +242,35 @@ function requirePlanCollection(collection) {
   }
 }
 
-function validatedPlan({name, start, days, source, maxCookMinutes, meat, category, ingredients, status, id, version}, draft = false) {
-  const validOptions = (values, options) => textList(values) && values.length <= options.length &&
-    values.every(value => options.includes(value)) && new Set(values).size === values.length;
+function validatedPlan({name, start, days, id, version}, draft = false) {
   if (!uuid(id) || !Number.isSafeInteger(version) || version < 0 ||
       !(draft ? text(name) : validId(name)) || name.length > 100 ||
       !text(start) || !/^[1-9]\d{3}-\d{2}-\d{2}$/.test(start) || !Number.isFinite(Date.parse(start)) ||
       new Date(start).toISOString().slice(0, 10) !== start ||
-      !Array.isArray(days) || !days.length || days.length > 90 || !days.every(day => day === null || validId(day)) ||
-      !["all", "favourites"].includes(source) || !["active", "completed", "old"].includes(status) ||
+      !Array.isArray(days) || !days.length || days.length > 90 || !days.every(day => day === null || validId(day))) {
+    throw failure(400, "invalidPlan", "Check the plan name, start date and days.");
+  }
+  return {name:draft ? name : name.trim(), start, days};
+}
+
+function validatedFilters({source, maxCookMinutes, meat, category, ingredients}) {
+  const validOptions = (values, options) => textList(values) && values.length <= options.length &&
+    values.every(value => options.includes(value)) && new Set(values).size === values.length;
+  if (!["all", "favourites"].includes(source) ||
       (maxCookMinutes !== undefined && (!Number.isSafeInteger(maxCookMinutes) || maxCookMinutes < 1)) ||
       !validOptions(meat, CookbookSettings.meatTypes) || !validOptions(category, CookbookSettings.categories()) ||
       !text(ingredients) || ingredients.length > 500) {
-    throw failure(400, "invalidPlan", "Check the plan name, start date, days and filters.");
+    throw failure(400, "invalidPlanningState", "Check the recipe filters.");
   }
-  const plan = {name:draft ? name : name.trim(), start, days, source, meat, category, ingredients, status};
-  if (maxCookMinutes !== undefined) plan.maxCookMinutes = maxCookMinutes;
-  return plan;
+  const filters = {source, meat, category, ingredients};
+  if (maxCookMinutes !== undefined) filters.maxCookMinutes = maxCookMinutes;
+  return filters;
 }
 
 function requirePlanningSlot(actor, collection, slot) {
   requireActor(actor);
   requirePlanCollection(collection);
-  if (slot !== "planner" && slot !== "shopping" && !uuid(slot)) {
+  if (slot !== "planner" && slot !== "filters" && slot !== "shopping" && !uuid(slot)) {
     throw failure(400, "invalidPlanningSlot", "Choose a planner or shopping list.");
   }
 }
@@ -272,6 +278,7 @@ function requirePlanningSlot(actor, collection, slot) {
 function validatedPlanningState(slot, input) {
   const invalid = () => failure(400, "invalidPlanningState", "Check the planner or shopping list settings.");
   if (!object(input)) throw invalid();
+  if (slot === "filters") return validatedFilters(input);
   if (slot === "planner") {
     const {planId, draft, shopping} = input;
     if (!uuid(planId) || !flag(shopping)) throw invalid();
@@ -813,6 +820,26 @@ export function createNeonStore(pool) {
     throw failure(409, "planConflict", "This plan changed on another device. Reload it or save your edits as a new plan.");
   }
 
+  async function deletePlan(actor, collection, {id, version}) {
+    requireActor(actor);
+    requirePlanCollection(collection);
+    if (!uuid(id) || !Number.isSafeInteger(version) || version < 1 || version > 2147483647) {
+      throw failure(400, "invalidPlan", "Choose a saved plan.");
+    }
+    const {rows} = await pool.query(
+      `WITH removed AS (
+         DELETE FROM cookbook_meal_plans
+         WHERE subject = $1 AND collection = $2 AND id = $3 AND version = $4
+         RETURNING subject, collection, id
+       ), checklist AS (
+         DELETE FROM cookbook_planning_state s USING removed r
+         WHERE s.subject = r.subject AND s.collection = r.collection AND s.slot = r.id::text
+       )
+       SELECT id FROM removed`, [actor.sub, collection, id, version]);
+    if (!rows.length) throw failure(409, "planConflict", "This plan changed or was deleted. Reload before deleting it.");
+    return {deleted:true};
+  }
+
   async function getPreferences(actor) {
     requireActor(actor);
     const {rows: [row]} = await pool.query(
@@ -1108,7 +1135,7 @@ export function createNeonStore(pool) {
   }
 
   return {
-    manifest, batch, changes, overlay, bootstrap, getPreferences, savePreferences, getPlans, savePlan,
+    manifest, batch, changes, overlay, bootstrap, getPreferences, savePreferences, getPlans, savePlan, deletePlan,
     getPlanningState, savePlanningState,
     getPlanCalendar, savePlanCalendar,
     stLuciaCatalog, getStLuciaAccess, setStLuciaRecipe,
