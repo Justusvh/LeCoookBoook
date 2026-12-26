@@ -130,7 +130,7 @@ function rowList(entries) {
 }
 function recipe(fields={}) {
   return {
-    id:"curry",title:"Curry",origin:"India",category:"Dinner",cook_time:30,servings:4,
+    id:"curry",title:"Curry",origin:"India",category:"Main",cook_time:30,servings:4,
     rating:3,meat_type:"Vegan",pot_count:1,imageEmoji:"",image_paths:["cover.webp"],
     ingredients:[{id:"rice",name:"Rice",quantity:"150 g",prep:"Rinse"}],
     steps:[{stage:"cook",action:"Simmer",ingredient_ids:["rice"],heat:"low",duration:15}],
@@ -483,7 +483,14 @@ test("ingredient and step removal both wait for confirmation",async()=>{
   assert.deepEqual(session.saved[0].steps,[]);
 });
 
-test("legacy categories use the Uncategorized editor option",async()=>{
+test("editing a Dinner recipe selects Main without a second category option",()=>{
+  const original=recipe({category:"Dinner"});
+  const html=editor(original).api.renderEditor(original);
+  assert.match(html,/<option value="Main" selected>Main<\/option>/);
+  assert.doesNotMatch(html,/<option value="Dinner"/);
+});
+
+test("unknown categories use the Uncategorized editor option",async()=>{
   const original=recipe({category:"Family favourites"});
   const {api,fields,form,saved}=editor(original);
   const html=api.renderEditor(original);

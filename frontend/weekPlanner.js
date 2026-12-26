@@ -59,7 +59,7 @@ const WeekPlanner = (() => {
     tomorrow.setDate(tomorrow.getDate()+1);
     const start = localDate(tomorrow);
     return {id:crypto.randomUUID(),version:0,name:"",status:"active",start,days:Array(length).fill(null),
-      source:"all",meat:[],category:["Dinner"],ingredients:""};
+      source:"all",meat:[],category:["Main"],ingredients:""};
   }
 
   // Keep the search syntax in saved plans, including quotes around multiword ingredients.
@@ -226,6 +226,7 @@ const WeekPlanner = (() => {
     function open(saved,copy = false) {
       // Plans are sorted by last save, so new plans inherit the last saved length.
       plan = saved ? structuredClone(saved) : newPlan(plans[0]?.days.length);
+      if(saved) plan.category = CookbookSettings.categoryFilter(plan.category);
       if(copy) plan = {...plan,id:crypto.randomUUID(),version:0,status:"active"};
       baseline = copy ? "" : JSON.stringify(plan);
       removed = [];

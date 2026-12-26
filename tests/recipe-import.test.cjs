@@ -237,7 +237,7 @@ test("imports use Celsius in notes and instructions without changing elapsed tim
 
 test("unsupported categories and schema versions fail with actionable errors",()=>{
   const {parse}=importer();
-  assert.throws(()=>parse(recipe({category:"Brunch"})),/category must be one of Dinner, Starter, Dessert, Sauce, Breakfast, Bread and Toppings, Drinks, Uncategorized/);
+  assert.throws(()=>parse(recipe({category:"Brunch"})),/category must be one of Main, Starter, Dessert, Sauce, Breakfast, Bread and Toppings, Drinks, Uncategorized/);
   for(const schema_version of [0,6,"3","4","5",null]) {
     assert.throws(()=>parse(recipe({schema_version,category:"Dinner"})),/Unsupported schema_version/);
   }
@@ -254,9 +254,12 @@ test("import accepts whole pot counts without a cookbook limit",()=>{
   }
 });
 
-test("the import prompt gives bread guidance and the parser accepts old category names",()=>{
+test("the import prompt explains categories and the parser accepts old category names",()=>{
   const {api,parse}=importer();
   const prompt=api.getPrompt();
+  assert.match(prompt,/Use "Main" for main courses/);
+  assert.doesNotMatch(prompt,/"Dinner"/);
+  assert.equal(parse(recipe({category:"Dinner"})).category,"Main");
   assert.match(prompt,/Use "Bread and Toppings" for bread recipes and standalone toppings or spreads intended for bread\./);
   assert.equal(parse(recipe({category:"Bread and Toppings"})).category,"Bread and Toppings");
   assert.equal(parse(recipe({category:"Bread"})).category,"Bread and Toppings");
@@ -267,13 +270,13 @@ test("the copied prompt and its example use the fixed recipe categories and meat
   const {api,parse}=importer();
   const prompt=api.getPrompt();
   assert.match(prompt,/- schema_version: 5\./);
-  assert.match(prompt,/- category: exactly one of "Dinner", "Starter", "Dessert", "Sauce", "Breakfast", "Bread and Toppings", "Drinks", "Uncategorized"\./);
+  assert.match(prompt,/- category: exactly one of "Main", "Starter", "Dessert", "Sauce", "Breakfast", "Bread and Toppings", "Drinks", "Uncategorized"\./);
   assert.match(prompt,/- meat_type: one of Poultry, Beef, Pork, Fish, Vegetarian, Vegan\./);
   assert.throws(()=>parse(recipe({meat_type:"Other"})),/meat_type must be one of/);
   assert.match(prompt,/- pot_count: a nonnegative whole number/);
   assert.doesNotMatch(prompt,/maximum pot count/);
   const example=JSON.parse(/Example:\s*\n\x60{3}json\n([\s\S]*?)\n\x60{3}/.exec(prompt)[1]);
-  assert.equal(example.category,"Dinner");
+  assert.equal(example.category,"Main");
   assert.equal(example.pot_count,2);
   assert.equal(parse(example).title,"Pasta with Fried Onions");
   assert.equal(example.ingredients.find(ingredient=>ingredient.name==="Olive oil").quantity,"1 tbsp");
@@ -411,8 +414,8 @@ test("import retains metric quantities and source cup notes as separate values",
 
 test("category support retains ingredient-reference and stage-label validation",()=>{
   const {parse}=importer();
-  assert.throws(()=>parse(recipe({category:"Dinner",steps:[{action:"Cook",ingredient_ids:["missing"],heat:"low",duration:1}]})),/ingredient_ids must be an array of IDs from ingredients/);
-  assert.throws(()=>parse(recipe({category:"Dinner",steps:[{...recipe().steps[0],stage:"serve"}]})),/Step 1 stage must be prep, cook, or finish/);
+  assert.throws(()=>parse(recipe({category:"Main",steps:[{action:"Cook",ingredient_ids:["missing"],heat:"low",duration:1}]})),/ingredient_ids must be an array of IDs from ingredients/);
+  assert.throws(()=>parse(recipe({category:"Main",steps:[{...recipe().steps[0],stage:"serve"}]})),/Step 1 stage must be prep, cook, or finish/);
 });
 
 test("sectioned imports retain source order, component amounts and explicit ingredient references",()=>{

@@ -9,7 +9,7 @@ const settingsSource = readFileSync(join(__dirname,"..","frontend","cookbookSett
 const personalKey = "lecoookboook.settings.v1";
 const firstCookbook = "https://family-a.example";
 const secondCookbook = "https://family-b.example";
-const fixedCategories = ["Dinner","Starter","Dessert","Sauce","Breakfast","Bread and Toppings","Drinks","Uncategorized"];
+const fixedCategories = ["Main","Starter","Dessert","Sauce","Breakfast","Bread and Toppings","Drinks","Uncategorized"];
 const plain = value => JSON.parse(JSON.stringify(value));
 
 function cookbook({storage = new Map()} = {}) {
@@ -54,7 +54,7 @@ test("the category list stays fixed and unknown recipe labels fall back to Uncat
   const {settings} = cookbook();
   settings.categories().push("Picnic");
   assert.deepEqual(plain(settings.categories()),fixedCategories);
-  assert.equal(settings.categoryName(" dinner "),"Dinner");
+  assert.equal(settings.categoryName(" main "),"Main");
   assert.equal(settings.categoryName(" starter "),"Starter");
   assert.equal(settings.categoryName(undefined),"Uncategorized");
   assert.equal(settings.categoryName("   "),"Uncategorized");
@@ -64,8 +64,9 @@ test("the category list stays fixed and unknown recipe labels fall back to Uncat
   assert.equal(legacy.category,"Lunch");
 });
 
-test("existing recipes use the current names for Bread and Drink",() => {
+test("existing recipes use the current names for Dinner, Bread and Drink",() => {
   const {settings} = cookbook();
+  assert.equal(settings.normalizeRecipe({category:" dinner "}).category,"Main");
   assert.equal(settings.normalizeRecipe({category:"BREAD"}).category,"Bread and Toppings");
   assert.equal(settings.normalizeRecipe({category:"Drink"}).category,"Drinks");
 });
@@ -81,8 +82,9 @@ test("recipe normalization keeps IDs, photos, authors and future fields across l
   normalized.ingredients[0].name = "Changed copy";
   assert.equal(original.ingredients[0].name,"Onion");
   assert.equal(original.category,undefined);
-  assert.equal(settings.normalizeRecipe({...original,schema_version:7,category:"dinner"}).schema_version,7);
-  assert.equal(settings.normalizeRecipe({...original,category:"dinner"}).category,"Dinner");
+  const main=settings.normalizeRecipe({...original,schema_version:7,category:"Dinner"});
+  assert.equal(main.schema_version,7);
+  assert.equal(main.category,"Main");
 });
 
 test("recipe schema upgrades preserve section and advance metadata without changing storage or future fields",()=>{

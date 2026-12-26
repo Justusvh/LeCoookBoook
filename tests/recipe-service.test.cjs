@@ -73,6 +73,19 @@ test("recipe approval sends a versioned status-only write for an admin",async()=
   assert.equal(service.getCache()[0].experimental,false);
 });
 
+test("reading a Dinner recipe leaves storage intact and saving an edit writes Main",async()=>{
+  const original=recipe("curry",{category:"Dinner",schema_version:4});
+  const stored=JSON.stringify([original]);
+  const storage=new Map([[cacheKey,stored]]);
+  const {service}=recipeClient({},storage);
+  const [loaded]=await service.list();
+  assert.equal(loaded.category,"Main");
+  assert.equal(loaded.schema_version,4);
+  assert.equal(storage.get(cacheKey),stored);
+  await service.save({...loaded,title:"Green curry"});
+  assert.equal(JSON.parse(storage.get(cacheKey))[0].category,"Main");
+});
+
 test("sectioned recipe metadata survives device saves and reloads",async()=>{
   const {service,storage}=recipeClient();
   const original=recipe("overnight",{category:"Dinner",advance_prep:true,cook_time_excludes_advance_wait:true,advance_prep_note:"Rest overnight.",

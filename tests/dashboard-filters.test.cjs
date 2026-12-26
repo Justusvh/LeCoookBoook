@@ -14,7 +14,7 @@ const plain = value => JSON.parse(JSON.stringify(value));
 const cardIds = html => [...html.matchAll(/<article\b[^>]*\bdata-id="([^"]*)"/g)].map(match=>match[1]);
 
 function recipe(id,fields = {}) {
-  return {id,title:id,category:"Dinner",origin:"Italy",meat_type:"Vegetarian",cook_time:30,rating:4,pot_count:1,...fields};
+  return {id,title:id,category:"Main",origin:"Italy",meat_type:"Vegetarian",cook_time:30,rating:4,pot_count:1,...fields};
 }
 function samples() {
   return [
@@ -604,6 +604,26 @@ test("the detail unit switch converts temperatures in place and back without edi
   assert.deepEqual(original,before);
 });
 
+test("Dinner and Main recipes share one section, filter and both search names",()=>{
+  const page=dashboard([
+    recipe("curry",{category:"Dinner"}),
+    recipe("pasta",{category:"Main"}),
+    recipe("soup",{category:"Starter"})
+  ]);
+  assert.deepEqual(page.options("category").map(option=>option.value),["Main","Starter"]);
+  assert.match(page.render(),/<h2 class="recipe-category-heading"[^>]*>Main<\/h2>/);
+  assert.doesNotMatch(page.render(),/>Dinner<\/h2>/);
+  for(const query of ["main","DINNER"]) {
+    page.api.getFilter().search=query;
+    assert.deepEqual(page.ids(),["curry","pasta"]);
+  }
+  page.api.getFilter().search="";
+  page.select("category","Main");
+  assert.deepEqual(page.ids(),["curry","pasta"]);
+  page.api.getFilter().search="main curry";
+  assert.deepEqual(page.ids(),["curry"]);
+});
+
 test("multiple categories form a union and dietary selections intersect that union",() => {
   const page = dashboard();
   page.select("category","dinner");
@@ -645,7 +665,7 @@ test("multiple cuisines match normalized aliases and combine with other groups",
   page.select("cuisine","United States");
   page.select("cuisine","Italy");
   assert.deepEqual(page.ids(),["beef-dinner","vegan-sauce","vegetarian-dinner"]);
-  page.select("category","Dinner");
+  page.select("category","Main");
   assert.deepEqual(page.ids(),["beef-dinner","vegetarian-dinner"]);
   page.select("cuisine","United States",false);
   assert.deepEqual(page.ids(),["vegetarian-dinner"]);
@@ -756,7 +776,7 @@ test("recipe search finds titles using their saved or displayed spelling",()=>{
 
 test("the dashboard counts all recipes across searches, filters, and catalog changes",()=>{
   const page=dashboard();
-  page.select("category","Dinner");
+  page.select("category","Main");
   page.api.getFilter().search="fish";
   const filtered=page.render();
   assert.match(filtered,/No recipes match your search and filters/);
@@ -771,7 +791,7 @@ test("the dashboard counts all recipes across searches, filters, and catalog cha
 
 test("typing in the search field refreshes results and filter options in place",()=>{
   const page=dashboard();
-  page.select("category","Dinner");
+  page.select("category","Main");
   const initialDashboard=page.render();
   const search=page.element("search");
   const results=page.element("recipe-results");
@@ -799,12 +819,12 @@ test("typing in the search field refreshes results and filter options in place",
 test("available options follow both the search and the other active filter groups",() => {
   const page = dashboard();
   const values=key=>page.options(key).map(option=>option.value);
-  assert.deepEqual(values("category"),["Dinner","Starter","Sauce"]);
-  page.select("category","Dinner");
+  assert.deepEqual(values("category"),["Main","Starter","Sauce"]);
+  page.select("category","Main");
   page.api.getFilter().search="vegetarian";
   assert.deepEqual(page.ids(),["vegan-dinner","vegetarian-dinner"]);
   assert.deepEqual(values("cuisine"),["France","Italy"]);
-  assert.deepEqual(values("category"),["Dinner","Sauce"]);
+  assert.deepEqual(values("category"),["Main","Sauce"]);
   assert.deepEqual(values("time"),["30","45","60"]);
   assert.deepEqual(values("rating"),["3","4"]);
   assert.deepEqual(values("pots"),["1","2","3"]);

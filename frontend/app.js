@@ -542,7 +542,7 @@ const App = (() => {
   function dashboardContent(canAdd) {
     const categories=CookbookSettings.categories();
     const potCounts=[...new Set(recipes.map(recipePotCount).filter(value=>value!==null))].sort((a,b)=>a-b);
-    filter.category=[...new Set(filter.category.map(value=>CookbookSettings.categoryName(value)).filter(value=>categories.includes(value)))];
+    filter.category=CookbookSettings.categoryFilter(filter.category);
     filter.pots=filter.pots.filter(value=>potCounts.includes(Number(value)));
     const cuisineNames=cuisineOptions();
     const filterGroups={
@@ -568,7 +568,7 @@ const App = (() => {
       const cookMinutes=Number.isSafeInteger(minutes)&&minutes>=0?minutes:Infinity;
       return {recipe,cuisine,cuisineKey:Inventory.originKey(cuisine),potCount:recipePotCount(recipe),category:CookbookSettings.categoryName(recipe.category),cookMinutes};
     }).filter(({recipe,cuisine,category})=>{
-      const text=`${recipe.title} ${recipe.origin} ${cuisine} ${dietaryLabels(recipe.meat_type).join(" ")} ${category}`;
+      const text=`${recipe.title} ${recipe.origin} ${cuisine} ${dietaryLabels(recipe.meat_type).join(" ")} ${CookbookSettings.categorySearchText(category)}`;
       return matchesSearch(recipe,text);
     }).map(item=>({
       ...item,
@@ -1711,7 +1711,7 @@ const App = (() => {
       case "draft":
         return canAddRecipe()?helpCard("Recovering a recipe draft",`<p>Choose <strong>Edit draft</strong> to reopen your submitted changes and photos. Review the error before trying <strong>Save Recipe</strong> again.</p>`):helpTopicContent("access");
       case "shopping":
-        return helpCard("Week planner",`<p>New plans start with <strong>Dinner</strong> selected. Choose a start date, length, recipe source and filters. Add an ingredient name or tag, then tap 👍 to exclude it or 👎 to include it again. You can also type <strong>!sugar</strong> to exclude sugar. Choose <strong>Generate plan</strong> to fill the days.</p>
+        return helpCard("Week planner",`<p>New plans start with <strong>Main</strong> selected. Choose a start date, length, recipe source and filters. Add an ingredient name or tag, then tap 👍 to exclude it or 👎 to include it again. You can also type <strong>!sugar</strong> to exclude sugar. Choose <strong>Generate plan</strong> to fill the days.</p>
           <p>Drag a handle onto another day or select two handles to swap them. Remove recipes with ×, adjust the filters and choose <strong>Fill empty days</strong>. Use <strong>Clear all</strong> to empty every day while keeping your filters. Open the plan’s <strong>Shopping list</strong> for a separate checklist. The list starts in alphabetical order. Choose <strong>Priority by date</strong> to put ingredients you need soonest first. Select <strong>Show days needed</strong> to see every date you’ll use each ingredient.</p>
           ${managedAuthorization&&!sessionExpired()?'<p>Choose <strong>Add to calendar</strong> to put each recipe on the <strong>coooking</strong> calendar in Google Calendar. Open an event and follow its recipe link. Adding the same plan again updates matching dates and leaves other events alone.</p>':""}
           <p>Name your plan and choose <strong>Save</strong>. In <strong>Your plans</strong>, grey means past, white includes today and mint means upcoming. Signed-in plans save to your cookbook account. Signed-out plans stay in this browser. You can mark a saved plan completed or old below the schedule. To bring a browser plan into your account, choose it under <strong>Copy from this browser</strong> and save.</p>`)

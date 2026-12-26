@@ -205,6 +205,8 @@ test("public catalog and recipe writes ignore stored cookbook settings", async (
     assert.deepEqual(await store.changes("1"), {revision:"2", recipes:[], ratings:[], removed:[]});
     const {recipe} = await store.createRecipe(admin, {id:"soup", title:"Soup", category:"Picnic"});
     assert.equal(recipe.category, "Uncategorized");
+    const {recipe:main} = await store.createRecipe(admin, {id:"curry", title:"Curry", category:"Dinner"});
+    assert.equal(main.category, "Main");
     const {rows:[row]} = await db.query("SELECT settings FROM cookbook_catalog WHERE singleton");
     assert.deepEqual(row.settings, settings);
   } finally {
@@ -534,7 +536,7 @@ test("plans belong to one account and collection and reject stale edits", async 
     const actor = {sub:"reader",email:"reader@example.com",role:"reader"};
     const other = {sub:"other",email:"other@example.com",role:"admin"};
     const plan = {id:"2ff1298d-d4b4-4a82-bf45-5764fc33088b",version:0,name:"Week 2",status:"active",
-      start:"2027-01-11",days:["soup",null,"rice"],meat:["Vegetarian","Vegan"],category:[],
+      start:"2027-01-11",days:["soup",null,"rice"],meat:["Vegetarian","Vegan"],category:["Main"],
       source:"all",ingredients:"!sugar"};
     const save = input => store.savePlan(actor,"family",input);
     for(const invalid of [{days:[]},{days:[5]},{days:Array(91).fill(null)},{start:"2027-02-29"},

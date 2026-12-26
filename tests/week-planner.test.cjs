@@ -8,12 +8,22 @@ const source = ["cookbookSettings.js","forms.js","weekPlanner.js"]
   .map(file => readFileSync(join(__dirname,"..","frontend",file),"utf8")).join("\n");
 const planner = runInNewContext(source+"\nWeekPlanner;",{Intl,crypto});
 
+function plannerPage() {
+  const nodes = new Map();
+  function querySelector(selector) {
+    if(!nodes.has(selector)) nodes.set(selector,{value:"",querySelector,addEventListener(){}});
+    return nodes.get(selector);
+  }
+  const root = {isConnected:true,querySelector,querySelectorAll:()=>[]};
+  return {root,nodes};
+}
+
 test("planner combines source, multiple classifications, categories and ingredient terms", () => {
-  const plan = {source:"all",category:["Dinner"],meat:["Vegetarian","Vegan"],ingredients:"tomato !sugar"};
-  const recipe = (id,meat_type,category="Dinner",extra=[]) =>
+  const plan = {source:"all",category:["Main"],meat:["Vegetarian","Vegan"],ingredients:"tomato !sugar"};
+  const recipe = (id,meat_type,category="Main",extra=[]) =>
     ({id,title:"Tomato soup",meat_type,category,ingredients:[{name:"Tomatoes"},...extra]});
   const recipes = [recipe("a","Vegetarian"),recipe("b","Vegan"),recipe("c","Beef"),
-    recipe("d","Vegan","Dinner",[{name:"Caster sugar"}]),recipe("e","Vegan","Starter"),
+    recipe("d","Vegan","Main",[{name:"Caster sugar"}]),recipe("e","Vegan","Starter"),
     {...recipe("f","Vegetarian"),ingredients:[]}];
   const matches = () => planner.matchingIds(plan,recipes,{b:true,d:true});
   assert.deepEqual(matches(),["a","b"]);
@@ -44,19 +54,40 @@ test("gap filling respects occupied days, avoids removed recipes and swaps just 
   assert.deepEqual(planner.fillDays(filled,["cake"]),filled);
 });
 
-test("new plans start with Dinner only and preserve the chosen length", () => {
+test("new plans start with Main only and preserve the chosen length", () => {
   const plan = planner.newPlan(5);
-  assert.deepEqual([...plan.category],["Dinner"]);
+  assert.deepEqual([...plan.category],["Main"]);
   assert.equal(plan.days.length,5);
   assert.deepEqual(planner.matchingIds(plan,[{id:"a",category:"Starter"},{id:"b",category:"Dinner"}],{}),["b"]);
+});
+
+test("opening a saved Dinner filter selects Main without making the plan dirty",async()=>{
+  const saved={...planner.newPlan(1),name:"Week",category:["Dinner","Sauce"],version:1};
+  const localStorage={getItem:()=>JSON.stringify([saved])};
+  const CookbookConnection={request:async()=>({plans:[saved]})};
+  const ui=runInNewContext(source+"\nWeekPlanner;",{Intl,structuredClone,localStorage,CookbookConnection});
+  for(const token of [null,"signed-in"]) {
+    const {root,nodes} = plannerPage();
+    let selected;
+    await ui.mount(root,{token,collection:"family",recipes:[{id:"rice",category:"Main"}],
+      favourites:()=>({}),isSignedIn:()=>false,onDirty(){},
+      filterSelect(key,label,options,plan) {
+        if(key==="category") selected=[...plan.category];
+        return "";
+      }});
+    assert.deepEqual(selected,["Main","Sauce"]);
+    assert.equal(nodes.get("#plan-matches").textContent,"1 matching recipe.");
+    assert.equal(nodes.get("#save-plan").disabled,true);
+  }
+  assert.deepEqual(saved.category,["Dinner","Sauce"]);
 });
 
 test("planner includes or excludes direct and nested tags, preserving multiword filters", () => {
   const plan = planner.newPlan();
   const recipes = [
-    {id:"a",category:"Dinner",ingredients:[{name:"Tamari",tags:["Soy Sauce"]}]},
-    {id:"b",category:"Dinner",ingredients:[{name:"Seasoning",tags:["salt"],ingredient:{tags:["soy sauce"]}}]},
-    {id:"c",category:"Dinner",ingredients:[{name:"Soy milk"},{name:"Chilli sauce"}]}
+    {id:"a",category:"Main",ingredients:[{name:"Tamari",tags:["Soy Sauce"]}]},
+    {id:"b",category:"Main",ingredients:[{name:"Seasoning",tags:["salt"],ingredient:{tags:["soy sauce"]}}]},
+    {id:"c",category:"Main",ingredients:[{name:"Soy milk"},{name:"Chilli sauce"}]}
   ];
   const filter = {term:"soy sauce",exclude:false};
   plan.ingredients = planner.ingredientQuery([],"soy sauce");
@@ -125,12 +156,7 @@ test("Add to calendar is restricted to the current session and disabled for an e
   const CookbookConnection = {request:async()=>({plans:[]})};
   const ui = runInNewContext(source+"\nWeekPlanner;",{Intl,crypto,localStorage,CookbookConnection});
   for(const token of [null,"expired","current"]) {
-    const nodes = new Map();
-    function querySelector(selector) {
-      if(!nodes.has(selector)) nodes.set(selector,{value:"",querySelector,addEventListener(){}});
-      return nodes.get(selector);
-    }
-    const root = {isConnected:true,querySelector,querySelectorAll:()=>[]};
+    const {root,nodes} = plannerPage();
     await ui.mount(root,{token,collection:"family",recipes:[],isSignedIn:value=>value==="current",
       favourites:()=>({}),filterSelect:()=>"",onDirty(){},accountEmail:"reader@example.com"});
     assert.equal(root.innerHTML.includes("Add to calendar"),token==="current");
