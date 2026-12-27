@@ -303,7 +303,7 @@ const CookMode = (() => {
     </aside>`:"";
     return `<section class="step-card">${dishName()}<p class="eyebrow">Prep</p><h2 id="cook-step-heading" tabindex="-1">${deferred?"Finish ingredient prep":"Prepare ingredients"}</h2>
       ${advance}${offer}
-      ${rows?`<ul class="prep-checklist" id="prep-checklist" role="list">${rows}</ul>`:`<p>${state.steps.length?"No ingredients need prep. Continue to the coooking steps.":"No ingredient prep notes."}</p>`}
+      ${rows?`<ul class="prep-checklist" id="prep-checklist" role="list">${rows}</ul>`:advance?"":"<p>No ingredient prep notes.</p>"}
     </section>`;
   }
   function ingredientPanel(ingredients) {
@@ -408,7 +408,15 @@ const CookMode = (() => {
       confirmTimerStop("Change servings?","Recheck the amounts you’ve already prepared. This resets this dish’s ingredient checks and keeps its step and timers.","Change servings",apply);
     } else apply();
   }
+  function hasPrepScreen() {
+    return !state.steps.length||state.recipe.advance_prep===true||state.recipe.ingredients.some(ingredientPrepNote);
+  }
   function render() {
+    const hasPrep=hasPrepScreen();
+    if(viewingStep()&&state.index===0&&!hasPrep) {
+      state.index=state.plan?state.resumeIndex||nextReady():1;
+      if(state.plan) state.resumeIndex=state.index;
+    }
     const index=state.index;
     const prep=index<=0;
     const timer=viewingStep()&&currentTimer();
@@ -417,8 +425,8 @@ const CookMode = (() => {
     const output=prep?undefined:Forms.stepOutput(step,state.components,index-1);
     const {bar,pickerDialog}=CookMealView.navigation(meal,state);
     const steps=viewingStep()&&state.steps.length>0;
-    const count=state.steps.length+1;
-    const progress=state.plan?state.completed.size+1:state.index+1;
+    const count=state.steps.length+Number(hasPrep);
+    const progress=state.plan?Math.min(count,state.completed.size+1):state.index+Number(hasPrep);
     const recipeName=meal.dishes.length===1&&state.recipe.title?Forms.escapeDisplayText(state.recipe.title):"";
     const heading=meal.overview?`${meal.dishes.length} ${meal.dishes.length===1?"dish":"dishes"}`:state.finished?"Finished":prep?"Prep":`Step ${index} of ${state.steps.length}`;
     document.getElementById("app").insertAdjacentHTML("beforeend",`
@@ -586,7 +594,11 @@ const CookMode = (() => {
       resumeStep(wait);
       return;
     }
-    if(state.index===0) { if(meal.dishes.length>1) overview(); else leave(); return; }
+    if(state.index===0||(state.index===1&&!hasPrepScreen())) {
+      if(meal.dishes.length>1) overview();
+      else leave();
+      return;
+    }
     if(state.index===remainingPrep) { goToStep(state.early.wait+1); return; }
     const previous=state.index-1;
     if(!state.plan) { goToStep(previous); return; }

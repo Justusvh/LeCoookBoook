@@ -64,7 +64,7 @@ function cooking(durations=[5,2,0],options={}) {
     setTimeout(callback,delay){timeouts.set(callback,delay);return callback;},
     clearTimeout:id=>timeouts.delete(id)
   });
-  const recipe={id:"pasta",ingredients:[],steps:durations.map(duration=>({stage:"cook",action:"Cook the pasta",duration})),...options.recipe};
+  const recipe={id:"pasta",ingredients:[{id:"garlic",name:"Garlic",prep:"Mince"}],steps:durations.map(duration=>({stage:"cook",action:"Cook the pasta",duration})),...options.recipe};
   function open(saved) {
     api.open(recipe,()=>{exits++;},options.onHelp,options.showRating,{
       catalog:()=>options.catalog||[],favourites:()=>options.favourites||{},scope:options.scope,saved,
@@ -169,14 +169,33 @@ test("prep includes only nonempty prep notes and keeps original ingredient indic
   assert.equal(JSON.stringify(recipe),before);
 });
 
-test("recipes without prep notes have a clear empty state and still reach cooking steps",()=>{
-  const session=cooking([0],{recipe:{ingredients:[{name:"Rice",quantity:"100 g"}]}});
-  assert.match(session.html,/No ingredients need prep\. Continue to the coooking steps\./);
-  assert.doesNotMatch(session.html,/class="prep-checklist"/);
+test("empty prep opens the first step and Back leaves without recording a cook",()=>{
+  const session=cooking([0,1],{recipe:{ingredients:[{name:"Rice",quantity:"100 g",prep:"  "}]}});
+  assert.match(session.html,/Step 1 of 2/);
+  assert.match(session.html,/progress-bar" style="width:50%/);
+  assert.doesNotMatch(session.html,/Prepare ingredients/);
   session.click("cook-next");
-  assert.match(session.html,/Coook the pasta/);
-  const noSteps=cooking([]);
-  assert.match(noSteps.html,/No ingredient prep notes\./);
+  assert.equal(session.text(),"01:00");
+  session.click("cook-back");
+  assert.match(session.html,/Step 1 of 2/);
+  session.click("cook-back");
+  assert.equal(session.exits,1);
+  assert.equal(session.count(),0);
+});
+
+test("scheduled recipes start without empty prep while advanced notices remain visible",()=>{
+  const recipe={ingredients:[],schema_version:5,cook_time:1,steps:[
+    {id:"boil",action:"Boil the water.",duration_seconds:60}
+  ]};
+  const session=cooking([],{recipe});
+  assert.equal(session.text(),"01:00");
+  session.click("cook-next");
+  assert.match(session.html,/id="cook-rating"/);
+  const advanced=cooking([],{recipe:{...recipe,advance_prep:true,advance_prep_note:"Soak overnight."}});
+  assert.match(advanced.html.replace(/<[^>]+>/g,""),/Soak overnight/);
+  advanced.click("cook-next");
+  assert.equal(advanced.text(),"01:00");
+  assert.match(cooking([],{recipe:{ingredients:[]}}).html,/No ingredient prep notes\./);
 });
 
 test("cooking prep retains section order and source indices while omitting groups without prep",()=>{
@@ -227,7 +246,6 @@ test("the step's ingredient panel resolves IDs and scales and converts recipe am
   };
   const before=JSON.stringify(recipe);
   const session=cooking([],{recipe,settings:{defaultServings:4,defaultUnitSystem:"metric"}});
-  session.click("cook-next");
   assert.match(session.html,/class="cooking-body"/);
   assert.match(session.html,/class="step-ingredient-panel" aria-label="Ingredients for this step" tabindex="0">\s*<ul class="step-ingredient-list"/);
   assert.match(session.html,/Plain flour<\/span><strong class="step-ingredient-quantity">240 g/);
@@ -312,7 +330,6 @@ test("recipe ingredient mentions highlight whole names while preserving instruct
   ];
   const steps=[{stage:"cook",action,ingredient_ids:["red-onion","onion","tomatoes","creme","sauce","salt","salt"]}];
   const session=cooking([],{recipe:{ingredients,steps}});
-  session.click("cook-next");
   const heading=session.html.match(/<h2 class="cook-step-instruction"[^>]*>([\s\S]*?)<\/h2>/)[1];
   assert.deepEqual([...heading.matchAll(/class="cook-ingredient-mention">([^<]+)<\/span>/g)].map(match=>match[1]),[
     "RED ONIONS","tomato","crème fraîche","sauce (hot) &amp; mild","salt","Olive Oil","red onion"
@@ -371,7 +388,6 @@ test("cooking instructions highlight temperatures and times alongside ingredient
     steps:[{stage:"cook",action:"Cook the steak at 350°F for 30 seconds.",ingredient_ids:["sirloin"]}]
   };
   const session=cooking([],{recipe});
-  session.click("cook-next");
   assert.match(session.html,/Coook the <span class="cook-ingredient-mention">steak<\/span> at <span class="temperature-mention">177°C<\/span> for <span class="time-mention">30 seconds<\/span>\.<\/h2>/);
 });
 
@@ -399,7 +415,6 @@ test("steps without links use recipe ingredients and legacy actions still includ
     {action:"Add the onion.\nCook until soft.",ingredient_ids:["onion"]}
   ];
   const session=cooking([],{recipe:{ingredients,steps}});
-  session.click("cook-next");
   assert.match(session.html,/Dust with <span class="cook-ingredient-mention">flour<\/span>\.<\/h2>/);
   session.click("cook-next");
   assert.match(session.html,/Add <span class="cook-ingredient-mention">Onion<\/span><\/h2>/);
@@ -420,7 +435,6 @@ test("ingredient tags and permanent names highlight alongside linked ingredients
     }]
   };
   const session=cooking([],{recipe});
-  session.click("cook-next");
   const matches=[...session.html.matchAll(/class="cook-ingredient-mention">([^<]+)<\/span>/g)].map(match=>match[1]);
   assert.deepEqual(matches,["onion","beef","steak","salt","pepper","butter"]);
   assert.match(session.html,/Onion<\/span><strong class="step-ingredient-quantity">1<\/strong>/);
@@ -428,7 +442,6 @@ test("ingredient tags and permanent names highlight alongside linked ingredients
   assert.doesNotMatch(session.html,/Sirloin steak|500 g/);
 
   const cleared=cooking([],{recipe,settings:{permanentIngredients:[]}});
-  cleared.click("cook-next");
   const clearedMatches=[...cleared.html.matchAll(/class="cook-ingredient-mention">([^<]+)<\/span>/g)].map(match=>match[1]);
   assert.deepEqual(clearedMatches,["onion","beef","steak","butter"]);
 });
@@ -1823,7 +1836,7 @@ test("an earlier check on another dish limits Meanwhile without changing the ord
   ui.click("meal-add");
   ui.choose(0);
   ui.click("dish-tab-2");
-  ui.click("cook-next");
+  assert.equal(ui.text(),"05:00");
   ui.click("timer-toggle");
   ui.click("dish-tab-1");
   assert.equal(ui.element("cook-meanwhile").hidden,false);
@@ -1831,6 +1844,15 @@ test("an earlier check on another dish limits Meanwhile without changing the ord
   assert.equal(ui.element("cook-meanwhile").hidden,true);
   assert.equal(ui.text(),"08:50");
   assert.equal(ui.element("meal-time-2-1").textContent,"03:50");
+});
+
+test("a dish tab skips empty prep and Back returns to shared ingredients",()=>{
+  const dishes=["Soup","Rice"].map(title=>({recipe:{id:title,title,ingredients:[],steps:[{action:"Serve "+title}]}}));
+  const ui=dinner({selections:dishes});
+  ui.click("dish-tab-2");
+  assert.match(ui.html,/Serve Rice/);
+  ui.click("cook-back");
+  assert.match(ui.html,/Shared ingredients/);
 });
 
 test("shared prep can open the first step directly and stays usable when storage rejects writes",()=>{

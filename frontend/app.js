@@ -1896,7 +1896,7 @@ const App = (() => {
   }
   function cookingHelp(features) {
     const {steps=true,timers=true,early=true,parallel=true,awake=true}=features||{};
-    return helpCard("Coooking mode",`<p>Check off the prep tasks as you go. ${steps?"Choose <strong>Next</strong> to start. Use the orange button to complete each step and finish the recipe.":""} On the last page, choose <strong>I cooked this</strong> to update the count on the recipe page. A tick confirms it was saved in this browser. You’ll also see the same rating options as on the recipe page.</p>
+    return helpCard("Coooking mode",`<p>If prep appears, check off any tasks and choose <strong>Next</strong>. ${steps?"Use the orange button to complete each step and finish the recipe.":""} On the last page, choose <strong>I cooked this</strong> to update the count on the recipe page. A tick confirms it was saved in this browser. You’ll also see the same rating options as on the recipe page.</p>
       ${steps?"<p>Tap <strong>Steps</strong> at the top to read ahead. Expand any step to see the instructions and ingredients. Close the list to return to your place.</p>":""}
       <p>Press → or ↓ to advance or confirm. Press ← or ↑ to go back or cancel a confirmation. ${awake?"<strong>Screen awake</strong> keeps the screen on when supported.":""}</p>`)
     +helpCard("Coook together",`<p>Use <strong>+ Add dish</strong> to find another recipe. On a small screen, open <strong>•••</strong> for more options. You can also tick recipes on your shopping list and choose <strong>Coook selected dishes</strong>. Each extra dish starts with the first dish’s serving count, and ingredient amounts scale to match.</p>
@@ -2977,11 +2977,31 @@ const App = (() => {
     }
     app.replaceChildren();
     CookMode.open(r,leaveCooking,features=>openHelp("cooking",{features}),(container,dishId=id)=>{
-      const recipe=recipes.find(item=>item.id===dishId);
-      if(!recipe) return;
-      container.innerHTML=renderRecipeRating(recipe,stLuciaMode||submittedRecipeDrafts.has(dishId)||recipeWritePending(dishId)||!RecipeService.canRateRecipe(recipe));
-      bindRecipeRating(dishId);
+      container.dataset.recipeId=dishId;
+      renderCookRating(container);
     },{scope:planningCollection(),saved,selections,catalog,favourites:favouriteRecipes});
+  }
+  function renderCookRating(container) {
+    const id=container.dataset.recipeId;
+    const recipe=recipes.find(item=>item.id===id);
+    let reason="";
+    if(stLuciaMode) reason="Ratings are read-only in St Lucia.";
+    else if(connectingCookbook||(!recipe&&managedCatalogStatus==="loading")) reason="Loading rating options…";
+    else if(!recipe) reason="This recipe is unavailable for rating.";
+    else if(submittedRecipeDrafts.has(id)||recipeWritePending(id)) reason="Finish saving the recipe to rate it.";
+    else if(sessionExpired()) reason=sessionExpiredMessage();
+    else if(!RecipeService.canRateRecipe(recipe)) {
+      if(signedInReader()) reason="Contributor access is required to rate recipes.";
+      else if(neonCookbook()&&!canSignOut()) reason="Sign in with a contributor account to rate this recipe.";
+      else reason="Rating is currently unavailable for this recipe.";
+    }
+    container.innerHTML=(recipe?renderRecipeRating(recipe,Boolean(reason)):"")+
+      (reason?`<small role="status">${reason}</small>`:"");
+    if(!reason) bindRecipeRating(id);
+  }
+  function refreshCookRating() {
+    const container=document.getElementById("cook-rating");
+    if(container?.dataset?.recipeId) renderCookRating(container);
   }
   async function persistRecipe(recipe,options) {
     const names=cuisineOptions();
@@ -3001,7 +3021,8 @@ const App = (() => {
       const focusedId=document.activeElement?.id;
       route();
       if(focusedId) document.getElementById(focusedId)?.focus({preventScroll:true});
-    } else refreshDashboardIfVisible();
+    } else if(document.getElementById("cooking-overlay")) refreshCookRating();
+    else refreshDashboardIfVisible();
   }
   async function retryRecipeUpload(id) {
     if(signInBusy()||recipeWritePending(id)) return;
@@ -3153,7 +3174,10 @@ const App = (() => {
       document.querySelector("#help-dialog[open]")?.close();
       return;
     }
-    if(neonCookbook()&&location.hash===renderedHash&&document.getElementById("cooking-overlay")) return;
+    if(neonCookbook()&&location.hash===renderedHash&&document.getElementById("cooking-overlay")) {
+      refreshCookRating();
+      return;
+    }
     route();
   }
   async function loadAccountPreferences(authorization,restored) {

@@ -8,7 +8,7 @@ const dependencies = ["inventory.js","cookbookSettings.js","recipeUnits.js","for
   .map(file => readFileSync(join(__dirname,"..","frontend",file),"utf8")).join("\n");
 const appSource = readFileSync(join(__dirname,"..","frontend","app.js"),"utf8");
 const instrumented = appSource.replace("return {init,toast};",
-  `return {shell,renderDashboard,renderDetail,renderCook,renderHelp,renderPlanning,helpTopicContent,card,dietaryLabels,ingredientRows,detailSteps,advancePrepNotice,updateFilterSelection,getFilter:()=>filter,setRecipes:value=>{recipes=value;},setSession:session=>{managedAuthorization=session;catalogConnected=Boolean(session);},
+  `return {refreshViewAfterConnection,markRendered:()=>{renderedHash=location.hash;},shell,renderDashboard,renderDetail,renderCook,renderHelp,renderPlanning,helpTopicContent,card,dietaryLabels,ingredientRows,detailSteps,advancePrepNotice,updateFilterSelection,getFilter:()=>filter,setRecipes:value=>{recipes=value;},setSession:session=>{managedAuthorization=session;catalogConnected=Boolean(session);},
     setGuestMode:()=>{stLuciaMode=true;},setDraft:(recipe,error)=>submittedRecipeDrafts.set(recipe.id,{recipe,error})};`);
 const plain = value => JSON.parse(JSON.stringify(value));
 const cardIds = html => [...html.matchAll(/<article\b[^>]*\bdata-id="([^"]*)"/g)].map(match=>match[1]);
@@ -45,7 +45,7 @@ function dashboard(recipes = samples(), config, {
       select() { this.selection=this.value; },
       replaceChildren() { this.innerHTML=""; },
       classList:{toggle(){}},
-      setAttribute(){},focus(){},querySelector(){return null;},querySelectorAll(){return [];}
+      remove(){},setAttribute(){},focus(){},querySelector(){return null;},querySelectorAll(){return [];}
     };
   };
   nodes.set("toast-region",{appendChild:toast=>messages.push(toast.textContent)});
@@ -174,11 +174,20 @@ test("the last cooking page shares recipe rating controls and permissions",()=>{
     page.api.renderCook("soup");
     return page.element("cook-rating").innerHTML;
   };
+  page.location.hash="#/cook/soup";
+  page.api.markRendered();
   assert.match(finish(),/recipe-rating-summary/);
+  assert.match(finish(),/Sign in with a contributor account/);
   assert.doesNotMatch(finish(),/role="radio"/);
   page.signIn("writer");
-  assert.equal((finish().match(/role="radio"/g)||[]).length,5);
-  assert.match(finish(),/data-rating="4"[^>]*aria-checked="true"/);
+  page.api.refreshViewAfterConnection();
+  assert.equal((page.element("cook-rating").innerHTML.match(/role="radio"/g)||[]).length,5);
+  assert.match(page.element("cook-rating").innerHTML,/data-rating="4"[^>]*aria-checked="true"/);
+  page.signIn("reader");
+  page.api.refreshViewAfterConnection();
+  assert.match(page.element("cook-rating").innerHTML,/Contributor access/);
+  assert.doesNotMatch(page.element("cook-rating").innerHTML,/role="radio"/);
+  page.signIn("writer");
   page.api.setGuestMode();
   assert.doesNotMatch(finish(),/role="radio"/);
 });
