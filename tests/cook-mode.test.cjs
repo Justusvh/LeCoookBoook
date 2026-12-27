@@ -622,9 +622,8 @@ test("each distinct touch snap pulses once and briefly shows the difference from
   dragTimer(ui,[.125,0,-.0625]);
   assert.equal(label.textContent,"−0:30");
   assert.equal(ticks.length,2);
-  assert.equal(ui.timeouts.size,1);
-  const [[hide,delay]]=ui.timeouts;
-  assert.equal(delay,700);
+  assert.deepEqual([...ui.timeouts.values()].sort((a,b)=>a-b),[700,10000]);
+  const [hide]=[...ui.timeouts].find(([,delay])=>delay===700);
   hide();
   assert.equal(label.textContent,"");
   assert.equal(ui.text(),"07:30");
@@ -632,7 +631,7 @@ test("each distinct touch snap pulses once and briefly shows the difference from
   assert.equal(label.textContent,"Original");
   ui.click("timer-toggle");
   assert.equal(label.textContent,"");
-  assert.equal(ui.timeouts.size,0);
+  assert.deepEqual([...ui.timeouts.values()],[10000]);
   ui.tick(1);
   assert.equal(animations.length,10);
 });
@@ -646,7 +645,7 @@ test("reduced motion keeps the dial difference without animation and cancellatio
   dragTimer(ui,[.25,0],{release:"pointercancel"});
   assert.equal(ui.element("timer-change").textContent,"");
   assert.equal(ui.text(),"10:00");
-  assert.equal(ui.timeouts.size,0);
+  assert.deepEqual([...ui.timeouts.values()],[10000]);
 });
 
 test("cancelled drags leave the countdown running and releasing on zero stops it",()=>{
@@ -682,6 +681,46 @@ test("the background dial uses the selected step’s original duration and prese
   assert.equal(ui.text(),"01:55");
   ui.click("cook-timer-sheet-back");
   assert.equal(ui.element("meal-time-1-2").textContent,"12:25");
+});
+
+test("Undo reverses only the last adjustment and keeps elapsed time",()=>{
+  const ui=cooking();
+  ui.click("cook-next");
+  assert.equal(ui.element("timer-undo").hidden,true);
+  ui.click("timer-toggle");
+  ui.click("timer-plus");
+  ui.tick(2);
+  ui.click("timer-minus-seconds");
+  ui.tick(3);
+  assert.equal(ui.element("timer-undo").hidden,false);
+  ui.click("timer-undo");
+  assert.equal(ui.text(),"05:55");
+  assert.equal(ui.element("timer-undo").hidden,true);
+  ui.tick();
+  assert.equal(ui.text(),"05:54");
+});
+
+test("Undo expires after ten seconds even with the timer stopped",()=>{
+  const ui=cooking([1]);
+  ui.click("cook-next");
+  ui.click("timer-minus");
+  assert.equal(ui.element("timer-undo").hidden,false);
+  const [expire]=[...ui.timeouts].find(([,delay])=>delay===10000);
+  ui.tick(10);
+  expire();
+  assert.equal(ui.element("timer-undo").hidden,true);
+  assert.equal(ui.text(),"00:00");
+});
+
+test("undoing a background dial edit leaves the current timer alone",()=>{
+  const ui=pastaSession();
+  ui.click("cook-meanwhile");
+  ui.click("meal-timer-1-2");
+  dragTimer(ui,[0,.25],{prefix:"background-"});
+  ui.tick(3);
+  ui.click("background-timer-undo");
+  assert.equal(ui.element("background-timer-text").textContent,"09:57");
+  assert.equal(ui.text(),"02:00");
 });
 
 test("minute adjustments preserve seconds and the running or paused state",()=>{
@@ -1071,6 +1110,31 @@ function pastaSession(options={}) {
   session.click("cook-next");
   return session;
 }
+
+test("completed steps keep their timers accessible while moving back and forth",()=>{
+  const ui=pastaSession();
+  ui.click("cook-next");
+  ui.click("cook-back");
+  assert.equal(ui.text(),"10:00");
+  ui.click("timer-toggle");
+  ui.click("cook-back");
+  ui.tick(5);
+  ui.click("cook-next");
+  assert.equal(ui.text(),"09:55");
+  ui.click("cook-next");
+  assert.match(ui.html,/Check and drain the pasta/);
+  ui.click("meal-timer-1-2");
+  ui.click("background-open");
+  assert.equal(ui.text(),"09:55");
+  ui.click("cook-next");
+  assert.match(ui.html,/Check and drain the pasta/);
+  ui.click("meal-timer-1-2");
+  ui.click("background-finish");
+  ui.click("cook-confirm-action");
+  assert.equal(ui.intervals.size,0);
+  ui.click("cook-back");
+  assert.equal(ui.text(),"10:00");
+});
 
 test("a fresh forward arrow confirms a running step and reverse arrows cancel",()=>{
   const session=pastaSession();

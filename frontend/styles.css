@@ -1072,6 +1072,8 @@ body:has(.cooking-overlay) .help-dialog button:focus-visible { outline:none; }
 .timer-handle:focus-visible { outline-offset:-6px; }
 .timer-controls { width:100%; display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:4px; }
 .timer-controls button { min-height:44px; padding:0 2px; border:1px solid var(--border); border-radius:var(--radius-md); background:var(--surface); color:var(--text-primary); font-size:14px; font-weight:700; white-space:nowrap; }
+.timer-undo { grid-column:1/-1; justify-self:end; min-height:32px; padding:4px 10px; border:1px solid var(--border); border-radius:999px; background:var(--surface); color:var(--text-primary); font-size:13px; font-weight:700; }
+.timer-undo:hover { background:var(--surface-raised); }
 .timer-controls button:hover { background:var(--surface-raised); }
 .timer-alarm-stop { grid-column:1/-1; width:100%; }
 @media(min-width:1024px) and (min-height:640px) {

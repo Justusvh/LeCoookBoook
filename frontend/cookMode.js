@@ -148,7 +148,7 @@ const CookMode = (() => {
     return Forms.stepDurationSeconds(step);
   }
   function currentTimer() {
-    if(state.index===remainingPrep||isReviewing()) return null;
+    if(state.index<=0) return null;
     if(!state.timers.has(state.index)) {
       const duration=stepDuration(state.index);
       if(!duration) return null;
@@ -212,6 +212,7 @@ const CookMode = (() => {
         <button type="button" id="${prefix}timer-minus-seconds" aria-label="Subtract ten seconds">−10 sec</button>
         <button type="button" id="${prefix}timer-plus-seconds" aria-label="Add ten seconds">+10 sec</button>
       </div>
+      <button type="button" class="timer-undo" id="${prefix}timer-undo" aria-label="Undo time change" hidden>↶ Undo</button>
       ${!prefix&&!state.plan?`<p class="sr-only" id="timer-status" role="status"></p>
         <button type="button" class="button button-ghost timer-alarm-stop" id="timer-alarm-stop" hidden>Stop alarm</button>`:""}
     </section>`;
@@ -260,6 +261,7 @@ const CookMode = (() => {
   }
   function nextLabel() {
     if(!state.plan) return state.index===state.steps.length?"Finish recipe":state.index?"Complete step":"Next →";
+    if(reviewNext()) return "Next →";
     if(!state.steps.length||state.completed.size===state.steps.length) return "Finish recipe";
     if(state.index===remainingPrep) return "Prep complete";
     if(state.index===0) return state.resumeIndex?"Resume coooking":"Next →";
@@ -483,7 +485,7 @@ const CookMode = (() => {
     document.getElementById("cook-step-heading").focus({preventScroll:true});
   }
   function goToStep(index) {
-    if(!state.plan&&index!==state.index) {
+    if((!state.plan||isReviewing())&&index!==state.index) {
       const timer=state.timers.get(state.index);
       if(timer&&timer.startedAt===null&&(timer.finished||!timer.paused)) state.timers.delete(state.index);
     }
@@ -491,7 +493,7 @@ const CookMode = (() => {
     redraw();
   }
   function resumeStep(index) {
-    state.resumeIndex=index;
+    if(!state.completed.has(index)) state.resumeIndex=index;
     goToStep(index);
   }
   function finishOverlapStep(dish,index) {
@@ -529,16 +531,22 @@ const CookMode = (() => {
     };
     dialog.showModal();
   }
+  function reviewNext() {
+    return isReviewing()&&state.index>0&&state.completed.has(state.index+1)?state.index+1:0;
+  }
   function nextStep() {
-    if(!state.plan) {
-      if(state.index===state.steps.length) {
-        if(hasActiveTimers()) confirmTimerStop("Finish coooking?","This will stop this dish’s active timers.","Finish",finish);
-        else finish();
-      } else goToStep(state.index+1);
+    const next=reviewNext();
+    if(next) return goToStep(next);
+    const last=state.plan?state.completed.size===state.steps.length:state.index===state.steps.length;
+    if(last) {
+      if(hasActiveTimers()) confirmTimerStop("Finish coooking?","This will stop this dish’s active timers.","Finish",finish);
+      else finish();
       return;
     }
+    if(!state.plan) return goToStep(state.index+1);
+    if(isReviewing()) return resumeStep(state.resumeIndex||nextReady());
     const timer=state.timers.get(state.index);
-    if(!isReviewing()&&timer&&timer.startedAt!==null&&secondsLeft(timer)>0) {
+    if(timer&&timer.startedAt!==null&&secondsLeft(timer)>0) {
       confirmTimerStop(`Complete step ${state.index}?`,"This will stop the timer early.","Complete step",advanceSchedule);
       return;
     }
@@ -562,6 +570,10 @@ const CookMode = (() => {
     const last=!dish.plan&&index===dish.steps.length;
     const stopsOthers=last&&[...dish.timers.keys()].some(key=>key!==index);
     const complete=()=>{
+      if(dish.completed.has(index)) {
+        dish.timers.delete(index);
+        return redraw();
+      }
       if(dish.plan) return advanceSchedule(dish,index);
       // Written-order recipes can leave an earlier countdown running after Next.
       dish.timers.delete(index);
@@ -618,7 +630,7 @@ const CookMode = (() => {
     resumeStep(index);
   }
   function otherActiveStep() {
-    if(isReviewing()) return state.resumeIndex;
+    if(isReviewing()) return state.completed.has(state.resumeIndex)?0:state.resumeIndex;
     if(!state.overlap) return 0;
     return [state.overlap.wait,state.overlap.check,state.overlap.side]
       .find(index=>index&&index!==state.index&&!state.completed.has(index))||0;
@@ -745,9 +757,28 @@ const CookMode = (() => {
       hideFeedbackSoon();
     };
   }
+  // Keep the last edit with its countdown across step changes, outside saved meal data.
+  const timerEdits=new WeakMap();
   function bindTimer(dish,index,prefix="") {
-    bindTimerDial(dish,index,prefix);
+    const timer=dish.timers.get(index);
     const label=document.getElementById(prefix+"timer-change");
+    const undo=document.getElementById(prefix+"timer-undo");
+    undo.onclick=()=>{
+      const edit=timerEdits.get(timer);
+      if(!edit||Date.now()>=edit.until) return;
+      clearTimeout(edit.timeout);
+      timerEdits.delete(timer);
+      clearTimerFeedback(label);
+      // Restore the original deadline, including time spent waiting to undo.
+      if(timer.finished||timer.startedAt===edit.startedAt) Object.assign(timer,edit.before);
+      else timer.remaining=Math.min(Number.MAX_SAFE_INTEGER,Math.max(0,timer.remaining-edit.delta));
+      // Undoing the first adjustment can put a background timer back in its idle state.
+      const strip=document.getElementById(`meal-timer-${dish.key}-${index}`);
+      if(strip) strip.hidden=true;
+      updateTimers();
+      checkpoint();
+    };
+    bindTimerDial(dish,index,prefix);
     document.getElementById(prefix+"timer-toggle").onclick=()=>{
       clearTimerFeedback(label);
       toggleTimer(index,dish);
@@ -882,6 +913,9 @@ const CookMode = (() => {
   }
   function updateTimerControls(prefix,timer,now) {
     const toggle=document.getElementById(prefix+"timer-toggle");
+    const undo=document.getElementById(prefix+"timer-undo");
+    const edit=timerEdits.get(timer);
+    undo.hidden=!edit||now>=edit.until;
     const running=timer.startedAt!==null;
     const finished=timer.finished;
     const dial=document.getElementById(prefix+"timer-dial");
@@ -1018,11 +1052,24 @@ const CookMode = (() => {
   function setTimerSeconds(dish,index,seconds) {
     const timer=dish.timers.get(index);
     const now=Date.now();
-    timer.remaining=Math.min(Number.MAX_SAFE_INTEGER,Math.max(0,seconds));
+    const remaining=Math.min(Number.MAX_SAFE_INTEGER,Math.max(0,seconds));
+    const delta=remaining-secondsLeft(timer,now);
+    if(!delta) return;
+    clearTimeout(timerEdits.get(timer)?.timeout);
+    const {remaining:previous,startedAt,paused,finished,alert}=timer;
+    const before={remaining:previous,startedAt,paused,finished,alert};
+    timer.remaining=remaining;
     if(timer.startedAt!==null) timer.startedAt=timer.remaining>0?now:null;
-    if(timer.startedAt===null&&(timer.finished||!dish.plan||timer.remaining===0)) timer.paused=true;
+    if(timer.startedAt===null&&(timer.finished||!dish.plan||dish.completed.has(index)||timer.remaining===0)) timer.paused=true;
     timer.finished=false;
     timer.alert=false;
+    const edit={before,delta,startedAt:timer.startedAt,until:now+10000};
+    const session=meal;
+    edit.timeout=setTimeout(()=>{
+      timerEdits.delete(timer);
+      if(meal===session) updateTimers();
+    },10000);
+    timerEdits.set(timer,edit);
     updateTimers();
     checkpoint();
   }
