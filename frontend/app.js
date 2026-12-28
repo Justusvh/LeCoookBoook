@@ -43,7 +43,7 @@ const App = (() => {
     temperature:"--temperature-color",
     time:"--time-color"
   };
-  let filtersExpanded=false, refreshingApp=false;
+  let refreshingApp=false;
   let pendingAccountPreferences=null, sendingAccountPreferences=null, favouriteChangesStored=true;
   let accountPreferencesMessage="", accountPreferencesFailed=false, accountPreferencesStored=false;
   let sessionExpiryTimer=null, planningAccount=null;
@@ -641,7 +641,7 @@ const App = (() => {
       const visible=[...new Set([...options,...filter[key]])].filter(value=>
         filter[key].includes(value)||compatible.some(item=>matches(item,value))
       );
-      return filterSelect(key,label,visible);
+      return dashboardFilterGroup(key,label,visible);
     }).join("");
     let results="";
     if(filtered.length) {
@@ -662,13 +662,19 @@ const App = (() => {
       results=`<div class="empty-state"><div class="empty-icon" aria-hidden="true">🥣</div><h2>${message}</h2>
         ${canAdd&&!favouritesOnly?'<button class="button button-primary" id="empty-add">Add Recipe</button>':""}</div>`;
     }
-    return {activeFilterCount:activeFilters.length,filterMenus,results,recipeCount:visibleRecipes.length};
+    const chips=activeFilters.flatMap(key=>filter[key].map(value=>{
+      const label=filterOptionLabel(key,value);
+      return `<button type="button" class="filter-chip" data-remove-filter="${key}" value="${Forms.escapeHtml(value)}" aria-label="Remove ${Forms.escapeHtml(label)}">${Forms.escapeDisplayText(shortFilterLabel(key,value))} <span aria-hidden="true">×</span></button>`;
+    })).join("");
+    const countLabel=activeFilters.length?` (${activeFilters.length})`:"";
+    const showLabel=`Show ${filtered.length} ${filtered.length===1?"recipe":"recipes"}`;
+    return {chips,countLabel,showLabel,filterMenus,results,recipeCount:visibleRecipes.length};
   }
   function renderDashboard() {
     const canAdd=canAddRecipe();
     const showFavouritesSort=!isActive("/favourites");
     const visibleSort=!showFavouritesSort&&recipeSort==="favourites-first"?"title-asc":recipeSort;
-    const {activeFilterCount,filterMenus,results,recipeCount}=dashboardContent(canAdd);
+    const {chips,countLabel,showLabel,filterMenus,results,recipeCount}=dashboardContent(canAdd);
     const focusedSearch=document.activeElement?.id==="search"?document.activeElement:null;
     app.innerHTML=shell(`<main class="main dashboard-page">
       <header class="dashboard-head">
@@ -682,54 +688,49 @@ const App = (() => {
       ${stLuciaMode?"":renderSubmittedRecipeDrafts()}
       <div class="recipe-search">
         <div class="search-toolbar">
-          <div class="search"><span class="search-icon" aria-hidden="true">⌕</span><input id="search" class="input" aria-label="Search recipes" placeholder="Search recipes or ingredients…" title="Try sugar or !sugar to exclude it" value="${Forms.escapeHtml(filter.search)}"></div>
-          <div class="filter-actions">
-            <button type="button" class="button button-ghost filter-toggle" id="toggle-filters" aria-controls="recipe-filters" aria-expanded="${filtersExpanded}">Filters${activeFilterCount ? ` (${activeFilterCount})` : ""}</button>
-            <button type="button" class="button button-ghost filter-reset" id="clear-filters" ${activeFilterCount?"":"disabled"}>Clear filters</button>
+          <div class="search"><span class="search-icon" aria-hidden="true">${navIcon('<circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/>')}</span><input id="search" class="input" aria-label="Search recipes" placeholder="Search recipes or ingredients…" title="Try sugar or !sugar to exclude it" value="${Forms.escapeHtml(filter.search)}"></div>
+          <div class="quick-picks" role="group" aria-label="Quick picks">
+            <button type="button" id="pick-time" aria-controls="filter-panel" aria-expanded="false">${navIcon('<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>')}Time</button>
+            <button type="button" id="pick-meat" aria-controls="filter-panel" aria-expanded="false">${navIcon('<path d="M9 15c-3-3-1-8 3-11a6 6 0 0 1 8 8c-3 4-8 6-11 3Zm0 0-3 3a2 2 0 1 0-2 2 2 2 0 1 0 2-2"/>')}Meat</button>
+            <button type="button" id="toggle-filters" aria-controls="filter-panel" aria-expanded="false">${navIcon('<path d="M3 7h3m5 0h10M3 17h10m5 0h3"/><circle cx="8.5" cy="7" r="2.5"/><circle cx="15.5" cy="17" r="2.5"/>')}<span>Filters<span id="filter-count">${countLabel}</span></span></button>
           </div>
-          <div class="layout-toggle"><button id="grid-layout" class="${layout==="grid"?"active":""}" aria-label="Grid view">▦</button><button id="list-layout" class="${layout==="list"?"active":""}" aria-label="List view">☷</button></div>
           <select class="input recipe-sort" id="recipe-sort" aria-label="Sort recipes">
             <option value="title-asc" ${visibleSort==="title-asc"?"selected":""}>Alphabetical</option>
             <option value="time-asc" ${visibleSort==="time-asc"?"selected":""}>Shortest cook time</option>
             <option value="rating-desc" ${visibleSort==="rating-desc"?"selected":""}>Highest rated</option>
             ${showFavouritesSort?`<option value="favourites-first" ${visibleSort==="favourites-first"?"selected":""}>Favourites first</option>`:""}
           </select>
+          <button type="button" id="switch-layout" aria-label="${layout==="grid"?"List view":"Grid view"}">${layout==="grid"
+            ?navIcon('<path d="M3 5h1m4 0h13M3 12h1m4 0h13M3 19h1m4 0h13"/>')
+            :navIcon('<path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z"/>')}</button>
         </div>
-        <div class="filter-options" id="recipe-filters" role="group" aria-label="Recipe filters" ${filtersExpanded?"":"hidden"}>
-          ${filterMenus}
+        <dialog id="filter-panel" aria-label="Recipe filters">
+          <div class="filter-sheet-heading"><strong>Filters</strong><button type="button" id="close-filters" aria-label="Close filters">×</button></div>
+          <div id="recipe-filters">${filterMenus}</div>
+          <div class="filter-footer">
+            <button type="button" id="reset-panel" ${chips?"":"disabled"}>Clear filters</button>
+            <button type="button" id="show-recipes" aria-live="polite">${showLabel}</button>
+          </div>
+        </dialog>
+        <div class="active-filters">
+          <div id="filter-chips">${chips}</div>
+          <button type="button" id="clear-filters" ${chips?"":"hidden"}>Clear filters</button>
         </div>
       </div>
       <div id="recipe-results">${results}</div></main>`);
     bindShell();
     document.getElementById("add-recipe")?.addEventListener("click",()=>location.hash="#/add");
-    document.getElementById("search").addEventListener("input",e=>{
-      // Keep native text editing state by updating only what depends on the query.
-      filter.search=e.target.value;
-      const {filterMenus,results}=dashboardContent(canAddRecipe());
-      document.getElementById("recipe-filters").innerHTML=filterMenus;
-      const resultsRegion=document.getElementById("recipe-results");
-      resultsRegion.innerHTML=results;
-      bindDashboardResults();
-    });
+    bindDashboardFilters();
     document.getElementById("recipe-sort").addEventListener("change",e=>{
       recipeSort=e.target.value;
       renderDashboard();
       document.getElementById("recipe-sort").focus({preventScroll:true});
     });
-    const filterToggle=document.getElementById("toggle-filters");
-    filterToggle.addEventListener("click",()=>{
-      filtersExpanded=!filtersExpanded;
-      filterToggle.setAttribute("aria-expanded",String(filtersExpanded));
-      document.getElementById("recipe-filters").hidden=!filtersExpanded;
-      if(!filtersExpanded) document.querySelectorAll(".filter-select[open]").forEach(menu=>{menu.open=false;});
-    });
-    document.getElementById("clear-filters").addEventListener("click",()=>{
-      Object.keys(filter).filter(key=>key!=="search").forEach(key=>{filter[key]=[];});
+    document.getElementById("switch-layout").addEventListener("click",()=>{
+      layout=layout==="grid"?"list":"grid";
       renderDashboard();
-      document.getElementById("toggle-filters").focus();
+      document.getElementById("switch-layout").focus({preventScroll:true});
     });
-    document.getElementById("grid-layout").addEventListener("click",()=>{layout="grid";renderDashboard();});
-    document.getElementById("list-layout").addEventListener("click",()=>{layout="list";renderDashboard();});
     bindDashboardResults();
     if(focusedSearch) {
       const search=document.getElementById("search");
@@ -737,28 +738,92 @@ const App = (() => {
       search.setSelectionRange(focusedSearch.selectionStart,focusedSearch.selectionEnd,focusedSearch.selectionDirection);
     }
   }
+  function bindDashboardFilters() {
+    const panel=document.getElementById("filter-panel");
+    const groups=document.getElementById("recipe-filters");
+    const chips=document.getElementById("filter-chips");
+    const clear=document.getElementById("clear-filters");
+    const reset=document.getElementById("reset-panel");
+    const show=document.getElementById("show-recipes");
+    const triggers={
+      time:document.getElementById("pick-time"),
+      meat:document.getElementById("pick-meat"),
+      all:document.getElementById("toggle-filters")
+    };
+    function closePanel() {
+      const trigger=triggers[panel.dataset.mode];
+      panel.close();
+      trigger.setAttribute("aria-expanded","false");
+      trigger.focus({preventScroll:true});
+    }
+    for(const [mode,button] of Object.entries(triggers)) {
+      button.addEventListener("click",()=>{
+        if(panel.open) {
+          const same=panel.dataset.mode===mode;
+          closePanel();
+          if(same) return;
+        }
+        panel.dataset.mode=mode;
+        button.setAttribute("aria-expanded","true");
+        if(mode==="all"&&window.matchMedia("(max-width: 767px)").matches) panel.showModal();
+        else panel.show();
+        groups.scrollTop=0;
+      });
+    }
+    panel.addEventListener("cancel",event=>{event.preventDefault();closePanel();});
+    panel.addEventListener("keydown",event=>{
+      if(event.key==="Escape"&&!panel.matches(":modal")) closePanel();
+    });
+    document.getElementById("close-filters").addEventListener("click",closePanel);
+    show.addEventListener("click",closePanel);
+    function refresh() {
+      const content=dashboardContent(canAddRecipe());
+      const scroll=groups.scrollTop;
+      groups.innerHTML=content.filterMenus;
+      groups.scrollTop=scroll;
+      chips.innerHTML=content.chips;
+      clear.hidden=reset.disabled=!content.chips;
+      show.textContent=content.showLabel;
+      document.getElementById("filter-count").textContent=content.countLabel;
+      document.getElementById("recipe-results").innerHTML=content.results;
+      bindDashboardResults();
+    }
+    document.getElementById("search").addEventListener("input",event=>{
+      filter.search=event.target.value;
+      refresh();
+    });
+    groups.addEventListener("change",event=>{
+      const input=event.target;
+      const key=input.dataset.filterOption;
+      updateFilterSelection(key,input.value,input.checked);
+      refresh();
+      const options=groups.querySelectorAll(`[data-filter-option="${key}"]`);
+      ([...options].find(option=>option.value===input.value)||show).focus({preventScroll:true});
+    });
+    groups.addEventListener("click",event=>{
+      const key=event.target.dataset.clearFilter;
+      if(!key) return;
+      filter[key]=[];
+      refresh();
+      (groups.querySelector(`[data-filter-option="${key}"]`)||show).focus({preventScroll:true});
+    });
+    chips.addEventListener("click",event=>{
+      const chip=event.target.closest("[data-remove-filter]");
+      if(!chip) return;
+      updateFilterSelection(chip.dataset.removeFilter,chip.value,false);
+      refresh();
+      (chips.querySelector("button")||triggers.all).focus({preventScroll:true});
+    });
+    function clearFilters() {
+      for(const key of Object.keys(filter)) if(key!=="search") filter[key]=[];
+      refresh();
+      (panel.open?show:triggers.all).focus({preventScroll:true});
+    }
+    clear.addEventListener("click",clearFilters);
+    reset.addEventListener("click",clearFilters);
+  }
   function bindDashboardResults() {
     document.getElementById("empty-add")?.addEventListener("click",()=>location.hash="#/add");
-    document.querySelectorAll("[data-filter-option]").forEach(input=>input.addEventListener("change",()=>{
-      const key=input.dataset.filterOption;
-      const value=input.value;
-      const scrollTop=input.closest(".filter-menu").scrollTop;
-      updateFilterSelection(key,value,input.checked);
-      renderDashboard();
-      const menu=document.querySelector(`[data-filter="${key}"]`);
-      menu.open=true;
-      const changedOption=[...menu.querySelectorAll("[data-filter-option]")].find(option=>option.value===value);
-      (changedOption||menu.querySelector("summary")).focus({preventScroll:true});
-      menu.querySelector(".filter-menu").scrollTop=scrollTop;
-    }));
-    document.querySelectorAll("[data-clear-filter]").forEach(button=>button.addEventListener("click",()=>{
-      const key=button.dataset.clearFilter;
-      filter[key]=[];
-      renderDashboard();
-      const menu=document.querySelector(`[data-filter="${key}"]`);
-      menu.open=true;
-      menu.querySelector("summary").focus({preventScroll:true});
-    }));
     document.querySelectorAll(".recipe-card").forEach(card=>card.addEventListener("click",()=>{
       const hash=appHash(`#/recipe/${encodeURIComponent(card.dataset.id)}`);
       openRecipe(hash,recipeTab()?.hash);
@@ -800,16 +865,34 @@ const App = (() => {
     if(minutes||!hours) parts.push(`${minutes} ${minuteLabel}`);
     return parts.join(" ");
   }
-  function filterSelect(key,label,options,selection=filter) {
+  function shortFilterLabel(key,value) {
+    if(key==="time") return `≤ ${value} min`;
+    if(key==="rating") return `${value} ★${value==="5"?"":"+"}`;
+    if(key==="pots") return `≤ ${value} ${value==="1"?"pot":"pots"}`;
+    return value;
+  }
+  function filterChoices(key,options,selection) {
+    const inputType=thresholdFilters.has(key)?"radio":"checkbox";
+    return options.map(value=>`<label class="filter-choice">
+      <input type="${inputType}" name="filter-${key}" aria-label="${Forms.escapeDisplayText(filterOptionLabel(key,value))}" data-filter-option="${key}" value="${Forms.escapeHtml(value)}" ${selection[key].includes(value)?"checked":""}>
+      <span>${Forms.escapeDisplayText(shortFilterLabel(key,value))}</span>
+    </label>`).join("");
+  }
+  function dashboardFilterGroup(key,label,options) {
+    const choices=filterChoices(key,options,filter);
+    return `<fieldset data-filter="${key}">
+      <legend>${label}</legend>
+      <div class="pick-options">${choices||'<span class="filter-empty">No matching options.</span>'}
+        ${filter[key].length?`<button type="button" data-clear-filter="${key}" aria-label="Clear ${label}">Clear</button>`:""}
+      </div>
+    </fieldset>`;
+  }
+  function filterSelect(key,label,options,selection) {
     const selected=selection[key];
     const selectedLabels=selected.map(value=>filterOptionLabel(key,value));
     const summary=`${label} (${selectedLabels.length>1?selectedLabels.length:selectedLabels[0]||"any"})`;
     const title=selectedLabels.length>1?`${label} (${selectedLabels.join(", ")})`:summary;
-    const inputType=thresholdFilters.has(key)?"radio":"checkbox";
-    const choices=options.map(value=>`<label class="filter-choice">
-      <input type="${inputType}" name="filter-${key}" data-filter-option="${key}" value="${Forms.escapeHtml(value)}" ${selected.includes(value)?"checked":""}>
-      <span>${Forms.escapeDisplayText(filterOptionLabel(key,value))}</span>
-    </label>`).join("");
+    const choices=filterChoices(key,options,selection);
     return `<details class="filter-select" data-filter="${key}">
       <summary class="input filter-summary" title="${Forms.escapeDisplayText(title)}"><span class="filter-summary-text">${Forms.escapeDisplayText(summary)}</span></summary>
       <div class="filter-menu">
@@ -1946,7 +2029,7 @@ const App = (() => {
       case "home":
         return helpCard("Finding recipes",`<p>${stLuciaMode?"Browse the recipes shared with St Lucia.":"<strong>Recipes</strong> shows approved recipes. <strong>Experimental</strong> shows recipes awaiting approval."} ${canToggleFavourite()?"Tap a heart to save a recipe to <strong>Favourites</strong>. Tap again to remove it.":""}</p>
           <p>Search by name, cuisine, category or ingredient. Try <strong>garlic !sugar</strong> to find garlic and exclude recipes listing sugar. Put phrases in quotes, as in <strong>!"brown sugar"</strong>.</p>
-          <p>Open <strong>Filters</strong> to select categories, cuisines and meat types. Choosing Vegetarian also selects Vegan. You can untick either. Set a maximum time or pot count, or a minimum rating. <strong>Clear filters</strong> keeps your search text.</p>
+          <p>Use <strong>Time</strong> or <strong>Meat</strong> for quick picks, or open <strong>Filters</strong> for all six groups. Remove individual selections with ×. Choosing Vegetarian also selects Vegan. You can untick either. Set a maximum time or pot count, or a minimum rating. <strong>Clear filters</strong> keeps your search text.</p>
           <p>Switch between <strong>Grid view</strong> and <strong>List view</strong>. Sort each category by name, cook time or rating.${isActive("/favourites")?"":" Choose <strong>Favourites first</strong> to put saved recipes at the top of each category."}</p>
           <p>Open a recipe to see ingredients and steps. For a schedule or checklist, open <strong>Planner</strong> and choose <strong>Week planner</strong> or <strong>Shopping list</strong>.</p>
           ${canAddRecipe()?"<p>Choose <strong>Add Recipe</strong> to import a recipe or enter one manually.</p>":""}

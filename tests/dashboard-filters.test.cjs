@@ -26,7 +26,7 @@ function samples() {
   ];
 }
 function dashboard(recipes = samples(), config, {
-  deviceOnlyIds = [],storage = new Map(),navigator = {},href = "https://cook.example/LeCoookBoook/#/"
+  mobile = false,deviceOnlyIds = [],storage = new Map(),navigator = {},href = "https://cook.example/LeCoookBoook/#/"
 } = {}) {
   const nodes = new Map();
   const messages = [];
@@ -41,7 +41,9 @@ function dashboard(recipes = samples(), config, {
     return {
       innerHTML:"",dataset:{},open:false,isConnected:true,addEventListener:(type,listener)=>listeners.set(type,listener),
       fire(type,event={}) { return listeners.get(type)?.({target:this,currentTarget:this,...event}); },
-      showModal() { this.open=true; },
+      show() { this.open=true; this.modal=false; },
+      showModal() { this.open=true; this.modal=true; },
+      close() { this.open=false; },
       select() { this.selection=this.value; },
       replaceChildren() { this.innerHTML=""; },
       classList:{toggle(){}},
@@ -62,7 +64,7 @@ function dashboard(recipes = samples(), config, {
   const location=new URL(href);
   const history={state:null,returns:0,back(){this.returns++;}};
   const api = runInNewContext(`${dependencies}\n${instrumented}\nApp;`,{
-    document,window:{LECOOOKBOOOK_CONFIG:config,addEventListener(){},removeEventListener(){}},
+    document,window:{matchMedia:()=>({matches:mobile}),LECOOOKBOOOK_CONFIG:config,addEventListener(){},removeEventListener(){}},
     location,history,Intl,URL,navigator,setTimeout:()=>0,
     localStorage:{getItem:key=>storage.get(key)??null,setItem:(key,value)=>storage.set(key,value)},
     RecipePhotos:{cover:recipe=>recipe.image_paths?.[0]||"",thumbnail:recipe=>recipe.coverThumbnail||""},
@@ -825,22 +827,66 @@ test("new numeric selections replace earlier inclusive maximum and minimum thres
   }
 });
 
-test("dropdown summaries name inactive filters and describe selected thresholds",() => {
-  const page = dashboard();
-  const summaries=()=>[...page.render().matchAll(/class="filter-summary-text">([^<]*)</g)].map(match=>match[1]);
-  assert.deepEqual(summaries(),["Category (any)","Time (any)","Rating (any)","Cuisine (any)","Meat (any)","Pot count (any)"]);
+test("quick picks share the full panel, which opens as a sheet only on mobile",()=>{
+  for(const mobile of [false,true]) {
+    const page=dashboard(samples(),undefined,{mobile});
+    const html=page.render();
+    assert.deepEqual([...html.matchAll(/<fieldset data-filter="(\w+)">/g)].map(m=>m[1]),
+      ["category","time","rating","cuisine","meat","pots"]);
+    const panel=page.element("filter-panel");
+    for(const [id,mode] of [["pick-time","time"],["pick-meat","meat"],["toggle-filters","all"]]) {
+      page.click(id);
+      assert.equal(panel.open,true);
+      assert.equal(panel.dataset.mode,mode);
+      assert.equal(panel.modal,mobile&&mode==="all");
+    }
+    page.click("show-recipes");
+    assert.equal(panel.open,false);
+    page.click("pick-time");
+    page.click("pick-time");
+    assert.equal(panel.open,false);
+  }
+});
+
+test("quick picks update the count and let each selected value be removed independently",()=>{
+  const page=dashboard();
+  page.render();
+  page.click("pick-meat");
+  const groups=page.element("recipe-filters");
+  groups.fire("change",{target:{dataset:{filterOption:"meat"},value:"Vegetarian",checked:true}});
+  const chips=page.element("filter-chips");
+  assert.match(chips.innerHTML,/data-remove-filter="meat" value="Vegetarian"/);
+  assert.match(chips.innerHTML,/data-remove-filter="meat" value="Vegan"/);
+  assert.equal(page.element("filter-count").textContent," (1)");
+  assert.equal(page.element("show-recipes").textContent,"Show 3 recipes");
+  page.click("show-recipes");
+  chips.fire("click",{target:{closest:()=>({dataset:{removeFilter:"meat"},value:"Vegan"})}});
+  assert.deepEqual(cardIds(page.element("recipe-results").innerHTML),["vegetarian-dinner"]);
+  assert.equal(page.element("show-recipes").textContent,"Show 1 recipe");
+  page.click("toggle-filters");
+  groups.fire("click",{target:{dataset:{clearFilter:"meat"}}});
+  assert.equal(chips.innerHTML,"");
+  assert.equal(page.element("clear-filters").hidden,true);
+  assert.equal(page.element("show-recipes").textContent,"Show 5 recipes");
+});
+
+test("active filter chips describe inclusive thresholds",()=>{
+  const page=dashboard();
   page.select("time",30);
   page.select("rating",4);
   page.select("pots",1);
-  assert.deepEqual(summaries(),["Category (any)","Time (Up to 30 minutes)","Rating (At or above 4 stars)","Cuisine (any)","Meat (any)","Pot count (Up to 1 pot)"]);
+  const html=page.render();
+  assert.match(html,/aria-label="Remove Up to 30 minutes"/);
+  assert.match(html,/aria-label="Remove At or above 4 stars"/);
+  assert.match(html,/aria-label="Remove Up to 1 pot"/);
 });
 
 test("the one-hour filter label keeps the inclusive 60-minute threshold",()=>{
   const page=dashboard([59,60,61].map(cook_time=>recipe(`timed-${cook_time}`,{cook_time})));
-  const menu=page.render().match(/data-filter="time">([\s\S]*?)<\/details>/)[1];
-  assert.match(menu,/value="60"[^>]*>\s*<span>Up to 1 hour<\/span>/);
+  const menu=page.render().match(/data-filter="time">([\s\S]*?)<\/fieldset>/)[1];
+  assert.match(menu,/aria-label="Up to 1 hour"[^>]*value="60"[^>]*>\s*<span>≤ 60 min<\/span>/);
   page.select("time",60);
-  assert.match(page.render(),/class="filter-summary-text">Time \(Up to 1 hour\)<\/span>/);
+  assert.match(page.render(),/aria-label="Remove Up to 1 hour"/);
   assert.deepEqual(page.options("time").filter(option=>option.checked),[{value:"60",type:"radio",checked:true}]);
   assert.deepEqual(page.ids(),["timed-59","timed-60"]);
 });
@@ -872,9 +918,9 @@ test("recipes default to title order within each category and can sort by displa
   page.select("time",45);
   assert.deepEqual(cardIds(page.render()),["no-cook","z-fast-dinner","a-fast-dinner","fast-starter","slow-starter"]);
   page.click("clear-filters");
-  assert.deepEqual(cardIds(app.innerHTML),shortestFirst);
+  assert.deepEqual(cardIds(page.element("recipe-results").innerHTML),shortestFirst);
 
-  page.click("list-layout");
+  page.click("switch-layout");
   assert.match(app.innerHTML,/class="recipe-grid list"/);
   assert.match(app.innerHTML,/<option value="time-asc" selected>/);
   assert.deepEqual(cardIds(app.innerHTML),shortestFirst);
