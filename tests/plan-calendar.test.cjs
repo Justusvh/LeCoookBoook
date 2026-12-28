@@ -114,6 +114,10 @@ test("each event lists only its recipe and scaled amounts, and re-export refresh
   await ui.submit();
   assert.match(first.description,/Rice — 300 g/);
   assert.equal(ui.writes.filter(write=>write.method==="PATCH").length,1);
+  rice.plannedServings = 6;
+  await ui.open();
+  await ui.submit();
+  assert.match(first.description,/Serves 6.*Rice — 450 g/);
 });
 
 test("declining calendar access or choosing a different Google account prevents writes",async () => {

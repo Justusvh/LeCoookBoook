@@ -79,6 +79,35 @@ test("changing or clearing the time limit updates open day choices and generatio
   assert.match(days.innerHTML,/href="#\/recipe\/slow"[\s\S]*href="#\/recipe\/fast"/);
 });
 
+test("mobile day picker searches filtered recipe names and assigns the selected day",async()=>{
+  const ui = runInNewContext(source+"\nWeekPlanner;",{Intl,crypto,structuredClone,localStorage:{getItem:()=>null}});
+  const {root,nodes} = plannerPage();
+  await ui.mount(root,{collection:"family",favourites:()=>({}),filterSelect:()=>"",onDirty(){},
+    recipes:[{id:"soup",title:"Tomato Soup",category:"Main"},{id:"rice",title:"Rice",category:"Main"},
+      {id:"starter",title:"Tomato Soup Starter",category:"Starter"}],
+    recipeURL:id=>"#/recipe/"+id,artwork:()=>"",formatTime:()=>""});
+  const days = nodes.get("#plan-days");
+  const dialog = root.querySelector("#plan-recipe-dialog");
+  dialog.showModal = () => { dialog.open = true; };
+  dialog.close = () => { dialog.open = false; };
+  const button = {closest:()=>({dataset:{day:"2"}}),getAttribute:()=>"Choose a recipe for Wednesday"};
+  const open = () => days.onclick({target:{closest:selector=>selector==="button.plan-empty"?button:null}});
+  open();
+  const search = nodes.get("#plan-recipe-search"), results = nodes.get("#plan-recipe-results");
+  assert.equal(dialog.open,true);
+  assert.match(results.innerHTML,/Rice/);
+  search.value = "missing";
+  search.oninput();
+  assert.match(results.innerHTML,/No matching recipes/);
+  search.value = "SOUP tom";
+  search.oninput();
+  assert.match(results.innerHTML,/Tomato Soup/);
+  assert.doesNotMatch(results.innerHTML,/Rice|Starter/);
+  results.onclick({target:{closest:()=>({dataset:{choice:"soup"}})}});
+  assert.equal(dialog.open,false);
+  assert.match(days.innerHTML,/data-day="2"(?:(?!<\/li>)[\s\S])*href="#\/recipe\/soup"/);
+});
+
 test("fill uses each match before repeating and leaves the plan alone without matches", () => {
   const days = Array(7).fill(null);
   const ids = ["soup","rice","bread"];
@@ -336,6 +365,66 @@ test("scheduled meals keep the original day of repeated recipes across gaps and 
     {recipe:soup,dayNumber:1,day:"Thu 31 Dec",start:"2026-12-31",end:"2027-01-01"},
     {recipe:soup,dayNumber:4,day:"Sun 3 Jan",start:"2027-01-03",end:"2027-01-04"}
   ]);
+});
+
+test("plan portions apply to repeated meals with independent overrides by day",async()=>{
+  const soup = {id:"soup",category:"Main",title:"Soup",servings:2};
+  const saved = {...planner.newPlan(3),name:"Week",days:["soup",null,"soup"],dayServings:{2:6},version:1};
+  let draft, defaultServings = 4;
+  const localStorage = {getItem:()=>JSON.stringify([saved])};
+  const sessionStorage = {getItem:()=>null,setItem:(key,value)=>{ draft=JSON.parse(value).draft; }};
+  const ui = runInNewContext(source+"\nWeekPlanner;",{Intl,crypto,structuredClone,localStorage,sessionStorage});
+  const {root,nodes} = plannerPage();
+  await ui.mount(root,{collection:"family",defaultServings,saveDefaultServings:value=>{ defaultServings=value; },favourites:()=>({}),filterSelect:()=>"",onDirty(){},recipes:[soup],
+    recipeURL:(id,count)=>"#/recipe/"+id+"?servings="+count,artwork:()=>"",formatTime:()=>""});
+  assert.match(root.innerHTML,/id="plan-servings"[^>]*value="4"/);
+  const days = nodes.get("#plan-days");
+  assert.match(days.innerHTML,/soup\?servings=4[\s\S]*soup\?servings=6/);
+  const counts = () => Array.from(ui.scheduledMeals(draft || saved,new Map([["soup",soup]]),defaultServings),meal=>meal.recipe.plannedServings);
+  nodes.get("#plan-servings").oninput({target:{value:"5",valueAsNumber:5,validity:{valid:true}}});
+  nodes.get("#plan-servings").onchange({target:nodes.get("#plan-servings")});
+  assert.equal(defaultServings,5);
+  assert.equal(nodes.get("#save-plan").disabled,true);
+  assert.equal(draft,undefined);
+  assert.deepEqual(counts(),[5,6]);
+  const input = {dataset:{dayServings:"2"},matches:()=>true,validity:{valid:true},closest:()=>({querySelector:()=>null})};
+  days.oninput({target:{...input,value:"",valueAsNumber:NaN}});
+  assert.deepEqual(counts(),[5,5]);
+  days.oninput({target:{...input,value:"3",valueAsNumber:3}});
+  assert.deepEqual(counts(),[5,3]);
+  assert.equal(Object.hasOwn(draft,"servings"),false);
+  assert.deepEqual(draft.dayServings,{2:3});
+  assert.equal(soup.servings,2);
+  assert.equal(soup.plannedServings,undefined);
+});
+
+test("empty drafts start today and new plans inherit the user count without changing saved dates",async()=>{
+  class LocalDate extends Date {
+    constructor(...args) { super(...(args.length ? args : ["2027-01-05T00:15:00"])); }
+  }
+  const old = {...planner.newPlan(2),name:"Previous",start:"2026-12-01",version:1};
+  const empty = {...planner.newPlan(2),start:"2026-12-15"};
+  for(const draft of [null,empty,{...empty,days:["soup",null]}]) {
+    const localStorage = {getItem:()=>JSON.stringify([old])};
+    const sessionStorage = {getItem:()=>JSON.stringify({planId:draft?.id || old.id,draft}),setItem(){}};
+    const ui = runInNewContext(source+"\nWeekPlanner;",{Intl,crypto,Date:LocalDate,structuredClone,localStorage,sessionStorage});
+    const {root,nodes} = plannerPage();
+    let count = 4;
+    await ui.mount(root,{collection:"family",defaultServings:count,saveDefaultServings:value=>{ count=value; },
+      favourites:()=>({}),filterSelect:()=>"",onDirty(){},recipes:[]});
+    const start = () => root.innerHTML.match(/id="plan-start"[^>]*value="([^"]+)"/)[1];
+    assert.equal(start(),!draft ? old.start : draft.days.some(Boolean) ? draft.start : "2027-01-05");
+    if(!draft) {
+      const field = nodes.get("#plan-servings");
+      field.oninput({target:{value:"6",valueAsNumber:6,validity:{valid:true}}});
+      field.onchange({target:field});
+      nodes.get("#new-plan").onclick();
+      assert.equal(count,6);
+      assert.equal(start(),"2027-01-05");
+      assert.match(root.innerHTML,/id="plan-servings"[^>]*value="6"/);
+      assert.doesNotMatch(root.innerHTML,/plan-servings-tip/);
+    }
+  }
 });
 
 test("Add to calendar is restricted to the current session and disabled for an empty plan", async () => {

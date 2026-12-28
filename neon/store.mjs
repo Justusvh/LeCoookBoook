@@ -245,7 +245,8 @@ function requirePlanCollection(collection) {
   }
 }
 
-function validatedPlan({name, start, days, id, version}, draft = false) {
+function validatedPlan({name, start, days, id, version, dayServings}, draft = false) {
+  const count = value => Number.isSafeInteger(value) && value >= 1 && value <= 1000000;
   if (!uuid(id) || !Number.isSafeInteger(version) || version < 0 ||
       !(draft ? text(name) : validId(name)) || name.length > 100 ||
       !text(start) || !/^[1-9]\d{3}-\d{2}-\d{2}$/.test(start) || !Number.isFinite(Date.parse(start)) ||
@@ -253,7 +254,11 @@ function validatedPlan({name, start, days, id, version}, draft = false) {
       !Array.isArray(days) || !days.length || days.length > 90 || !days.every(day => day === null || validId(day))) {
     throw failure(400, "invalidPlan", "Check the plan name, start date and days.");
   }
-  return {name:draft ? name : name.trim(), start, days};
+  if (dayServings !== undefined && (!object(dayServings) || !Object.entries(dayServings).every(([index, value]) =>
+      /^(0|[1-9]\d*)$/.test(index) && Number(index) < days.length && count(value)))) {
+    throw failure(400, "invalidPlan", "Check the serving counts for this plan.");
+  }
+  return {name:draft ? name : name.trim(), start, days, ...(dayServings && {dayServings})};
 }
 
 function validatedFilters({source, maxCookMinutes, meat, category, ingredients}) {
@@ -291,12 +296,20 @@ function validatedPlanningState(slot, input) {
   }
 
   const {unitSystem, defaultUnitSystem, showRecipes, items, sortBy, showDays, selections} = input;
+  const validItem = item => object(item) && text(item.id) && item.id.length > 0 && text(item.quantity) &&
+    (item.removed === undefined || item.removed === true) &&
+    (item.note === undefined || (text(item.note) && item.note.length <= 250 && flag(item.checked)));
   if (!["metric", "imperial"].includes(unitSystem) || !["original", "metric", "imperial"].includes(defaultUnitSystem) ||
-      !flag(showRecipes) || !Array.isArray(items) || !items.every(item => object(item) && text(item.id) &&
-        item.id.length > 0 && text(item.quantity))) throw invalid();
-  const state = {unitSystem, defaultUnitSystem, showRecipes, items:items.map(({id, quantity}) => ({id, quantity}))};
+      !flag(showRecipes) || !Array.isArray(items) || !items.every(validItem)) throw invalid();
+  const state = {unitSystem, defaultUnitSystem, showRecipes, items:items.map(({id, quantity, removed, note, checked}) =>
+    ({id, quantity, ...(removed && {removed}), ...(note && {note, checked})}))};
   if (slot !== "shopping") {
     if (!flag(showDays) || !["name", "date"].includes(sortBy)) throw invalid();
+    for (const field of ["extras", "notes"]) {
+      if (!Object.hasOwn(input, field)) continue;
+      if (!text(input[field])) throw invalid();
+      state[field] = input[field];
+    }
     return {...state, showDays, sortBy};
   }
   const servings = count => count === null || (Number.isSafeInteger(count) && count > 0);

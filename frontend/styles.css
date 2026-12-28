@@ -516,7 +516,9 @@ body:has(.cooking-overlay) .app-version { display:none; }
 .plan-controls p,#plan-feedback { margin:0; color:var(--text-secondary); font-size:13px; line-height:1.5; }
 #plan-feedback:empty { display:none; }
 #plan-matches { color:var(--text-primary); font-weight:600; }
-.plan-dates,.plan-limits,.plan-filters { display:grid; grid-template-columns:minmax(0,1fr) 80px; gap:10px; align-items:end; }
+.plan-dates,.plan-limits,.plan-filters { display:grid; gap:10px; align-items:end; }
+.plan-dates { grid-template-columns:minmax(0,1fr) clamp(48px,15vw,60px) clamp(64px,19vw,78px); gap:8px; }
+.plan-dates .input { padding-inline:6px; }
 .plan-limits,.plan-filters { grid-template-columns:repeat(2,minmax(0,1fr)); }
 .plan-limits { row-gap:4px; }
 #plan-time-tip { grid-column:1 / -1; }
@@ -543,6 +545,10 @@ body:has(.cooking-overlay) .app-version { display:none; }
 #plan-days { list-style:none; margin:16px 0 0; padding:0; }
 #plan-days,#plan-days * { -webkit-user-select:none; user-select:none; -webkit-touch-callout:none; }
 .plan-photo img { -webkit-user-drag:none; }
+.plan-portions { display:grid; gap:2px; font-size:12px; color:var(--text-secondary); text-align:center; }
+#plan-days .plan-portions input { width:64px; min-height:44px; padding:4px; text-align:center; font-size:16px; -webkit-user-select:text; user-select:text; -webkit-touch-callout:default; }
+.plan-portions input:not(:placeholder-shown) { border-color:var(--accent); }
+.plan-unscaled { max-width:9ch; }
 .plan-day { display:flex; align-items:center; gap:4px; min-height:86px; padding:8px 0; border-top:1px solid var(--border); }
 .plan-day .ingredient-drag-handle,.plan-recipe { display:flex; align-self:stretch; padding:4px; border-radius:8px; color:inherit; }
 .plan-day .ingredient-drag-handle { flex:none; gap:12px; padding-left:0; border:0; background:none; text-align:left; }
@@ -561,6 +567,18 @@ body:has(.cooking-overlay) .app-version { display:none; }
 .plan-photo img { min-width:0; min-height:0; width:100%; height:100%; object-fit:cover; }
 .plan-emoji { font-size:28px; }
 .plan-empty { min-width:0; flex:1; background:var(--surface-raised); color:var(--text-secondary); border:1px dashed var(--border); padding:12px; border-radius:8px; font-size:14px; }
+button.plan-empty { display:none; min-height:44px; text-align:left; }
+@media(max-width:820px),(pointer:coarse) {
+  select.plan-empty { display:none; }
+  button.plan-empty { display:block; }
+}
+#plan-recipe-dialog[open] { display:flex; flex-direction:column; gap:12px; margin-block:12px auto; }
+#plan-recipe-dialog form { display:flex; align-items:center; justify-content:space-between; gap:8px; }
+#plan-recipe-title { margin:0; font-size:17px; }
+#plan-recipe-search { flex:none; width:100%; font-size:16px; }
+#plan-recipe-results { overflow-y:auto; overscroll-behavior:contain; max-height:50dvh; }
+#plan-recipe-results button { display:block; width:100%; min-height:46px; padding:10px 8px; text-align:left; overflow-wrap:anywhere; background:transparent; color:inherit; border:0; border-bottom:1px solid var(--border); }
+#plan-recipe-results button:is(:hover,:focus-visible,:active) { background:var(--surface-raised); outline-offset:-2px; }
 .plan-list { margin-inline:auto; }
 .plan-list.shopping-page { padding-top:0; }
 .plan-list h2 { overflow-wrap:anywhere; }
@@ -595,6 +613,9 @@ body:has(.cooking-overlay) .app-version { display:none; }
   .plan-day { gap:2px; font-size:14px; }
   .plan-day .ingredient-drag-handle { gap:6px; padding-right:2px; }
   .plan-recipe { padding-inline:4px; }
+  #plan-days .plan-portions input { width:54px; }
+  .plan-day .plan-empty { padding-inline:5px; }
+  .plan-day .plan-remove { min-width:30px; }
   .plan-photo { width:42px; height:42px; }
   .plan-date { width:45px; }
   .plan-day small { font-size:12px; }
@@ -638,12 +659,24 @@ body:has(.cooking-overlay) .app-version { display:none; }
 .shopping-recipe > strong { flex:1 1 100%; min-width:0; overflow-wrap:anywhere; }
 .shopping-recipe-action { padding-inline:12px; }
 .shopping-source-control { display:flex; align-items:center; gap:8px; min-height:44px; cursor:pointer; }
-.shopping-source-control input,.shopping-item input { flex:none; width:20px; height:20px; accent-color:var(--accent); cursor:pointer; }
+.shopping-source-control input,.shopping-item-label input { flex:none; width:20px; height:20px; accent-color:var(--accent); cursor:pointer; }
 .shopping-recipe-controls { display:flex; align-items:center; gap:8px; color:var(--text-secondary); font-size:14px; }
 .shopping-recipe-controls .input { width:88px; min-height:44px; }
 .shopping-list-card ul { margin:0; padding:0; list-style:none; }
-.shopping-item { padding:4px 0; border-top:1px solid var(--border); overflow-wrap:anywhere; }
-.shopping-item-label { display:flex; align-items:flex-start; gap:12px; min-height:44px; padding-block:8px; cursor:pointer; }
+.shopping-item { display:flex; flex-wrap:wrap; align-items:flex-start; padding:4px 0; border-top:1px solid var(--border); overflow-wrap:anywhere; }
+.shopping-item-note { display:block; font-size:14px; color:var(--text-secondary); }
+.shopping-item:has(.shopping-note-input:not([hidden])) .shopping-item-note { display:none; }
+.shopping-note-input { flex:0 0 calc(100% - 32px); margin:0 0 8px 32px; min-width:0; font-size:16px; }
+.shopping-edit-note:is(:hover,:focus-visible,[aria-expanded="true"]) { color:var(--text-green); background:var(--surface-raised); }
+.shopping-edit-note,.shopping-dismiss { display:grid; place-items:center; flex:none; min-width:44px; min-height:44px; background:transparent; color:var(--text-secondary); border:0; border-radius:8px; }
+.shopping-edit-note svg { pointer-events:none; }
+.shopping-dismiss .delete-icon { width:17px; height:17px; color:inherit; }
+.shopping-undo { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:4px 0 4px 12px; border-top:1px solid var(--border); background:var(--surface-raised); color:var(--text-secondary); font-size:14px; overflow-wrap:anywhere; }
+.shopping-undo button { min-height:44px; padding-inline:12px; background:transparent; border:0; color:var(--text-green); font-weight:700; }
+.shopping-dismiss:is(:hover,:focus-visible) { background:var(--surface-raised); color:var(--text-red); }
+.shopping-removed summary { cursor:pointer; padding-block:12px; color:var(--text-secondary); }
+.shopping-removed li { display:flex; align-items:center; justify-content:space-between; gap:8px; overflow-wrap:anywhere; }
+.shopping-item-label { flex:1; min-width:0; display:flex; align-items:flex-start; gap:12px; min-height:44px; padding-block:8px; cursor:pointer; }
 .shopping-item-label input { margin-top:2px; }
 .shopping-item-label > span { flex:1; min-width:0; }
 .shopping-item-quantity { margin-inline-start:6px; color:var(--text-secondary); font-weight:600; }
@@ -669,9 +702,12 @@ body:has(.cooking-overlay) .app-version { display:none; }
 .shopping-page:not(:has(#shopping-show-days:checked)) .shopping-item-days { display:none; }
 .shopping-item-warning,.shopping-item-sources { display:block; margin-top:4px; font-size:13px; }
 .shopping-item-warning { color:var(--text-secondary); }
-@media screen {
-  .shopping-page:not(:has(#shopping-show-recipes:checked)) .shopping-item-sources { display:none; }
-}
+.shopping-page:not(:has(#shopping-show-recipes:checked)) .shopping-item-sources { display:none; }
+.shopping-print-options { margin-bottom:12px; }
+.shopping-print-options summary { cursor:pointer; padding-block:8px; }
+.shopping-print-options label { display:grid; gap:4px; margin-block:8px; font-size:14px; }
+.shopping-print-options textarea { width:100%; resize:vertical; }
+.shopping-printout { display:none; }
 .shopping-item-label:has(input:checked) > :is(input,span) { opacity:.65; }
 .shopping-item:has(input:checked) .shopping-item-label strong { text-decoration:line-through; }
 .shopping-warning { color:var(--text-secondary); font-size:14px; padding:12px; border:1px solid var(--border); border-radius:8px; }
@@ -684,10 +720,10 @@ body:has(.cooking-overlay) .app-version { display:none; }
 @media print {
   body { background:white; color:black; }
   .shopping-page { max-width:none; padding:0; color:black; --text-secondary:#444; --border:#ccc; }
-  .app-shell:has(.shopping-page)::before,.app-shell:has(.shopping-page) .navbar,.shopping-recipes,.shopping-actions,.shopping-unit-control,.shopping-warning,.shopping-copy-fallback,.app-version,.toast-region { display:none !important; }
+  .app-shell:has(.shopping-page)::before,.app-shell:has(.shopping-page) .navbar,.shopping-heading,.shopping-recipes,.shopping-warning,.shopping-list-card > :not(.shopping-printout),.app-version,.toast-region { display:none !important; }
   .shopping-layout { display:block; }
   .shopping-list-card { box-shadow:none; border:0; padding:0; background:white; color:black; }
-  .shopping-item { break-inside:avoid; }
+  .shopping-printout { display:block; white-space:pre-wrap; overflow-wrap:anywhere; font:11pt/1.35 sans-serif; columns:19em; column-gap:2em; }
 }
 .settings-grid { display:grid; grid-template-columns:minmax(0,1fr); align-items:start; gap:24px; }
 .dev-refresh-status { margin:12px 0 0; font-size:14px; overflow-wrap:anywhere; }
@@ -1368,7 +1404,7 @@ body:has(.cooking-overlay) .help-dialog button:focus-visible { outline:none; }
   .cookbook-share-dialog .cookbook-share-qr img { width:128px; }
 }
 
-.plan-calendar-dialog,.install-dialog,.recipe-share-dialog,.cookbook-share-dialog,.confirm-dialog {
+#plan-recipe-dialog,.plan-calendar-dialog,.install-dialog,.recipe-share-dialog,.cookbook-share-dialog,.confirm-dialog {
   width:min(440px,calc(100% - 32px));
   max-height:calc(100dvh - 32px);
   margin:auto;
@@ -1379,7 +1415,7 @@ body:has(.cooking-overlay) .help-dialog button:focus-visible { outline:none; }
   color:var(--text-primary);
   box-shadow:var(--shadow-lg);
 }
-.plan-calendar-dialog::backdrop,.install-dialog::backdrop,.recipe-share-dialog::backdrop,.cookbook-share-dialog::backdrop,.confirm-dialog::backdrop { background:rgba(28,25,23,.64); }
+#plan-recipe-dialog::backdrop,.plan-calendar-dialog::backdrop,.install-dialog::backdrop,.recipe-share-dialog::backdrop,.cookbook-share-dialog::backdrop,.confirm-dialog::backdrop { background:rgba(28,25,23,.64); }
 .cookbook-share-dialog { width:min(580px,calc(100% - 32px)); }
 .cookbook-share-header { display:flex; justify-content:space-between; align-items:center; gap:12px; margin-bottom:12px; }
 .cookbook-share-header h2 { margin:0; }

@@ -542,7 +542,9 @@ const App = (() => {
     }
     else if(hash.startsWith("/recipe/")) {
       const parts=hash.split("/");
-      const id=decodeURIComponent(parts[2]);
+      const [encodedId,query]=parts[2].split("?");
+      const id=decodeURIComponent(encodedId);
+      const plannedServings=query && RecipeUnits.servingCount(new URLSearchParams(query).get("servings"));
       const recipe=recipes.find(r=>r.id===id);
       const draft=stLuciaMode?null:submittedRecipeDrafts.get(id);
       if(parts[3]==="edit" && (recipe||draft)) {
@@ -559,7 +561,7 @@ const App = (() => {
         }
       }
       else {
-        renderDetail(id);
+        renderDetail(id,plannedServings);
         if(routeChanged&&!hasRouteIndex&&(recipe||draft)) {
           window.scrollTo(0,0);
           if(draft||history.state?.recipeEntryMode) document.getElementById("recipe-detail-title").focus({preventScroll:true});
@@ -981,7 +983,7 @@ const App = (() => {
             <label class="recipe-units-control">Servings
               <input id="recipe-target-servings" class="input recipe-servings-input" type="number" min="1" step="1" value="${servings}" aria-describedby="recipe-units-note">
             </label>
-            <button type="button" class="button button-ghost button-icon recipe-servings-reset" id="reset-recipe-servings" aria-label="Reset servings" title="Reset servings" ${RecipeUnits.servingOverride(recipe.id,settings)?"":"hidden"}>
+            <button type="button" class="button button-ghost button-icon recipe-servings-reset" id="reset-recipe-servings" aria-label="Reset servings" title="Reset servings" ${!recipe.plannedServings && RecipeUnits.servingOverride(recipe.id,settings)?"":"hidden"}>
               <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4v6h6M3.5 10A9 9 0 1 1 4 16"/></svg>
             </button>
           </div>`:""}
@@ -999,6 +1001,7 @@ const App = (() => {
     return notes.join(" ");
   }
   function bindRecipeUnits(recipe,instructions) {
+    const planned=recipe.plannedServings;
     const swap=document.getElementById("recipe-unit-swap");
     const servingInput=document.getElementById("recipe-target-servings");
     const resetServings=document.getElementById("reset-recipe-servings");
@@ -1016,7 +1019,7 @@ const App = (() => {
       if(swap) swap.textContent=unitSwapLabel(recipe);
       if(servingInput) {
         servingInput.value=servings;
-        resetServings.hidden=!RecipeUnits.servingOverride(recipe.id,settings);
+        resetServings.hidden=planned ? recipe.plannedServings===planned : !RecipeUnits.servingOverride(recipe.id,settings);
       }
       amounts.forEach(amount=>{
         const ingredient=recipe.ingredients[Number(amount.dataset.ingredientIndex)];
@@ -1039,6 +1042,11 @@ const App = (() => {
       });
     });
     function saveServings(value) {
+      if(planned) {
+        recipe.plannedServings=RecipeUnits.servingCount(value)||planned;
+        updateAmounts();
+        return;
+      }
       try { RecipeUnits.saveServingOverride(recipe.id,value); }
       catch { toast("Could not save servings."); }
       updateAmounts();
@@ -1431,10 +1439,11 @@ const App = (() => {
       } finally { sharing=false; }
     });
   }
-  function renderDetail(id) {
+  function renderDetail(id,plannedServings) {
     const saved=recipes.find(x=>x.id===id);
     const draft=stLuciaMode?null:submittedRecipeDrafts.get(id);
-    const r=draft?.recipe||saved;
+    const source=draft?.recipe||saved;
+    const r=plannedServings && source?.servings ? {...source,plannedServings} : source;
     if(!r){renderMissingRecipe();return;}
     const canModify=saved?canModifyRecipe(saved):Boolean(draft&&canAddRecipe());
     const locked=Boolean(draft);
@@ -1562,7 +1571,7 @@ const App = (() => {
     const cookButton=document.getElementById("cook-detail");
     cookButton.addEventListener("click",()=>{
       if(locked) return;
-      startCooking(id);
+      startCooking(id,r.plannedServings ? [{id,servings:r.plannedServings}] : undefined);
     });
     const stickyTop=document.querySelector(".navbar").offsetHeight+document.querySelector(".detail-header").offsetHeight;
     if("IntersectionObserver" in window) {
@@ -1821,11 +1830,17 @@ const App = (() => {
       }});
     }
     void WeekPlanner.mount(root,{
+      defaultServings:RecipeUnits.servingCount(currentPreferences().defaultServings),
+      saveDefaultServings(defaultServings) {
+        if(managedAuthorization&&!stLuciaMode) return queueAccountPreferences({defaultServings});
+        try { Inventory.saveSettings(previewPreferences(Inventory.getSettings(),{defaultServings})); }
+        catch(error) { toast("Could not save default servings. "+localSaveErrorMessage(error)); }
+      },
       collection:planningCollection(),token:managedAuthorization?.token,account:planningAccount,scrollY,
       openRecipe:hash=>openRecipe(hash,appHash("#/planning")),
       isSignedIn:token=>managedAuthorization?.token===token&&!sessionExpired(),
       recipes,favourites:favouriteRecipes,filterSelect,updateFilterSelection,artwork:recipeArtwork,
-      recipeURL:id=>appHash(`#/recipe/${encodeURIComponent(id)}`),formatTime:formatRecipeLength,toast,
+      recipeURL:(id,count)=>appHash(`#/recipe/${encodeURIComponent(id)}${count ? "?servings="+count : ""}`),formatTime:formatRecipeLength,toast,
       onDirty:check=>watchDraft(check()?check:null),accountEmail:managedAuthorization?.actor.email
     });
   }
@@ -1835,9 +1850,10 @@ const App = (() => {
   function plannerHelp(signedIn,overview) {
     return helpCard("Week planner",`<ol>
       <li>Choose <strong>New plan</strong> or open one in <strong>Your plans</strong>. New plans start today. Your recipe filters stay the same until you change them. ${signedIn?"They sync across devices.":"They stay in this tab."} Set <strong>Starts</strong> and <strong>Days</strong> for a plan of 1–90 days.</li>
+      <li>Set <strong>Servings</strong> to update your default for all plans and recipes, or leave it blank to follow recipe settings. Enter a different count on any day. Clear that field to follow the plan again. Counts stay with the day when meals move. Recipes without a serving count keep their original amounts.</li>
       <li>Pick <strong>All recipes</strong> or <strong>Favourites</strong> under <strong>Source</strong>. Narrow the choices by meat or category. <strong>Max time (min)</strong> limits cooking time per recipe and excludes advanced prep waits. Leave it blank for no limit.</li>
       <li>Under <strong>Ingredients</strong>, type a name or tag and choose <strong>Add</strong>. Tap 👍 to exclude it or 👎 to include it again. You can also type <strong>!sugar</strong> to exclude sugar.</li>
-      <li>Choose <strong>Generate plan</strong> for one recipe per day, or use <strong>Choose recipe…</strong> on an empty day. If there are too few matches, broaden the filters to avoid repeats.</li>
+      <li>Choose <strong>Generate plan</strong> for one recipe per day, or use <strong>Choose recipe…</strong> on an empty day. On mobile, type part of a recipe name to narrow the list. If there are too few matches, broaden the filters to avoid repeats.</li>
     </ol>`)
     +helpCard("Change a meal",`<p>Tap two dates to swap meals, or drag a handle, date or photo onto another day. Tap a recipe title to read it. The back arrow returns to your plan.</p>
       <p>Use × to free up a day, then pick a replacement or choose <strong>Fill empty days</strong>. Changing filters only affects empty days. <strong>Clear all</strong> removes every meal and keeps your dates and filters.</p>
@@ -1850,7 +1866,7 @@ const App = (() => {
       <p>Each filled day gets an all-day event on the <strong>coooking</strong> calendar with a recipe link, servings and ingredient amounts. Adding the plan again updates matching dates. If you move or clear a meal, remove the old event in Google Calendar.</p>`):"");
   }
   function shoppingHelp(planned,signedIn,overview) {
-    const intro=planned?`<p>This checklist combines the meals in one plan. Choose <strong>← Week planner</strong> to change meals. For different portions, open the recipe, adjust <strong>Servings</strong> if available, then return and reopen the checklist.</p>
+    const intro=planned?`<p>This checklist combines the meals in one plan. Choose <strong>← Week planner</strong> to change meals. Adjust your default servings or individual days in the week planner.</p>
       <p>Use <strong>Sort by</strong> to switch from <strong>Alphabetically</strong> to <strong>Priority by date</strong>. Each ingredient appears under the first day you need it.</p>
       <p><strong>Show days needed</strong> lists every date beside each item. Green marks days 1–3, orange marks days 4–5 and red marks day 6 onwards.</p>`:
       `<p>In <strong>Planner → Shopping list</strong>, search by recipe name or ingredient and select a result. Recipes already on your list drop out of the results. Adjust <strong>Servings</strong> where available or choose <strong>Remove</strong> to take a recipe off the list.</p>
@@ -1858,7 +1874,7 @@ const App = (() => {
       ${signedIn&&(overview||document.getElementById("import-shopping"))?"<p>When your account list is empty and this browser has a saved list, choose <strong>Copy list from this browser</strong> to bring it over.</p>":""}`;
     return helpCard(planned?"Shopping for a plan":"Using the shopping list",intro)
       +(planned&&overview?"":helpCard(overview?"Both checklists":"Check off groceries",`<p>The list combines compatible quantities. Switch between <strong>Metric</strong> and <strong>Imperial</strong>, or turn on <strong>Show relevant recipe</strong> to see which recipes need each item and how much.</p>
-        <p>Tick items as you shop. <strong>Copy list</strong> copies only unchecked items. Choose <strong>Print</strong> for a paper copy. ${signedIn?"Checks and display options sync with your account.":"Checks and display options stay in this browser."}</p>`));
+        <p>Tick items as you shop. Tap the pencil to add a note beside an ingredient. Clear the note to remove it. Tap the bin to remove an ingredient. Choose <strong>Undo</strong> to put it back immediately, or open <strong>Removed items</strong> to restore it. <strong>Copy list</strong> and <strong>Print</strong> include only unchecked items. You can add extra ingredients and notes for printing only. Each plan saves these additions ${signedIn?"to your account across devices":"in this browser"}. On the regular shopping list, they clear when you leave. ${signedIn?"Checks and display options sync with your account.":"Checks and display options stay in this browser."}</p>`));
   }
   function planningSyncHelp() {
     if(!planningAccount||sessionExpired()) return "";
@@ -2701,10 +2717,13 @@ const App = (() => {
     }
     return "privacy.html";
   }
-  function renderSettings() {
-    const settings=!stLuciaMode&&managedAuthorization
+  function currentPreferences() {
+    return !stLuciaMode&&managedAuthorization
       ? previewPreferences(Inventory.getSettings(),mergePreferenceChanges(sendingAccountPreferences,pendingAccountPreferences))
       : Inventory.getSettings();
+  }
+  function renderSettings() {
+    const settings=currentPreferences();
     const permanentIngredients=Forms.permanentIngredients(settings);
     const background=backgroundAppearance(settings);
     app.innerHTML=shell(`<main class="main settings-page">

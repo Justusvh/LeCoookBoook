@@ -21,10 +21,13 @@ const ShoppingList = (() => {
     if(saved && saved.defaultUnitSystem!==memory.defaultUnitSystem) save(memory);
   }
   function restoreChecks(saved) {
-    return {...saved,items:saved.items.map(item => ({...item,checked:true}))};
+    return {...saved,items:saved.items.map(item => ({...item,checked:!item.removed && item.checked!==false}))};
   }
   function checklistData(state) {
-    const items = state.items.filter(item => item.checked).map(({id,quantity}) => ({id,quantity}));
+    const items = state.items.filter(item => item.checked || item.removed || item.note)
+      .map(({id,quantity,removed,note,checked}) => ({
+        id,quantity,...(removed && {removed:true}),...(note && {note,checked})
+      }));
     return {items,unitSystem:state.unitSystem,defaultUnitSystem:state.defaultUnitSystem,showRecipes:state.showRecipes};
   }
 
@@ -57,7 +60,8 @@ const ShoppingList = (() => {
       state.selections = saved.selections.filter(item => item && typeof item.id === "string" && Array.isArray(item.ingredients)).map(item => snapshot(item,item.servings));
       state.generated = typeof saved.generated === "string" ? saved.generated : "";
       state.items = Array.isArray(saved.items) ? saved.items.filter(item => item && typeof item.id === "string" && typeof item.name === "string" && typeof item.quantity === "string" && Array.isArray(item.sources)).map(item => ({
-        id:item.id, name:item.name, quantity:item.quantity, checked:item.checked === true,
+        id:item.id, name:item.name, quantity:item.quantity, checked:item.checked === true, removed:item.removed === true,
+        note:typeof item.note === "string" ? item.note : "",
         warning:typeof item.warning === "string" ? item.warning : "",
         sources:item.sources.filter(source => source && typeof source.title === "string").map(source => ({title:source.title, quantity:String(source.quantity ?? ""), note:String(source.note ?? "")}))
       })) : [];
@@ -146,7 +150,7 @@ const ShoppingList = (() => {
     const items = generate(recipes,plan).map(item => {
       const previous = checks.get(item.id);
       const unchanged = previous && (previous.quantity === item.quantity || sameDisplayedAmount(previous.quantity,item.quantity,item.name));
-      return {...item,checked:previous?.checked === true && unchanged};
+      return {...item,checked:previous?.checked === true && unchanged,removed:previous?.removed === true,note:previous?.note || ""};
     });
     return {selections:plan,items,generated:signature(plan),showRecipes:state.showRecipes===true,unitSystem,defaultUnitSystem:RecipeUnits.defaultSystem()};
   }
@@ -187,14 +191,17 @@ const ShoppingList = (() => {
     save({...getState(),unitSystem,defaultUnitSystem:RecipeUnits.defaultSystem()});
   }
   function displayItems(state) {
-    const checks = new Map(state.items.map(item => [item.id,item.checked]));
+    const checks = new Map(state.items.map(item => [item.id,item]));
     const items = generate([],state.selections,shoppingSystem(state),state.days);
     if(state.sortBy === "date") {
       // Keep same-day items alphabetical and put undated items last.
       const priority = item => item.days?.[0].number ?? Infinity;
       items.sort((a,b) => priority(a) - priority(b));
     }
-    return items.map(item => ({...item,checked:checks.get(item.id) === true}));
+    return items.map(item => {
+      const saved = checks.get(item.id);
+      return {...item,checked:saved?.checked === true,removed:saved?.removed === true,note:saved?.note || ""};
+    });
   }
   function sync(recipes) {
     const state = getState();
@@ -206,9 +213,9 @@ const ShoppingList = (() => {
     return updated;
   }
   function listText(state = getState(),showDays = false) {
-    const text = displayItems(state).filter(item => !item.checked).map(item =>
-      `${item.name} — ${item.quantity}${showDays && item.days ? " · "+item.days.map(day => day.label).join(", ") : ""}`).join("\n");
-    return Forms.displayText(text);
+    return displayItems(state).filter(item => !item.checked && !item.removed).map(item =>
+      Forms.displayText(`${item.name} — ${item.quantity}`) + (item.note ? ` (${item.note})` : "") +
+      (showDays && item.days ? " · "+item.days.map(day => day.label).join(", ") : "")).join("\n");
   }
   function sourceText(item) {
     return item.sources.map(source => `${source.title}: ${source.quantity}${source.note ? ` (${source.note})` : ""}`).join(" · ");
@@ -219,16 +226,34 @@ const ShoppingList = (() => {
     return `<time datetime="${escape(day.date)}" data-timing="${timing}">${escape(label)}</time>`;
   }
   function renderItem(item,index) {
+    if(item.removed) return `<li class="shopping-undo">
+      <span role="status">${Forms.escapeDisplayText(item.name)} removed</span>
+      <button type="button" data-undo="${escape(item.id)}" data-checked="${item.checked}">Undo</button>
+    </li>`;
     return `<li class="shopping-item">
       <label class="shopping-item-label">
         <input type="checkbox" data-shopping-check="${index}" data-shopping-item-id="${escape(item.id)}" ${item.checked ? "checked" : ""}><span>
           <strong>${Forms.escapeDisplayText(item.name)}</strong> <span class="shopping-item-quantity">${Forms.escapeDisplayText(item.quantity)}</span>
+          <small class="shopping-item-note"${item.note ? "" : " hidden"}>${escape(item.note)}</small>
           <small class="shopping-item-warning"${item.warning ? "" : " hidden"}>${Forms.escapeDisplayText(item.warning)}</small>
           <small class="shopping-item-sources">${Forms.escapeDisplayText(sourceText(item))}</small>
         </span>
         ${item.days ? `<small class="shopping-item-days">${item.days.map(day => renderDay(day)).join(" ")}</small>` : ""}
       </label>
+      <button type="button" class="shopping-dismiss" data-dismiss="${escape(item.id)}" aria-label="Remove ${Forms.escapeDisplayText(item.name)} from shopping list" title="Remove from shopping list">${Forms.deleteIcon}</button>
+      <button type="button" class="shopping-edit-note" aria-label="Edit note for ${Forms.escapeDisplayText(item.name)}" title="Edit note" aria-expanded="false">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 5 4 4M4 20l5-1L21 7a2.83 2.83 0 0 0-4-4L5 15z"/></svg>
+      </button>
+      <input class="input shopping-note-input" type="text" maxlength="250" data-item-note="${escape(item.id)}" value="${escape(item.note)}" aria-label="Note for ${Forms.escapeDisplayText(item.name)}" placeholder="Add a note, e.g. small pot" hidden>
     </li>`;
+  }
+  function renderRemoved(all) {
+    const removed = all.filter(item => item.removed);
+    if(!removed.length) return "";
+    return `<details class="shopping-removed"><summary>Removed items (${removed.length})</summary>
+      <ul role="list">${removed.map(item => `<li><span>${Forms.escapeDisplayText(item.name)} — ${Forms.escapeDisplayText(item.quantity)}</span>
+        <button type="button" class="button button-ghost" data-restore="${escape(item.id)}" aria-label="Restore ${Forms.escapeDisplayText(item.name)}">Restore</button></li>`).join("")}</ul>
+    </details>`;
   }
   function renderList(items,sortBy) {
     if(sortBy !== "date") return `<ul class="shopping-items" role="list">${items.map(renderItem).join("")}</ul>`;
@@ -247,8 +272,10 @@ const ShoppingList = (() => {
     const progress = `${picked} of ${items.length} picked up`;
     return picked > 0 && picked === items.length ? `${progress}. Aisle done!` : progress;
   }
-  function renderChecklist(state,title,syncError = false,fixed = false) {
-    const items = displayItems(state);
+  function renderChecklist(state,title,syncError = false,fixed = false,undo) {
+    const all = displayItems(state);
+    const items = all.filter(item => !item.removed);
+    const rows = undo ? all.filter(item => !item.removed || item.id === undo) : items;
     const unitSystem = shoppingSystem(state);
     return `<section class="card shopping-list-card" aria-labelledby="shopping-list-heading">
           <div class="shopping-list-heading">
@@ -259,7 +286,7 @@ const ShoppingList = (() => {
           ${syncError ? `<p class="shopping-warning" role="alert">Could not update your shopping list. Check that browser storage is available.</p>` : ""}
           <div class="shopping-actions">
             <button class="button button-ghost" type="button" id="shopping-copy" ${items.some(item => !item.checked) ? "" : "disabled"}>Copy list</button>
-            <button class="button button-ghost" type="button" id="shopping-print" ${items.length ? "" : "disabled"}>Print</button>
+            <button class="button button-ghost" type="button" id="shopping-print" ${items.some(item => !item.checked) ? "" : "disabled"}>Print</button>
             <button class="button button-ghost" type="button" id="shopping-clear" ${fixed ? "hidden" : ""} ${items.length || state.selections.length ? "" : "disabled"}>Clear list</button>
             ${state.days?.some(Boolean) ? `<label class="shopping-source-control">Sort by
               <select class="input recipe-sort" id="shopping-sort">
@@ -270,12 +297,23 @@ const ShoppingList = (() => {
             <label class="shopping-source-control"><input type="checkbox" id="shopping-show-recipes">Show relevant recipe</label>
             ${fixed ? '<label class="shopping-source-control"><input type="checkbox" id="shopping-show-days">Show days needed</label>' : ""}
           </div>
-          ${renderList(items,state.sortBy)}
-          ${items.length ? "" : `<p class="shopping-empty">${state.selections.length ? "No ingredients to shop for." : "Search for a recipe to start your list."}</p>`}
+          <details class="shopping-print-options">
+            <summary>Add extra ingredients or notes to print</summary>
+            <label>Extra ingredients (one per line)
+              <textarea class="input" id="shopping-extras" rows="3" placeholder="Milk — 1 L&#10;Apples — 6"></textarea>
+            </label>
+            <label>Notes
+              <textarea class="input" id="shopping-notes" rows="2"></textarea>
+            </label>
+          </details>
+          <div class="shopping-printout"></div>
+          ${renderList(rows,state.sortBy)}
+          ${rows.length ? "" : `<p class="shopping-empty">${state.selections.length ? "No ingredients to shop for." : "Search for a recipe to start your list."}</p>`}
+          <div id="shopping-removed">${renderRemoved(all)}</div>
           <textarea class="input shopping-copy-fallback" id="shopping-copy-fallback" aria-label="Shopping list to copy" readonly hidden></textarea>
         </section>`;
   }
-  function render(recipes = []) {
+  function render(recipes = [],undo) {
     let state = getState(), syncError = false;
     try { state = sync(recipes); } catch { syncError = true; }
     const plan = currentPlan(recipes,state.selections);
@@ -302,11 +340,11 @@ const ShoppingList = (() => {
           </li>`).join("")}</ul>` : ""}
           ${plan.length?'<button type="button" class="button button-primary" id="shopping-cook" disabled>Coook selected dishes</button>':""}
         </section>
-        ${renderChecklist(state,"Your list",syncError)}
+        ${renderChecklist(state,"Your list",syncError,false,undo)}
       </div>
     </main>`;
   }
-  function bind(recipes = [],{toast = () => {},onChange = () => {},onCook} = {},checkedDishes = new Set()) {
+  function bind(recipes = [],{toast = () => {},onChange = () => {},onCook} = {},checkedDishes = new Set(),printDraft = {}) {
     const page = document.getElementById("shopping-page");
     if(!page) return;
     const search = page.querySelector("#shopping-search");
@@ -316,7 +354,7 @@ const ShoppingList = (() => {
     const available = [...new Map(recipes.map(recipe => [String(recipe.id),recipe])).values()]
       .filter(recipe => !selectedIds.has(String(recipe.id)))
       .sort((a,b) => a.title.localeCompare(b.title));
-    const {checklist,refreshProgress,update} = bindChecklist(page,{toast,onChange,redraw,read:getState,write:save});
+    const {checklist,refreshProgress,update} = bindChecklist(page,{toast,onChange,redraw,printDraft,read:getState,write:save});
 
     function updateSearch() {
       const query = search.value.trim().toLocaleLowerCase();
@@ -331,14 +369,27 @@ const ShoppingList = (() => {
     }
 
     function refreshAmounts() {
-      const items = displayItems(getState());
-      if(checklist.children.length !== items.length) checklist.innerHTML = items.map(renderItem).join("");
+      const all = displayItems(getState());
+      const items = all.filter(item => !item.removed);
+      page.querySelector("#shopping-removed").innerHTML = renderRemoved(all);
+      if(checklist.querySelector("[data-undo]") || checklist.children.length !== items.length) checklist.innerHTML = items.map(renderItem).join("");
       else items.forEach((item,index) => {
         // A serving edit can commit when the user presses a checklist row.
         // Keep its elements in place so the click can finish.
         const row = checklist.children[index];
         const check = row.querySelector("[data-shopping-check]");
         const warning = row.querySelector(".shopping-item-warning");
+        const note = row.querySelector(".shopping-item-note");
+        note.textContent = item.note;
+        note.hidden = !item.note;
+        const editor = row.querySelector("[data-item-note]");
+        editor.value = item.note;
+        editor.dataset.itemNote = item.id;
+        editor.setAttribute("aria-label",`Note for ${Forms.displayText(item.name)}`);
+        row.querySelector(".shopping-edit-note").setAttribute("aria-label",`Edit note for ${Forms.displayText(item.name)}`);
+        const dismiss = row.querySelector("[data-dismiss]");
+        dismiss.dataset.dismiss = item.id;
+        dismiss.setAttribute("aria-label",`Remove ${Forms.displayText(item.name)} from shopping list`);
         check.dataset.shoppingItemId = item.id;
         check.checked = item.checked;
         row.querySelector("strong").textContent = Forms.displayText(item.name);
@@ -370,12 +421,12 @@ const ShoppingList = (() => {
       if(selected.length) onCook(selected);
     });
     updateCookButton();
-    function redraw(focus) {
+    function redraw(focus,undo) {
       const current=chosen();
       const query = search.value;
-      page.outerHTML = render(recipes);
+      page.outerHTML = render(recipes,undo);
       document.getElementById("shopping-search").value = query;
-      bind(recipes,{toast,onChange,onCook},current);
+      bind(recipes,{toast,onChange,onCook},current,printDraft);
       if(focus) document.querySelector(focus)?.focus();
       onChange();
     }
@@ -414,18 +465,50 @@ const ShoppingList = (() => {
       if(!confirm("Clear your shopping list and selected recipes?")) return;
       const state = getState();
       update(() => save({...blank(shoppingSystem(state)),showRecipes:state.showRecipes}),() => {
+        printDraft = {};
         search.value = "";
         redraw("#shopping-search");
       });
     });
   }
-  function bindChecklist(page,{toast,onChange,redraw,read,write}) {
+  function bindChecklist(page,{toast,onChange,redraw,printDraft,savePrint,read,write}) {
     const checklist = page.querySelector(".shopping-items");
     const progress = page.querySelector(".shopping-progress");
     const copyButton = page.querySelector("#shopping-copy");
     const copyFallback = page.querySelector("#shopping-copy-fallback");
 
+    const printButton = page.querySelector("#shopping-print");
+    const printout = page.querySelector(".shopping-printout");
+    const options = page.querySelector(".shopping-print-options");
+    const extras = page.querySelector("#shopping-extras");
+    const notes = page.querySelector("#shopping-notes");
+    options.open = printDraft.open ?? Boolean(printDraft.extras || printDraft.notes);
+    extras.value = printDraft.extras ?? "";
+    notes.value = printDraft.notes ?? "";
+    options.addEventListener("toggle",() => { printDraft.open = options.open; });
+
+    // Keep browser printing and the Print button in sync, even with the options closed.
+    let remainingItems = listText(read());
+    function refreshPrint() {
+      printDraft.extras = extras.value;
+      printDraft.notes = notes.value;
+      const extraLines = extras.value.split("\n").map(line => line.trim()).filter(Boolean);
+      const lines = [remainingItems,...extraLines].filter(Boolean).join("\n");
+      printout.textContent = [lines,notes.value.trim()].filter(Boolean).join("\n\n");
+      printButton.disabled = !printout.textContent;
+    }
+    function editPrint() {
+      dismissUndo();
+      refreshPrint();
+      if(savePrint) update(savePrint);
+    }
+    extras.addEventListener("input",editPrint);
+    notes.addEventListener("input",editPrint);
+    refreshPrint();
+
     function refreshProgress(items) {
+      remainingItems = listText(read());
+      refreshPrint();
       progress.textContent = progressText(items);
       copyButton.disabled = items.every(item => item.checked);
       copyFallback.hidden = true;
@@ -437,9 +520,67 @@ const ShoppingList = (() => {
         toast("Could not save your shopping list. Check that browser storage is available.");
         return false;
       }
-      finish();
+      finish?.();
       return true;
     }
+    function dismissUndo() {
+      const undo = checklist.querySelector(".shopping-undo");
+      if(!undo) return;
+      const group = undo.parentElement;
+      undo.remove();
+      if(group !== checklist && !group.children.length) {
+        group.previousElementSibling.remove();
+        group.remove();
+      }
+    }
+    function setRemoved(id,removed,checked = false) {
+      const state = read();
+      const item = state.items.find(item => item.id === id);
+      if(!item) return;
+      item.removed = removed;
+      if(!removed) item.checked = checked;
+      update(() => write(state),() => redraw(removed ? "[data-undo]" : undefined,removed ? id : undefined));
+    }
+    checklist.addEventListener("click",event => {
+      const button = event.target.closest("[data-dismiss],[data-undo],.shopping-edit-note");
+      if(!button) return;
+      if(button.classList?.contains("shopping-edit-note")) {
+        dismissUndo();
+        const input = button.closest(".shopping-item").querySelector("[data-item-note]");
+        input.hidden = !input.hidden;
+        button.setAttribute("aria-expanded",String(!input.hidden));
+        if(!input.hidden) input.focus();
+        return;
+      }
+      if(button.dataset.undo) setRemoved(button.dataset.undo,false,button.dataset.checked === "true");
+      else setRemoved(button.dataset.dismiss,true);
+    });
+    page.querySelector("#shopping-removed").addEventListener("click",event => {
+      const button = event.target.closest("[data-restore]");
+      if(button) setRemoved(button.dataset.restore,false);
+    });
+    checklist.addEventListener("input",({target}) => {
+      if(!target.matches("[data-item-note]")) return;
+      const state = read();
+      const item = state.items.find(item => item.id === target.dataset.itemNote);
+      if(!item) return;
+      item.note = target.value.trim();
+      update(() => write(state),() => {
+        dismissUndo();
+        const note = target.closest(".shopping-item").querySelector(".shopping-item-note");
+        note.textContent = item.note;
+        note.hidden = !item.note;
+        remainingItems = listText(state);
+        refreshPrint();
+        copyFallback.hidden = true;
+      });
+    });
+    checklist.addEventListener("keydown",event => {
+      if(event.key!=="Enter" || event.isComposing || !event.target.matches("[data-item-note]")) return;
+      const button = event.target.closest(".shopping-item").querySelector(".shopping-edit-note");
+      button.click();
+      button.focus();
+    });
     checklist.addEventListener("change",event => {
       const input = event.target;
       if(!input.matches("[data-shopping-check]")) return;
@@ -449,7 +590,8 @@ const ShoppingList = (() => {
         if(item) item.checked = input.checked;
         write(state);
       },() => {
-        refreshProgress(read().items);
+        dismissUndo();
+        refreshProgress(read().items.filter(item => !item.removed));
         onChange();
       })) input.checked = !input.checked;
     });
@@ -492,7 +634,7 @@ const ShoppingList = (() => {
         toast("Select and copy the list below.");
       }
     });
-    page.querySelector("#shopping-print").addEventListener("click",() => window.print());
+    printButton.addEventListener("click",() => window.print());
     return {checklist,refreshProgress,update};
   }
 
@@ -527,22 +669,27 @@ const ShoppingList = (() => {
       if(Array.isArray(saved?.items)) saved = restoreChecks(saved);
       else saved = null;
     }
+    const printDraft = {
+      extras:typeof saved?.extras === "string" ? saved.extras : "",
+      notes:typeof saved?.notes === "string" ? saved.notes : ""
+    };
     const previous = saved?.items.filter(item => typeof item.id === "string" && typeof item.quantity === "string") ?? [];
     const selections = meals.map(({recipe}) => snapshot(recipe,RecipeUnits.recipeServings(recipe)));
     const sortBy = saved?.sortBy === "date" ? "date" : "name";
     const days = meals.map(meal => ({number:meal.dayNumber,label:meal.day,date:meal.start}));
     let state = {...generatedState([],selections,{...saved,items:previous}),days,sortBy,showDays:saved?.showDays===true};
     function write(next) {
-      const data = {...checklistData(next),sortBy:next.sortBy,showDays:next.showDays};
+      const data = {...checklistData(next),sortBy:next.sortBy,showDays:next.showDays,
+        extras:printDraft.extras,notes:printDraft.notes};
       if(current) current.save(plan.id,data);
       else localStorage.setItem(storageKey,JSON.stringify(data));
       state = next;
     }
     if(current && saved && (importing || saved.defaultUnitSystem!==state.defaultUnitSystem)) write(state);
-    function redraw(focus) {
-      page.innerHTML = renderChecklist(state,plan.name || "Plan shopping list",false,true);
+    function redraw(focus,undo) {
+      page.innerHTML = renderChecklist(state,plan.name || "Plan shopping list",false,true,undo);
       page.querySelector("#back-to-plan").onclick = backToPlan;
-      bindChecklist(page,{toast,onChange:() => {},redraw,read:() => structuredClone(state),write});
+      bindChecklist(page,{toast,onChange:() => {},redraw,printDraft,savePrint:() => write(state),read:() => structuredClone(state),write});
       if(focus) page.querySelector(focus)?.focus();
     }
     redraw();

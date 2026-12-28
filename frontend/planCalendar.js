@@ -74,7 +74,7 @@ const PlanCalendar = (() => {
   }
 
   function eventFor({recipe,start,end},planKey,recipeURL) {
-    const url = new URL(recipeURL(recipe.id),new URL(".",location.href)).href;
+    const url = new URL(recipeURL(recipe.id,recipe.plannedServings),new URL(".",location.href)).href;
     return {
       summary:Forms.displayText(recipe.title),
       description:recipeDescription(recipe,url),

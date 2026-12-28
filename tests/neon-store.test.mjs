@@ -559,9 +559,9 @@ test("plans belong to one account and collection and reject stale edits", async 
     const actor = {sub:"reader",email:"reader@example.com",role:"reader"};
     const other = {sub:"other",email:"other@example.com",role:"admin"};
     const plan = {id:"2ff1298d-d4b4-4a82-bf45-5764fc33088b",version:0,name:"Week 2",
-      start:"2027-01-11",days:["soup",null,"rice"]};
+      start:"2027-01-11",days:["soup",null,"rice"],dayServings:{2:6}};
     const save = input => store.savePlan(actor,"family",input);
-    for(const invalid of [{days:[]},{days:[5]},{days:Array(91).fill(null)},{start:"2027-02-29"},
+    for(const invalid of [{dayServings:{3:2}},{dayServings:{1:1.5}},{days:[]},{days:[5]},{days:Array(91).fill(null)},{start:"2027-02-29"},
       {name:" "}]) {
       await assert.rejects(save({...plan,...invalid}),{reason:"invalidPlan"});
     }
@@ -603,12 +603,13 @@ test("planner drafts and shopping lists are private, independently versioned and
     const read = slot => store.getPlanningState(actor,"family",slot);
     const save = (slot,state,version=0) => store.savePlanningState(actor,"family",slot,{state,version});
     const id = "2ff1298d-d4b4-4a82-bf45-5764fc33088b";
-    const draft = {id,version:0,name:"",start:"2027-01-11",days:["soup",null,"soup"]};
+    const draft = {id,version:0,name:"",start:"2027-01-11",days:["soup",null,"soup"],dayServings:{0:1}};
     const filters = {meat:[],category:["Main"],source:"all",ingredients:"!sugar",maxCookMinutes:45};
     const progress = {planId:id,shopping:true,draft};
     const settings = {unitSystem:"imperial",defaultUnitSystem:"original",showRecipes:true,
-      items:[{id:'["tomato","mass",""]',quantity:"100 g"}]};
-    const planList = {...settings,sortBy:"date",showDays:true};
+      items:[{id:'["tomato","mass",""]',quantity:"100 g"},{id:"onion",quantity:"2",removed:true},
+        {id:"yogurt",quantity:"150 g",note:"small pot",checked:false}]};
+    const planList = {...settings,sortBy:"date",showDays:true,extras:"Milk — 1 L\nBread",notes:"Bring bags"};
     const main = {...settings,selections:[{id:"soup",title:"Soup",servings:4,baseServings:2,
       ingredients:[{name:"Tomato",quantity:"50 g"}]}]};
     for(const [slot,state] of [["planner",progress],["filters",filters],["shopping",main],[id,planList]]) {
@@ -635,6 +636,9 @@ test("planner drafts and shopping lists are private, independently versioned and
     }
     await assert.rejects(save("planner",{...progress,draft:{...draft,days:[]}}),{reason:"invalidPlan"});
     for(const [slot,state] of [["planner",{...progress,draft:{...draft,id:"wrong"}}],
+      [id,{...planList,items:[{id:"onion",quantity:"2",removed:"yes"}]}],
+      [id,{...planList,items:[{id:"yogurt",quantity:"150 g",note:42,checked:false}]}],
+      [id,{...planList,extras:[]}],[id,{...planList,notes:null}],
       [id,{...planList,sortBy:"unknown"}],[id,{...planList,showDays:1}],[id,{...planList,items:[null]}],
       ["shopping",{...main,selections:[{...main.selections[0],servings:0}]}],["shopping",{...main,unitSystem:"bad"}]]) {
       await assert.rejects(save(slot,state),{reason:"invalidPlanningState"});

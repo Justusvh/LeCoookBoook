@@ -123,7 +123,7 @@ const RecipeUnits = (() => {
   }
   function recipeServings(recipe,settings=Inventory.getSettings()) {
     const original=servingCount(recipe.servings);
-    return original&&(servingOverride(recipe.id,settings)||servingCount(settings.defaultServings)||original);
+    return original&&(servingCount(recipe.plannedServings)||servingOverride(recipe.id,settings)||servingCount(settings.defaultServings)||original);
   }
   function servingScale(recipe,settings=Inventory.getSettings()) {
     const original=servingCount(recipe.servings);
