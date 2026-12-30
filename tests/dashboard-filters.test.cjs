@@ -4,7 +4,7 @@ const {join} = require("node:path");
 const {test} = require("node:test");
 const {runInNewContext} = require("node:vm");
 
-const dependencies = ["inventory.js","cookbookSettings.js","recipeUnits.js","forms.js","cookSession.js"]
+const dependencies = ["inventory.js","cookbookSettings.js","recipeUnits.js","recipeSchedule.js","forms.js","cookSession.js"]
   .map(file => readFileSync(join(__dirname,"..","frontend",file),"utf8")).join("\n");
 const appSource = readFileSync(join(__dirname,"..","frontend","app.js"),"utf8");
 const instrumented = appSource.replace("return {init,toast};",
@@ -580,6 +580,19 @@ test("recipe details collect ingredients by section and preserve row quantities"
   assert.deepEqual(original,before);
   const legacy=api.ingredientRows({...original,ingredients:[{name:"Rice",quantity:"100 g"}]},"original",1);
   assert.doesNotMatch(legacy,/recipe-ingredient-section|<h3>/);
+});
+
+test("recipe instructions and per-piece totals follow the current servings",()=>{
+  const {api}=dashboard();
+  const original=recipe("naan",{servings:14,plannedServings:4,ingredients:[],steps:[
+    {action:"Divide into 14 balls and roll to 5 mm."},
+    {action:"Cook the naan individually for 2 minutes.",duration_seconds:120}
+  ]});
+  const {html,instructions}=api.detailSteps(original);
+  assert.match(html,/into 4 balls and roll to 5 mm/);
+  assert.match(html,/4 × 2 min · 8 min total/);
+  assert.equal(instructions[1]("original",1).time,"14 × 2 min · 28 min total");
+  assert.match(original.steps[0].action,/14 balls/);
 });
 
 test("step section runs keep global numbering and repeat titles without moving steps",()=>{

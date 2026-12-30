@@ -95,7 +95,15 @@ function recipeId(value="") {
     const minutes=recipeCookMinutes(recipe);
     return Number.isSafeInteger(minutes)&&minutes>=0?minutes:Infinity;
   }
+  function timerLabel(step,count) {
+    const seconds=stepDurationSeconds(step);
+    const runs=RecipeSchedule.batches(step,count);
+    const time=formatStepDuration(seconds);
+    return time&&runs>1?`${runs} × ${time} · ${formatStepDuration(seconds*runs)} total`:time;
+  }
   function recipeTimerMinutes(recipe) {
+    const count=RecipeSchedule.baseYield(recipe);
+    const seconds=step=>stepDurationSeconds(step)*RecipeSchedule.batches(step,count);
     const steps=recipe.steps.filter(step=>step.action);
     let totalSeconds=0n;
     if(recipe.schema_version===RecipeSchedule.scheduleVersion) {
@@ -103,15 +111,17 @@ function recipeId(value="") {
       const completed=new Set();
       for(const {id,step,timing} of plan) {
         if(completed.has(id)) continue;
-        const duration=step.duration_seconds;
+        const duration=seconds(step);
         totalSeconds+=BigInt(duration);
         if(timing==="hands-off") {
           // Each side step uses part of the same countdown.
-          let remaining=duration;
+          let remaining=step.duration_seconds;
           for(const side of plan) {
             if(side.meanwhile?.step_id!==id||side.meanwhile.minimum_seconds>remaining||
                 !side.after.every(prerequisite=>completed.has(prerequisite))) continue;
-            remaining-=side.step.duration_seconds;
+            const extra=seconds(side.step)-side.step.duration_seconds;
+            if(side.meanwhile.minimum_seconds+extra>remaining) continue;
+            remaining-=seconds(side.step);
             completed.add(side.id);
           }
         }
@@ -119,7 +129,7 @@ function recipeId(value="") {
       }
     } else {
       for(const step of steps) {
-        if(step.timing!=="advance-wait") totalSeconds+=BigInt(stepDurationSeconds(step));
+        if(step.timing!=="advance-wait") totalSeconds+=BigInt(seconds(step));
       }
     }
     return Number((totalSeconds+59n)/60n);
@@ -455,6 +465,7 @@ function recipeId(value="") {
     const origin=Inventory.originName(r.origin,originNames);
     const category=CookbookSettings.categoryName(r.category);
     const prepared=preparedComponents(r.steps);
+    const basePieces=RecipeSchedule.baseYield(r);
     const cookMinutes=recipeCookMinutes(r);
     return `<p class="recipe-save-status" id="recipe-save-status" role="status" aria-live="polite" aria-atomic="true" hidden></p>
       <form class="card editor-card" id="recipe-form">
@@ -463,6 +474,7 @@ function recipeId(value="") {
           <div class="field"><label for="origin">Cuisine</label><input id="origin" class="input" value="${escapeHtml(origin)}" list="origin-list" required><datalist id="origin-list">${originNames.map(name=>`<option value="${escapeHtml(name)}"></option>`).join("")}</datalist></div>
           <div class="field"><label for="category">Category</label><select id="category" class="input">${CookbookSettings.categories().map(name=>`<option value="${escapeHtml(name)}" ${name===category?"selected":""}>${escapeDisplayText(name)}</option>`).join("")}</select></div>
           <div class="field"><label for="meat-type">Meat type</label><select id="meat-type" class="input">${CookbookSettings.meatTypes.map(v=>`<option ${v===r.meat_type?"selected":""}>${v}</option>`).join("")}</select></div>
+          <div class="field"><label for="yield-count">Makes (pieces, optional)</label><input id="yield-count" class="input" type="number" min="1" max="1000000" step="1" value="${basePieces??""}" placeholder="e.g. 12"><span class="section-help">Total for the stated servings. Write “Shape {count} meatballs” to scale the number.</span></div>
           <div class="field"><label for="servings">Servings</label><input id="servings" type="number" required min="1" max="${Number.MAX_SAFE_INTEGER}" step="1" class="input" value="${escapeHtml(r.servings??"")}" placeholder="e.g. 4"></div>
           <div class="field recipe-time-field">
             <label for="cook-time">Recipe time (minutes)</label>
@@ -495,7 +507,7 @@ function recipeId(value="") {
         <details class="section-builder step-builder" id="steps-editor" open>
           <summary class="step-builder-summary"><h2>Coooking steps</h2></summary>
           <p class="section-help">Keep the steps usable in order. Separate setup, a hands-off timer and its check. On a later independent task, choose that timer under Meanwhile and review the prerequisites.</p>
-          <div id="step-builder">${r.steps.map((step,index)=>stepRow(step,r.ingredients,!recipe,stepPreparedInputs(step,prepared,index))).join("")}</div>
+          <div id="step-builder">${r.steps.map((step,index)=>stepRow({...step,action:RecipeSchedule.instruction(step,r,basePieces?"{count}":null)},r.ingredients,!recipe,stepPreparedInputs(step,prepared,index))).join("")}</div>
           <p class="sr-only" id="step-reorder-status" role="status"></p>
           <button type="button" class="button button-ghost" data-add-step>＋ Add step</button>
         </details>
@@ -661,6 +673,7 @@ function recipeId(value="") {
           <label class="field"><span>Timer minutes</span><input class="input step-duration-minutes" type="number" min="0" max="${maxStepMinutes}" step="1" value="${Math.floor(seconds/60)}"${advanceWait?" disabled":""}></label>
           <label class="field"><span>Timer seconds</span><input class="input step-duration-seconds" type="number" min="0" max="59" step="1" value="${seconds%60}"${advanceWait?" disabled":""}></label>
         </div>
+        <label class="field"><span>Pieces per timer (optional)</span><input class="input step-batch-size" type="number" min="0" max="1000000" step="1" value="${escapeHtml(s.batch_size??"")}" placeholder="Auto"><span class="section-help">Enter 1 for each piece, the pan capacity for batches, or 0 for one timer for everything.</span></label>
         <label class="field"><span>Can start after</span><select class="input step-after-mode">
           <option value="">Previous step is complete</option>
           <option value="select"${Array.isArray(s.after)?" selected":""}>Choose prerequisites</option>
@@ -856,7 +869,6 @@ function recipeId(value="") {
         ? "" : "Enter a recipe time in whole minutes greater than zero.");
       const timingFields=stepDrafts.map(({row})=>row.querySelector(".step-timing-kind"));
       for(const field of timingFields) field.setCustomValidity("");
-      if(!usesSchedule) return;
       try { RecipeSchedule.validate(draft); }
       catch(error) {
         const field=timingFields[error.stepIndex]||cookTime;
@@ -921,6 +933,9 @@ function recipeId(value="") {
         const action=normalizeTemperatures(actionInput.value.trim());
         const name=sectionName(row.querySelector(".step-prepares").value);
         const step={...source,action,ingredient_ids:ids};
+        const batch=row.querySelector(".step-batch-size")?.value;
+        if(batch&&row.querySelector(".step-timing-kind").value!=="advance-wait") step.batch_size=Number(batch);
+        else delete step.batch_size;
         actionInput.setCustomValidity(name&&!action?"Write instructions for this prepared component.":"");
         if(name) {
           row.dataset.preparedId||=source?.produces?.id||newPreparedId();
@@ -945,7 +960,7 @@ function recipeId(value="") {
       });
       const prepared=preparedComponents(stepDrafts.map(({step})=>step));
       const usesSchedule=savedSchedule||stepDrafts.some(({schedule})=>Object.keys(schedule).length);
-      const usesSeconds=usesSchedule||savedSeconds||stepDrafts.some(({step,changed})=>changed||hasExactStepDuration(step));
+      const usesSeconds=usesSchedule||savedSeconds||stepDrafts.some(({step,changed})=>changed||step.batch_size||hasExactStepDuration(step));
       const steps=stepDrafts.map(({stepId,step,button,duration,schedule},index)=>{
         const inputs=stepPreparedInputs(step,prepared,index);
         button.textContent=displayText(stepIngredientSummary(ingredients,step.ingredient_ids,inputs));
@@ -981,6 +996,9 @@ function recipeId(value="") {
         ingredients,
         steps
       });
+      const pieces=form.querySelector("#yield-count")?.value;
+      if(pieces) draft.yield_count=Number(pieces);
+      else if(recipe?.yield_count!=null) draft.yield_count=null;
       if(usesSchedule) draft.schema_version=RecipeSchedule.scheduleVersion;
       else if(usesSeconds&&draft.schema_version<4) draft.schema_version=4;
       if(usesSchedule||!timing.advance_prep) delete draft.cook_time_excludes_advance_wait;
@@ -1219,5 +1237,5 @@ function recipeId(value="") {
     });
     return hasUnsavedChanges;
   }
-  return {helpIcon,deleteIcon,renderEditor,renderEditorActions,bindEditor,bindSaveFeedback,bindRowReordering,openSelector,escapeHtml,displayText,escapeDisplayText,recipeId,ingredientId,ingredientName,ingredientTerms,recipeIngredientNames,recipeSearchTerms,recipeSearch,permanentIngredients,stepIngredients,preparedComponents,stepPreparedInputs,stepOutput,stepStageLabel,stepDurationSeconds,formatStepDuration,recipeCookMinutes,recipeFilterMinutes,stepInstruction,normalizeTemperatures,hasTemperatures,highlightRecipeText,highlightIngredients,mentionedIngredients,sectionName,sectionGroups};
+  return {helpIcon,deleteIcon,renderEditor,renderEditorActions,bindEditor,bindSaveFeedback,bindRowReordering,openSelector,escapeHtml,displayText,escapeDisplayText,recipeId,ingredientId,ingredientName,ingredientTerms,recipeIngredientNames,recipeSearchTerms,recipeSearch,permanentIngredients,stepIngredients,preparedComponents,stepPreparedInputs,stepOutput,stepStageLabel,stepDurationSeconds,formatStepDuration,timerLabel,recipeCookMinutes,recipeFilterMinutes,stepInstruction,normalizeTemperatures,hasTemperatures,highlightRecipeText,highlightIngredients,mentionedIngredients,sectionName,sectionGroups};
 })();

@@ -435,12 +435,17 @@ test("Neon saves, edits and publishes a recipe's Meanwhile schedule and advance 
 
     const changed = structuredClone(created);
     changed.cook_time = 22;
+    changed.yield_count = 8;
+    changed.steps[3].batch_size = 4;
     changed.steps[3].meanwhile.minimum_seconds = 300;
     const {recipe:updated} = await store.updateRecipe(admin, recipe.id, changed);
     const {revision} = await store.manifest();
     const {recipes:[published]} = await store.batch({revision, ids:[recipe.id]});
     assert.deepEqual(published.steps, changed.steps);
     assert.equal(published.cook_time, 22);
+    assert.equal(published.yield_count, 8);
+    await assert.rejects(() => store.updateRecipe(admin, recipe.id, {...updated, yield_count:null}),
+      {status:400, reason:"invalidRecipe", message:/piece count/});
     assert.equal(published.advance_prep_note, recipe.advance_prep_note);
 
     const blocked = structuredClone(updated);

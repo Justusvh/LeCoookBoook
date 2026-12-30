@@ -72,6 +72,7 @@ function stepRow(step) {
   const duration=step.duration_seconds??inferredSeconds;
   const fields={
     ".step-action":node(step.action),
+    ".step-batch-size":node(step.batch_size),
     ".step-duration-minutes":node(Math.floor(duration/60)),
     ".step-duration-seconds":node(duration%60),
     ".step-timing":node(),
@@ -141,7 +142,7 @@ function editor(recipe,options={}) {
   const storage=new Map();
   const fields=Object.fromEntries([
     ["title",recipe.title],["category",recipe.category||"Uncategorized"],["origin",recipe.origin],
-    ["cook-time",recipe.cook_time],["servings",recipe.servings],
+    ["cook-time",recipe.cook_time],["servings",recipe.servings],["yield-count",recipe.yield_count],
     ["recalculate-cook-time",""],["cook-time-status",""],
     ["meat-type",recipe.meat_type],["pot-count",recipe.pot_count],["emoji",recipe.imageEmoji],
     ["advance-prep",""],["advance-prep-note",recipe.advance_prep_note],["recipe-section-titles",""],
@@ -886,6 +887,20 @@ test("the recipe creator requires an explicit recipe time independent of timers"
   assert.equal(saved[0].schema_version,5);
   assert.deepEqual(saved[0].steps,[{id:"step-1",action:"Whisk",ingredient_ids:[],duration_seconds:480}]);
   assert.equal(Object.hasOwn(saved[0],"cook_time_excludes_advance_wait"),false);
+});
+
+test("piece yield and pan capacity round up an incomplete batch without lengthening the timer",async()=>{
+  const original=recipe({schema_version:5,yield_count:10,steps:[
+    {id:"fry",action:"Fry {count} patties.",ingredient_ids:[],duration_seconds:120,batch_size:4}
+  ]});
+  const {api,fields,form,saved}=editor(original);
+  assert.match(api.renderEditor(original),/Pieces per timer/);
+  await fields["recalculate-cook-time"].fire("click");
+  assert.equal(fields["cook-time"].value,"6");
+  await form.fire("submit");
+  assert.equal(saved[0].yield_count,10);
+  assert.equal(saved[0].steps[0].batch_size,4);
+  assert.equal(saved[0].steps[0].duration_seconds,120);
 });
 
 test("Recalculate reads current legacy and edited timers and rounds the total once",async()=>{

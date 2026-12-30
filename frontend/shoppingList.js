@@ -103,21 +103,14 @@ const ShoppingList = (() => {
     return RecipeUnits.ingredientAmount(quantity,name,info.unit);
   }
   function generate(recipes,selections,unitSystem = "metric",days = []) {
-    return aggregate(currentPlan(recipes,selections),unitSystem,days,false);
-  }
-  function cookingIngredients(dishes) {
-    // Use the original rows so each checkbox still addresses the recipe's prep item.
-    const plan=dishes.map(({recipe,servings})=>({...recipe,baseServings:recipe.servings,servings}));
-    return aggregate(plan,defaultShoppingSystem(),[],true);
-  }
-  function aggregate(plan,unitSystem,days,cooking) {
+    const plan=currentPlan(recipes,selections);
     const groups = new Map();
     for(const [index,recipe] of plan.entries()) {
       const scale = recipe.baseServings ? recipe.servings / recipe.baseServings : 1;
       for(const [ingredientIndex,ingredient] of recipe.ingredients.entries()) {
         if(!ingredient?.name) continue;
         const info = Inventory.ingredientInfo(ingredient.name);
-        if(!cooking && plainWaterId.test(info.id)) continue;
+        if(plainWaterId.test(info.id)) continue;
         const parsed = measure(ingredient.quantity,ingredient.name);
         const quantity = String(RecipeUnits.formatShoppingQuantity(ingredient.quantity,unitSystem,scale,ingredient) ?? "").trim();
         const originalQuantity = String(RecipeUnits.formatShoppingQuantity(ingredient.quantity,"original",scale) ?? "").trim();
@@ -133,7 +126,7 @@ const ShoppingList = (() => {
           group.amount += parsed.amount * scale;
           group.sourceUnits.push(parsed.unit);
         }
-        group.sources.push({title:recipe.title,quantity:quantity || "As needed",note,...(cooking?{dishIndex:index,ingredientIndex}:{})});
+        group.sources.push({title:recipe.title,quantity:quantity || "As needed",note});
         if(note) group.warning = "Check recipe amounts";
       }
     }
@@ -694,5 +687,5 @@ const ShoppingList = (() => {
     }
     redraw();
   }
-  return {render,bind,showPlanList,removePlanList,setAccount,loadAccount,setGuestCollection,setGuestRecipes,setRecipe,hasRecipe,setUnitSystem,resetUnitsToDefault,getState,generate,cookingIngredients,listText};
+  return {render,bind,showPlanList,removePlanList,setAccount,loadAccount,setGuestCollection,setGuestRecipes,setRecipe,hasRecipe,setUnitSystem,resetUnitsToDefault,getState,generate,listText};
 })();

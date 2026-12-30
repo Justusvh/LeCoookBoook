@@ -963,9 +963,8 @@ const App = (() => {
     const spicy=r.spicy===true?`<span class="recipe-card-markers" role="img" aria-label="Spicy" title="Spicy">🌶️</span>`:"";
     return `<article class="card recipe-card" data-id="${Forms.escapeHtml(r.id)}"><div class="meat-type-stripe" style="background:${Forms.escapeHtml(stripeColor)}"></div><div class="card-image">${recipeArtwork(r,"card-placeholder",{lazy:true})}${badge}${favouriteButton(r,selected,{card:true})}</div><div class="card-body"><div class="card-title-row"><h3>${Forms.escapeDisplayText(r.title)}</h3>${rating?`<span class="rating" title="${recipeRatingSource(r)}">${rating}</span>`:""}</div><div class="card-meta">${length?`<span class="time-mention">${length}</span>`:""}<span class="card-diets">${Forms.escapeHtml(r.meat_type)}</span>${experimental}${spicy}</div></div></article>`;
   }
-  function detailStep(step,index,instruction,componentNotes) {
+  function detailStep(index,instruction,componentNotes,time) {
     const number=index+1;
-    const time=Forms.formatStepDuration(Forms.stepDurationSeconds(step));
     const duration=time?` <span class="recipe-step-duration">${time}</span>`:"";
     return `<div class="step-item" id="recipe-step-${number}"><div class="step-number">${number}</div><div><strong class="recipe-step-instruction cook-step-instruction">${instruction}</strong>${duration}${componentNotes}</div></div>`;
   }
@@ -997,6 +996,7 @@ const App = (() => {
     }).join("");
   }
   function detailSteps(recipe,system) {
+    const initialScale=RecipeUnits.servingScale(recipe);
     const ingredients=Array.isArray(recipe.ingredients)?recipe.ingredients:[];
     const permanent=Forms.permanentIngredients();
     const ingredientSteps=new Map();
@@ -1035,9 +1035,14 @@ const App = (() => {
           ...prepared.map(({name,stepNumber})=>`Uses <strong>${Forms.escapeDisplayText(name)}</strong> from step ${stepNumber}`),
           ...(output?[`Makes <strong>${Forms.escapeDisplayText(output.name)}</strong>`]:[])
         ].map(note=>`<p class="step-component-note">${note}</p>`).join("");
-        const instruction=units=>Forms.highlightIngredients(action,mentions,permanent,units);
+        const instruction=(units,scale)=>{
+          const count=RecipeSchedule.scaledYield(recipe,scale);
+          const scaled=RecipeSchedule.instruction({...item,action},recipe,count);
+          return {html:Forms.highlightIngredients(scaled,mentions,permanent,units),time:Forms.timerLabel(item,count)};
+        };
         instructions.push(instruction);
-        return detailStep(item,index,instruction(system),componentNotes);
+        const initial=instruction(system,initialScale);
+        return detailStep(index,initial.html,componentNotes,initial.time);
       }).join("");
       return hasSections?`<section class="recipe-step-section"><h3>${Forms.escapeDisplayText(group.title||"Other steps")}</h3>${rows}</section>`:rows;
     }).join("");
@@ -1070,6 +1075,7 @@ const App = (() => {
               <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4v6h6M3.5 10A9 9 0 1 1 4 16"/></svg>
             </button>
           </div>`:""}
+          ${RecipeSchedule.baseYield(recipe)?`<strong id="recipe-pieces">Makes ${RecipeSchedule.scaledYield(recipe,scale)} pieces</strong>`:""}
           ${alternate?`<button type="button" class="button button-ghost recipe-unit-swap" id="recipe-unit-swap" aria-describedby="recipe-units-note">${unitSwapLabel(recipe)}</button>`:""}
         </div>
       </div>
@@ -1108,6 +1114,14 @@ const App = (() => {
         const ingredient=recipe.ingredients[Number(amount.dataset.ingredientIndex)];
         amount.textContent=Forms.displayText(RecipeUnits.formatRecipeQuantity(ingredient.quantity,system,scale,ingredient));
       });
+      document.querySelectorAll(".recipe-step-instruction").forEach((step,index)=>{
+        const {html,time}=instructions[index](system,scale);
+        step.innerHTML=html;
+        const duration=step.parentElement?.querySelector(".recipe-step-duration");
+        if(duration) duration.textContent=time;
+      });
+      const pieces=document.getElementById("recipe-pieces");
+      if(pieces) pieces.textContent=`Makes ${RecipeSchedule.scaledYield(recipe,scale)} pieces`;
       syncShoppingButton(shoppingButton,ShoppingList.hasRecipe(recipe,servings));
     }
     swap?.addEventListener("click",()=>{
@@ -1119,9 +1133,6 @@ const App = (() => {
       ingredientList.querySelectorAll("[data-prep-index]").forEach(note=>{
         const ingredient=recipe.ingredients[Number(note.dataset.prepIndex)];
         note.innerHTML=Forms.highlightRecipeText(ingredient.prep,system);
-      });
-      document.querySelectorAll(".recipe-step-instruction").forEach((step,index)=>{
-        step.innerHTML=instructions[index](system);
       });
     });
     function saveServings(value) {
@@ -1476,8 +1487,10 @@ const App = (() => {
       for(const {item,index} of items) {
         const linked=Forms.stepIngredients(item,ingredients);
         const prepared=Forms.stepPreparedInputs(item,components,index);
-        const instruction=Forms.stepInstruction(item,[...linked,...prepared],{expandShortActions:true});
-        const time=Forms.formatStepDuration(Forms.stepDurationSeconds(item));
+        const count=RecipeSchedule.baseYield(recipe);
+        const action=RecipeSchedule.instruction(item,recipe,count);
+        const instruction=Forms.stepInstruction({...item,action},[...linked,...prepared],{expandShortActions:true});
+        const time=Forms.timerLabel(item,count);
         lines.push(`${index+1}. ${instruction}${time?` (${time})`:""}`);
       }
     }
@@ -1654,7 +1667,11 @@ const App = (() => {
     const cookButton=document.getElementById("cook-detail");
     cookButton.addEventListener("click",()=>{
       if(locked) return;
-      startCooking(id,r.plannedServings ? [{id,servings:r.plannedServings}] : undefined);
+      // Carry the visible selection through navigation, including planner portions.
+      const servings=RecipeUnits.recipeServings(r);
+      const previous=pendingCooking();
+      const resume=previous?.anchor===id&&previous.dishes[0]?.servings===servings;
+      startCooking(id,resume?undefined:[{id,servings}]);
     });
     const stickyTop=document.querySelector(".navbar").offsetHeight+document.querySelector(".detail-header").offsetHeight;
     if("IntersectionObserver" in window) {
@@ -1998,8 +2015,10 @@ const App = (() => {
     return helpCard("Coooking mode",`<p>If prep appears, check off any tasks and choose <strong>Next</strong>. ${steps?"Use the orange button to complete each step and finish the recipe.":""} On the last page, choose <strong>I cooked this</strong> to update the count on the recipe page. A tick confirms it was saved in this browser. You’ll also see the same rating options as on the recipe page.</p>
       ${steps?"<p>Tap <strong>Steps</strong> at the top to read ahead. Expand any step to see the instructions and ingredients. Close the list to return to your place.</p>":""}
       <p>Press → or ↓ to advance or confirm. Press ← or ↑ to go back or cancel a confirmation. ${awake?"<strong>Screen awake</strong> keeps the screen on when supported.":""}</p>`)
-    +helpCard("Coook together",`<p>Use <strong>+ Add dish</strong> to find another recipe. On a small screen, open <strong>•••</strong> for more options. You can also tick recipes on your shopping list and choose <strong>Coook selected dishes</strong>. Each extra dish starts with the first dish’s serving count, and ingredient amounts scale to match.</p>
-      <p>Open <strong>Ingredients</strong> to see totals and prepare each dish’s share. Change servings here for this meal only. Select a dish tab to follow its steps.</p>
+    +helpCard("Coook together",`<p>Use <strong>+ Add dish</strong> during prep to find another recipe. Later, open <strong>Ingredients</strong> or the <strong>•••</strong> menu on a small screen to add another dish. You can also tick recipes on your shopping list and choose <strong>Coook selected dishes</strong>. Each extra dish starts with the first dish’s serving count, and ingredient amounts scale to match.</p>
+      <p>Open <strong>Ingredients</strong> to prepare all the recipes on one checklist. Changing the first dish’s servings updates matching dishes. Edit another dish to override it, or use <strong>Match</strong> to link it again.</p>
+      <p><strong>Finish together</strong> estimates a start and finish for each dish after prep. Untimed steps get five minutes, or two minutes for Finish. Complete a step to open the next task across the meal. <strong>Back</strong> retraces the steps you visited, including dish switches. Use <strong>Next</strong> to return to the live task. Choose <strong>Start wait &amp; continue</strong> to keep the timer running and open the next task when it’s time. The guide can start prep during a wait and bring you back when the timer ends. Check the dish and choose <strong>Checked · Resume</strong> to pick up the interrupted step. Other timers keep running. Overlapping time counts once in the meal estimate.</p>
+      <p>For recipes that make individual pieces, you can set <strong>Pieces</strong> under Ingredients. This scales the amounts for this meal. Tap <strong>Next batch</strong> when a batch is done and start the timer again when ready.</p>
       <p>Reloading restores this meal in the same tab. If you navigate away, choose <strong>Resume coooking</strong>. Keep coooking mode open to hear alarms. The exit arrow ends the meal.</p>`)
     +(timers?helpCard("Timers",`<p>Tap the centre of the timer or press <strong>Space</strong> to start or pause. Drag the dot in 30-second steps. One turn equals the recipe time. Drag clockwise past the top to add extra time. On desktop, the buttons also adjust by one minute or ten seconds. Use <strong>Undo</strong> within 10 seconds to reverse the last adjustment. Timers keep running while you look ahead. Go back to a completed step to use its timer again.</p>
       <p>Your browser may ask once about notifications when you start your first timer. Change your choice in <strong>Settings → Timer notifications</strong>. Leave coooking mode open when switching apps. If your phone locks or the browser suspends the page, alerts may arrive late or only when you return.</p>

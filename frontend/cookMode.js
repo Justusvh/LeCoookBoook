@@ -185,13 +185,17 @@ const CookMode = (() => {
     }
     const candidates=state.plan.filter(({meanwhile,index})=>
       meanwhile?.step_id===wait.id&&CookSession.ready(state,index+1));
-    const side=candidates.find(({meanwhile})=>remaining>=meanwhile.minimum_seconds);
+    const minimum=entry=>{
+      const extra=(CookSession.batch(state,entry.index+1).left-1)*stepDuration(entry.index+1);
+      return entry.meanwhile.minimum_seconds+extra;
+    };
+    const side=candidates.find(entry=>remaining>=minimum(entry));
     const entry=side||candidates[0];
-    return entry?{index:entry.index+1,minimum:entry.meanwhile.minimum_seconds,fits:Boolean(side)}:null;
+    return entry?{index:entry.index+1,minimum:minimum(entry),fits:Boolean(side)}:null;
   }
   function stepLabel(index) {
     if(index===remainingPrep) return "Finish ingredient prep";
-    const action=Forms.displayText(state.steps[index-1].action).trim().replace(/\s+/g," ");
+    const action=Forms.displayText(CookSession.action(state,index)).trim().replace(/\s+/g," ");
     return `Step ${index}${action?` · ${action}`:""}`;
   }
   function timerZone(prefix="") {
@@ -217,9 +221,10 @@ const CookMode = (() => {
         <button type="button" class="button button-ghost timer-alarm-stop" id="timer-alarm-stop" hidden>Stop alarm</button>`:""}
     </section>`;
   }
-  function viewingStep() { return !meal.overview&&!state.finished; }
+  function viewingStep() { return !meal.overview&&meal.cursor===null&&!state.finished; }
   function returnLabel() {
     if(meal.overview) return "Back to ingredients";
+    if(meal.cursor!==null) return "Back to review";
     if(state.finished) return "Back to result";
     return state.index>0?`Back to step ${state.index}`:"Back to prep";
   }
@@ -239,7 +244,7 @@ const CookMode = (() => {
       const name=meal.dishes.length>1?Forms.escapeDisplayText(dish.recipe.title)+" · ":"";
       return `<button type="button" class="meal-timer" id="meal-timer-${id}" aria-haspopup="dialog" hidden>
         <svg aria-hidden="true" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="14" r="8"/><path d="M10 2h4M12 6V2m6 6 2-2m-8 8 3-4"/></svg>
-        <span class="cook-timer-name">${name}Step ${index} · ${Forms.escapeDisplayText(dish.steps[index-1].action)}</span>
+        <span class="cook-timer-name">${name}Step ${index} · ${Forms.escapeDisplayText(CookSession.action(dish,index))}</span>
         <span class="cook-timer-value" id="meal-time-${id}"></span><span aria-hidden="true">⌃</span>
       </button>`;
     })).join("");
@@ -259,7 +264,30 @@ const CookMode = (() => {
       </div>`):""}
     <p class="sr-only" id="cook-timer-announcement" role="status"></p>`;
   }
+  function moreBatches(dish,index) {
+    return index>0&&!dish.completed.has(index)&&CookSession.batch(dish,index).left>1;
+  }
+  function nextBatch(dish,index) {
+    const advance=()=>{
+      dish.batchesDone.set(index,CookSession.batch(dish,index).done+1);
+      dish.timers.delete(index);
+      redraw();
+    };
+    const timer=dish.timers.get(index);
+    if(timer?.startedAt!=null&&secondsLeft(timer)>0) {
+      confirmTimerStop("End this batch early?","This stops the current countdown. Start the next one when ready.","Next batch",advance);
+    } else advance();
+  }
   function nextLabel() {
+    if(meal.cursor!==null) return meal.cursor===meal.trail.length-2?"Resume meal →":"Next →";
+    if(moreBatches(state,state.index)) return "Next batch →";
+    const resume=interruptedDish();
+    if(resume&&state.timers.get(state.index)?.finished) {
+      const queued=pendingWait(resume);
+      if(queued) return "Checked · Check "+Forms.displayText(queued.dish.recipe.title)+" →";
+      return "Checked · Resume "+Forms.displayText(resume.recipe.title)+(resume.index>0?" · Step "+resume.index:" · Prep")+" →";
+    }
+    if(meal.dishes.length>1&&CookSession.isWait(state,state.index)&&state.timers.get(state.index)?.finished) return "Check and complete";
     if(!state.plan) return state.index===state.steps.length?"Finish recipe":state.index?"Complete step":"Next →";
     if(reviewNext()) return "Next →";
     if(!state.steps.length||state.completed.size===state.steps.length) return "Finish recipe";
@@ -273,11 +301,11 @@ const CookMode = (() => {
   function dishName() {
     return meal.dishes.length>1?`<p class="meal-dish-name">${Forms.escapeDisplayText(state.recipe.title)}</p>`:"";
   }
-  function prepChecklist() {
+  function prepChecklist(index) {
     const ingredients=Array.isArray(state.recipe.ingredients)?state.recipe.ingredients:[];
     const system=RecipeUnits.recipeSystem(state.recipe);
     const scale=CookSession.scale(state);
-    const deferred=state.index===remainingPrep;
+    const deferred=index===remainingPrep&&Boolean(state.deferred);
     const groups=Forms.sectionGroups(ingredients);
     const hasSections=groups.some(group=>group.title&&group.items.some(({item})=>ingredientPrepNote(item)));
     const rows=groups.map(group=>{
@@ -286,7 +314,7 @@ const CookMode = (() => {
         if(!prep||deferred&&!state.deferred.includes(index)) return "";
         const quantity=RecipeUnits.formatRecipeQuantity(ingredient.quantity,system,scale,ingredient);
         return `<li><label class="prep-ingredient">
-          <input type="checkbox" data-prep-item="${index}" ${state.prepared.has(index)?"checked":""}>
+          <input type="checkbox" data-prep-item="${index}" ${state.prepared.has(index)?"checked":""}${meal.cursor!==null?" disabled":""}>
           <span><strong>${Forms.escapeDisplayText(ingredient.name)}</strong>${quantity?` <span class="prep-quantity">${Forms.escapeDisplayText(quantity)}</span>`:""}<span class="prep-note">${Forms.highlightRecipeText(prep,system)}</span></span>
         </label></li>`;
       }).join("");
@@ -296,7 +324,7 @@ const CookMode = (() => {
     }).join("");
     const note=typeof state.recipe.advance_prep_note==="string"?state.recipe.advance_prep_note.trim():"";
     const advance=state.recipe.advance_prep===true?`<div class="advance-prep-notice" role="note"><strong><span aria-hidden="true">◷</span> Advanced prep</strong><p>${Forms.highlightRecipeText(note||"Check the advanced prep steps before starting.",system)}</p></div>`:"";
-    const early=!state.resumeIndex&&state.early;
+    const early=meal.cursor===null&&!state.resumeIndex&&state.early;
     const names=indices=>indices.map(index=>Forms.escapeDisplayText(ingredients[index].name)).join(", ");
     const offer=early?`<aside class="cook-early">
       <strong>Start before finishing prep?</strong>
@@ -326,7 +354,7 @@ const CookMode = (() => {
   }
   function stepText(index,ingredients,output,expandShortActions=false) {
     const system=RecipeUnits.recipeSystem(state.recipe);
-    const title=Forms.stepInstruction(state.steps[index-1],ingredients,{expandShortActions});
+    const title=Forms.stepInstruction({...state.steps[index-1],action:CookSession.action(state,index)},ingredients,{expandShortActions});
     const recipeIngredients=Array.isArray(state.recipe.ingredients)?state.recipe.ingredients:[];
     const mentions=[...recipeIngredients,...ingredients.filter(({ingredient})=>!ingredient),...(output?[output]:[])];
     return Forms.highlightIngredients(title,mentions,Forms.permanentIngredients(),system);
@@ -334,11 +362,15 @@ const CookMode = (() => {
   function instruction(index,step,ingredients,output) {
     const section=Forms.sectionName(step.section);
     const makes=output?`<p class="step-component-note">Makes <strong>${Forms.escapeDisplayText(output.name)}</strong></p>`:"";
+    const {total,done,quantity}=CookSession.batch(state,index);
+    const batch=total>1?`<div class="cook-batch"><strong>Batch ${done+1} of ${total} · ${quantity} ${quantity===1?"piece":"pieces"}</strong>
+      <span>${Forms.timerLabel(step,CookSession.count(state))}</span>
+      ${meal.cursor===null&&moreBatches(state,index)?'<button type="button" class="button button-ghost" id="cook-all-batches">All batches done</button>':""}</div>`:"";
     let note="";
     if(state.plan?.[index-1]?.timing==="advance-wait") note="Continue when this advance wait is complete.";
     const meanwhile=state.overlap?.side===index&&!state.completed.has(state.overlap.wait);
     const stage=meanwhile?"Meanwhile":Forms.stepStageLabel(step.stage);
-    return `<section class="step-card">${dishName()}${section?`<p class="cook-section-title">${Forms.escapeDisplayText(section)}</p>`:""}${stage?`<p class="eyebrow">${Forms.escapeDisplayText(stage)}</p>`:""}<h2 class="cook-step-instruction" id="cook-step-heading" tabindex="-1">${stepText(index,ingredients,output)}</h2>${makes}${note?`<p class="cook-step-note">${note}</p>`:""}</section>`;
+    return `<section class="step-card">${dishName()}${section?`<p class="cook-section-title">${Forms.escapeDisplayText(section)}</p>`:""}${stage?`<p class="eyebrow">${Forms.escapeDisplayText(stage)}</p>`:""}<h2 class="cook-step-instruction" id="cook-step-heading" tabindex="-1">${stepText(index,ingredients,output)}</h2>${batch}${makes}${note?`<p class="cook-step-note">${note}</p>`:""}</section>`;
   }
   function openSteps() {
     const rows=state.steps.map((step,i)=>{
@@ -353,7 +385,9 @@ const CookMode = (() => {
         running?"Timer running":timer?.paused?"Timer paused":done?"Done":index===state.resumeIndex?"In progress":"";
       const duration=timer?Math.ceil(secondsLeft(timer)):stepDuration(index);
       const time=running?`<span id="step-clock-${index}">${format(duration)}</span>`:Forms.formatStepDuration(duration);
-      const info=[status,Forms.escapeDisplayText(Forms.sectionName(step.section)),time].filter(Boolean).join(" · ");
+      const {total,done:completed}=CookSession.batch(state,index);
+      const batch=total>1?`${done?"":"Batch "+(completed+1)+" of "+total+" · "}${Forms.timerLabel(step,CookSession.count(state))}`:"";
+      const info=[status,Forms.escapeDisplayText(Forms.sectionName(step.section)),batch,!batch||running?time:""].filter(Boolean).join(" · ");
       return `<details class="cook-step-row">
         <summary${current?' aria-current="step"':""}>
           <span class="cook-step-number">${index}</span>
@@ -369,15 +403,23 @@ const CookMode = (() => {
     body.querySelector('[aria-current="step"]')?.scrollIntoView({block:"nearest"});
   }
   function redraw() {
+    meal.guidedTimer=null;
     document.getElementById("cooking-overlay").remove();
     render();
   }
   function select(dish) {
+    meal.interrupted=null;
+    meal.cursor=null;
     state=dish;
     meal.overview=false;
     redraw();
   }
   function overview() {
+    meal.interrupted=null;
+    if(meal.cursor!==null) {
+      state=meal.dishes.find(dish=>dish.key===meal.trail.at(-1).key);
+      meal.cursor=null;
+    }
     meal.overview=true;
     redraw();
   }
@@ -385,6 +427,7 @@ const CookMode = (() => {
     const finished=allFinished();
     const dish=CookSession.add(meal,recipe);
     if(!dish) return;
+    CookSession.visit(meal,state);
     if(finished) {
       state=dish;
       requestWakeLock(meal);
@@ -395,78 +438,110 @@ const CookMode = (() => {
     const name=Forms.displayText(dish.recipe.title);
     confirmTimerStop("Remove "+name+"?","This will discard this dish’s progress and stop only its timers.","Remove dish",()=>{
       meal.dishes=meal.dishes.filter(item=>item!==dish);
+      meal.trail=meal.dishes.length>1?meal.trail.filter(entry=>entry.key!==dish.key):[];
       if(state===dish) state=meal.dishes.find(item=>!item.finished)||meal.dishes[0];
       if(allFinished()) releaseWakeLock(meal);
       redraw();
     });
   }
-  function resize(dish,count) {
+  function resize(dish,count,pieces,together) {
+    const first=meal.dishes[0];
+    const linked=dish===first&&count!==first.servings?
+      meal.dishes.filter(item=>CookSession.followsPortions(meal,item)):[];
+    const affected=together?[dish,...linked]:[dish];
     function apply() {
-      dish.servings=count;
-      dish.prepared.clear();
+      for(const item of linked) item.independent=!together;
+      for(const item of affected) {
+        item.servings=count;
+        item.pieces=item===dish?pieces:null;
+        item.prepared.clear();
+      }
+      if(dish!==first) dish.independent=count!==first.servings||Boolean(pieces);
       redraw();
     }
-    if(dish.prepared.size||dish.index||dish.resumeIndex||dish.timers.size||dish.finished) {
-      confirmTimerStop("Change servings?","Recheck the amounts you’ve already prepared. This resets this dish’s ingredient checks and keeps its step and timers.","Change servings",apply);
+    if(affected.some(item=>item.prepared.size||item.index||item.resumeIndex||item.timers.size||item.finished)) {
+      const names=affected.map(item=>Forms.displayText(item.recipe.title||"this dish")).join(", ");
+      confirmTimerStop("Change servings?",`Recheck the amounts for ${names}. This clears their ingredient checks and keeps steps and timers.`,"Change servings",apply);
     } else apply();
   }
   function hasPrepScreen() {
     return !state.steps.length||state.recipe.advance_prep===true||state.recipe.ingredients.some(ingredientPrepNote);
   }
   function render() {
+    // A planning estimate pauses when the cook switches tabs. Real timers keep running.
+    for(const dish of meal.dishes) {
+      const work=dish.work;
+      if(!work) continue;
+      if(dish.finished||dish.completed.has(work.index)||meal.dishes.length<2) delete dish.work;
+      else if(dish!==state||!viewingStep()||work.index!==state.index) {
+        work.elapsed=MealSchedule.spent(work,Date.now());
+        work.start=null;
+      }
+    }
     const hasPrep=hasPrepScreen();
     if(viewingStep()&&state.index===0&&!hasPrep) {
       state.index=state.plan?state.resumeIndex||nextReady():1;
       if(state.plan) state.resumeIndex=state.index;
     }
-    const index=state.index;
+    CookSession.visit(meal,state);
+    const review=meal.cursor!==null;
+    const result=state.finished&&!review;
+    const index=review?meal.trail[meal.cursor].index:state.index;
     const prep=index<=0;
     const timer=viewingStep()&&currentTimer();
     const step=state.steps[index-1];
     const ingredients=prep?[]:stepInputs(index);
     const output=prep?undefined:Forms.stepOutput(step,state.components,index-1);
-    const {bar,pickerDialog}=CookMealView.navigation(meal,state);
+    // Recipes without a checklist open directly on their first step.
+    const preparing=meal.overview||viewingStep()&&(prep||step?.stage==="prep"||!hasPrep&&index===1&&!isReviewing());
+    const showMealBar=preparing||meal.dishes.length>1;
+    const {bar,menuAdd,pickerDialog}=CookMealView.navigation(meal,state,preparing);
     const steps=viewingStep()&&state.steps.length>0;
     const count=state.steps.length+Number(hasPrep);
-    const progress=state.plan?Math.min(count,state.completed.size+1):state.index+Number(hasPrep);
+    const progress=review?Math.max(0,index)+Number(hasPrep):
+      state.plan?Math.min(count,state.completed.size+1):state.index+Number(hasPrep);
     const recipeName=meal.dishes.length===1&&state.recipe.title?Forms.escapeDisplayText(state.recipe.title):"";
-    const heading=meal.overview?`${meal.dishes.length} ${meal.dishes.length===1?"dish":"dishes"}`:state.finished?"Finished":prep?"Prep":`Step ${index} of ${state.steps.length}`;
+    const heading=meal.overview?`${meal.dishes.length} ${meal.dishes.length===1?"dish":"dishes"}`:result?"Finished":(review?"Review · ":"")+(prep?"Prep":`Step ${index} of ${state.steps.length}`);
     document.getElementById("app").insertAdjacentHTML("beforeend",`
-      <div class="cooking-overlay${state.finished&&!meal.overview?" cook-finish":""}" id="cooking-overlay" role="dialog" aria-modal="true" aria-label="Coooking mode">
+      <div class="cooking-overlay${result&&!meal.overview?" cook-finish":""}" id="cooking-overlay" role="dialog" aria-modal="true" aria-label="Coooking mode">
         <header class="cooking-header"><button class="icon-button" id="cook-close" aria-label="Exit coooking mode">←</button>
           <div class="progress-wrap">${recipeName?`<strong class="progress-recipe">${recipeName}</strong>`:""}<div class="progress-text">${heading}</div><div class="progress-track" ${meal.overview?"hidden":""}><div class="progress-bar" style="width:${(progress/count)*100}%"></div></div></div>
           ${steps?`<button type="button" id="cook-steps" class="button" aria-haspopup="dialog">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M9 6h12M9 12h12M9 18h12M3 6h1M3 12h1M3 18h1"/></svg>Steps</button>`:""}
           <button type="button" id="cook-more" class="button" aria-label="More coooking options" aria-expanded="false" aria-controls="cook-tools">•••</button>
           <div class="cooking-header-actions" id="cook-tools">
-            ${meal.dishes.length===1?bar:""}
+            ${showMealBar?"":bar}
+            ${menuAdd}
             <button type="button" class="screen-awake-toggle" id="screen-toggle" aria-pressed="false"><span aria-hidden="true">☀</span><span id="screen-status" aria-live="polite">Screen awake: Off</span></button>
             ${meal.onHelp?`<button type="button" class="button button-ghost cooking-help" id="cook-help" aria-haspopup="dialog" aria-label="Help" title="Help">${Forms.helpIcon}<span>Help</span></button>`:""}
           </div>
         </header>
-        ${meal.dishes.length>1?bar:""}
+        ${showMealBar?bar:""}
         ${pickerDialog}
         ${steps?sheet("cook-steps-sheet","Recipe steps",""):""}
         <p id="cook-storage-warning" class="meal-warning" role="status" hidden>Recovery unavailable. Keep this page open.</p>
         ${meal.restoreSound?'<button id="cook-restore-sound" type="button" class="button button-ghost">Tap to enable timer sound</button>':""}
         ${timerTray()}
-        ${meal.overview?CookMealView.ingredients(meal):state.finished?finishView():`
+        ${meal.dishes.length>1&&viewingStep()?'<div class="meal-guide"><button type="button" class="meal-order-link" id="meal-order-link"><strong id="meal-eta"></strong> <span>View order</span></button><button type="button" class="meal-cue" id="meal-cue" hidden></button><span id="meal-next-task" hidden></span></div>':""}
+        ${meal.overview?CookMealView.ingredients(meal):result?finishView():`
         <div class="cooking-body${prep?" prep-step":""}">
-          ${prep?prepChecklist():`<div class="cook-step-group">
+          ${prep?prepChecklist(index):`<div class="cook-step-group">
             ${timer?timerZone():""}
             ${instruction(index,step,ingredients,output)}
           </div>`}
           ${ingredientPanel(ingredients)}
         </div>
         <footer class="cooking-footer">
-          ${state.early&&!state.resumeIndex&&state.index===0?`<button type="button" class="button button-ghost cook-step-jump" id="cook-early">Start early with step 1 →</button>`:""}
-          ${state.plan?`<button type="button" class="button button-ghost cook-step-jump" id="cook-meanwhile" hidden>
+          ${!review&&state.early&&!state.resumeIndex&&state.index===0?`<button type="button" class="button button-ghost cook-step-jump" id="cook-early">Start early with step 1 →</button>`:""}
+          ${!review&&state.plan?`<button type="button" class="button button-ghost cook-step-jump" id="cook-meanwhile" hidden>
               <strong id="cook-meanwhile-action"></strong><span id="cook-meanwhile-step"></span>
             </button>
             <p class="cook-window-note" id="cook-window-note" hidden></p>
             <button type="button" class="button button-ghost cook-step-jump" id="cook-return" hidden></button>`:""}
+          ${!review&&meal.dishes.length>1&&state.plan?'<button type="button" class="button button-ghost" id="cook-defer" hidden>Do later</button>':""}
+          ${!review&&meal.dishes.length>1&&timer&&CookSession.isWait(state,index)?'<button type="button" class="button button-ghost" id="meal-end-wait" hidden>End wait early</button>':""}
           <button class="button button-ghost" id="cook-back" aria-keyshortcuts="ArrowLeft ArrowUp">← Back</button>
-          <button class="button button-primary${index>0&&!isReviewing()?" complete-step":""}" id="cook-next" aria-keyshortcuts="ArrowRight ArrowDown">${nextLabel()}</button>
+          <button class="button button-primary${!review&&index>0&&!isReviewing()?" complete-step":""}" id="cook-next" aria-keyshortcuts="ArrowRight ArrowDown">${Forms.escapeHtml(nextLabel())}</button>
         </footer>`}
         <dialog class="confirm-dialog" id="cook-confirm" aria-labelledby="cook-confirm-title" aria-describedby="cook-confirm-message">
           <h2 id="cook-confirm-title"></h2>
@@ -484,13 +559,66 @@ const CookMode = (() => {
     checkpoint();
     document.getElementById("cook-step-heading").focus({preventScroll:true});
   }
-  function goToStep(index) {
+  // Checking another dish leaves the original dish's step, batches and
+  // countdowns intact. Only its untimed work estimate pauses during review.
+  function interruptedDish() {
+    const saved=meal.interrupted;
+    if(!saved||saved.waitKey!==state.key) return null;
+    return meal.dishes.find(d=>d.key===saved.key&&!d.finished&&d.index===saved.index);
+  }
+  function pendingWait(resume) {
+    for(const dish of meal.dishes) {
+      if(dish===state||dish===resume||dish.finished) continue;
+      for(const [index,timer] of dish.timers) {
+        if(timer.finished&&CookSession.isWait(dish,index)&&!moreBatches(dish,index)) return {dish,index};
+      }
+    }
+  }
+  function showCheck({dish,index},resume) {
+    meal.interrupted={key:resume.key,index:resume.index,waitKey:dish.key,waitIndex:index};
+    state=dish;
+    if(state.index!==index) resumeStep(index);
+    else redraw();
+  }
+  function resumeAfterCheck() {
+    const resume=interruptedDish();
+    if(!resume) return false;
+    const queued=pendingWait(resume);
+    if(queued) showCheck(queued,resume);
+    else {
+      if(resume.index>0&&!stepDuration(resume.index,resume)) {
+        const elapsed=resume.work?.index===resume.index?resume.work.elapsed:0;
+        resume.work={index:resume.index,start:Date.now(),elapsed};
+      }
+      select(resume);
+    }
+    return true;
+  }
+  function followMeal() {
+    if(resumeAfterCheck()) return;
+    // Replan after the current dish has advanced, before rendering its next
+    // step. Background timer panels and explicit tab navigation keep focus.
+    if(meal.dishes.length>1&&!state.overlap&&state.index!==remainingPrep) {
+      const job=MealSchedule.plan(meal).focus;
+      if(job&&job.dish!==state) openPlannedDish(job.dish,job.index);
+      else redraw();
+      // Returning to a running wait is still guided cooking. If the next
+      // task is held for serving, open it when its start time arrives.
+      if(job?.running&&job.wait&&state===job.dish&&state.index===job.index&&guidedWait()) {
+        meal.guidedTimer=state.timers.get(state.index);
+      }
+      return;
+    }
+    redraw();
+  }
+  function goToStep(index,guide=false) {
     if((!state.plan||isReviewing())&&index!==state.index) {
       const timer=state.timers.get(state.index);
       if(timer&&timer.startedAt===null&&(timer.finished||!timer.paused)) state.timers.delete(state.index);
     }
     state.index=index;
-    redraw();
+    if(guide) followMeal();
+    else redraw();
   }
   function resumeStep(index) {
     if(!state.completed.has(index)) state.resumeIndex=index;
@@ -534,7 +662,54 @@ const CookMode = (() => {
   function reviewNext() {
     return isReviewing()&&state.index>0&&state.completed.has(state.index+1)?state.index+1:0;
   }
+  function guidedWait() {
+    return meal.dishes.some(dish=>dish!==state&&!dish.finished)&&state.index>0&&
+      CookSession.isWait(state,state.index)&&!isReviewing()&&
+      !moreBatches(state,state.index)&&!state.timers.get(state.index)?.finished;
+  }
+  // A hands-off step stays open until the cook checks it. The main action
+  // launches the wait or picks up work, never silently consumes the wait.
+  function waitAction(plan,now) {
+    const timer=state.timers.get(state.index);
+    const focus=plan.focus;
+    const elsewhere=focus&&(focus.dish!==state||focus.index!==state.index);
+    if(elsewhere&&focus.due) return {target:focus,label:"Check "+Forms.displayText(focus.dish.recipe.title)};
+    if(timer.startedAt===null) return {start:true,label:(timer.paused?"Resume":"Start")+" wait & continue →"};
+    if(elsewhere&&!focus.running&&!focus.start) {
+      return {target:focus,label:"Next → "+Forms.displayText(focus.dish.recipe.title)};
+    }
+    const offer=opportunity(now);
+    if(offer?.fits) return {local:true,label:offer.index===remainingPrep?"Continue prep →":`Next → Step ${offer.index}`};
+    if(state.overlap) {
+      const index=otherActiveStep();
+      if(index) return {resume:index,label:"Resume task →"};
+    }
+    const upcoming=plan.next;
+    if(upcoming?.start&&upcoming.start<plan.check?.end) {
+      return {label:`Next task in ${format(upcoming.start)}`};
+    }
+    return {label:`Next check in ${format(plan.check?.end??secondsLeft(timer,now))}`};
+  }
+  function followWait(action) {
+    if(action.start) {
+      meal.guidedTimer=state.timers.get(state.index);
+      toggleTimer(state.index);
+    } else if(action.target) openPlannedDish(action.target.dish,action.target.index);
+    else if(action.local) meanwhile();
+    else if(action.resume) resumeStep(action.resume);
+  }
   function nextStep() {
+    if(guidedWait()) {
+      const now=Date.now();
+      return followWait(waitAction(MealSchedule.plan(meal,now),now));
+    }
+    if(moreBatches(state,state.index)) return nextBatch(state,state.index);
+    // The check action itself acknowledges this alarm, including on the
+    // last step of a written-order recipe. Leave unrelated timers alone.
+    if(interruptedDish()&&state.timers.get(state.index)?.finished) state.timers.get(state.index).alert=false;
+    completeStep();
+  }
+  function completeStep() {
     const next=reviewNext();
     if(next) return goToStep(next);
     const last=state.plan?state.completed.size===state.steps.length:state.index===state.steps.length;
@@ -543,7 +718,18 @@ const CookMode = (() => {
       else finish();
       return;
     }
-    if(!state.plan) return goToStep(state.index+1);
+    if(!state.plan) {
+      if(state.index>0&&CookSession.batch(state,state.index).total>1) {
+        const timer=state.timers.get(state.index);
+        const finishBatch=()=>{
+          state.timers.delete(state.index);
+          goToStep(state.index+1,true);
+        };
+        if(timer?.startedAt!=null) return confirmTimerStop("Complete step?","This stops the batch timer early.","Complete step",finishBatch);
+        return finishBatch();
+      }
+      return goToStep(state.index+1,state.index>0);
+    }
     if(isReviewing()) return resumeStep(state.resumeIndex||nextReady());
     const timer=state.timers.get(state.index);
     if(timer&&timer.startedAt!==null&&secondsLeft(timer)>0) {
@@ -552,7 +738,7 @@ const CookMode = (() => {
     }
     advanceSchedule();
   }
-  function advanceSchedule(dish=state,index=dish.index) {
+  function advanceSchedule(dish=state,index=dish.index,guide=true) {
     // The timer panel can complete a step without selecting its dish first.
     if(index!==0&&!dish.completed.has(index)) {
       if(index===remainingPrep) dish.deferred=null;
@@ -563,7 +749,8 @@ const CookMode = (() => {
     const next=dish.resumeIndex||nextReady(dish);
     if(!next) return finish(dish);
     dish.index=dish.resumeIndex=next;
-    redraw();
+    if(guide&&dish===state&&index>0) followMeal();
+    else redraw();
   }
   function finishTimerStep(dish,index) {
     const timer=dish.timers.get(index);
@@ -574,7 +761,7 @@ const CookMode = (() => {
         dish.timers.delete(index);
         return redraw();
       }
-      if(dish.plan) return advanceSchedule(dish,index);
+      if(dish.plan) return advanceSchedule(dish,index,false);
       // Written-order recipes can leave an earlier countdown running after Next.
       dish.timers.delete(index);
       if(last) {
@@ -597,18 +784,24 @@ const CookMode = (() => {
     const timer=state.timers.get(state.index);
     return !timer||timer.startedAt===null&&!timer.paused&&!timer.finished;
   }
+  function moveHistory(direction) {
+    const dish=CookSession.move(meal,direction);
+    if(!dish) return overview();
+    state=dish;
+    redraw();
+  }
+  function deferStep() {
+    if(!canDefer()) return;
+    const {wait}=state.overlap;
+    state.timers.get(wait).declined=true;
+    state.overlap=null;
+    resumeStep(wait);
+  }
   function back() {
-    if(canDefer()) {
-      // Return to the normal order without marking the task as done or offering it again.
-      const {wait}=state.overlap;
-      state.timers.get(wait).declined=true;
-      state.overlap=null;
-      resumeStep(wait);
-      return;
-    }
+    if(meal.dishes.length>1) return moveHistory(-1);
+    if(canDefer()) return deferStep();
     if(state.index===0||(state.index===1&&!hasPrepScreen())) {
-      if(meal.dishes.length>1) overview();
-      else leave();
+      leave();
       return;
     }
     if(state.index===remainingPrep) { goToStep(state.early.wait+1); return; }
@@ -781,7 +974,15 @@ const CookMode = (() => {
     bindTimerDial(dish,index,prefix);
     document.getElementById(prefix+"timer-toggle").onclick=()=>{
       clearTimerFeedback(label);
+      // The main dial can also open work that fits right now.
+      // Background controls never navigate away from the current task.
+      const startWait=!prefix&&timer.startedAt===null&&guidedWait();
       toggleTimer(index,dish);
+      if(startWait&&viewingStep()&&state===dish&&state.index===index&&guidedWait()) {
+        const now=Date.now();
+        const action=waitAction(MealSchedule.plan(meal,now),now);
+        if(action.local||(action.target&&!action.target.due&&action.target.dish!==dish)) followWait(action);
+      }
     };
     for(const [suffix,delta] of [["minus",-60],["plus",60],["minus-seconds",-10],["plus-seconds",10]]) {
       document.getElementById(prefix+"timer-"+suffix).onclick=()=>{
@@ -795,20 +996,24 @@ const CookMode = (() => {
     const name=meal.dishes.length>1?Forms.displayText(dish.recipe.title)+" · ":"";
     document.getElementById("cook-timer-sheet-title").textContent=name+"Step "+index;
     document.getElementById("background-instruction").innerHTML=Forms.highlightRecipeText(
-      dish.steps[index-1].action,RecipeUnits.recipeSystem(dish.recipe));
+      CookSession.action(dish,index),RecipeUnits.recipeSystem(dish.recipe));
     const jump=document.getElementById("background-open");
     jump.textContent=`Go to step ${index}`;
     const complete=document.getElementById("background-finish");
-    complete.textContent=`Finish step ${index}`;
+    const repeat=moreBatches(dish,index);
+    complete.textContent=repeat?`Next batch (${CookSession.batch(dish,index).done+2} of ${CookSession.batch(dish,index).total})`:`Finish step ${index}`;
     complete.onclick=()=>{
       dialog.close();
-      finishTimerStep(dish,index);
+      if(repeat) nextBatch(dish,index);
+      else finishTimerStep(dish,index);
     };
     const resume=document.getElementById("cook-timer-sheet-back");
     const current=state.index>0?`step ${state.index}`:"prep";
     resume.textContent=viewingStep()?`Resume ${current}${dish!==state?" in "+Forms.displayText(state.recipe.title):""}`:returnLabel();
     jump.onclick=()=>{
       dialog.close();
+      meal.interrupted=null;
+      meal.cursor=null;
       state=dish;
       meal.overview=false;
       resumeStep(index);
@@ -818,6 +1023,69 @@ const CookMode = (() => {
     updateTimerControls("background-",meal.inspectedTimer,Date.now());
     dialog.showModal();
     document.getElementById("cook-timer-sheet-body").scrollTop=0;
+  }
+  function openPlannedDish(target,index) {
+    meal.interrupted=null;
+    meal.cursor=null;
+    if(target.timers.get(index)?.finished&&target.index!==index) {
+      state=target;
+      meal.overview=false;
+      return resumeStep(index);
+    }
+    // Shared prep can go straight to step one. Keep timers and tab progress intact.
+    if(target.plan&&target.resumeIndex&&(!target.index||target.completed.has(target.index))&&!target.completed.has(target.resumeIndex)) {
+      state=target;
+      meal.overview=false;
+      return resumeStep(target.resumeIndex);
+    }
+    if(!target.finished&&!target.index&&!target.resumeIndex&&target.steps.length&&
+      !target.recipe.advance_prep&&(meal.dishes.length>1||target.recipe.ingredients.every((item,i)=>!ingredientPrepNote(item)||target.prepared.has(i)))) {
+      state=target;
+      meal.overview=false;
+      nextStep();
+    } else select(target);
+  }
+  function updatePlan(now) {
+    const plan=meal.dishes.length>1?MealSchedule.plan(meal,now):null;
+    const job=plan?.focus;
+    const working=job?.dish===state&&(job.index===state.index||
+      state.overlap?.side===state.index&&job.parallel?.includes(state.index));
+    if(viewingStep()&&working&&!job.start&&job.duration&&
+      !stepDuration(state.index)&&state.work?.start==null) {
+      const elapsed=state.work?.index===state.index?state.work.elapsed:0;
+      state.work={index:state.index,start:now,elapsed};
+    }
+    if(plan) CookMealView.updatePlan(state,plan,now,openPlannedDish);
+    const next=document.getElementById("cook-next");
+    if(!meal.overview) {
+      if(!plan||meal.cursor!==null) return;
+      if(state.finished) {
+        if(job) setText(next,"Continue → "+Forms.displayText(job.dish.recipe.title));
+        return;
+      }
+      const wait=guidedWait();
+      const early=document.getElementById("meal-end-wait");
+      if(early) early.hidden=!wait;
+      if(wait) {
+        const action=waitAction(plan,now);
+        next.disabled=!(action.start||action.target||action.local||action.resume);
+        setText(next,action.label);
+        next.classList.toggle("complete-step",false);
+        return action;
+      } else {
+        next.disabled=false;
+        setText(next,nextLabel());
+      }
+      return;
+    }
+    const target=job?.dish||(state.finished?meal.dishes.find(item=>!item.finished)||state:state);
+    const name=Forms.displayText(target.recipe.title||"dish");
+    next.title=name;
+    const verb=job?.due?"Check":target.index||target.resumeIndex?"Resume":"Start";
+    const label=target.finished?"View result →":verb+" "+(plan?name:"dish")+" →";
+    setText(next,label);
+    next.setAttribute("aria-label",plan?label:label+" "+name);
+    next.onclick=()=>openPlannedDish(target,job?.index);
   }
   function bind() {
     const more=document.getElementById("cook-more");
@@ -854,6 +1122,7 @@ const CookMode = (() => {
       else requestWakeLock(meal);
     });
     CookMealView.bind(meal,state,{select,overview,add,remove,resize,checkpoint});
+    document.getElementById("meal-order-link")?.addEventListener("click",overview);
     document.getElementById("cook-confirm-cancel").addEventListener("click",()=>document.getElementById("cook-confirm").close());
     document.getElementById("cook-silence").addEventListener("click",()=>{
       for(const dish of meal.dishes) for(const timer of dish.timers.values()) timer.alert=false;
@@ -869,26 +1138,26 @@ const CookMode = (() => {
     }
     if(meal.overview) {
       document.getElementById("cook-back").onclick=()=>select(state);
-      const next=document.getElementById("cook-next");
-      const target=state.finished?meal.dishes.find(item=>!item.finished)||state:state;
-      const name=Forms.displayText(target.recipe.title||"dish");
-      next.title=name;
-      next.textContent=target.finished?"View result →":target.index||target.resumeIndex?"Resume dish →":"Start dish →";
-      next.setAttribute("aria-label",next.textContent+" "+name);
-      next.onclick=()=>{
-        // Go straight to the first step if all prep has already been done together.
-        if(!target.finished&&!target.index&&!target.resumeIndex&&target.steps.length&&
-          !target.recipe.advance_prep&&target.recipe.ingredients.every((item,i)=>!ingredientPrepNote(item)||target.prepared.has(i))) {
-          state=target;
-          meal.overview=false;
-          nextStep();
-        } else select(target);
-      };
+      return;
+    }
+    if(meal.cursor!==null) {
+      document.getElementById("cook-back").onclick=()=>moveHistory(-1);
+      document.getElementById("cook-next").onclick=()=>moveHistory(1);
       return;
     }
     if(state.finished) return bindFinish();
+    document.getElementById("cook-defer")?.addEventListener("click",deferStep);
     document.getElementById("cook-back").addEventListener("click",back);
     document.getElementById("cook-next").addEventListener("click",nextStep);
+    document.getElementById("meal-end-wait")?.addEventListener("click",()=>{
+      if(!guidedWait()) return;
+      confirmTimerStop("End wait early?","Only continue if you have already checked the food. This ends the wait for this dish.","End wait",()=>{
+        if(state.plan) return advanceSchedule();
+        state.timers.delete(state.index);
+        completeStep();
+      });
+    });
+    document.getElementById("cook-all-batches")?.addEventListener("click",completeStep);
     document.getElementById("cook-early")?.addEventListener("click",startEarly);
     document.getElementById("cook-meanwhile")?.addEventListener("click",meanwhile);
     document.getElementById("cook-return")?.addEventListener("click",()=>{
@@ -960,7 +1229,8 @@ const CookMode = (() => {
       if(!status) continue;
       const first=entries.find(entry=>entry.dish===dish);
       status.classList.toggle("is-due",Boolean(first?.timer.finished));
-      setText(status,first?timerLabel(first):dish.finished?"✓ Finished":dish.index<=0?"Prep":`Step ${dish.index}/${dish.steps.length}`);
+      const position=dish.index<=0?"Prep":`Step ${dish.index}/${dish.steps.length}`;
+      setText(status,first?timerLabel(first):dish.finished?"✓ Finished":status.dataset.start||position);
     }
     const background=entries.filter(({dish,index})=>!viewingStep()||dish!==state||index!==state.index);
     // An overlap can also have a timed step that hasn't been started yet.
@@ -981,7 +1251,9 @@ const CookMode = (() => {
     document.getElementById("cook-timers").hidden=!background.length&&!due.length;
   }
   function updateScheduledControls(now,other) {
-    setText(document.getElementById("cook-back"),canDefer()?"Do later":"← Back");
+    const defer=document.getElementById("cook-defer");
+    if(defer) defer.hidden=!canDefer();
+    else setText(document.getElementById("cook-back"),canDefer()?"Do later":"← Back");
     const offer=opportunity(now);
     const button=document.getElementById("cook-meanwhile");
     const note=document.getElementById("cook-window-note");
@@ -1026,8 +1298,10 @@ const CookMode = (() => {
         if(clock) setText(clock,format(remaining));
       }
     }
-    if(running&&meal.ticker===null) meal.ticker=setInterval(updateTimers,1000);
-    if(!running&&meal.ticker!==null) {
+    const guidance=updatePlan(now);
+    const ticking=running||state.work?.start!=null||(meal.dishes.length>1&&!allFinished());
+    if(ticking&&meal.ticker===null) meal.ticker=setInterval(updateTimers,1000);
+    if(!ticking&&meal.ticker!==null) {
       clearInterval(meal.ticker);
       meal.ticker=null;
     }
@@ -1046,8 +1320,26 @@ const CookMode = (() => {
       document.getElementById("help-dialog")?.close();
       setText(announcement,expired.map(({dish,index})=>
         (meal.dishes.length>1?Forms.displayText(dish.recipe.title)+". ":"")+`Timer finished for step ${index}.`).join(" "));
+      // Only a newly due wait interrupts live work. A timer that is
+      // already on screen, a manual review or an open check keeps focus.
+      const check=expired.find(({dish,index})=>dish!==state&&CookSession.isWait(dish,index)&&!moreBatches(dish,index));
+      if(check&&viewingStep()&&!interruptedDish()&&!state.timers.get(state.index)?.finished) {
+        const message=announcement.textContent;
+        showCheck(check,state);
+        setText(document.getElementById("cook-timer-announcement"),message);
+        return;
+      }
       checkpoint();
     } else if(!alert) setText(announcement,"");
+    // Only “Start wait & continue” opts into opening a later task. Do not
+    // interrupt a manual tab change, a dialog, a timer adjustment or an alarm.
+    if(meal.guidedTimer&&(meal.guidedTimer.startedAt===null||entries.some(entry=>entry.timer.finished))) {
+      meal.guidedTimer=null;
+    }
+    if(meal.guidedTimer&&guidance&&(guidance.target||guidance.local||guidance.resume)&&
+      !document.hidden&&!document.querySelector("dialog[open]")&&!document.getElementById("timer-dial")?.dataset.preview) {
+      followWait(guidance);
+    }
   }
   function setTimerSeconds(dish,index,seconds) {
     const timer=dish.timers.get(index);
@@ -1129,6 +1421,7 @@ const CookMode = (() => {
       timer.finished=false;
       timer.alert=false;
       TimerAlerts.onTimerStart();
+      if(dish===state&&meal.interrupted?.waitIndex===index&&resumeAfterCheck()) return;
     }
     updateTimers();
     checkpoint();
@@ -1177,6 +1470,7 @@ const CookMode = (() => {
     dish.timers.clear();
     dish.finished=true;
     if(allFinished()) releaseWakeLock(meal);
+    if(dish===state&&resumeAfterCheck()) return;
     redraw();
   }
   function finishView() {
@@ -1218,12 +1512,14 @@ const CookMode = (() => {
       }
     };
     document.getElementById("cook-back").onclick=()=>{
+      if(meal.dishes.length>1) return moveHistory(-1);
       state.finished=false;
       redraw();
     };
     document.getElementById("cook-next").onclick=()=>{
-      const next=meal.dishes.find(dish=>!dish.finished);
-      if(next) select(next);
+      const job=MealSchedule.plan(meal).focus;
+      const next=job?.dish||meal.dishes.find(dish=>!dish.finished);
+      if(next) openPlannedDish(next,job?.index);
       else exitCooking();
     };
   }

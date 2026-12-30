@@ -1501,12 +1501,19 @@ body:has(.cooking-overlay) .help-dialog button:focus-visible { outline:none; }
   border-bottom:1px solid var(--border); background:var(--surface);
 }
 .meal-bar .button { padding-inline:12px; font-size:14px; white-space:nowrap; }
+.meal-bar #meal-add { border:1px solid var(--primary); background:color-mix(in srgb,var(--primary) 12%,var(--surface)); }
+@media(min-width:961px) {
+  #cook-tools > #meal-add { display:none; }
+}
 .dish-tabs { min-width:0; overflow-x:auto; gap:6px; flex:auto; overscroll-behavior-inline:contain; }
 .dish-tab {
   flex:1 0 124px; min-width:0; text-align:center; line-height:1.35; font-size:14px; font-weight:700;
   padding:6px 8px; border:1px solid var(--border); border-radius:10px; background:var(--surface); color:var(--text-primary);
 }
 .dish-tab > span,.dish-tab small { display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.dish-time { display:block; font-size:14px; font-variant-numeric:tabular-nums; }
+.dish-time:empty { display:none; }
+.dish-tab .dish-wait { white-space:normal; font-size:12px; }
 .dish-tab small { color:var(--text-secondary); font-size:12px; font-weight:600; font-variant-numeric:tabular-nums; }
 .meal-bar [aria-pressed=true] {
   border-color:var(--primary); background:color-mix(in srgb,var(--primary) 10%,var(--surface));
@@ -1538,7 +1545,56 @@ body:has(.cooking-overlay) .help-dialog button:focus-visible { outline:none; }
 .meal-overview h2 { font-size:24px; margin-bottom:12px; }
 .meal-overview p { color:var(--text-secondary); font-size:14px; margin:12px 0; }
 .meal-dish { display:grid; grid-template-columns:minmax(0,1fr) auto auto; align-items:center; gap:6px; padding:8px 0; border-top:1px solid var(--border); }
-.meal-dish .meal-warning { grid-column:1/-1; }
+.meal-dish .meal-warning,.meal-piece-note { grid-column:1/-1; }
+.meal-piece-note,.meal-plan small { color:var(--text-secondary); }
+.meal-plan,.cook-batch,.meal-cue {
+  background:color-mix(in srgb,var(--primary) 7%,var(--surface)); color:var(--text-primary);
+  font-size:14px; line-height:1.45; font-variant-numeric:tabular-nums;
+}
+.meal-plan,.cook-batch { border:1px solid var(--border); border-radius:12px; padding:12px; margin-top:12px; }
+.meal-plan .meal-line { justify-content:space-between; flex-wrap:wrap; }
+.meal-plan { margin:0 0 20px; }
+.meal-plan h3 { margin:0; font-size:17px; }
+.meal-plan h4,.meal-prep-dish h4 { margin:12px 0 6px; font-size:15px; }
+.meal-plan .meal-upcoming li > span { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden; }
+.meal-prep-dish + .meal-prep-dish { margin-top:22px; }
+.meal-prep-dish .meal-dish { padding:10px; background:var(--surface-raised); border-radius:10px; border:1px solid var(--border); }
+.meal-prep-dish .meal-link { flex-basis:100%; font-size:13px; }
+.meal-prep-dish .meal-link input { width:18px; height:18px; accent-color:var(--primary); }
+.meal-prep-dish .meal-portions { max-width:295px; }
+.meal-prep-dish .meal-piece-note .button { font-size:13px; }
+.meal-prep-dish ul { margin:0; padding:0; list-style:none; }
+.meal-plan-row { display:flex; flex-wrap:wrap; gap:4px 12px; padding:8px 0; border-bottom:1px solid var(--border); }
+.meal-plan-row strong { margin-right:auto; }
+.meal-plan summary { font-weight:700; padding:10px 0; cursor:pointer; }
+.meal-plan ol { padding:0; margin:0; list-style:none; }
+.meal-plan li { border-left:3px solid var(--primary); padding-left:10px; margin-bottom:12px; }
+.meal-plan li span { display:block; color:var(--text-secondary); }
+.cook-batch { display:flex; align-items:center; flex-wrap:wrap; gap:6px 12px; justify-content:center; }
+.cook-batch .button { font-size:14px; padding:6px 10px; }
+.meal-guide {
+  display:grid; grid-template-columns:auto minmax(0,1fr); align-items:center; gap:0 18px;
+  background:color-mix(in srgb,var(--primary) 7%,var(--surface)); border-bottom:1px solid var(--border);
+  padding:4px max(12px,calc((100% - 940px)/2)); font-size:14px; flex:none;
+}
+.meal-order-link { grid-row:1/3; padding:6px 0; background:none; border:0; color:inherit; font-size:14px; text-align:left; font-variant-numeric:tabular-nums; }
+.meal-order-link span { display:block; font-size:13px; text-decoration:underline; text-underline-offset:3px; }
+.meal-cue { min-width:0; min-height:32px; border:0; text-align:left; background:none; padding:3px 0; overflow-wrap:anywhere; }
+#meal-next-task { grid-column:2; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; padding-bottom:4px; color:var(--text-secondary); }
+#meal-end-wait { grid-column:1/-1; justify-self:center; font-size:14px; min-height:36px; height:auto; padding:4px 12px; }
+.cooking-overlay:has(.dish-tabs) #cook-next { min-width:0; white-space:normal; overflow-wrap:anywhere; height:auto; min-height:52px; }
+@media(max-width:680px) {
+  .meal-guide { grid-template-columns:minmax(0,1fr); font-size:13px; }
+  .meal-order-link,#meal-next-task { grid-column:1; grid-row:auto; }
+  .meal-order-link { display:flex; flex-wrap:wrap; gap:4px 12px; justify-content:space-between; }
+  .meal-cue { font-size:13px; line-height:1.3; }
+}
+@media(max-height:650px) {
+  #meal-next-task { display:none; }
+}
+.meal-cue:disabled { opacity:1; cursor:default; }
+.meal-cue:enabled { color:var(--text-primary); font-weight:700; box-shadow:inset 0 -3px var(--primary); }
+.meal-overview + .cooking-footer .button { white-space:normal; overflow-wrap:anywhere; }
 .meal-dish .icon-button { color:var(--text-red); }
 .meal-portions { flex-wrap:wrap; font-size:14px; }
 .meal-portions .input { width:82px; min-height:44px; padding:6px; }
@@ -1546,7 +1602,6 @@ body:has(.cooking-overlay) .help-dialog button:focus-visible { outline:none; }
 #meal-items { list-style:none; padding:0; margin:0; }
 #meal-items li { border-top:1px solid var(--border); padding-top:12px; margin-top:8px; }
 #meal-items .meal-line { flex-wrap:wrap; }
-.meal-total { color:var(--text-green); }
 .meal-source { display:flex; align-items:center; gap:10px; min-height:48px; padding:6px 0; cursor:pointer; font-size:14px; }
 .meal-source > span { flex:1; }
 .meal-source strong { max-width:42%; text-align:right; }
@@ -1561,7 +1616,8 @@ body:has(.cooking-overlay) .help-dialog button:focus-visible { outline:none; }
 #shopping-cook:disabled { opacity:.55; cursor:default; }
 @media(max-width:680px) {
   .meal-bar:has(.dish-tabs) .meal-tool-label { display:none; }
-  .meal-bar:has(.dish-tabs) .button { font-size:21px; padding:0; }
+  .meal-bar:has(.dish-tabs) #meal-ingredients { font-size:21px; padding:0; }
+  .meal-bar #meal-add { flex:none; padding-inline:8px; }
   .meal-bar { gap:4px; padding-inline:4px; }
   .dish-tabs { gap:4px; }
   .dish-tab { flex-basis:clamp(78px,22vw,115px); font-size:13px; padding:6px 3px; }

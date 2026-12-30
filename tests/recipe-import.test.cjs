@@ -546,6 +546,19 @@ test("legacy imports preserve recorded totals and only retain an explicit advanc
   assert.equal(Object.hasOwn(parse(recipe({cook_time_excludes_advance_wait:true})),"cook_time_excludes_advance_wait"),false);
 });
 
+test("imports keep yield and batch size separate from servings and validate paired fields",()=>{
+  const {parse}=importer();
+  const step={id:"pan",action:"Fry {count} patties",ingredient_ids:[],duration_seconds:120,batch_size:2};
+  const data=recipe({schema_version:5,yield_count:7,steps:[step]});
+  const result=parse(data);
+  assert.equal(result.yield_count,7);
+  assert.equal(result.steps[0].batch_size,2);
+  assert.equal(result.servings,2);
+  assert.throws(()=>parse({...data,yield_count:undefined}),/piece count/);
+  assert.throws(()=>parse({...data,steps:[{...step,duration_seconds:0}]}),/countdown/);
+  assert.throws(()=>parse({...data,steps:[{...step,batch_size:1.5}]}),/batch_size/);
+});
+
 test("schema 5 imports keep advance waits separate from the reviewed elapsed time",()=>{
   const {parse}=importer();
   for (const [wait,cook_time] of [["24 hours",120],["3 days",30]]) {

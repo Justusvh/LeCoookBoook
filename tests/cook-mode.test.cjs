@@ -6,7 +6,8 @@ const {runInNewContext} = require("node:vm");
 
 const frontendSource=file=>readFileSync(join(__dirname,"..","frontend",file),"utf8");
 const dependencies=["inventory.js","recipeUnits.js","recipeSchedule.js","forms.js"].map(frontendSource).join("\n");
-const source=["shoppingList.js","cookSession.js","cookMealView.js","timerAlerts.js","cookMode.js"].map(frontendSource).join("\n");
+const scheduling=[dependencies,...["cookSession.js","mealSchedule.js"].map(frontendSource)].join("\n");
+const source=["shoppingList.js","cookSession.js","mealSchedule.js","cookMealView.js","timerAlerts.js","cookMode.js"].map(frontendSource).join("\n");
 
 function cooking(durations=[5,2,0],options={}) {
   const elements=new Map(),rendered=new Set(),intervals=new Map();
@@ -1085,6 +1086,26 @@ test("a written-order timer interrupts Steps without changing the current step",
   assert.match(session.html,/Step 1 of 2/);
 });
 
+test("Add dish is labelled outside the compact menu throughout prep, including shared prep",()=>{
+  const ui=dinner({selections:undefined});
+  const visible=()=>{
+    assert.match(ui.html,/<\/header>[\s\S]*<nav class="meal-bar"[\s\S]*id="meal-add"[^>]*>\+ Add dish<\/button>/);
+    assert.equal(ui.html.match(/id="meal-add"/g).length,1);
+  };
+  visible();
+  ui.click("meal-add");
+  ui.choose(0);
+  visible();
+  ui.click("cook-next");
+  assert.match(ui.html,/id="cook-tools"[\s\S]*id="meal-add"[\s\S]*<\/header>/);
+  ui.click("meal-ingredients");
+  visible();
+  const direct=cooking([0,0],{recipe:{ingredients:[]}});
+  assert.match(direct.html,/<\/header>[\s\S]*id="meal-add"/);
+  direct.click("cook-next");
+  assert.doesNotMatch(direct.html,/<\/header>[\s\S]*id="meal-add"/);
+});
+
 test("the compact header menu keeps keyboard navigation on hold until dismissed",()=>{
   const session=cooking([1]);
   session.click("cook-more");
@@ -1657,14 +1678,443 @@ function dinner(options={}) {
   });
 }
 
+test("the meal plan staggers hands-off timers and budgets five minutes for ordinary untimed work",()=>{
+  const {CookSession,MealSchedule}=runInNewContext(scheduling+"\n({CookSession,MealSchedule});",{});
+  const dish=(id,seconds,extra={})=>({recipe:{id,schema_version:5,steps:[
+    {id:"wait",action:"Bake",timing:"hands-off",duration_seconds:seconds,...extra}
+  ]}});
+  const meal=CookSession.create([dish("rice",600),dish("stew",1800)]);
+  const plan=MealSchedule.plan(meal);
+  assert.equal(plan.finish,1800);
+  assert.equal(plan.rows[0].start,1200);
+  assert.equal(plan.rows[0].end,plan.rows[1].end);
+  assert.equal(plan.focus.dish.recipe.id,"stew");
+
+  const active=CookSession.create([dish("pan",600,{action:"Whisk continuously",timing:undefined}),dish("mix",0,{timing:undefined})]);
+  assert.equal(MealSchedule.plan(active).finish,900);
+  active.dishes[0].timers.set(1,{remaining:120,startedAt:1000});
+  assert.equal(MealSchedule.plan(active,61000).finish,360);
+  active.dishes[0].timers.set(1,{remaining:0,startedAt:null,finished:true});
+  assert.equal(MealSchedule.plan(active).focus.due,true);
+  active.dishes[0].finished=true;
+  assert.equal(MealSchedule.plan(active).finish,300);
+});
+
+test("untimed Finish steps take two minutes and explicit times still win",()=>{
+  const {CookSession,MealSchedule}=runInNewContext(scheduling+"\n({CookSession,MealSchedule});",{});
+  const meal=CookSession.create([{recipe:{id:"salad",steps:[
+    {action:"Mix"},{stage:"finish",action:"Plate",duration_seconds:0},
+    {stage:"finish",action:"Garnish",duration_seconds:45}
+  ]}}]);
+  assert.equal(MealSchedule.plan(meal).finish,300+120+45);
+  meal.dishes[0].index=2;
+  meal.dishes[0].work={index:2,start:1000,elapsed:0};
+  assert.equal(MealSchedule.plan(meal,31000).finish,90+45);
+  assert.equal(meal.dishes[0].timers.size,0);
+});
+
+test("a timed simmer opens quick prep immediately and both dishes share the eight minutes",()=>{
+  const main={id:"main",title:"Chicken",schema_version:5,steps:[
+    {id:"cook",action:"Return chicken to the pan. Simmer gently for 8–10 minutes.",duration_seconds:480}
+  ]};
+  const side={id:"side",title:"Side",steps:[
+    {stage:"prep",action:"Wash the greens",duration_seconds:30}
+  ]};
+  const ui=dinner({recipe:main,selections:[{recipe:main},{recipe:side}]});
+  assert.match(ui.element("meal-finish").textContent,/8 min left/);
+  assert.match(ui.element("meal-overlap").textContent,/30 sec/);
+  ui.click("cook-next");
+  assert.doesNotMatch(ui.html,/id="cook-overlap"/);
+  assert.match(ui.element("meal-eta").textContent,/8 min left/);
+  assert.match(ui.element("cook-next").textContent,/Start wait/);
+  ui.click("cook-next");
+  assert.match(ui.html,/Wash the greens/);
+  assert.equal(ui.text(),"00:30");
+  assert.equal(ui.element("meal-time-1-1").textContent,"08:00");
+  ui.click("cook-back");
+  assert.match(ui.html,/Review · Step 1/);
+  assert.equal(ui.read().active,1);
+  ui.reload(10);
+  assert.equal(ui.element("meal-time-1-1").textContent,"07:50");
+  assert.match(ui.element("cook-next").textContent,/Resume meal/);
+  ui.click("cook-next");
+  assert.equal(ui.read().active,2);
+  assert.equal(ui.text(),"00:30");
+  ui.returnAfter(470);
+  assert.equal(ui.read().active,1);
+  assert.match(ui.element("cook-next").textContent,/Checked · Resume Side · Step 1/);
+  ui.click("cook-next");
+  assert.equal(ui.read().active,2);
+  assert.equal(ui.text(),"00:30");
+});
+
+test("starting a wait on the dial opens a fitting task without delaying it until plating",()=>{
+  const main={id:"main",title:"Stew",steps:[{action:"Simmer for 8 minutes",duration_seconds:480}]};
+  const side={id:"side",title:"Salad",steps:[
+    {stage:"cook",action:"Mix the dressing",duration_seconds:150},
+    {stage:"finish",action:"Plate the salad"}
+  ]};
+  const ui=dinner({recipe:main,selections:[{recipe:main},{recipe:side}]});
+  ui.click("cook-next");
+  ui.click("timer-toggle");
+  assert.equal(ui.read().active,2);
+  assert.match(ui.html,/Mix the dressing/);
+  assert.equal(ui.element("meal-time-1-1").textContent,"08:00");
+  assert.equal(ui.text(),"02:30");
+});
+
+test("a simmer keeps giving the cook fitting steps until the next one is too long",()=>{
+  for(const schema_version of [undefined,5]) {
+    const main={id:"main",title:"Stew",steps:[{action:"Simmer for 8 minutes",duration_seconds:480}]};
+    const side={id:"side",title:"Side",schema_version,steps:[
+      {id:"wash",stage:"prep",action:"Wash the greens",duration_seconds:30},
+      {id:"mix",stage:"cook",action:"Mix the dressing",duration_seconds:120},
+      {id:"chop",stage:"prep",action:"Chop the herbs",duration_seconds:0},
+      {id:"toast",stage:"cook",action:"Toast the seeds",duration_seconds:90}
+    ]};
+    const ui=dinner({recipe:main,selections:[{recipe:main},{recipe:side}]});
+    ui.click("cook-next");
+    ui.click("cook-next");
+    for(const [seconds,action,left] of [[30,/Wash the greens/,"08:00"],[120,/Mix the dressing/,"07:30"],[300,/Chop the herbs/,"05:30"]]) {
+      assert.equal(ui.read().active,2);
+      assert.match(ui.html,action);
+      assert.equal(ui.element("meal-time-1-1").textContent,left);
+      if(seconds!==300) ui.click("timer-toggle");
+      ui.returnAfter(seconds);
+      ui.click("cook-next");
+    }
+    assert.equal(ui.read().active,1);
+    assert.equal(ui.text(),"00:30");
+    assert.equal(ui.element("cook-next").disabled,true);
+    ui.returnAfter(30);
+    assert.match(ui.element("cook-next").textContent,/Check and complete/);
+    ui.click("cook-back");
+    assert.match(ui.html,/Review · Step 3/);
+    assert.match(ui.html,/Chop the herbs/);
+  }
+});
+
+test("a follow-up wait starts straight after quick prep and both countdowns stay live",()=>{
+  const main={id:"main",title:"Chicken",steps:[{action:"Simmer for 8 minutes",duration_seconds:480}]};
+  const side={id:"side",title:"Sauce",schema_version:5,steps:[
+    {id:"prep",action:"Cook the basil",stage:"prep",duration_seconds:30},
+    {id:"sauce",action:"Simmer the tomatoes",timing:"hands-off",duration_seconds:300},
+    {id:"season",action:"Season the sauce",duration_seconds:60}
+  ]};
+  const ui=dinner({recipe:main,selections:[{recipe:main},{recipe:side}]});
+  ui.click("cook-next");
+  ui.click("cook-next");
+  ui.click("timer-toggle");
+  ui.returnAfter(30);
+  ui.click("cook-next");
+  assert.match(ui.html,/Simmer the tomatoes/);
+  assert.match(ui.element("cook-next").textContent,/Start wait/);
+  ui.click("cook-next");
+  ui.returnAfter(300);
+  assert.equal(ui.text(),"00:00");
+  assert.equal(ui.element("meal-time-1-1").textContent,"02:30");
+  ui.click("cook-next");
+  assert.equal(ui.read().active,2);
+  assert.match(ui.html,/Season the sauce/);
+});
+
+test("after a fitting task the guide still opens delayed plating at serving time",()=>{
+  const main={id:"main",title:"Stew",steps:[{action:"Simmer for 8 minutes",duration_seconds:480}]};
+  const side={id:"side",title:"Salad",steps:[
+    {stage:"prep",action:"Wash the greens",duration_seconds:30},
+    {stage:"finish",action:"Plate the salad"}
+  ]};
+  const ui=dinner({recipe:main,selections:[{recipe:main},{recipe:side}]});
+  ui.click("cook-next");
+  ui.click("cook-next");
+  ui.returnAfter(30);
+  ui.click("cook-next");
+  assert.equal(ui.read().active,1);
+  assert.match(ui.element("cook-next").textContent,/Next task in/);
+  ui.returnAfter(270);
+  assert.equal(ui.read().active,2);
+  assert.match(ui.html,/Plate the salad/);
+  assert.equal(ui.element("meal-time-1-1").textContent,"03:00");
+});
+
+test("two twenty-minute dishes share elapsed time while monitored timers stay exclusive",()=>{
+  const {CookSession,MealSchedule}=runInNewContext(scheduling+"\n({CookSession,MealSchedule});",{});
+  const main={id:"main",steps:[{action:"Simmer for 8 mins",duration_seconds:480},
+    {action:"Bake for 12 minutes",duration_seconds:720}]};
+  const side={id:"side",steps:[{stage:"prep",action:"Slice",duration_seconds:30},
+    {action:"Rest",duration_seconds:1170,timing:"hands-off"}]};
+  const meal=CookSession.create([{recipe:main},{recipe:side}]);
+  meal.dishes[0].timers.set(1,{remaining:480,startedAt:1000});
+  const plan=MealSchedule.plan(meal,1000);
+  assert.equal(plan.finish,1200);
+  assert.equal(plan.focus.dish.recipe.id,"side");
+  assert.equal(plan.focus.start,0);
+  assert.equal(plan.rows[1].end,1200);
+  for(const action of ["Simmer for 8 minutes, stirring constantly.","Bring to a simmer.","Simmer for 3 minutes.","Whisk over simmering water."]) {
+    const dish=CookSession.create([{recipe:{id:"sauce",steps:[{action,duration_seconds:480}]}}]).dishes[0];
+    assert.equal(CookSession.isWait(dish,1),false);
+  }
+  meal.dishes[0].timers.get(1).remaining=20;
+  const late=MealSchedule.plan(meal,1000);
+  assert.equal(late.focus.dish.recipe.id,"main");
+  assert.ok(late.rows[1].start>=20);
+});
+
+test("Next guides both recipes through setup and launches two 30 minute waits without finishing either",()=>{
+  const selections=["Main","Side"].map(title=>({recipe:{id:title,title,schema_version:5,
+    ingredients:[{id:"onion",name:"Onion",quantity:"1",prep:"Dice"}],steps:[
+      {id:"setup",action:"Prepare "+title,duration_seconds:0},
+      {id:"wait",action:"Bake "+title,timing:"hands-off",duration_seconds:1800},
+      {id:"check",action:"Check "+title,duration_seconds:0}
+    ]}}));
+  const ui=dinner({selections,recipe:selections[0].recipe});
+  assert.match(ui.element("meal-upcoming").innerHTML,/Prepare Main[\s\S]*Prepare Side/);
+  assert.match(ui.element("dish-wait-1").textContent,/30 min wait/);
+  ui.click("cook-next");
+  assert.match(ui.html,/Prepare Main/);
+  assert.match(ui.element("meal-next-task").textContent,/Prepare Side/);
+  ui.click("meal-order-link");
+  assert.match(ui.element("meal-upcoming").innerHTML,/Prepare Side/);
+  ui.click("cook-next");
+  ui.click("cook-next");
+  assert.match(ui.html,/Prepare Side/);
+  ui.click("cook-next");
+  assert.match(ui.element("cook-next").textContent,/Start wait/);
+  const first=ui.read().active;
+  ui.click("cook-back");
+  assert.match(ui.html,/Review · Step 1/);
+  assert.match(ui.html,/Prepare Side/);
+  ui.key("ArrowLeft");
+  assert.match(ui.html,/Prepare Main/);
+  ui.reload();
+  assert.match(ui.html,/Review · Step 1/);
+  ui.key("ArrowRight");
+  assert.match(ui.html,/Prepare Side/);
+  ui.click("cook-next");
+  assert.equal(ui.read().active,first);
+  assert.match(ui.element("cook-next").textContent,/Start wait/);
+  ui.click("cook-next");
+  assert.notEqual(ui.read().active,first);
+  assert.equal(ui.text(),"30:00");
+  assert.equal(ui.element("meal-time-"+first+"-2").textContent,"30:00");
+  ui.click("cook-next");
+  assert.equal(ui.element("cook-next").disabled,true);
+  ui.reload(60);
+  for(const dish of ui.read().dishes) {
+    assert.equal(dish.index,2);
+    assert.deepEqual(Array.from(dish.completed),[1]);
+    assert.ok(dish.timers[0][1].startedAt!==null);
+    assert.match(ui.element("dish-time-"+dish.key).textContent,/min left/);
+  }
+  ui.returnAfter(1740);
+  assert.equal(ui.element("cook-next").disabled,false);
+  assert.match(ui.element("cook-next").textContent,/Check and complete/);
+});
+
+test("a running wait offers a short side near the end and calls the cook back on expiry",()=>{
+  const main={id:"main",title:"Stew",schema_version:5,steps:[
+    {id:"simmer",action:"Simmer",timing:"hands-off",duration_seconds:1800}
+  ]};
+  const side={id:"side",title:"Salad",steps:[{action:"Toss the salad"}]};
+  const ui=dinner({recipe:side,selections:[{recipe:side},{recipe:main}]});
+  assert.match(ui.html,/Finish together/);
+  assert.match(ui.element("meal-forecast").innerHTML,/Start in 24 min/);
+  ui.click("cook-next");
+  assert.equal(ui.read().active,2);
+  ui.click("timer-toggle");
+  assert.equal(ui.element("meal-cue").disabled,true);
+  ui.returnAfter(1440);
+  assert.equal(ui.element("meal-cue").disabled,false);
+  ui.click("meal-cue");
+  assert.match(ui.html,/Toss the salad/);
+  assert.equal(ui.element("meal-time-2-1").textContent,"06:00");
+  ui.returnAfter(360);
+  assert.equal(ui.read().active,2);
+  assert.match(ui.element("cook-due-text").textContent,/Stew/);
+  ui.click("cook-next");
+  assert.equal(ui.read().active,1);
+  assert.match(ui.html,/Toss the salad/);
+});
+
+test("a 30 minute bake and 20 minute side share one 30 minute meal forecast",()=>{
+  const {CookSession,MealSchedule}=runInNewContext(scheduling+"\n({CookSession,MealSchedule});",{});
+  const meal=CookSession.create([
+    {recipe:{id:"main",steps:[{action:"Bake the lasagne in the oven at 180°C for 30–40 minutes.",duration_seconds:1800}]}},
+    {recipe:{id:"side",steps:[{action:"Roast the potatoes for 20 minutes.",duration_seconds:1200}]}}
+  ]);
+  const plan=MealSchedule.plan(meal);
+  assert.equal(plan.finish,1800);
+  assert.equal(plan.rows[1].start,600);
+  assert.equal(plan.rows[1].end,plan.rows[0].end);
+});
+
+test("linked prep counts only the part that spills past its timer",()=>{
+  const {CookSession,MealSchedule}=runInNewContext(scheduling+"\n({CookSession,MealSchedule});",{});
+  const meal=CookSession.create([{recipe:{id:"main",schema_version:5,steps:[
+    {id:"wait",action:"Rest",timing:"hands-off",duration_seconds:300},
+    {id:"prep",action:"Chop the herbs",stage:"prep",duration_seconds:0,after:[],
+      meanwhile:{step_id:"wait",minimum_seconds:210}}
+  ]}}]);
+  const dish=meal.dishes[0];
+  dish.timers.set(1,{remaining:300,startedAt:1000});
+  assert.equal(MealSchedule.plan(meal,1000).finish,300);
+  const later=MealSchedule.plan(meal,31000);
+  assert.equal(later.finish,300);
+  assert.equal(later.order[1].duration,30);
+  assert.equal(later.order[1].resuming,true);
+});
+
+test("untimed prep uses a short gap, pauses for a simmer check and resumes after reload",()=>{
+  const main={id:"main",title:"Stew",schema_version:5,steps:[
+    {id:"simmer",action:"Simmer for 3 minutes",duration_seconds:180},
+    {id:"serve",action:"Serve the stew",stage:"finish",duration_seconds:0}
+  ]};
+  const side={id:"side",title:"Salad",steps:[{stage:"prep",action:"Chop the cucumbers"}]};
+  const ui=dinner({recipe:main,selections:[{recipe:main},{recipe:side}]});
+  assert.match(ui.element("meal-finish").textContent,/7 min left/);
+  ui.click("cook-next");
+  ui.click("cook-next");
+  assert.equal(ui.read().active,2);
+  ui.returnAfter(180);
+  assert.equal(ui.read().active,1);
+  assert.match(ui.html,/Simmer for 3 minutes/);
+  assert.equal(ui.read().dishes[1].work.elapsed,180000);
+  assert.equal(ui.read().dishes[1].work.start,null);
+  ui.reload(40);
+  assert.match(ui.element("cook-next").textContent,/Checked · Resume Salad · Step 1/);
+  ui.click("cook-next");
+  assert.equal(ui.read().active,2);
+  assert.match(ui.html,/Chop the cucumbers/);
+  assert.equal(ui.read().dishes[0].index,2);
+  assert.equal(ui.read().dishes[1].work.elapsed,180000);
+  assert.ok(ui.read().dishes[1].work.start!==null);
+  assert.match(ui.element("meal-eta").textContent,/4 min left/);
+  ui.click("cook-back");
+  assert.match(ui.html,/Review · Step 1/);
+  assert.match(ui.html,/Simmer for 3 minutes/);
+});
+
+test("simultaneous waits return to the same timed task after both checks",()=>{
+  const selections=["Rice","Sauce","Greens"].map((title,i)=>({recipe:{id:title,title,steps:[
+    i===2?{action:"Toss the greens",duration_seconds:300}:{action:"Simmer",duration_seconds:120}
+  ]}}));
+  const ui=dinner({recipe:selections[0].recipe,selections});
+  for(const key of [1,2,3]) {
+    ui.click("dish-tab-"+key);
+    ui.click("timer-toggle");
+  }
+  ui.returnAfter(120);
+  assert.equal(ui.read().active,1);
+  assert.match(ui.element("cook-next").textContent,/Check Sauce/);
+  ui.click("cook-next");
+  assert.equal(ui.read().active,2);
+  assert.match(ui.element("cook-next").textContent,/Resume Greens/);
+  ui.returnAfter(10);
+  ui.click("cook-next");
+  assert.equal(ui.read().active,3);
+  assert.equal(ui.text(),"02:50");
+  assert.equal(ui.read().dishes[0].finished,true);
+  assert.equal(ui.read().dishes[1].finished,true);
+});
+
+test("guided waits open a delayed side when its start time arrives, leaving the timer running",()=>{
+  const main={id:"main",title:"Stew",schema_version:5,steps:[
+    {id:"wait",action:"Simmer",timing:"hands-off",duration_seconds:1800}
+  ]};
+  const side={id:"side",title:"Salad",steps:[{action:"Toss the salad"}]};
+  const ui=dinner({recipe:main,selections:[{recipe:main},{recipe:side}]});
+  ui.click("cook-next");
+  ui.click("cook-next");
+  assert.match(ui.element("cook-next").textContent,/Next task in/);
+  ui.returnAfter(1440);
+  assert.equal(ui.read().active,2);
+  assert.match(ui.html,/Toss the salad/);
+  assert.equal(ui.element("meal-time-1-1").textContent,"06:00");
+});
+
+test("untimed work pauses on the ingredients screen and resumes without an alarm",()=>{
+  const main={id:"main",title:"Pasta",steps:[{action:"Mix"}, {action:"Plate"}]};
+  const side={id:"side",title:"Salad",steps:[{action:"Toss"}]};
+  const ui=dinner({recipe:main,selections:[{recipe:main},{recipe:side}]});
+  assert.match(ui.element("meal-finish").textContent,/15 min left/);
+  ui.click("cook-next");
+  assert.doesNotMatch(ui.html,/id="timer-toggle"/);
+  ui.returnAfter(120);
+  ui.click("meal-ingredients");
+  assert.match(ui.element("meal-finish").textContent,/13 min left/);
+  ui.reload(60);
+  assert.match(ui.element("meal-finish").textContent,/13 min left/);
+  ui.click("cook-next");
+  ui.returnAfter(60);
+  ui.click("meal-ingredients");
+  assert.match(ui.element("meal-finish").textContent,/12 min left/);
+  assert.equal(ui.read().dishes[0].timers.length,0);
+});
+
+test("piece overrides scale ingredients and instructions, preserving single timers and batch progress",()=>{
+  const naan={id:"naan",title:"Naan",schema_version:5,servings:14,
+    ingredients:[{id:"flour",name:"Flour",quantity:"700 g"}],steps:[
+      {id:"divide",action:"Divide into 14 balls, each 5 mm thick.",duration_seconds:0},
+      {id:"fry",action:"Cook the naan individually for 2 minutes.",duration_seconds:120}
+    ]};
+  const ui=dinner({recipe:naan,selections:[{recipe:naan,servings:4}]});
+  assert.match(ui.html,/into 4 balls, each 5 mm/);
+  ui.click("meal-ingredients");
+  assert.match(ui.html,/4 × 2 min · 8 min total/);
+  ui.element("dish-servings-1").value="4";
+  ui.element("dish-pieces-1").value="6";
+  ui.element("dish-form-1").onsubmit({preventDefault(){}});
+  ui.click("cook-confirm-action");
+  assert.match(ui.html,/300 g/);
+  ui.click("cook-next");
+  assert.match(ui.html,/into 6 balls/);
+  ui.click("cook-next");
+  assert.match(ui.html,/Batch 1 of 6/);
+  assert.equal(ui.text(),"02:00");
+  ui.click("timer-toggle");
+  ui.returnAfter(120);
+  ui.click("cook-next");
+  ui.reload();
+  assert.match(ui.html,/Batch 2 of 6/);
+  assert.equal(ui.text(),"02:00");
+  assert.equal(ui.element("timer-toggle").getAttribute("aria-pressed"),"false");
+  assert.match(naan.steps[0].action,/14 balls/);
+});
+
+test("explicit batch capacity wins over inferred times and includes the partial last run",()=>{
+  const {CookSession,MealSchedule,RecipeSchedule}=runInNewContext(scheduling+"\n({CookSession,MealSchedule,RecipeSchedule});",{});
+  const recipe={id:"side",yield_count:11,servings:2,steps:[
+    {action:"Shape {count} meatballs.",duration_seconds:0},
+    {action:"Fry individually.",duration_seconds:120,batch_size:4}
+  ]};
+  const meal=CookSession.create([{recipe,servings:2}]);
+  const dish=meal.dishes[0];
+  assert.equal(CookSession.action(dish,1),"Shape 11 meatballs.");
+  assert.equal(MealSchedule.plan(meal).finish,300+3*120);
+  dish.index=2;
+  dish.batchesDone.set(2,1);
+  dish.timers.set(2,{remaining:65,startedAt:null,paused:true});
+  assert.equal(MealSchedule.plan(meal).finish,185);
+  dish.batchesDone.set(2,2);
+  assert.equal(CookSession.batch(dish,2).quantity,3);
+  assert.equal(RecipeSchedule.batches({action:"Fry for 2 minutes each side."},11),1);
+  assert.equal(RecipeSchedule.batches({action:"Cook the naan individually.",batch_size:0},11),1);
+  assert.equal(RecipeSchedule.batches({action:"Make 11 naan. Each takes 2 minutes."},11),11);
+  assert.equal(RecipeSchedule.baseYield({steps:[{action:"Bake at 180°C for 10 minutes."}]}),null);
+  assert.equal(RecipeSchedule.baseYield({steps:[{action:"Shape 8 balls. Make 4 patties."}]}),null);
+});
+
 test("shopping list dishes start at the first selection's servings and can be resized separately",()=>{
   const ui=dinner();
   assert.match(ui.html,/Shared ingredients/);
   assert.deepEqual(Array.from(ui.read().dishes,dish=>dish.servings),[4,4]);
-  assert.match(ui.html,/4 total/);
-  assert.match(ui.html,/1 L total/);
-  assert.match(ui.html,/Dice/);
-  assert.match(ui.html,/Slice/);
+  const sections=ui.html.split('class="meal-prep-dish"');
+  assert.equal(sections.length,3);
+  assert.match(sections[1],/Prep for Soup[\s\S]*Onion[\s\S]*Dice[\s\S]*Water/);
+  assert.match(sections[2],/Prep for Rice[\s\S]*Onion[\s\S]*Slice[\s\S]*Water/);
+  assert.doesNotMatch(sections[1],/Slice/);
+  assert.doesNotMatch(sections[2],/Dice/);
+  assert.doesNotMatch(ui.html,/meal-total/);
   ui.element("meal-items").fire("change",{target:{checked:true,dataset:{dish:"1",item:"0"}}});
   ui.click("dish-tab-2");
   assert.doesNotMatch(ui.html,/data-prep-item="0" checked/);
@@ -1674,7 +2124,7 @@ test("shopping list dishes start at the first selection's servings and can be re
   ui.click("meal-ingredients");
   ui.element("dish-servings-2").value="6";
   ui.element("dish-form-2").onsubmit({preventDefault(){}});
-  assert.match(ui.html,/5 total/);
+  assert.equal(ui.element("dish-servings-2").getAttribute("value"),"6");
   assert.match(ui.html,/data-dish="1" data-item="0" checked/);
   assert.equal(ui.recipe.servings,2);
   ui.click("dish-tab-2");
@@ -1702,13 +2152,34 @@ test("added dishes use the first dish's current servings and scale from their ow
   ui.click("meal-ingredients");
   ui.element("dish-servings-1").value="6";
   ui.element("dish-form-1").onsubmit({preventDefault(){}});
+  ui.click("cook-confirm-action");
   ui.reload();
   ui.click("meal-add");
   ui.choose(0);
-  assert.deepEqual(Array.from(ui.read().dishes,dish=>dish.servings),[6,4,6]);
-  assert.match(ui.html,/6 total/);
+  assert.deepEqual(Array.from(ui.read().dishes,dish=>dish.servings),[6,6,6]);
+  assert.match(ui.html,/300 g/);
   assert.equal(rice.servings,8);
   assert.equal(rice.ingredients[0].quantity,"400 g");
+});
+
+test("custom portions persist independently and can rejoin the starting dish",()=>{
+  const ui=dinner();
+  function change(key,n) {
+    ui.element("dish-servings-"+key).value=String(n);
+    ui.element("dish-form-"+key).onsubmit({preventDefault(){}});
+  }
+  const sizes=()=>Array.from(ui.read().dishes,dish=>dish.servings);
+  change(2,2);
+  ui.reload();
+  change(1,5);
+  assert.deepEqual(sizes(),[5,2]);
+  ui.click("dish-match-2");
+  assert.deepEqual(sizes(),[5,5]);
+  change(1,7);
+  assert.deepEqual(sizes(),[7,7]);
+  ui.element("meal-linked").checked=false;
+  change(1,3);
+  assert.deepEqual(sizes(),[3,7]);
 });
 
 test("adding a dish without a serving count keeps the original amounts",()=>{
@@ -1825,6 +2296,9 @@ test("same step numbers have independent deadlines, one alarm and separate compl
   assert.match(ui.element("cook-due-text").textContent,/Soup · Step 1.*Rice · Step 1/);
   ui.click("cook-silence");
   ui.click("cook-next");
+  assert.equal(ui.read().active,1);
+  assert.equal(ui.text(),"00:00");
+  ui.click("dish-tab-2");
   ui.click("cook-next");
   ui.click("cook-record");
   assert.equal(ui.cookCount("rice"),1);
@@ -1858,6 +2332,12 @@ test("reload restores the focused dish, paused and overdue timers, snapshots and
   ui.click("dish-tab-1");
   assert.equal(ui.text(),"00:55");
   ui.click("cook-back");
+  assert.equal(ui.read().active,2);
+  assert.match(ui.html,/Review · Step 1/);
+  ui.click("cook-back");
+  assert.match(ui.html,/Review · Prep/);
+  ui.click("cook-back");
+  ui.click("cook-back");
   assert.match(ui.html,/data-prep-item="0" checked/);
   assert.doesNotMatch(ui.html,/New version/);
   ui.click("cook-close");
@@ -1885,6 +2365,8 @@ test("removing or finishing one recipe never stops another dish's countdown",()=
   ui.click("dish-tab-3");
   ui.click("cook-next");
   ui.click("cook-next");
+  assert.equal(ui.read().active,1);
+  ui.click("dish-tab-3");
   ui.click("cook-next");
   ui.tick(5);
   assert.equal(ui.intervals.size,1);
@@ -1926,7 +2408,8 @@ test("shared prep can open the first step directly and stays usable when storage
   ui.click("cook-next");
   assert.match(ui.html,/Start Soup/);
   ui.click("cook-back");
-  assert.match(ui.html,/data-prep-item="0" checked/);
+  assert.match(ui.html,/Shared ingredients/);
+  assert.match(ui.html,/data-dish="1" data-item="0" checked/);
 });
 
 const notificationKey="lecoookboook.timer-alerts.v1";

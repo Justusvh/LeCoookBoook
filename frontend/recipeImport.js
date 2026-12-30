@@ -37,7 +37,7 @@ const RecipeImport = (() => {
     let cuisineNames = "";
     for (const name of cuisines) {
       const hint = (cuisineNames ? ", " : "") + JSON.stringify(name);
-      if (cuisineNames.length + hint.length <= 1000) cuisineNames += hint;
+      if (cuisineNames.length + hint.length <= 600) cuisineNames += hint;
     }
     const cuisineContext = cuisineNames ? ` Reuse a match or add a new cuisine. Existing cookbook cuisines are ${cuisineNames}.` : "";
     return `Convert my recipe (link, text or images) to English. If absent, wait for my next message. Return just one valid JSON object in a fenced json code block. No string wrapping, Markdown escapes, HTML entities or commentary.
@@ -52,6 +52,7 @@ Follow the example's structure only. Give ingredients, steps and components uniq
 - cuisine: full English country or region, "Unspecified" if unknown.${cuisineContext}
 - meat_type: one of ${CookbookSettings.meatTypes.join(", ")}.
 - pot_count: whole number of pots and pans, including 0. Optional imageEmoji (one emoji) and spicy (true for spicy, false for mild, omit if unclear).
+- For a stated piece yield, set yield_count (total pieces) and use "Shape {count} meatballs" etc. For repeated timers set duration_seconds per run and batch_size (pieces per run, 1 for individually). Include every run in cook_time.
 - servings: positive integer. Use stated count (range midpoint rounded up), else divide yield by portion size, else estimate from amounts and dish. Keep original quantities.
 - cook_time: elapsed minutes rounded up, minimum 1. Include checklist, hands-on advance prep, untimed work, cooking and rests. Count overlap once. Exclude passive advance waits. Cover longest timer. Ask if unknown.
 
@@ -262,6 +263,7 @@ Recipe:`;
         : {heat: step.heat, duration: integer(step.duration, `${field} duration`, 0)};
       const section = optionalText(step.section,`${field} section`,true);
       const result = {action, ingredient_ids: [...new Set(step.ingredient_ids)], ...timing, ...(section ? {section} : {})};
+      if (step.batch_size !== undefined) result.batch_size = integer(step.batch_size, `${field} batch_size`, 0);
       if (scheduled) {
         result.id = step.id;
         if (Object.hasOwn(step, "after")) result.after = step.after;
@@ -301,10 +303,11 @@ Recipe:`;
       schema_version: usesSeconds ? data.schema_version : 3, id: Forms.recipeId(title), title, category, origin, cook_time, servings, meat_type: data.meat_type, pot_count,
       ...(data.spicy !== undefined ? {spicy:data.spicy} : {}),
       advance_prep, ...(advance_prep_note ? {advance_prep_note} : {}),
+      ...(data.yield_count !== undefined && {yield_count: integer(data.yield_count, "yield_count", 1)}),
       ingredients, steps, image_paths: [], imageEmoji: data.imageEmoji?.trim() || ""
     };
-    if (scheduled) RecipeSchedule.validate(recipe);
-    else if (advance_prep && data.cook_time_excludes_advance_wait !== undefined) {
+    RecipeSchedule.validate(recipe);
+    if (!scheduled && advance_prep && data.cook_time_excludes_advance_wait !== undefined) {
       recipe.cook_time_excludes_advance_wait = data.cook_time_excludes_advance_wait;
     }
     return recipe;

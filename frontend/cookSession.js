@@ -9,26 +9,48 @@ const CookSession = (() => {
   }
   function createDish(key,source,servings) {
     // Pin cooking data for the duration of a meal. Never persist photos or account fields.
-    const {id,title,imageEmoji,ingredients,steps:instructions,servings:base,schema_version,advance_prep,advance_prep_note,cook_time}=source;
+    const {id,title,imageEmoji,ingredients,steps:instructions,servings:base,yield_count,schema_version,advance_prep,advance_prep_note,cook_time}=source;
     const recipe=JSON.parse(JSON.stringify({id,title,imageEmoji,ingredients:Array.isArray(ingredients)?ingredients:[],
       steps:Array.isArray(instructions)?instructions:[],
-      servings:base,schema_version,advance_prep,advance_prep_note,cook_time}));
+      servings:base,yield_count,schema_version,advance_prep,advance_prep_note,cook_time}));
     const steps=recipe.steps.filter(Boolean);
+    const basePieces=RecipeSchedule.baseYield(recipe);
     let plan=null;
     if(schema_version===RecipeSchedule.scheduleVersion) {
       try { plan=RecipeSchedule.plan(recipe); }
       catch { /* Invalid stored plans can still be followed in written order. */ }
     }
     return {
-      key,recipe,servings,
+      key,recipe,servings,basePieces,pieces:null,batchesDone:new Map(),
       steps,plan,stepIndexes:new Map(plan?.map(({id},index)=>[id,index+1])),
       components:Forms.preparedComponents(steps),index:0,prepared:new Set(),
       early:earlyStart(recipe,plan),deferred:null,completed:new Set(),resumeIndex:0,overlap:null,
       timers:new Map(),recorded:false,finished:false
     };
   }
+  function pieces(dish,servings=dish.servings) {
+    return dish.basePieces&&RecipeSchedule.scaleCount(dish.basePieces,servings?servings/dish.recipe.servings:1);
+  }
+  function count(dish) {
+    return dish.pieces??pieces(dish);
+  }
   function scale(dish) {
+    if(dish.pieces) return dish.pieces/dish.basePieces;
     return dish.servings?dish.servings/dish.recipe.servings:1;
+  }
+  function action(dish,index) {
+    return RecipeSchedule.instruction(dish.steps[index-1],dish.recipe,count(dish));
+  }
+  function batch(dish,index) {
+    const step=dish.steps[index-1];
+    const pieces=count(dish);
+    const total=Forms.stepDurationSeconds(step)?RecipeSchedule.batches(step,pieces):1;
+    const done=Math.min(dish.batchesDone.get(index)||0,total-1);
+    const size=total>1?RecipeSchedule.batchSize(step):0;
+    return {total,done,left:total-done,quantity:Math.min(size,pieces-done*size)};
+  }
+  function followsPortions(meal,dish) {
+    return dish!==meal.dishes[0]&&dish.servings&&!dish.finished&&!dish.independent&&!dish.pieces;
   }
   function add(meal,recipe,servings) {
     if(meal.dishes.some(dish=>dish.recipe.id===recipe.id)) return;
@@ -37,7 +59,7 @@ const CookSession = (() => {
     return dish;
   }
   function create(selections) {
-    const meal={dishes:[],nextKey:1,overview:selections.length>1};
+    const meal={dishes:[],nextKey:1,overview:selections.length>1,trail:[],cursor:null};
     for(const {recipe,servings} of selections) add(meal,recipe,servings);
     return meal;
   }
@@ -81,8 +103,23 @@ const CookSession = (() => {
     const elapsed=timer.startedAt===null?0:Math.max(0,now-timer.startedAt)/1000;
     return Math.max(0,timer.remaining-elapsed);
   }
+  // A timer without a timing tag may include the food, oven temperature
+  // or other setup between the cooking method and its duration.
+  function isWait(dish,index) {
+    const step=dish.steps[index-1];
+    const seconds=Forms.stepDurationSeconds(step);
+    if(!seconds) return false;
+    if(step.timing) return step.timing==="hands-off";
+    if(step.meanwhile||step.batch_size) return false;
+    const action=String(step.action||"").trim();
+    if(/\b(?:constantly|frequently|regularly|continuously|keep (?:an eye|watch)|stay with|watch closely)\b/i.test(action)) return false;
+    if(/^(?:simmer|bake|roast|rest|chill|cool|freeze|proof)\b[^0-9,;.!?]*\.?$/i.test(action)&&
+      !/\b(?:and|then|while|of|stir\w*|whisk\w*|turn\w*|bast\w*|toss\w*|fry\w*)\b/i.test(action)) return true;
+    const interval=action.match(/\b(?:simmer(?:ing)?(?! water)|bake|roast|rest(?! of)|chill|cool|freeze|proof|rise|in(?:to)? the oven)\b[^.;!?]{0,135}?\b(\d+)(?:\s*(?:[-–—]|to)\s*\d+)?\s*(min(?:ute)?s?|hours?|hrs?|h)\b/i);
+    if(!interval||Number(interval[1])*(/^h/i.test(interval[2])?3600:60)!==seconds) return false;
+    return !/\b(?:stir\w*|whisk\w*|turn\w*|bast\w*|toss\w*|fry\w*|knead\w*)\b/i.test(action.slice(interval.index));
+  }
   // A local Meanwhile offer must also fit before another dish needs attention.
-  // Only an explicit hands-off wait can contribute free time.
   function workWindow(meal,active,host,now) {
     let remaining=secondsLeft(host,now);
     for(const dish of meal.dishes) {
@@ -90,7 +127,7 @@ const CookSession = (() => {
       for(const [index,timer] of dish.timers) {
         if(timer.finished) return 0;
         if(timer.startedAt===null) continue;
-        if(dish.plan?.[index-1]?.timing!=="hands-off") return 0;
+        if(!isWait(dish,index)) return 0;
         remaining=Math.min(remaining,secondsLeft(timer,now));
       }
     }
@@ -111,14 +148,33 @@ const CookSession = (() => {
       Number(a.timer.startedAt===null)-Number(b.timer.startedAt===null)||a.remaining-b.remaining);
   }
 
+  // Record only screens the cook reached. A dish may advance internally
+  // just before the guide opens a different dish. That step is still unseen.
+  function visit(meal,dish) {
+    if(meal.dishes.length<2||meal.overview||meal.cursor!==null) return;
+    const index=dish.finished?null:dish.index;
+    const last=meal.trail.at(-1);
+    if(last?.key===dish.key&&last.index===index) return;
+    meal.trail.push({key:dish.key,index});
+  }
+  function move(meal,direction) {
+    const end=meal.trail.length-1;
+    let position=(meal.cursor??end)+direction;
+    // Pass over past rating pages. The live result remains reachable.
+    while(position>=0&&position<end&&meal.trail[position].index===null) position+=direction;
+    if(position<0||position>end) return null;
+    meal.cursor=position===end?null:position;
+    return meal.dishes.find(dish=>dish.key===meal.trail[position].key);
+  }
+
   // Keep the tab's unfinished meal separate from synced shopping lists and plans.
   const storageKey=scope=>"lecoookboook.cooking.v1."+scope;
   function save(scope,meal,active) {
-    const dishes=meal.dishes.map(({key,recipe,servings,index,prepared,deferred,completed,resumeIndex,overlap,timers,recorded,finished})=>({
-      key,recipe,servings,index,prepared:[...prepared],deferred,completed:[...completed],resumeIndex,overlap,
+    const dishes=meal.dishes.map(({key,recipe,servings,independent,pieces,batchesDone,work,index,prepared,deferred,completed,resumeIndex,overlap,timers,recorded,finished})=>({
+      key,recipe,servings,independent,pieces,batchesDone:[...batchesDone],work,index,prepared:[...prepared],deferred,completed:[...completed],resumeIndex,overlap,
       timers:[...timers],recorded,finished
     }));
-    sessionStorage.setItem(storageKey(scope),JSON.stringify({dishes,active:active.key,overview:meal.overview,anchor:meal.anchor}));
+    sessionStorage.setItem(storageKey(scope),JSON.stringify({dishes,active:active.key,overview:meal.overview,anchor:meal.anchor,trail:meal.trail,cursor:meal.cursor,interrupted:meal.interrupted}));
   }
   function discard(scope) {
     try { sessionStorage.removeItem(storageKey(scope)); } catch {}
@@ -135,6 +191,10 @@ const CookSession = (() => {
         const item=n=>Number.isInteger(n)&&n>=0&&n<dish.recipe.ingredients.length;
         if(!Array.isArray(dish.recipe.steps)||!Array.isArray(dish.recipe.ingredients)||
           ![dish.index,dish.resumeIndex].every(n=>n===0||n===-1&&dish.deferred||step(n))||
+          (dish.pieces!=null&&(!RecipeUnits.servingCount(dish.pieces)||!RecipeSchedule.baseYield(dish.recipe)))||
+          (dish.work&&(!step(dish.work.index)||!Number.isFinite(dish.work.elapsed)||dish.work.elapsed<0||
+            (dish.work.start!==null&&!Number.isFinite(dish.work.start))))||
+          (dish.batchesDone!=null&&!dish.batchesDone.every(([i,n])=>step(i)&&Number.isSafeInteger(n)&&n>=0))||
           !dish.completed.every(step)||!dish.prepared.every(item)||
           (dish.deferred&&!dish.deferred.every(item))||
           (dish.overlap&&(!step(dish.overlap.wait)||!(step(dish.overlap.side)||dish.overlap.side===-1)))||
@@ -147,9 +207,20 @@ const CookSession = (() => {
     const dishes=data.dishes.map(saved=>{
       const {key,recipe,servings,index,deferred,resumeIndex,overlap,recorded,finished}=saved;
       return {...createDish(key,recipe,dishServings(recipe,servings)),index,deferred,resumeIndex,overlap,recorded,finished,
+        independent:saved.independent??(servings!==data.dishes[0].servings),
+        pieces:saved.pieces??null,batchesDone:new Map(saved.batchesDone),work:saved.work,
         prepared:new Set(saved.prepared),completed:new Set(saved.completed),timers:new Map(saved.timers)};
     });
-    return {dishes,overview:data.overview===true,nextKey:Math.max(...dishes.map(d=>d.key))+1};
+    const trail=dishes.length>1&&Array.isArray(data.trail)?data.trail.filter(entry=>{
+      const dish=dishes.find(item=>item.key===entry?.key);
+      return dish&&(entry.index===null||Number.isInteger(entry.index)&&entry.index>=-1&&entry.index<=dish.steps.length);
+    }):[];
+    const cursor=Number.isInteger(data.cursor)&&data.cursor>=0&&data.cursor<trail.length-1&&
+      trail[data.cursor].key===data.active&&trail[data.cursor].index!==null?data.cursor:null;
+    const saved=data.interrupted;
+    const interrupted=saved&&dishes.some(d=>d.key===saved.key&&!d.finished&&d.index===saved.index)&&
+      dishes.some(d=>d.key===saved.waitKey&&d.timers.has(saved.waitIndex))?saved:null;
+    return {dishes,trail,cursor,interrupted,overview:data.overview===true,nextKey:Math.max(...dishes.map(d=>d.key))+1};
   }
-  return {create,add,addedServings,scale,ready,ingredientPrepNote,prepWindow,secondsLeft,workWindow,timeline,save,read,restore,discard};
+  return {create,add,addedServings,followsPortions,scale,pieces,count,action,batch,ready,ingredientPrepNote,prepWindow,secondsLeft,isWait,workWindow,timeline,visit,move,save,read,restore,discard};
 })();

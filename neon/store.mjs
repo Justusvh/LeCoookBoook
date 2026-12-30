@@ -122,6 +122,7 @@ function stepFields(step, prepared, {importing, scheduled}) {
   const row = {
     ...pickFields(step, ["action", "stage", "heat", "section"], text),
     ...pickFields(step, ["duration", "duration_seconds"], numeric),
+    ...(Object.hasOwn(step, "batch_size") && {batch_size: step.batch_size}),
     ...pickFields(step, ["ingredient_ids", "prepared_ids"], textList)
   };
   if (scheduled) {
@@ -189,6 +190,8 @@ function recipeContent(id, input, {previous = {}, importing = false, creating = 
     steps: input.steps === undefined ? previous.steps ?? [] : mapRows(input.steps, step => stepFields(step, prepared, {importing, scheduled})),
     image_paths: input.image_paths === undefined ? previous.image_paths ?? [] : input.image_paths
   };
+  if (input.yield_count === null) delete content.yield_count;
+  else if (Object.hasOwn(input, "yield_count")) content.yield_count = input.yield_count;
   if (!Array.isArray(content.image_paths) || !content.image_paths.every(imageURL)) {
     throw invalidRecipe("Use uploaded photos or valid image URLs.");
   }
