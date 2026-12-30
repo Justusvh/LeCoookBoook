@@ -6,6 +6,20 @@
 
 Start with the [README](README.md) for using the cookbook, the [development guide](docs/development.md) for local preview and tests, or the [documentation index](docs/AGENTS.md) for rollout and recovery guides.
 
+## Cookbook skills
+
+The project skills live in [`.agents/skills/`](.agents/skills/). Open the checkout containing these files. If your agent does not discover skills automatically, read the matching guide directly. The workflows below apply in every checkout. Credentials, local environment files and service access are configured separately.
+
+| Request | Skill |
+| --- | --- |
+| Local preview or refresh | [`$cookbook-local-preview`](.agents/skills/cookbook-local-preview/SKILL.md) |
+| Finalise or finalize | [`$cookbook-finalise`](.agents/skills/cookbook-finalise/SKILL.md) |
+| Deploy, including finalise and deploy together | [`$cookbook-deploy`](.agents/skills/cookbook-deploy/SKILL.md) |
+| Read-only recipe and catalog audits | [`$cookbook-catalog-audit`](.agents/skills/cookbook-catalog-audit/SKILL.md) |
+| Preserved Drive service and Apps Script releases | [`$cookbook-apps-script`](.agents/skills/cookbook-apps-script/SKILL.md) |
+
+Use the Neon checkout for active development and run commands from its root. If this workspace has separate worktrees, `LeCoookBoook-neon/` is the active checkout and `LeCoookBoook/` is for work explicitly targeting the Drive recovery branch.
+
 ## Repository map
 
 [index.html](index.html) loads the browser app in script order. [manifest.webmanifest](manifest.webmanifest) defines its home-screen install settings. [version.js](version.js) is the local build metadata template and the published release verification file. [neon.ts](neon.ts) declares the cookbook Function and photo bucket. [package.json](package.json) and [package-lock.json](package-lock.json) pin the backend and test dependencies.
