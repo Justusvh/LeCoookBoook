@@ -47,6 +47,8 @@ ON cookbook_recipes (creator_sub, id) WHERE creator_sub IS NOT NULL;
 ALTER TABLE cookbook_recipes ADD COLUMN IF NOT EXISTS legacy_author_fallback boolean NOT NULL DEFAULT false;
 ALTER TABLE cookbook_recipes ADD COLUMN IF NOT EXISTS catalog_version bigint CHECK (catalog_version > 0);
 ALTER TABLE cookbook_recipes ADD COLUMN IF NOT EXISTS st_lucia boolean NOT NULL DEFAULT false;
+ALTER TABLE cookbook_recipes ADD COLUMN IF NOT EXISTS created_at timestamptz;
+ALTER TABLE cookbook_recipes ALTER COLUMN created_at SET DEFAULT now();
 
 CREATE INDEX IF NOT EXISTS cookbook_recipes_st_lucia
 ON cookbook_recipes (id) WHERE st_lucia;

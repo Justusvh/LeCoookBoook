@@ -304,6 +304,7 @@ test("Neon versions ratings separately from editable content and makes recipe wr
     const {requestDigest} = await store.assertRecipeWritable(writer, id, {creating:true, saveId, requestInput:raw});
     statements.length = 0;
     const {recipe:created} = await store.createRecipe(writer, prepared, {saveId, requestDigest});
+    assert.equal(typeof created.createdAt, "undefined", "creation metadata is returned only to admins");
     assert.equal(statements.length, 5);
     assert.equal(created.contentVersion, created.version);
     assert.deepEqual(await store.assertRecipeWritable(writer, id, {creating:true, saveId, requestInput:raw}), {recipe:created});
@@ -324,6 +325,11 @@ test("Neon versions ratings separately from editable content and makes recipe wr
 
     const options = {contentVersion:created.contentVersion, saveId:"update_photo_recipe_001"};
     const {recipe:updated} = await store.updateRecipe(writer, id, {id, title:"Winter soup"}, options);
+    const adminView = (await store.updateRecipe(admin, id, {id, title:"Winter soup"},
+      {contentVersion:updated.contentVersion})).recipe;
+    assert.equal(adminView.author, writer.email);
+    assert.equal(typeof adminView.createdAt, "string");
+    assert.ok(Number.isFinite(Date.parse(adminView.createdAt)));
     assert.equal(updated.rating, 4);
     assert.deepEqual(updated.image_paths, prepared.image_paths);
     assert.equal(updated.version, updated.contentVersion);

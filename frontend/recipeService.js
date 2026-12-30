@@ -178,6 +178,7 @@ const RecipeService = (() => {
         visible.canModify=editable.has(id);
         if(isVote(overlay.ratings[id])) visible.myRating=overlay.ratings[id];
         if(typeof overlay.authors?.[id]==="string") visible.author=overlay.authors[id];
+        if(typeof overlay.createdAt?.[id]==="string") visible.createdAt=overlay.createdAt[id];
       }
       return CookbookSettings.normalizeRecipe(visible);
     });

@@ -1977,7 +1977,7 @@ test("untimed prep uses a short gap, pauses for a simmer check and resumes after
   assert.equal(ui.read().active,2);
   ui.returnAfter(180);
   assert.equal(ui.read().active,1);
-  assert.match(ui.html,/Simmer for 3 minutes/);
+  assert.match(ui.html,/Simmer for <span class="time-mention">3 minutes<\/span>/);
   assert.equal(ui.read().dishes[1].work.elapsed,180000);
   assert.equal(ui.read().dishes[1].work.start,null);
   ui.reload(40);
@@ -1991,7 +1991,7 @@ test("untimed prep uses a short gap, pauses for a simmer check and resumes after
   assert.match(ui.element("meal-eta").textContent,/4 min left/);
   ui.click("cook-back");
   assert.match(ui.html,/Review · Step 1/);
-  assert.match(ui.html,/Simmer for 3 minutes/);
+  assert.match(ui.html,/Simmer for <span class="time-mention">3 minutes<\/span>/);
 });
 
 test("simultaneous waits return to the same timed task after both checks",()=>{

@@ -297,31 +297,34 @@ test("recipe and draft guidance checks the current recipe's permissions each tim
   assert.doesNotMatch(page.openHelp(),/Edit draft|Save Recipe|Retry upload/);
 });
 
-test("recipe details show the creator only to admins and follow the recipe's edit permission",()=>{
+test("recipe details show admin metadata only to admins and follow the recipe's edit permission",()=>{
   const author="cook&co@example.test";
   const own=recipe("own",{canModify:true});
   const other=recipe("other",{author,canModify:false});
   const page=dashboard([own,other],{neonBackendUrl:"https://cookbook-api.neon.example"});
   const editHidden=/id="edit-detail"[^>]*\bhidden\b/;
 
-  assert.doesNotMatch(page.detail(other.id),/Created by|cook&amp;co/);
+  assert.doesNotMatch(page.detail(other.id),/recipe-admin-info|Added by|cook&amp;co/);
   assert.doesNotMatch(page.detail(other.id),/class="recipe-rating-star"/);
   assert.match(page.detail(own.id),editHidden);
   page.signIn("writer");
   assert.doesNotMatch(page.detail(own.id),editHidden);
   const otherDetail=page.detail(other.id);
   assert.match(otherDetail,editHidden);
-  assert.doesNotMatch(otherDetail,/Created by|cook&amp;co/);
+  assert.doesNotMatch(otherDetail,/recipe-admin-info|Added by|cook&amp;co/);
   assert.match(otherDetail,/class="recipe-rating-star"/);
 
   page.signIn("admin");
   page.api.setRecipes([own,{...other,canModify:true}]);
-  assert.match(page.detail(other.id),/Created by cook&amp;co@example\.test/);
+  const adminDetail=page.detail(other.id);
+  assert.match(adminDetail,/class="card recipe-admin-info"/);
+  assert.match(adminDetail,/<dt>Added by<\/dt><dd>cook&amp;co@example\.test<\/dd>/);
+  assert.match(adminDetail,/<dt>Added<\/dt><dd>Unknown<\/dd>/);
   assert.doesNotMatch(page.detail(other.id),editHidden);
-  assert.doesNotMatch(page.detail(own.id),/Created by/);
+  assert.doesNotMatch(page.detail(own.id),/cook&amp;co@example\.test/);
 
   page.signIn("admin",Date.now()-1);
-  assert.doesNotMatch(page.detail(other.id),/Created by|cook&amp;co/);
+  assert.doesNotMatch(page.detail(other.id),/recipe-admin-info|Added by|cook&amp;co/);
   assert.match(page.detail(other.id),editHidden);
 });
 

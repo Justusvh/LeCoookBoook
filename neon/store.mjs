@@ -236,7 +236,8 @@ function viewRecipe(row, actor = null, myRating = undefined) {
     contentVersion,
     version: publicVersion,
     canModify: mayModify(actor, row),
-    ...(actor?.role === "admin" && row.author_email && {author: row.author_email}),
+    ...(actor?.role === "admin" && {author: row.author_email ?? null,
+      createdAt: row.created_at instanceof Date ? row.created_at.toISOString() : row.created_at ?? null}),
     ...(star(myRating) && {myRating})
   };
 }
@@ -596,13 +597,16 @@ export function createNeonStore(pool) {
           CASE WHEN $3 = 'admin' THEN
             (SELECT COALESCE(jsonb_object_agg(id, author_email), '{}'::jsonb)
              FROM cookbook_recipes WHERE author_email IS NOT NULL) END AS authors,
+          CASE WHEN $3 = 'admin' THEN
+            (SELECT COALESCE(jsonb_object_agg(id, created_at), '{}'::jsonb)
+             FROM cookbook_recipes WHERE created_at IS NOT NULL) END AS "createdAt",
           CASE WHEN $2::text IS NOT NULL THEN ${preferencesLookup} END AS preferences
        FROM cookbook_catalog c WHERE c.singleton`,
       [actor.sub, includePreferences ? digest(actor.sub) : null, actor.role, actor.authoritative === true, actor.email.toLowerCase()]
     );
     if (!row) throw failure(503, "catalogUnavailable", "The published cookbook is temporarily unavailable.");
-    const {authors, preferences, ...result} = row;
-    return {overlay:{...result, drafts:[], ...(authors && {authors})}, ...(includePreferences && {preferences:{preferences}})};
+    const {authors, createdAt, preferences, ...result} = row;
+    return {overlay:{...result, drafts:[], ...(authors && {authors}), ...(createdAt && {createdAt})}, ...(includePreferences && {preferences:{preferences}})};
   }
 
   const overlay = async actor => (await accountSnapshot(actor)).overlay;

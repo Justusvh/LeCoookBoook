@@ -1545,7 +1545,8 @@ const App = (() => {
     const locked=Boolean(draft);
     const saving=pendingRecipeSaves.get(id);
     const entryMode=history.state?.recipeEntryMode;
-    const author=managedAuthorization?.actor.role==="admin"&&canManageCookbook()&&typeof saved?.author==="string"?saved.author.trim():"";
+    const showAdminInfo=Boolean(saved&&managedAuthorization?.actor.role==="admin"&&canManageCookbook());
+    const author=typeof saved?.author==="string"?saved.author.trim():"";
     const deviceOnly=Boolean(!stLuciaMode&&saved&&RecipeService.isDeviceOnlyRecipe(id));
     const approvalAction=canReviewRecipe(saved);
     const showSyncStatus=draft?draft.uploadFailed:deviceOnly&&!saving;
@@ -1589,11 +1590,9 @@ const App = (() => {
               <span class="tag">${Forms.escapeHtml(r.meat_type)}</span>
               ${potCount===null?"":`<span class="tag">${potCount} ${potCount===1?"pot":"pots"}</span>`}
               ${r.experimental===true?'<span class="tag">Experimental</span>':""}
-              ${approvalAction?`<button type="button" class="button button-ghost" id="recipe-approval" ${recipeWritePending(id)||pendingRatings.has(id)?"disabled":""}>${r.experimental===true?"Approve recipe":"Mark experimental"}</button>`:""}
               ${cooked?`<span class="tag" title="Cooking history in this browser">${Inventory.cookCountLabel(cooked)}</span>`:""}
               ${renderRecipeRating(r,stLuciaMode||locked||recipeWritePending(id)||!RecipeService.canRateRecipe(r))}
             </div>
-            ${author?`<p class="recipe-author">Created by ${Forms.escapeHtml(author)}</p>`:""}
             ${!locked?renderStLuciaRecipeControl(saved):""}
             ${advancePrepNotice(r,system)}
           </div>
@@ -1603,6 +1602,15 @@ const App = (() => {
         </div>
         ${photo?`<div class="gallery">${recipeArtwork(r,"recipe-mark")}</div>`:""}
       </header>
+      ${showAdminInfo?`<section class="card recipe-admin-info" aria-labelledby="recipe-admin-info-title">
+        <h2 id="recipe-admin-info-title">Info</h2>
+        <dl>
+          <div><dt>Added by</dt><dd>${author?Forms.escapeHtml(author):"Unknown"}</dd></div>
+          <div><dt>Added</dt><dd>${saved.createdAt&&Number.isFinite(Date.parse(saved.createdAt))?Forms.escapeHtml(new Intl.DateTimeFormat(undefined,{dateStyle:"medium",timeStyle:"short"}).format(new Date(saved.createdAt))):"Unknown"}</dd></div>
+          <div><dt>JSON version</dt><dd>${Number.isSafeInteger(saved.schema_version)?Forms.escapeHtml(saved.schema_version):"Not set"}</dd></div>
+        </dl>
+        ${approvalAction?`<button type="button" class="button button-ghost" id="recipe-approval" ${recipeWritePending(id)||pendingRatings.has(id)?"disabled":""}>${r.experimental===true?"Approve recipe":"Mark experimental"}</button>`:""}
+      </section>`:""}
       <div class="recipe-detail-content${steps.html?"":" prep-only"}">
         ${renderIngredientCard(r,steps.ingredientSteps,locked)}
         ${steps.html?`<section class="card steps-card">
