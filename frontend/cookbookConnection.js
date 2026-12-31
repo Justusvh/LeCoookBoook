@@ -450,21 +450,24 @@ const CookbookConnection = (() => {
   async function loadVisitorStats(session) {
     await visitRegistration;
     const stats = await request("/api/visitors", {token:session.token});
+    const isCount = value => Number.isSafeInteger(value) && value >= 0;
+    if (isCount(stats?.visitorCount) && isCount(stats.googleAccountCount) &&
+        (stats.recipeAuthorCount === undefined || isCount(stats.recipeAuthorCount))) {
+      return stats;
+    }
+
+    // Pages can be ahead of the Neon Function. Browser-only counts need the admin sign-in history.
+    let visitorCount = stats?.uniqueVisitors;
     if (Array.isArray(stats?.visitors)) {
       if (stats.visitors.some(visitor => typeof visitor?.id !== "string" ||
           Number.isNaN(Date.parse(visitor?.lastVisited)))) {
         throw new Error("The cookbook returned an invalid visitor list.");
       }
-      const {signInHistory} = await contributorRequest("contributors", session);
-      return {visitorCount:stats.visitors.length, googleAccountCount:signInHistory.length};
+      visitorCount = stats.visitors.length;
     }
-    if (!Number.isSafeInteger(stats?.visitorCount) || stats.visitorCount < 0 ||
-        !Number.isSafeInteger(stats?.googleAccountCount) || stats.googleAccountCount < 0 ||
-        (stats.recipeAuthorCount !== undefined &&
-         (!Number.isSafeInteger(stats.recipeAuthorCount) || stats.recipeAuthorCount < 0))) {
-      throw new Error("The cookbook returned invalid visitor totals.");
-    }
-    return stats;
+    if (!isCount(visitorCount)) throw new Error("The cookbook returned invalid visitor totals.");
+    const {signInHistory} = await contributorRequest("contributors", session);
+    return {visitorCount, googleAccountCount:signInHistory.length};
   }
 
   async function loadGhostRecipes(session) {

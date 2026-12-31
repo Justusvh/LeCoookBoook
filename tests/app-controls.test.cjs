@@ -615,7 +615,7 @@ test("visitor stats can refresh in place and discard results when administrator 
   const {api,node,document}=controls({neon:true,connected:true,admin:true,hash:"#/settings",loadVisitorStats:async session=>{
     requests.push(session);
     if(requests.length===1) throw new Error("Offline");
-    if(requests.length===2) return {visitorCount:0,googleAccountCount:0};
+    if(requests.length===2) return {visitorCount:7,googleAccountCount:2};
     return pending.promise;
   }});
   const authorization={actor:{role:"admin"},token:"session",expiresAt:Date.now()+60_000};
@@ -635,20 +635,20 @@ test("visitor stats can refresh in place and discard results when administrator 
   await refresh.fire("click");
   assert.equal(document.activeElement,refresh);
   assert.match(list.innerHTML,/visitor-summary/);
-  assert.match(list.innerHTML,/Visitors/);
-  assert.match(list.innerHTML,/Sign-ins/);
-  assert.match(list.innerHTML,/Authors/);
-  assert.match(list.innerHTML,/>1</);
+  assert.match(list.innerHTML,/<dt>Visitors<\/dt><dd>9<\/dd>/);
+  assert.match(list.innerHTML,/<dt>Sign-ins<\/dt><dd>2<\/dd>/);
+  assert.match(list.innerHTML,/<dt>Authors<\/dt><dd>1<\/dd>/);
   assert.equal(status.textContent,"");
   assert.equal(refresh.getAttribute("aria-disabled"),null);
 
+  const previousTotals=list.innerHTML;
   const reloading=refresh.fire("click");
   api.configure({managedAuthorization:{...authorization,actor:{role:"writer"}}});
   api.refreshViewAfterConnection();
   assert.equal(panel.isConnected,false);
   pending.resolve({visitorCount:0,googleAccountCount:0,recipeAuthorCount:0});
   await reloading;
-  assert.match(list.innerHTML,/visitor-summary/);
+  assert.equal(list.innerHTML,previousTotals);
   await refresh.fire("click");
   assert.deepEqual(requests,[authorization,authorization,authorization]);
 });

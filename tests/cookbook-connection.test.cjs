@@ -218,26 +218,43 @@ test("an unconfirmed visit retries with the same ID and storage-free browsers sk
   assert.equal(ids.length,2);
 });
 
-test("visitor totals use admin access and adapt the previous visitor list response",async()=>{
+test("visitor totals fetch admin sign-in history when Neon returns just the browser count or list",async()=>{
   const admin={token,expiresAt:Date.now()+60000,actor:{email:"admin@example.org",role:"admin"}};
   let result={visitorCount:2,googleAccountCount:3,recipeAuthorCount:1};
+  let rosterRequests=0;
   const {connection}=page({neonBackendUrl,fetchImpl:async(url,options)=>{
     assert.equal(options.headers.Authorization,`Bearer ${token}`);
     assert.equal(options.method,"GET");
     if (url===`${neonBackendUrl}/api/contributors`) {
+      rosterRequests++;
       return response({contributors:[],signInHistory:[{},{}]});
     }
     assert.equal(url,`${neonBackendUrl}/api/visitors`);
     return response(result);
   }});
   assert.deepEqual(plain(await connection.loadVisitorStats(admin)),result);
+  assert.equal(rosterRequests,0);
+
+  for (const visitorCount of [7,0]) {
+    result={uniqueVisitors:visitorCount};
+    assert.deepEqual(plain(await connection.loadVisitorStats(admin)),{visitorCount,googleAccountCount:2});
+  }
   result={visitors:[
     {id:"browser-1",lastVisited:"2026-01-02T03:04:05.000Z"},
     {id:"browser-2",lastVisited:"2026-01-02T04:05:06.000Z"}
   ]};
   assert.deepEqual(plain(await connection.loadVisitorStats(admin)),{visitorCount:2,googleAccountCount:2});
-  result={visitorCount:-1,googleAccountCount:3,recipeAuthorCount:1};
-  await assert.rejects(connection.loadVisitorStats(admin),/invalid visitor totals/);
+  assert.equal(rosterRequests,3);
+
+  for (const invalid of [
+    {visitorCount:-1,googleAccountCount:3,recipeAuthorCount:1},
+    {visitorCount:2,googleAccountCount:3,recipeAuthorCount:-1},
+    {uniqueVisitors:-1},{uniqueVisitors:"7"},{uniqueVisitors:null},{uniqueVisitors:1.5}
+  ]) {
+    result=invalid;
+    await assert.rejects(connection.loadVisitorStats(admin),/invalid visitor totals/);
+  }
+  assert.equal(rosterRequests,3);
 });
 
 test("a rejected session leaves the public catalog open",async()=>{
