@@ -1,7 +1,7 @@
 const App = (() => {
   const app=document.getElementById("app");
   const appInstall=typeof AppInstall==="undefined"?null:AppInstall;
-  let recipes=[], ghostRecipes=[], ownedGhostIds=new Set(), layout="grid", recipeSort="title-asc", searchScope="all", catalogConnected=false, connectingCookbook=false, filter={search:"",category:[],time:[],rating:[],cuisine:[],meat:[],pots:[]};
+  let recipes=[], ghostRecipes=[], ownedGhostIds=new Set(), layout="grid", recipeSort="title-asc", searchScope="all", searchMode="all", catalogConnected=false, connectingCookbook=false, filter={search:"",category:[],time:[],rating:[],cuisine:[],meat:[],pots:[]};
   let draftCheck=null, renderedHash=null, routeIndex=0, cookActionObserver=null;
   const pendingRatings=new Map();
   const submittedRecipeDrafts=new Map();
@@ -646,7 +646,7 @@ const App = (() => {
     const experimentalOnly=collection==="#/experimental";
     const ghostOnly=collection==="#/ghosted";
     const sourceRecipes=ghostOnly?ghostRecipes:recipes.filter(recipe=>recipe.ghosted!==true||ownedGhostIds.has(recipe.id));
-    const matchesSearch=Forms.recipeSearch(filter.search);
+    const matchesSearch=Forms.recipeSearch(filter.search,searchMode);
     const searching=Boolean(filter.search.trim());
     const visibleRecipes=sourceRecipes.filter(recipe=>favouritesOnly
       ? favourites[recipe.id]===true
@@ -729,6 +729,7 @@ const App = (() => {
       <div class="recipe-search">
         <div class="search-toolbar">
           <div class="search"><span class="search-icon" aria-hidden="true">${navIcon('<circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/>')}</span><input id="search" class="input" aria-label="Search recipes" placeholder="Search recipes or ingredients…" title="Try sugar or !sugar to exclude it" value="${Forms.escapeHtml(filter.search)}"></div>
+          <label class="search-mode-label"><span class="sr-only">Search by</span><select class="input recipe-search-mode" id="recipe-search-mode" aria-label="Search by"><option value="all" ${searchMode==="all"?"selected":""}>Name or ingredient</option><option value="name" ${searchMode==="name"?"selected":""}>Name only</option><option value="ingredient" ${searchMode==="ingredient"?"selected":""}>Ingredient only</option></select></label>
           ${!stLuciaMode&&!isActive("/favourites")&&!isActive("/ghosted")?`<select class="input recipe-search-scope" id="recipe-search-scope" aria-label="Search recipe collection"><option value="all" ${searchScope==="all"?"selected":""}>Search all</option><option value="approved" ${searchScope==="approved"?"selected":""}>Search approved</option><option value="experimental" ${searchScope==="experimental"?"selected":""}>Search experimental</option></select>`:""}
           <div class="quick-picks" role="group" aria-label="Quick picks">
             <button type="button" id="pick-time" aria-controls="filter-panel" aria-expanded="false">${navIcon('<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>')}Time</button>
@@ -846,6 +847,10 @@ const App = (() => {
     });
     document.getElementById("recipe-search-scope")?.addEventListener("change",event=>{
       searchScope=event.target.value;
+      refresh();
+    });
+    document.getElementById("recipe-search-mode")?.addEventListener("change",event=>{
+      searchMode=event.target.value;
       refresh();
     });
     groups.addEventListener("change",event=>{

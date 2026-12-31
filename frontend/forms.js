@@ -166,14 +166,18 @@ function recipeId(value="") {
     }
     return terms;
   }
-  function recipeSearch(query) {
+  function recipeSearch(query, mode="all") {
     const terms=recipeSearchTerms(query.toLowerCase());
     return (recipe,description="")=>{
       if(!terms.length) return true;
       const names=recipeIngredientNames(recipe).join("\n").toLowerCase();
-      const ingredients=names+"\n"+displayText(names);
-      const searchable=ingredients+"\n"+description.toLowerCase()+"\n"+displayText(description).toLowerCase();
-      return terms.every(({term,exclude})=>exclude?!ingredients.includes(term):searchable.includes(term));
+      const ingredientText=names+"\n"+displayText(names);
+      const nameText=String(recipe.title||"").toLowerCase()+"\n"+displayText(recipe.title||"");
+      const metadata=description.toLowerCase()+"\n"+displayText(description).toLowerCase();
+      const searchable=mode==="name"?nameText:mode==="ingredient"?ingredientText:
+        ingredientText+"\n"+metadata;
+      return terms.every(({term,exclude})=>exclude?
+        !(mode==="all"?ingredientText:searchable).includes(term):searchable.includes(term));
     };
   }
   function permanentIngredients(settings=Inventory.getSettings()) {
