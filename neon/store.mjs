@@ -402,10 +402,10 @@ async function recipeWriteContext(queryable, actor, id, saveId = null) {
      LEFT JOIN cookbook_recipes r ON r.id = $1
      LEFT JOIN cookbook_ratings vote ON vote.recipe_id = r.id AND vote.voter_sub = $2
      LEFT JOIN cookbook_write_receipts receipt ON receipt.actor_sub = $2 AND receipt.save_id = $3`,
-    [id, actor.sub, saveId ?? null, actor.role !== "admin"]
+    [id, actor.sub, saveId ?? null, actor.role === "writer"]
   );
   const {contributor_subject, recipe_id, recipe_generation, operation, request_digest, ...row} = result;
-  if (actor.role !== "admin" && contributor_subject === null) {
+  if (actor.role === "writer" && contributor_subject === null) {
     throw failure(403, "contributorRequired", "Ask a cookbook admin for contributor access.");
   }
   const receipt = recipe_id === null ? null : {recipe_id, recipe_generation, operation, request_digest};
