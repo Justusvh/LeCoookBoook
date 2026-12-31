@@ -419,13 +419,17 @@ test("new recipes are experimental and only an admin can change their experiment
 
 test("signed-in readers can create recipes and cooking counts track distinct accounts", async () => {
   const db = new PGlite();
-  const store = createNeonStore(db);
+  const query = async (statement, values) => {
+    const result = await db.query(statement, values);
+    return {...result, rowCount:result.rows.length};
+  };
+  const store = createNeonStore({query, connect:async () => ({query, release(){}})});
   const reader = {sub:"reader", email:"reader@example.com", role:"reader", authoritative:true};
   const secondReader = {sub:"second-reader", email:"second@example.com", role:"reader", authoritative:true};
   const admin = {sub:"admin", email:"admin@example.com", role:"admin", authoritative:true};
   try {
     await db.exec(await readFile(new URL("../neon/schema.sql", import.meta.url), "utf8"));
-    const {recipe} = await store.createRecipe(reader, {id:"reader-soup", title:"Reader soup"});
+    const {recipe} = await store.createRecipe(reader, {id:"reader-soup", title:"Reader soup", servings:4});
     assert.equal(recipe.experimental, true);
     assert.deepEqual(await store.recordRecipeCook(reader, recipe.id), {peopleCooked:1});
     assert.deepEqual(await store.recordRecipeCook(reader, recipe.id), {peopleCooked:1});

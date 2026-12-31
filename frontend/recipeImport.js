@@ -37,7 +37,7 @@ const RecipeImport = (() => {
     let cuisineNames = "";
     for (const name of cuisines) {
       const hint = (cuisineNames ? ", " : "") + JSON.stringify(name);
-      if (cuisineNames.length + hint.length <= 400) cuisineNames += hint;
+      if (cuisineNames.length + hint.length <= 160) cuisineNames += hint;
     }
     const cuisineContext = cuisineNames ? ` Reuse a match or add a new cuisine. Existing cookbook cuisines are ${cuisineNames}.` : "";
     return `Convert my recipe (link, text or images) to English. If absent, wait for my next message. Return just one valid JSON object in a fenced json code block. No string wrapping, Markdown escapes, HTML entities or commentary.
