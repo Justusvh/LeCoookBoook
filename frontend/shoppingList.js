@@ -207,7 +207,7 @@ const ShoppingList = (() => {
   }
   function listText(state = getState(),showDays = false) {
     return displayItems(state).filter(item => !item.checked && !item.removed).map(item =>
-      Forms.displayText(`${item.name} — ${item.quantity}`) + (item.note ? ` (${item.note})` : "") +
+      Forms.displayText(`${item.name} — ${item.note || item.quantity}`) +
       (showDays && item.days ? " · "+item.days.map(day => day.label).join(", ") : "")).join("\n");
   }
   function sourceText(item) {
@@ -226,8 +226,7 @@ const ShoppingList = (() => {
     return `<li class="shopping-item">
       <label class="shopping-item-label">
         <input type="checkbox" data-shopping-check="${index}" data-shopping-item-id="${escape(item.id)}" ${item.checked ? "checked" : ""}><span>
-          <strong>${Forms.escapeDisplayText(item.name)}</strong> <span class="shopping-item-quantity">${Forms.escapeDisplayText(item.quantity)}</span>
-          <small class="shopping-item-note"${item.note ? "" : " hidden"}>${escape(item.note)}</small>
+          <strong>${Forms.escapeDisplayText(item.name)}</strong> <span class="shopping-item-quantity">${Forms.escapeDisplayText(item.note || item.quantity)}</span>
           <small class="shopping-item-warning"${item.warning ? "" : " hidden"}>${Forms.escapeDisplayText(item.warning)}</small>
           <small class="shopping-item-sources">${Forms.escapeDisplayText(sourceText(item))}</small>
         </span>
@@ -372,9 +371,6 @@ const ShoppingList = (() => {
         const row = checklist.children[index];
         const check = row.querySelector("[data-shopping-check]");
         const warning = row.querySelector(".shopping-item-warning");
-        const note = row.querySelector(".shopping-item-note");
-        note.textContent = item.note;
-        note.hidden = !item.note;
         const editor = row.querySelector("[data-item-note]");
         editor.value = item.note;
         editor.dataset.itemNote = item.id;
@@ -386,7 +382,7 @@ const ShoppingList = (() => {
         check.dataset.shoppingItemId = item.id;
         check.checked = item.checked;
         row.querySelector("strong").textContent = Forms.displayText(item.name);
-        row.querySelector(".shopping-item-quantity").textContent = Forms.displayText(item.quantity);
+        row.querySelector(".shopping-item-quantity").textContent = Forms.displayText(item.note || item.quantity);
         row.querySelector(".shopping-item-sources").textContent = Forms.displayText(sourceText(item));
         warning.textContent = Forms.displayText(item.warning);
         warning.hidden = !item.warning;
@@ -560,9 +556,7 @@ const ShoppingList = (() => {
       item.note = target.value.trim();
       update(() => write(state),() => {
         dismissUndo();
-        const note = target.closest(".shopping-item").querySelector(".shopping-item-note");
-        note.textContent = item.note;
-        note.hidden = !item.note;
+        target.closest(".shopping-item").querySelector(".shopping-item-quantity").textContent = Forms.displayText(item.note || item.quantity);
         remainingItems = listText(state);
         refreshPrint();
         copyFallback.hidden = true;

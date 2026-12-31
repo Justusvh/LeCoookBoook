@@ -748,9 +748,9 @@ test("item notes follow scaled amounts, sync without ticking, and dismiss the la
   assert.equal(dismissed,true);
   const resumed = await open();
   assert.match(resumed.html,/0 of 1 picked up/);
-  assert.equal(resumed.querySelector(".shopping-printout").textContent,"Yogurt — 250 g (small pot)");
+  assert.equal(resumed.querySelector(".shopping-printout").textContent,"Yogurt — small pot");
   await resumed.querySelector("#shopping-copy").click();
-  assert.equal(copied,"Yogurt — 250 g (small pot)");
+  assert.equal(copied,"Yogurt — small pot");
   edit(resumed,"");
   assert.equal((await open()).querySelector(".shopping-printout").textContent,"Yogurt — 250 g");
 });
