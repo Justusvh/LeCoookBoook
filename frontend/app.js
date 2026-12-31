@@ -1,7 +1,7 @@
 const App = (() => {
   const app=document.getElementById("app");
   const appInstall=typeof AppInstall==="undefined"?null:AppInstall;
-  let recipes=[], ghostRecipes=[], ownedGhostIds=new Set(), layout="grid", recipeSort="title-asc", catalogConnected=false, connectingCookbook=false, filter={search:"",category:[],time:[],rating:[],cuisine:[],meat:[],pots:[]};
+  let recipes=[], ghostRecipes=[], ownedGhostIds=new Set(), layout="grid", recipeSort="title-asc", searchScope="all", catalogConnected=false, connectingCookbook=false, filter={search:"",category:[],time:[],rating:[],cuisine:[],meat:[],pots:[]};
   let draftCheck=null, renderedHash=null, routeIndex=0, cookActionObserver=null;
   const pendingRatings=new Map();
   const submittedRecipeDrafts=new Map();
@@ -649,7 +649,9 @@ const App = (() => {
     const searching=Boolean(filter.search.trim());
     const visibleRecipes=sourceRecipes.filter(recipe=>favouritesOnly
       ? favourites[recipe.id]===true
-      : ghostOnly?true:stLuciaMode||searching&&!experimentalOnly||(recipe.experimental===true)===experimentalOnly);
+      : ghostOnly?true:stLuciaMode?true:searching
+        ? experimentalOnly?recipe.experimental===true:searchScope==="all"||searchScope===(recipe.experimental===true?"experimental":"approved")
+        : (recipe.experimental===true)===experimentalOnly);
     const searchMatches=visibleRecipes.map(recipe=>{
       const cuisine=Inventory.originName(recipe.origin,cuisineNames);
       const cookMinutes=Forms.recipeFilterMinutes(recipe);
@@ -726,6 +728,7 @@ const App = (() => {
       <div class="recipe-search">
         <div class="search-toolbar">
           <div class="search"><span class="search-icon" aria-hidden="true">${navIcon('<circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/>')}</span><input id="search" class="input" aria-label="Search recipes" placeholder="Search recipes or ingredients…" title="Try sugar or !sugar to exclude it" value="${Forms.escapeHtml(filter.search)}"></div>
+          ${!stLuciaMode&&!isActive("/favourites")&&!isActive("/ghosted")?`<select class="input recipe-search-scope" id="recipe-search-scope" aria-label="Search recipe collection"><option value="all" ${searchScope==="all"?"selected":""}>Search all</option><option value="approved" ${searchScope==="approved"?"selected":""}>Search approved</option><option value="experimental" ${searchScope==="experimental"?"selected":""}>Search experimental</option></select>`:""}
           <div class="quick-picks" role="group" aria-label="Quick picks">
             <button type="button" id="pick-time" aria-controls="filter-panel" aria-expanded="false">${navIcon('<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>')}Time</button>
             <button type="button" id="pick-meat" aria-controls="filter-panel" aria-expanded="false">${navIcon('<path d="M9 15c-3-3-1-8 3-11a6 6 0 0 1 8 8c-3 4-8 6-11 3Zm0 0-3 3a2 2 0 1 0-2 2 2 2 0 1 0 2-2"/>')}Meat</button>
@@ -838,6 +841,10 @@ const App = (() => {
     }
     document.getElementById("search").addEventListener("input",event=>{
       filter.search=event.target.value;
+      refresh();
+    });
+    document.getElementById("recipe-search-scope")?.addEventListener("change",event=>{
+      searchScope=event.target.value;
       refresh();
     });
     groups.addEventListener("change",event=>{
@@ -2775,7 +2782,7 @@ const App = (() => {
       if(busy||!isCurrent()) return;
       busy=true;
       refreshButton.setAttribute("aria-disabled","true");
-      status.textContent=list.querySelector(".visitor-roster")?"Refreshing…":"Loading visitors…";
+      status.textContent=String(list.innerHTML||"").includes("visitor-roster")?"Refreshing…":"Loading visitors…";
       try {
         const {visitors}=await CookbookConnection.loadVisitorStats(authorization);
         if(!isCurrent()) return;

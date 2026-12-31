@@ -515,7 +515,7 @@ test("the Administration panel and developer refresh require an active cookbook 
   }
 });
 
-test("Administration groups tools and leaves the contributor roster collapsed",()=>{
+test("Administration shows visitor tools and omits the contributor roster",()=>{
   const activeUntil=Date.now()+60_000;
   for(const [role,expiresAt,neon,connected,visible] of [
     [undefined,activeUntil,true,false,false],
@@ -540,13 +540,8 @@ test("Administration groups tools and leaves the contributor roster collapsed",(
     for(const id of ["visitor-settings","neon-usage-settings","dev-settings"]) {
       assert.ok(markup.indexOf(`id="${id}"`)>panel,id);
     }
-    assert.match(markup,/<details class="admin-disclosure" id="contributor-settings">/);
+    assert.doesNotMatch(markup,/contributor-settings|contributor-list/);
     assert.match(markup,/id="toggle-admin-preview">View as non-admin<\/button>/);
-    assert.match(markup,/>\s*Current access\s*<\/button>/);
-    assert.doesNotMatch(markup,/id="contributor-role-filter"/);
-    assert.doesNotMatch(markup,/id="contributor-count"/);
-    const pageStatus=markup.match(/<[^>]+\bid="contributor-page-status"[^>]*>/)?.[0];
-    assert.match(pageStatus??"",/class="[^"]*\bsr-only\b/);
     assert.doesNotMatch(markup,/id="st-lucia-settings"/);
     assert.doesNotMatch(markup,/cookbook-settings|Meat type colors|add-category|cookbook-categories/i);
   }
@@ -619,16 +614,16 @@ test("visitor stats can refresh in place and discard results when administrator 
   const {api,node,document}=controls({neon:true,connected:true,admin:true,hash:"#/settings",loadVisitorStats:async session=>{
     requests.push(session);
     if(requests.length===1) throw new Error("Offline");
-    if(requests.length===2) return {uniqueVisitors:0};
+    if(requests.length===2) return {visitors:[]};
     return pending.promise;
   }});
   const authorization={actor:{role:"admin"},token:"session",expiresAt:Date.now()+60_000};
   api.configure({managedAuthorization:authorization,renderedHash:"#/settings"});
-  const panel=node("admin-settings"),total=node("visitor-total"),status=node("visitor-status");
+  const panel=node("admin-settings"),list=node("visitor-list"),status=node("visitor-status");
   node("visitor-settings");
   const refresh=node("refresh-visitor-count");
   api.bindVisitorSettings();
-  assert.match(status.textContent,/Loading visitor count/);
+  assert.match(status.textContent,/Loading visitors/);
   assert.equal(refresh.getAttribute("aria-disabled"),"true");
   await refresh.fire("click");
   await settle();
@@ -638,7 +633,7 @@ test("visitor stats can refresh in place and discard results when administrator 
   refresh.focus();
   await refresh.fire("click");
   assert.equal(document.activeElement,refresh);
-  assert.equal(total.textContent,"0");
+  assert.match(list.innerHTML,/No visits recorded yet/);
   assert.equal(status.textContent,"");
   assert.equal(refresh.getAttribute("aria-disabled"),null);
 
@@ -646,9 +641,9 @@ test("visitor stats can refresh in place and discard results when administrator 
   api.configure({managedAuthorization:{...authorization,actor:{role:"writer"}}});
   api.refreshViewAfterConnection();
   assert.equal(panel.isConnected,false);
-  pending.resolve({uniqueVisitors:300});
+  pending.resolve({visitors:[]});
   await reloading;
-  assert.equal(total.textContent,"0");
+  assert.match(list.innerHTML,/No visits recorded yet/);
   await refresh.fire("click");
   assert.deepEqual(requests,[authorization,authorization,authorization]);
 });

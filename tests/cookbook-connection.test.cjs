@@ -173,7 +173,7 @@ test("optional guest sign-in keeps its own tab session and skips the full-cookbo
   assert.deepEqual(plain(connection.load()),normalSession);
 });
 
-test("a guest visit is recorded in the background and acknowledged across app reloads",async()=>{
+test("a guest visit is recorded on each app load with the same browser ID",async()=>{
   const pending=Promise.withResolvers();
   const visits=[];
   const localStorage=storage();
@@ -197,7 +197,7 @@ test("a guest visit is recorded in the background and acknowledged across app re
   await guest.connection.recordVisit();
 
   await page(setup).app.init();
-  assert.equal(visits.length,1);
+  assert.equal(visits.length,2);
 });
 
 test("an unconfirmed visit retries with the same ID and storage-free browsers skip registration",async()=>{
@@ -218,9 +218,9 @@ test("an unconfirmed visit retries with the same ID and storage-free browsers sk
   assert.equal(ids.length,2);
 });
 
-test("the visitor total is requested with the admin session and checked before display",async()=>{
+test("the visitor list is requested with the admin session and validated before display",async()=>{
   const admin={token,expiresAt:Date.now()+60000,actor:{email:"admin@example.org",role:"admin"}};
-  let result={uniqueVisitors:0};
+  let result={visitors:[{id:"browser-1",lastVisited:"2026-01-02T03:04:05.000Z"}]};
   const {connection}=page({neonBackendUrl,fetchImpl:async(url,options)=>{
     assert.equal(url,`${neonBackendUrl}/api/visitors`);
     assert.equal(options.headers.Authorization,`Bearer ${token}`);
@@ -228,8 +228,8 @@ test("the visitor total is requested with the admin session and checked before d
     return response(result);
   }});
   assert.deepEqual(plain(await connection.loadVisitorStats(admin)),result);
-  result={uniqueVisitors:null};
-  await assert.rejects(connection.loadVisitorStats(admin),/invalid visitor count/);
+  result={visitors:[{id:"browser-1",lastVisited:"not a date"}]};
+  await assert.rejects(connection.loadVisitorStats(admin),/invalid visitor list/);
 });
 
 test("a rejected session leaves the public catalog open",async()=>{
