@@ -417,6 +417,26 @@ test("new recipes are experimental and only an admin can change their experiment
   }
 });
 
+test("signed-in readers can create recipes and cooking counts track distinct accounts", async () => {
+  const db = new PGlite();
+  const store = createNeonStore(db);
+  const reader = {sub:"reader", email:"reader@example.com", role:"reader", authoritative:true};
+  const secondReader = {sub:"second-reader", email:"second@example.com", role:"reader", authoritative:true};
+  const admin = {sub:"admin", email:"admin@example.com", role:"admin", authoritative:true};
+  try {
+    await db.exec(await readFile(new URL("../neon/schema.sql", import.meta.url), "utf8"));
+    const {recipe} = await store.createRecipe(reader, {id:"reader-soup", title:"Reader soup"});
+    assert.equal(recipe.experimental, true);
+    assert.deepEqual(await store.recordRecipeCook(reader, recipe.id), {peopleCooked:1});
+    assert.deepEqual(await store.recordRecipeCook(reader, recipe.id), {peopleCooked:1});
+    assert.deepEqual(await store.recordRecipeCook(secondReader, recipe.id), {peopleCooked:2});
+    assert.deepEqual(await store.recipeCookCount(admin, recipe.id), {peopleCooked:2});
+    await assert.rejects(() => store.recipeCookCount(reader, recipe.id), {status:403, reason:"cookbookAdminRequired"});
+  } finally {
+    await db.close();
+  }
+});
+
 test("Neon saves, edits and publishes a recipe's Meanwhile schedule and advance prep", async () => {
   const db = new PGlite();
   const query = (statement, values) => db.query(statement, values);

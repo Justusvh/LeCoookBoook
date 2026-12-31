@@ -195,6 +195,7 @@ const RecipeService = (() => {
     sharedRecipes=[updated,...sharedRecipes.filter(item=>item.id!==updated.id)];
     return updated;
   }
+  function cacheDirectRecipe(recipe) { return updateSharedRecipe(recipe); }
   function mergeRecipe(existing,recipe,changes=recipe) {
     const merged={...existing,...recipe};
     // Keep an explicit note deletion intact when merging saved recipe fields.
@@ -229,20 +230,21 @@ const RecipeService = (() => {
     const recipe=deviceOnlyRecipe(id);
     if(!recipe) throw Object.assign(new Error("This recipe is no longer saved only on this device. Check the shared cookbook."),{status:409,reason:"recipeNotDeviceOnly"});
     if(!canUploadDeviceOnlyRecipe(id)) {
-      throw Object.assign(new Error("Sign in with contributor access to upload this recipe."),{status:403,reason:"recipeUploadPermissionRequired"});
+      throw Object.assign(new Error("Sign in to upload this recipe."),{status:403,reason:"recipeUploadPermissionRequired"});
     }
     return save(recipe,options);
   }
   function canManageCookbook() { return session?.actor.role==="admin"; }
-  function canCreateRecipe() { return !neonMode()||["writer","admin"].includes(session?.actor.role); }
+  function canCreateRecipe() { return !neonMode()||Boolean(session&&["reader","writer","admin"].includes(session.actor.role)); }
   function canModifyRecipe(recipe) {
     if(!neonMode()) return true;
+    if(recipe?.ghosted===true) return recipe.canModify===true;
     const shared=sharedRecipe(recipe?.id);
     if(shared) return canCreateRecipe()&&shared.canModify===true;
     return canCreateRecipe()||(!session&&deviceRecipes().some(item=>item.id===recipe?.id));
   }
   function canRateRecipe(recipe) {
-    if(neonMode()) return sharedRecipe(recipe?.id)?canCreateRecipe():canModifyRecipe(recipe);
+    if(neonMode()) return ["writer","admin"].includes(session?.actor.role)&&(sharedRecipe(recipe?.id)?true:canModifyRecipe(recipe));
     const {ids,reconciled}=localRecipeState();
     return ids.has(recipe?.id)||!reconciled;
   }
@@ -393,7 +395,7 @@ const RecipeService = (() => {
   }
 
   return {
-    list,save,rate,setRecipeExperimental,remove,init,disconnect,getCache,
+    list,save,rate,setRecipeExperimental,remove,init,disconnect,getCache,cacheDirectRecipe,
     isDeviceOnlyRecipe,canUploadDeviceOnlyRecipe,uploadDeviceOnlyRecipe,
     canModifyRecipe,canCreateRecipe,canRateRecipe,canManageCookbook
   };

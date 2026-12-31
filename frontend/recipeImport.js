@@ -37,7 +37,7 @@ const RecipeImport = (() => {
     let cuisineNames = "";
     for (const name of cuisines) {
       const hint = (cuisineNames ? ", " : "") + JSON.stringify(name);
-      if (cuisineNames.length + hint.length <= 600) cuisineNames += hint;
+      if (cuisineNames.length + hint.length <= 400) cuisineNames += hint;
     }
     const cuisineContext = cuisineNames ? ` Reuse a match or add a new cuisine. Existing cookbook cuisines are ${cuisineNames}.` : "";
     return `Convert my recipe (link, text or images) to English. If absent, wait for my next message. Return just one valid JSON object in a fenced json code block. No string wrapping, Markdown escapes, HTML entities or commentary.
@@ -68,7 +68,7 @@ steps
 - For full amounts use names alone. For splits give fractions or portions matching the total. Link a component via produces (id, name), then name it and use its ID in the prepared_ids array in later steps. Keep it out of ingredients and avoid relisting its inputs.
 - Keep heat, power, times, ranges and doneness cues in action. Use °C throughout. Convert with (°F − 32) × 5/9. Round non-oven conversions to whole °C. For ovens give both settings. Round conventional (default) to nearest 10°C then subtract 20°C for fan. For fan only, round to nearest 10°C then add 20°C. Apply to both range ends.
 - Timer in whole seconds, 0 if none. Split successive timers. Time cooking to first turn, stir or check (lower range bound). If unspecified, retain packet instructions or label a conservative first check.
-- Set advance_prep true only for separate make-ahead waits, otherwise false. For each wait use a separate step (timing "advance-wait", timer 0). Keep task and lead time in action and advance_prep_note. Never invent waits.
+- Set advance_prep true only for separate make-ahead waits, otherwise false. If any step uses timing "advance-wait", include a nonempty recipe-level advance_prep_note alongside advance_prep. Put the task and lead time in both the wait step's action and the top-level advance_prep_note; do not put advance_prep_note on a step. Each wait is a separate step with timer 0. Never invent waits.
 
 Scheduling
 - after lists required earlier step IDs. Omit for previous step, [] for independent. Join branches with both IDs. Components require their producer.

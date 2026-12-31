@@ -94,6 +94,13 @@ CREATE TABLE IF NOT EXISTS cookbook_ratings (
 CREATE INDEX IF NOT EXISTS cookbook_ratings_by_voter
 ON cookbook_ratings (voter_sub, recipe_id) INCLUDE (stars);
 
+CREATE TABLE IF NOT EXISTS cookbook_recipe_cooks (
+  recipe_id text NOT NULL REFERENCES cookbook_recipes (id) ON DELETE CASCADE,
+  subject text NOT NULL,
+  cooked_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (recipe_id, subject)
+);
+
 CREATE TABLE IF NOT EXISTS cookbook_write_receipts (
   actor_sub text NOT NULL,
   save_id text NOT NULL,

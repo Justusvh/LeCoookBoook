@@ -59,6 +59,9 @@ function requireWriter(actor) {
     throw failure(403, "contributorRequired", "Ask a cookbook admin for contributor access.");
   }
 }
+function requireRecipeAuthor(actor) {
+  requireActor(actor);
+}
 
 function requireAdmin(actor, reason = "cookbookAdminRequired") {
   requireActor(actor);
@@ -67,7 +70,7 @@ function requireAdmin(actor, reason = "cookbookAdminRequired") {
 
 function mayModify(actor, row) {
   if (actor?.role === "admin") return true;
-  if (actor?.role !== "writer") return false;
+  if (!actor || !["reader", "writer", "admin"].includes(actor.role)) return false;
   if (row.creator_sub !== null) return row.creator_sub === actor.sub;
   return row.legacy_author_fallback === true && actor.authoritative === true &&
     row.author_email === actor.email.toLowerCase();
@@ -90,6 +93,11 @@ function checkExperimentalStatus(actor, row, input) {
   if (row && experimental !== (row.content.experimental === true)) {
     requireAdmin(actor, "recipeApprovalAdminRequired");
   }
+}
+function checkGhostStatus(actor, row, input) {
+  if (input?.ghosted === undefined) return;
+  if (!flag(input.ghosted)) throw invalidRecipe("Check the value for ghosted.");
+  if (row && input.ghosted !== (row.content.ghosted === true)) requireAdmin(actor);
 }
 
 function pickFields(input, fields, valid) {
@@ -170,7 +178,7 @@ function recipeContent(id, input, {previous = {}, importing = false, creating = 
   const fields = {
     ...pickFields(input, ["category", "cuisine", "origin", "meat_type", "imageEmoji", "advance_prep_note"], text),
     ...pickFields(input, ["schema_version", "cook_time", "servings", "pot_count"], numeric),
-    ...pickFields(input, ["advance_prep", "cook_time_excludes_advance_wait", "spicy", "human", "experimental"], flag),
+    ...pickFields(input, ["advance_prep", "cook_time_excludes_advance_wait", "spicy", "human", "experimental", "ghosted"], flag),
     ...(creating && {experimental: true}),
     id,
     title: input.title.trim()
@@ -466,7 +474,7 @@ function importRecipe(input) {
 export function createNeonStore(pool) {
   async function stLuciaCatalog() {
     const {rows} = await pool.query(
-      `SELECT ${publicRecipeColumns} FROM cookbook_recipes WHERE st_lucia ORDER BY id`
+      `SELECT ${publicRecipeColumns} FROM cookbook_recipes WHERE st_lucia AND content->>'ghosted' IS DISTINCT FROM 'true' ORDER BY id`
     );
     return {recipes:rows.map(recipe => viewRecipe(recipe))};
   }
@@ -474,7 +482,7 @@ export function createNeonStore(pool) {
   async function getStLuciaAccess(actor) {
     requireAdmin(actor);
     const {rows: [row]} = await pool.query(
-      `SELECT COALESCE(jsonb_agg(id ORDER BY id), '[]'::jsonb) AS "recipeIds" FROM cookbook_recipes WHERE st_lucia`
+      `SELECT COALESCE(jsonb_agg(id ORDER BY id), '[]'::jsonb) AS "recipeIds" FROM cookbook_recipes WHERE st_lucia AND content->>'ghosted' IS DISTINCT FROM 'true'`
     );
     return row;
   }
@@ -491,6 +499,30 @@ export function createNeonStore(pool) {
     return row;
   }
 
+  async function ghostRecipes(actor) {
+    requireAdmin(actor);
+    const {rows} = await pool.query(`SELECT ${publicRecipeColumns} FROM cookbook_recipes
+      WHERE content->>'ghosted' = 'true' ORDER BY lower(content->>'title'), id`);
+    return {recipes:rows.map(recipe => viewRecipe(recipe, actor))};
+  }
+
+  async function myGhostRecipes(actor) {
+    requireActor(actor);
+    const {rows} = await pool.query(`SELECT ${publicRecipeColumns} FROM cookbook_recipes
+      WHERE content->>'ghosted' = 'true' AND (creator_sub = $1 OR
+        (creator_sub IS NULL AND legacy_author_fallback AND author_email = $2)) ORDER BY lower(content->>'title'), id`,
+      [actor.sub, actor.email.toLowerCase()]);
+    return {recipes:rows.map(recipe => viewRecipe(recipe, actor))};
+  }
+
+  async function directGhostRecipe(id, actor = null) {
+    if (!validId(id)) return null;
+    const {rows:[row]} = await pool.query(`SELECT ${publicRecipeColumns} FROM cookbook_recipes
+      WHERE id = $1 AND content->>'ghosted' = 'true'`, [id]);
+    if (!row) return null;
+    return viewRecipe(row, actor);
+  }
+
   async function manifest(knownRevision = null, {includeRecipes = false} = {}) {
     const {rows: [row]} = await pool.query(
       `WITH catalog AS (
@@ -500,10 +532,10 @@ export function createNeonStore(pool) {
        SELECT revision, unchanged,
          CASE WHEN NOT unchanged THEN
            (SELECT COALESCE(jsonb_agg(jsonb_build_object('id', id, 'version', ${publicRecipeVersion}) ORDER BY id),
-                            '[]'::jsonb) FROM cookbook_recipes) END AS entries,
+                            '[]'::jsonb) FROM cookbook_recipes WHERE content->>'ghosted' IS DISTINCT FROM 'true') END AS entries,
          CASE WHEN $2 AND NOT unchanged THEN (
            WITH candidates AS MATERIALIZED (
-             SELECT ${publicRecipeColumns} FROM cookbook_recipes LIMIT ($3::integer + 1)
+             SELECT ${publicRecipeColumns} FROM cookbook_recipes WHERE content->>'ghosted' IS DISTINCT FROM 'true' LIMIT ($3::integer + 1)
            )
            SELECT CASE WHEN (SELECT count(*) FROM candidates) <= $3 THEN
              CASE WHEN (SELECT COALESCE(sum(octet_length(content::text)), 0) FROM candidates) <= $4::integer THEN
@@ -529,7 +561,7 @@ export function createNeonStore(pool) {
       `SELECT c.revision::text,
            (SELECT COALESCE(jsonb_agg(to_jsonb(r) ORDER BY r.id), '[]'::jsonb)
             FROM (SELECT ${publicRecipeColumns}
-                  FROM cookbook_recipes WHERE c.revision::text = $1 AND id = ANY($2::text[])) r) AS recipes
+                  FROM cookbook_recipes WHERE c.revision::text = $1 AND id = ANY($2::text[]) AND content->>'ghosted' IS DISTINCT FROM 'true') r) AS recipes
        FROM cookbook_catalog c WHERE c.singleton`,
       [revision, requested]
     );
@@ -550,10 +582,12 @@ export function createNeonStore(pool) {
               SELECT id, content_version::text, ${publicRecipeVersion} AS catalog_version,
                      CASE WHEN content_version > $1 THEN content END AS content,
                      legacy_rating, legacy_rating_count, vote_sum, vote_count
-              FROM cookbook_recipes WHERE ${recipeVersionSql} > $1 LIMIT ($3::integer + 1)
+              FROM cookbook_recipes WHERE ${recipeVersionSql} > $1 AND content->>'ghosted' IS DISTINCT FROM 'true' LIMIT ($3::integer + 1)
             ), deleted AS MATERIALIZED (
               SELECT id FROM cookbook_recipe_deletions d WHERE d.revision > $1 AND d.revision <= c.revision
                 AND NOT EXISTS (SELECT 1 FROM cookbook_recipes r WHERE r.id = d.id)
+              UNION
+              SELECT id FROM cookbook_recipes WHERE ${recipeVersionSql} > $1 AND content->>'ghosted' = 'true'
               LIMIT ($3::integer + 1)
             )
             SELECT CASE WHEN (SELECT count(*) FROM changed) + (SELECT count(*) FROM deleted) <= $3
@@ -613,7 +647,7 @@ export function createNeonStore(pool) {
   const bootstrap = actor => accountSnapshot(actor, {includePreferences:true});
 
   async function assertRecipeWritable(actor, id, {contentVersion, creating = false, saveId, requestInput} = {}) {
-    requireWriter(actor);
+    requireRecipeAuthor(actor);
     if (!validId(id) || requestInput?.id !== id || !text(requestInput.title) || !requestInput.title.trim()) {
       throw invalidRecipe("A recipe needs its original ID and a title.");
     }
@@ -633,11 +667,12 @@ export function createNeonStore(pool) {
       expectVersion(row, contentVersion);
     }
     if (!receipt) checkExperimentalStatus(actor, row, requestInput);
+    if (!receipt) checkGhostStatus(actor, row, requestInput);
     return {requestDigest: saveId ? "upload:" + recipeRequestDigest(requestInput, contentVersion) : null};
   }
 
   async function writeRecipe(actor, id, input, {contentVersion = input?.contentVersion, saveId, requestDigest: uploadDigest} = {}, operation) {
-    requireWriter(actor);
+    requireRecipeAuthor(actor);
     if (!validId(id)) throw invalidRecipe("A recipe needs a valid ID.");
     validateSaveId(saveId);
     const requestDigest = saveId ? uploadDigest ?? recipeRequestDigest(input, contentVersion) : null;
@@ -660,6 +695,7 @@ export function createNeonStore(pool) {
         expectVersion(row, contentVersion);
       }
       checkExperimentalStatus(actor, row, input);
+      checkGhostStatus(actor, row, input);
       const content = recipeContent(id, input, {
         previous: row?.content, creating: operation === "create", mayMarkHuman: actor.role === "admin"
       });
@@ -689,9 +725,16 @@ export function createNeonStore(pool) {
 
   const createRecipe = (actor, input, options) => writeRecipe(actor, input?.id, input, options, "create");
   const updateRecipe = (actor, id, input, options) => writeRecipe(actor, id, input, options, "update");
+  async function setRecipeGhosted(actor, id, ghosted, contentVersion) {
+    requireAdmin(actor);
+    const {rows:[row]} = await pool.query("SELECT * FROM cookbook_recipes WHERE id = $1", [id]);
+    if (!row) throw missingRecipe();
+    const result = await updateRecipe(actor, id, {...row.content, ghosted}, {contentVersion});
+    return result.recipe;
+  }
 
   async function confirmSave(actor, id, saveId) {
-    requireWriter(actor);
+    requireActor(actor);
     if (!validId(id)) throw invalidRecipe("A recipe needs a valid ID.");
     validateSaveId(saveId);
     if (!saveId) return {recipe: null};
@@ -755,6 +798,26 @@ export function createNeonStore(pool) {
       );
       return {recipe: viewRecipe(saved, actor, rating)};
     });
+  }
+
+  async function recordRecipeCook(actor, id) {
+    requireActor(actor);
+    if (!validId(id)) throw missingRecipe();
+    const {rows:[recipe]} = await pool.query("SELECT id FROM cookbook_recipes WHERE id = $1", [id]);
+    if (!recipe) throw missingRecipe();
+    await pool.query(`INSERT INTO cookbook_recipe_cooks (recipe_id, subject) VALUES ($1, $2)
+      ON CONFLICT (recipe_id, subject) DO NOTHING`, [id, actor.sub]);
+    const {rows:[row]} = await pool.query(
+      "SELECT count(*)::integer AS \"peopleCooked\" FROM cookbook_recipe_cooks WHERE recipe_id = $1", [id]);
+    return row;
+  }
+
+  async function recipeCookCount(actor, id) {
+    requireAdmin(actor);
+    if (!validId(id)) throw missingRecipe();
+    const {rows:[row]} = await pool.query(
+      "SELECT count(*)::integer AS \"peopleCooked\" FROM cookbook_recipe_cooks WHERE recipe_id = $1", [id]);
+    return row;
   }
 
   async function getPlanCalendar(actor) {
@@ -1161,8 +1224,9 @@ export function createNeonStore(pool) {
     manifest, batch, changes, overlay, bootstrap, getPreferences, savePreferences, getPlans, savePlan, deletePlan,
     getPlanningState, savePlanningState,
     getPlanCalendar, savePlanCalendar,
-    stLuciaCatalog, getStLuciaAccess, setStLuciaRecipe,
+    stLuciaCatalog, getStLuciaAccess, setStLuciaRecipe, ghostRecipes, myGhostRecipes, directGhostRecipe, setRecipeGhosted,
     assertRecipeWritable, createRecipe, updateRecipe, removeRecipe, confirmSave, rateRecipe,
+    recordRecipeCook, recipeCookCount,
     putAuthRecord, getAuthRecord, getSessionIdentity, consumeAuthRecord, deleteAuthRecord, isContributor, listContributors, setContributor,
     recordVisitor, visitorStats, databaseUsage, importCatalog
   };

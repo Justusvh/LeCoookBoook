@@ -583,7 +583,7 @@ test("the schema 5 prompt describes sections, ingredient tags, Celsius and natur
   const {api,parse}=importer();
   const prompt=api.getPrompt();
   assert.match(prompt,/advance_prep true only for separate make-ahead waits/);
-  assert.match(prompt,/timing "advance-wait", timer 0.*action and advance_prep_note.*Never invent waits/);
+  assert.match(prompt,/timing "advance-wait".*recipe-level advance_prep_note.*wait step's action and the top-level advance_prep_note; do not put advance_prep_note on a step.*timer 0.*Never invent waits/);
   assert.doesNotMatch(prompt,/cook_time_excludes_advance_wait/);
   assert.match(prompt,/separate rows and IDs for amounts in different sections/);
   assert.match(prompt,/tags for useful aliases and short names/);

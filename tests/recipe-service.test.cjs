@@ -145,7 +145,7 @@ test("advance-prep timing notes clear on complete device saves while partial sav
   assert.equal(JSON.stringify(original),before);
 });
 
-test("Neon device-only upload checks contributor access and preserves the local copy until sharing succeeds", async () => {
+test("Neon reader upload preserves the local copy until sharing succeeds", async () => {
   const {service,context,storage} = recipeClient({neonBackendUrl:"https://neon.example"});
   const imageURL="data:image/webp;base64,AQID";
   const savedImageURL="https://photos.example/local-potato.webp";
@@ -176,9 +176,10 @@ test("Neon device-only upload checks contributor access and preserves the local 
   await service.init({token:"writer-session",actor:{role:"reader"}},{publicCatalog:catalog,overlay});
   assert.equal(service.isDeviceOnlyRecipe(shared.id),false);
   assert.equal(service.isDeviceOnlyRecipe(pending.id),false);
-  assert.equal(service.canUploadDeviceOnlyRecipe(local.id),false);
-  await assert.rejects(service.uploadDeviceOnlyRecipe(local.id),{reason:"recipeUploadPermissionRequired"});
-  assert.equal(uploads.length,0);
+  assert.equal(service.canUploadDeviceOnlyRecipe(local.id),true);
+  await assert.rejects(service.uploadDeviceOnlyRecipe(local.id),uploadError);
+  assert.equal(service.isDeviceOnlyRecipe(local.id),true);
+  assert.equal(uploads.length,1);
 
   await service.init({token:"writer-session",actor:{role:"writer"}},{publicCatalog:catalog,overlay});
   assert.equal(service.canUploadDeviceOnlyRecipe(local.id),true);
@@ -190,7 +191,7 @@ test("Neon device-only upload checks contributor access and preserves the local 
   const saved=await service.uploadDeviceOnlyRecipe(local.id);
   assert.equal(saved.id,local.id);
   assert.deepEqual(Array.from(saved.image_paths),[savedImageURL]);
-  assert.deepEqual(uploads.map(item=>[item.id,item.image_paths[0]]),[[local.id,imageURL],[local.id,imageURL]]);
+  assert.deepEqual(uploads.map(item=>[item.id,item.image_paths[0]]),[[local.id,imageURL],[local.id,imageURL],[local.id,imageURL]]);
   assert.ok(uploads.every(item=>["rating","ratingCount","myRating"].every(key=>!Object.hasOwn(item,key))));
   assert.equal(service.isDeviceOnlyRecipe(local.id),false);
   assert.equal(JSON.parse(storage.get("lecoookboook.managed-local-recipes.v1")).some(item=>item.id===local.id),false);

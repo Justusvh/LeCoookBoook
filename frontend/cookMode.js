@@ -6,12 +6,12 @@ const CookMode = (() => {
   const {secondsLeft,ingredientPrepNote,prepWindow}=CookSession;
   function open(recipe,onExit,onHelp,showRating,options={}) {
     close();
-    const {saved,scope,catalog=()=>[],favourites=()=>({}),selections}=options;
+    const {saved,scope,catalog=()=>[],favourites=()=>({}),selections,onCooked}=options;
     const session=saved?CookSession.restore(saved):CookSession.create(selections||[{recipe}]);
     Object.assign(session,{
       anchor:recipe.id,scope,catalog,favourites,onExit,onHelp,showRating,ticker:null,
       wakeLock:null,wakeRequest:null,wakeRelease:null,wakeStatus:wakeLockSupported()?"off":"unavailable",
-      fullscreen:false,audioContext:null,alarmSource:null,alarm:false
+      fullscreen:false,audioContext:null,alarmSource:null,alarm:false,onCooked
     });
     meal=session;
     TimerAlerts.restore();
@@ -1507,6 +1507,16 @@ const CookMode = (() => {
         record.setAttribute("aria-pressed","true");
         record.disabled=true;
         status.textContent=Inventory.cookCountLabel(total)+" in this browser.";
+        if(meal.onCooked) {
+          void Promise.resolve(meal.onCooked(id)).then(result=>{
+            if(Number.isSafeInteger(result?.peopleCooked)&&status.isConnected&&state.recipe.id===id) {
+              const count=result.peopleCooked;
+              status.textContent=`Marked cooked by ${count} signed-in ${count===1?"person":"people"}.`;
+            }
+          }).catch(()=>{
+            if(status.isConnected&&state.recipe.id===id) status.textContent="Saved in this browser. Could not update the shared people-cooked count.";
+          });
+        }
       } catch {
         status.textContent="Could not save your cooking history in this browser. Try again.";
       }

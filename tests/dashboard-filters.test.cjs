@@ -35,7 +35,7 @@ function dashboard(recipes = samples(), config, {
   const instructions=[];
   const favouriteButtons=[];
   let session=null;
-  const canCreateRecipe=()=>["writer","admin"].includes(session?.actor.role);
+  const canCreateRecipe=()=>["reader","writer","admin"].includes(session?.actor.role);
   const node = () => {
     const listeners = new Map();
     return {
@@ -70,10 +70,11 @@ function dashboard(recipes = samples(), config, {
     RecipePhotos:{cover:recipe=>recipe.image_paths?.[0]||"",thumbnail:recipe=>recipe.coverThumbnail||""},
     RecipeService:{
       canModifyRecipe:recipe=>!config?.neonBackendUrl||(canCreateRecipe()&&recipe.canModify===true),
-      canRateRecipe:canCreateRecipe,canCreateRecipe,canManageCookbook:()=>session?.actor.role==="admin",
+      canRateRecipe:()=>["writer","admin"].includes(session?.actor.role),canCreateRecipe,canManageCookbook:()=>session?.actor.role==="admin",
       isDeviceOnlyRecipe:id=>deviceOnly.has(id),
       canUploadDeviceOnlyRecipe:id=>deviceOnly.has(id)&&canCreateRecipe()
     },
+    CookbookConnection:{loadRecipeCookCount:async()=>({peopleCooked:0})},
     CookMode:{open(recipe,exit,help,showRating){showRating(document.getElementById("cook-rating"));}},
     WeekPlanner:{mount(){}},
     ShoppingList:{hasRecipe:()=>false,render:()=>"<main>Shopping list</main>",bind(){}}
@@ -124,7 +125,15 @@ test("the St Lucia dashboard uses the Recipes artwork with a guest-specific head
   assert.match(guest,/<p class="recipe-count">5 recipes total<\/p>/);
 });
 
-test("recipe creation shortcuts follow the signed-in contributor's access",()=>{
+test("St Lucia admins can edit recipes in the guest collection",()=>{
+  const shared=recipe("sauce",{canModify:true,contentVersion:1});
+  const page=dashboard([shared],{neonBackendUrl:"https://cookbook-api.neon.example"});
+  page.api.setGuestMode();
+  page.signIn("admin");
+  assert.doesNotMatch(page.detail(shared.id),/id="edit-detail"[^>]*\bhidden\b/);
+});
+
+test("recipe creation shortcuts follow the signed-in account's access",()=>{
   const page=dashboard([],{neonBackendUrl:"https://cookbook-api.neon.example"});
   const actions=/id="(?:add-recipe|empty-add)"/;
   const creationHelp=/Add Recipe|Import a recipe with AI|Add a recipe manually|Copy prompt|href="#\/add(?:\/manual)?"/;
@@ -134,9 +143,9 @@ test("recipe creation shortcuts follow the signed-in contributor's access",()=>{
   assert.doesNotMatch(page.help(),creationHelp);
 
   page.signIn("reader");
-  assert.doesNotMatch(page.render(),actions);
-  assert.doesNotMatch(page.openHelp(),creationHelp);
-  assert.doesNotMatch(page.help(),creationHelp);
+  assert.match(page.render(),actions);
+  assert.match(page.openHelp(),/Choose <strong>Add Recipe<\/strong>/);
+  assert.match(page.help(),creationHelp);
 
   page.signIn("writer");
   const home=page.render();
@@ -250,8 +259,8 @@ test("account, guest and expired sessions get the matching help topics",()=>{
   for(const label of ["Add to calendar","Copy from this browser","Copy list from this browser","Import browser favourites"]) {
     assert.ok(help.includes(label));
   }
-  assert.doesNotMatch(help,/Administration|Approve recipe|Edit draft|<strong>Edit<\/strong>/);
-  assert.match(page.api.helpTopicContent("access"),/read-only/);
+  assert.doesNotMatch(help,/Administration|Approve recipe|Edit draft/);
+  assert.match(page.api.helpTopicContent("access"),/edit recipes you created/);
   page.element("import-guest-favourites").hidden=true;
   assert.doesNotMatch(page.api.helpTopicContent("settings"),/Import browser favourites/);
   page.signIn("admin",0);
@@ -272,21 +281,22 @@ test("recipe and draft guidance checks the current recipe's permissions each tim
   const page=dashboard([own,other],{neonBackendUrl:"https://cookbook-api.neon.example"});
   page.signIn("reader");
   assert.doesNotMatch(page.detail(own.id),/serving count in Edit/);
-  assert.doesNotMatch(page.openHelp(),/Choose a star|<strong>Edit<\/strong>|Approve recipe|Show in St Lucia/);
+  assert.match(page.openHelp(),/<strong>Edit<\/strong>/);
+  assert.doesNotMatch(page.openHelp(),/Choose a star|Approve recipe|St Lucian/);
   page.signIn("writer");
   page.detail(other.id);
   assert.match(page.openHelp(),/Choose a star/);
-  assert.doesNotMatch(page.openHelp(),/<strong>Edit<\/strong>|Approve recipe|Show in St Lucia/);
+  assert.doesNotMatch(page.openHelp(),/<strong>Edit<\/strong>|Approve recipe|St Lucian/);
   page.detail(own.id);
   assert.match(page.openHelp(),/<strong>Edit<\/strong>/);
-  assert.doesNotMatch(page.openHelp(),/Approve recipe|Show in St Lucia/);
+  assert.doesNotMatch(page.openHelp(),/Approve recipe|St Lucian/);
   page.signIn("admin");
   page.detail(own.id);
   assert.match(page.openHelp(),/Approve recipe/);
-  assert.match(page.openHelp(),/Show in St Lucia/);
+  assert.match(page.openHelp(),/St Lucian/);
   assert.doesNotMatch(page.openHelp(),/Mark experimental/);
   page.signIn("admin",0);
-  assert.doesNotMatch(page.openHelp(),/Choose a star|<strong>Edit<\/strong>|Approve recipe|Show in St Lucia/);
+  assert.doesNotMatch(page.openHelp(),/Choose a star|<strong>Edit<\/strong>|Approve recipe|St Lucian/);
 
   page.signIn("writer");
   page.api.setDraft(own,"Save failed");
@@ -294,7 +304,7 @@ test("recipe and draft guidance checks the current recipe's permissions each tim
   assert.match(page.openHelp(),/Edit draft/);
   assert.doesNotMatch(page.openHelp(),/Start coooking|Add to shopping list/);
   page.signIn("reader");
-  assert.doesNotMatch(page.openHelp(),/Edit draft|Save Recipe|Retry upload/);
+  assert.match(page.openHelp(),/Edit draft|Save Recipe/);
 });
 
 test("recipe details show admin metadata only to admins and follow the recipe's edit permission",()=>{
@@ -343,8 +353,8 @@ test("a device-only recipe offers sign-in or upload according to contributor acc
   page.signIn("reader");
   const reader=page.detail(local.id);
   assert.match(reader,/Only on this device/);
-  assert.match(reader,/ask a cookbook admin.*contributor access/i);
-  assert.doesNotMatch(reader,/Sign in to upload|Retry upload/);
+  assert.match(reader,/Retry upload/);
+  assert.doesNotMatch(reader,/Sign in to upload|ask a cookbook admin/i);
 
   page.signIn("writer");
   const contributor=page.detail(local.id);
@@ -1113,6 +1123,21 @@ test("recipe tabs group shared status and personal favourites independently",()=
   search.fire("input");
   assert.deepEqual(page.ids(),["bread"]);
   assert.match(page.render("#/"),/data-favourite-recipe="carrot"[^>]*aria-pressed="false"/);
+});
+
+test("manual search in Recipes includes matching approved and experimental recipes",()=>{
+  const page=dashboard([
+    recipe("family-soup",{title:"Tomato soup",meat_type:"Vegetarian"}),
+    recipe("test-soup",{title:"Tomato soup experimental",experimental:true,meat_type:"Vegetarian"}),
+    recipe("other",{title:"Carrot salad"})
+  ]);
+  page.api.getFilter().search="tomato";
+  assert.deepEqual(page.ids(),["family-soup","test-soup"]);
+
+  page.select("meat","Vegetarian");
+  assert.deepEqual(page.ids(),["family-soup","test-soup"]);
+
+  assert.deepEqual(cardIds(page.render("#/experimental")),["test-soup"]);
 });
 
 test("Favourites first sorts both shared collections",()=>{

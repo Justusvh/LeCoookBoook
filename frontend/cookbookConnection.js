@@ -459,6 +459,38 @@ const CookbookConnection = (() => {
     return stats;
   }
 
+  async function loadGhostRecipes(session) {
+    const result = await request("/api/admin/ghost-recipes", {token:session.token});
+    if (!Array.isArray(result?.recipes)) throw new Error("Could not load ghost recipes.");
+    return result.recipes;
+  }
+  async function loadMyGhostRecipes(session) {
+    const result = await request("/api/my-ghost-recipes", {token:session.token});
+    if (!Array.isArray(result?.recipes)) throw new Error("Could not load your ghosted recipes.");
+    return result.recipes;
+  }
+  async function recordCookedRecipe(session, id) {
+    const result = await request(`/api/recipes/${encodeURIComponent(id)}/cooked`, {token:session.token,method:"POST"});
+    if (!Number.isSafeInteger(result?.peopleCooked)||result.peopleCooked<1) {
+      throw new Error("The cookbook did not return a valid people-cooked count.");
+    }
+    return result;
+  }
+
+  async function loadRecipeCookCount(session, id) {
+    const result = await request(`/api/admin/recipes/${encodeURIComponent(id)}/cook-count`, {token:session.token});
+    if (!Number.isSafeInteger(result?.peopleCooked)||result.peopleCooked<0) {
+      throw new Error("The cookbook did not return a valid people-cooked count.");
+    }
+    return result;
+  }
+
+  async function setRecipeGhosted(session, recipe, ghosted) {
+    return request(`/api/admin/ghost-recipes/${encodeURIComponent(recipe.id)}`, {
+      token:session.token, method:"PUT", body:{ghosted, contentVersion:recipe.contentVersion}
+    });
+  }
+
   function responseError(status, detail) {
     const error = new Error(detail.message || `The cookbook server returned ${status}. Try again.`);
     return Object.assign(error, {status, reason:detail.reason, savedRecipe:detail.savedRecipe, recipeSaved:Boolean(detail.savedRecipe)});
@@ -562,6 +594,7 @@ const CookbookConnection = (() => {
   return {start, takeHandoff, load, clear, exchange, request, logout, cachedPublicCatalog, loadPublicCatalog,
     cachedNeonCatalogAt, invalidateNeonCatalog, forgetPublicRecipe, rememberNeonRecipe,
     recordVisit, loadVisitorStats, contributorRequest, restoreContributor,
-    loadStLucia, loadStLuciaAccount, clearStLuciaAccount, loadStLuciaAdmin,
+    loadStLucia, loadStLuciaAccount, clearStLuciaAccount, loadStLuciaAdmin, loadGhostRecipes, loadMyGhostRecipes, setRecipeGhosted,
+    recordCookedRecipe, loadRecipeCookCount,
     setStLuciaRecipe, stLuciaUrl, cookbookUrl, cookbookQrCode};
 })();

@@ -3,7 +3,8 @@ import {createNeonAuth, publicActor} from "./auth.mjs";
 const maxJsonBytes = 65_536;
 const maxCatalogBatchBytes = 768 * 1024;
 const maxRecipeBytes = 24 * 1024 * 1024;
-const recipePath = /^\/api\/recipes\/([^/]+)(?:\/(rating|save-status))?$/;
+const recipePath = /^\/api\/recipes\/([^/]+)(?:\/(rating|save-status|cooked))?$/;
+const adminRecipeCookCountPath = /^\/api\/admin\/recipes\/([^/]+)\/cook-count$/;
 const contributorPath = /^\/api\/contributors\/([^/]+)$/;
 const stLuciaRecipePath = /^\/api\/admin\/st-lucia\/recipes\/([^/]+)$/;
 
@@ -42,8 +43,8 @@ async function readJson(request, maxBytes = maxJsonBytes, allowPlainText = false
   throw error(400, "invalidJson", "The request must contain a JSON object.");
 }
 
-function requireContributor(actor) {
-  if (actor.role === "reader") {
+function requireContributor(actor, creating = false) {
+  if (!creating && actor.role === "reader") {
     throw error(403, "contributorRequired", "Only cookbook contributors can change shared recipes.");
   }
 }
@@ -207,12 +208,21 @@ export function createNeonHandler({frontendURL, backendOrigin, googleClientId, g
         return send(200, await store.recordVisitor(visitorId));
       }
 
+      const publicRecipe = recipePath.exec(pathname);
+      if (method === "GET" && publicRecipe && !publicRecipe[2]) {
+        const directAuthorization = request.headers.get("authorization");
+        const directActor = directAuthorization && auth ? await auth.authenticate(directAuthorization) : null;
+        const ghost = await store.directGhostRecipe(decodeURIComponent(publicRecipe[1]), directActor);
+        if (ghost) return send(200, ghost);
+      }
+
       const actor = await signIn().authenticate(authorization);
       if (method === "GET" && pathname === "/api/session") {
         const bootstrap = searchParams.get("bootstrap") === "1" ? await bootstrapSession(actor) : {};
         return send(200, {actor:publicActor(actor), ...bootstrap});
       }
       if (method === "GET" && pathname === "/api/overlay") return send(200, await store.overlay(actor));
+      if (method === "GET" && pathname === "/api/my-ghost-recipes") return send(200, await store.myGhostRecipes(actor));
       if (pathname === "/api/plan-calendar") {
         requireWritable();
         if (method === "GET") return send(200, {
@@ -262,6 +272,22 @@ export function createNeonHandler({frontendURL, backendOrigin, googleClientId, g
         requireAdmin(actor);
         return send(200, await store.getStLuciaAccess(actor));
       }
+      if (method === "GET" && pathname === "/api/admin/ghost-recipes") {
+        requireAdmin(actor);
+        return send(200, await store.ghostRecipes(actor));
+      }
+      const cookCount = adminRecipeCookCountPath.exec(pathname);
+      if (method === "GET" && cookCount) {
+        requireAdmin(actor);
+        return send(200, await store.recipeCookCount(actor, decodeURIComponent(cookCount[1])));
+      }
+      const ghostRecipe = /^\/api\/admin\/ghost-recipes\/([^/]+)$/.exec(pathname);
+      if (method === "PUT" && ghostRecipe) {
+        requireWritable();
+        requireAdmin(actor);
+        const {ghosted, contentVersion} = await readJson(request);
+        return send(200, await store.setRecipeGhosted(actor, decodeURIComponent(ghostRecipe[1]), ghosted, contentVersion));
+      }
       const stLuciaRecipe = stLuciaRecipePath.exec(pathname);
       if (method === "PUT" && stLuciaRecipe) {
         requireWritable();
@@ -288,7 +314,7 @@ export function createNeonHandler({frontendURL, backendOrigin, googleClientId, g
 
       if (method === "POST" && pathname === "/api/recipes") {
         requireWritable();
-        requireContributor(actor);
+        requireContributor(actor, true);
         const {saveId, ...recipe} = await readJson(request, maxRecipeBytes);
         const {prepared, replay, requestDigest} = await prepareRecipe(actor, recipe.id, recipe, {saveId, creating:true});
         if (replay) return send(201, replay);
@@ -299,6 +325,10 @@ export function createNeonHandler({frontendURL, backendOrigin, googleClientId, g
       if (!recipe) throw notFound();
       const [, encodedId, action] = recipe;
       const id = decodeURIComponent(encodedId);
+      if (method === "POST" && action === "cooked") {
+        requireWritable();
+        return send(200, await store.recordRecipeCook(actor, id));
+      }
       requireContributor(actor);
       if (method === "GET" && action === "save-status") {
         const result = await store.confirmSave(actor, id, searchParams.get("saveId"));

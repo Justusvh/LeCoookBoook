@@ -23,13 +23,13 @@ function page({path="", hash="#/recipe/a%20b", neonBackendUrl="", legacyGuestFav
   location.assign = url => navigations.push(url);
   const window = Object.assign(new EventTarget(),{LECOOOKBOOOK_CONFIG:{neonBackendUrl,legacyGuestFavouritesScope},isSecureContext:true,navigator,setInterval(){}});
   const scripts = ["inventory.js","cookbookSettings.js","cookbookConnection.js","recipeSchedule.js","recipeService.js"].map(source);
-  const browser = {document:Object.assign(new EventTarget(),{baseURI:location.href})};
+  const browser = {document:Object.assign(new EventTarget(),{baseURI:location.href,querySelector:()=>null}),EmojiPicker:{close(){}},CookMode:{close(){}}};
   if(render) {
-    scripts.push(source("recipeUnits.js"),source("forms.js"),source("planningSync.js"),source("shoppingList.js"),source("cookSession.js"),source("app.js").replace("  function route() {",`  function route() {
+    scripts.push(source("recipeUnits.js"),source("forms.js"),source("planningSync.js"),source("shoppingList.js"),source("cookSession.js"),source("app.js").replace("  async function route() {",`  function route() {
     ${settingsPage ? "renderSettings();" : ""}
     render({recipes,canAdd:canAddRecipe(),signInLabel:connectionButtonLabel()});
   }
-  function browserRoute() {`).replace("return {init,toast};","return {init,toast,connectManaged,queueAccountPreferences,favouriteRecipes,saveFavourite};"));
+  async function browserRoute() {`).replace("return {init,toast};","return {init,toast,connectManaged,queueAccountPreferences,favouriteRecipes,saveFavourite};"));
     browser.render = render;
     browser.setTimeout = ()=>0;
     browser.matchMedia = ()=>({matches:false});
@@ -721,7 +721,7 @@ test("Neon session bootstrap validates a warm public catalog in the same request
     throw new Error(`Unexpected request ${pathname}`);
   }});
   await app.init();
-  assert.deepEqual(requests,["/api/session?bootstrap=1"]);
+  assert.deepEqual(requests,["/api/session?bootstrap=1","/api/my-ghost-recipes"]);
   assert.equal(inventory.getSettings().defaultServings,6);
   assert.equal(recipes.getCache()[0].myRating,5);
   assert.equal(recipes.canModifyRecipe({id:"soup"}),true);

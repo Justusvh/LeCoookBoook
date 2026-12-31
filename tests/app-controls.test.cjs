@@ -541,6 +541,7 @@ test("Administration groups tools and leaves the contributor roster collapsed",(
       assert.ok(markup.indexOf(`id="${id}"`)>panel,id);
     }
     assert.match(markup,/<details class="admin-disclosure" id="contributor-settings">/);
+    assert.match(markup,/id="toggle-admin-preview">View as non-admin<\/button>/);
     assert.match(markup,/>\s*Current access\s*<\/button>/);
     assert.doesNotMatch(markup,/id="contributor-role-filter"/);
     assert.doesNotMatch(markup,/id="contributor-count"/);
