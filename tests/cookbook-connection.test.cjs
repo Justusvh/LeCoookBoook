@@ -220,7 +220,7 @@ test("an unconfirmed visit retries with the same ID and storage-free browsers sk
 
 test("the visitor list is requested with the admin session and validated before display",async()=>{
   const admin={token,expiresAt:Date.now()+60000,actor:{email:"admin@example.org",role:"admin"}};
-  let result={visitors:[{id:"browser-1",lastVisited:"2026-01-02T03:04:05.000Z"}]};
+  let result={visitorCount:2,googleAccountCount:3,recipeAuthorCount:1};
   const {connection}=page({neonBackendUrl,fetchImpl:async(url,options)=>{
     assert.equal(url,`${neonBackendUrl}/api/visitors`);
     assert.equal(options.headers.Authorization,`Bearer ${token}`);
@@ -228,8 +228,8 @@ test("the visitor list is requested with the admin session and validated before 
     return response(result);
   }});
   assert.deepEqual(plain(await connection.loadVisitorStats(admin)),result);
-  result={visitors:[{id:"browser-1",lastVisited:"not a date"}]};
-  await assert.rejects(connection.loadVisitorStats(admin),/invalid visitor list/);
+  result={visitorCount:-1,googleAccountCount:3,recipeAuthorCount:1};
+  await assert.rejects(connection.loadVisitorStats(admin),/invalid visitor totals/);
 });
 
 test("a rejected session leaves the public catalog open",async()=>{

@@ -553,10 +553,8 @@ test("private Drive import preserves preferences, visitor IDs, and verified edit
       legacyPreferences: [{subjectDigest, preferences:{theme:"light"}}]
     }, {replace:true});
     assert.deepEqual(await store.getPreferences(reader), saved);
-    const visitorList = await store.visitorStats(admin);
-    assert.equal(visitorList.visitors.length, 1);
-    assert.equal(visitorList.visitors[0].id, visitor);
-    assert.ok(Number.isFinite(Date.parse(visitorList.visitors[0].lastVisited)));
+    const visitorTotals = await store.visitorStats(admin);
+    assert.deepEqual(visitorTotals, {visitorCount:1, googleAccountCount:0, recipeAuthorCount:2});
     assert.ok((await store.listContributors(admin)).contributors.some(({email}) => email === "new@example.com"));
 
     const current = await store.manifest();

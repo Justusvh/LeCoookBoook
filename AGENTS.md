@@ -66,9 +66,9 @@ Use the [Neon public catalog API](docs/neon.md#verify-the-live-neon-cookbook) fo
 
 ### Git
 
-1. Inspect the worktree, staged changes, and branch. Fetch the intended upstream, check for divergence, and review the outgoing commits. Review and stage all updates intended for delivery. Run `git diff --check` and `git diff --cached --check`. For app changes, run the [full regression suite](docs/development.md#regression-tests) with `node --test` on Node.js 22 or newer.
+1. In one review pass, inspect the worktree, staged and untracked changes, branch/upstream state, and outgoing commits. Fetch the intended upstream once, then check divergence and review the outgoing commits. Preserve unrelated work. Stage all intended updates after reviewing them. Run `git diff --check` and `git diff --cached --check`; for app changes, run the [full regression suite](docs/development.md#regression-tests) with `node --test` on Node.js 22 or newer. Batch independent read-only checks together. Reuse installed dependencies when the lockfile is unchanged; run `npm ci` only when dependencies are absent or the lockfile changed.
 2. Commit any remaining intended changes. Reconcile divergence while preserving both sides' work, then review and check the result. Push to the intended upstream. For an explicit deploy, complete any prerequisite service rollout below before landing the updates on `origin/main` through the repository's normal delivery path. Use normal pushes and preserve unrelated edits, stashes, history, and other worktrees.
-3. Refresh the upstream with `git fetch --prune <remote>` and verify it contains the intended commits. For finalisation, confirm the task worktree is clean and its delivery branch has no unpublished commits. Remove disposable worktrees and branches created for this task once they are clean, unused, and their work is safely on the remote. Preserve anything whose ownership or publication is unclear.
+3. Refresh the upstream once with `git fetch --prune <remote>` after pushing and verify it contains the intended commits. For finalisation, confirm the task worktree is clean and its delivery branch has no unpublished commits. Remove disposable worktrees and branches created for this task once they are clean, unused, and their work is safely on the remote. Preserve anything whose ownership or publication is unclear.
 
 ### Live deployment
 

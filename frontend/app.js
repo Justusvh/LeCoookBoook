@@ -2774,10 +2774,9 @@ const App = (() => {
     return `<section class="admin-section visitor-settings" id="visitor-settings" aria-labelledby="visitor-settings-heading">
       <div class="settings-section-heading">
         <h3 id="visitor-settings-heading">Visitors</h3>
-        <button type="button" class="button button-ghost" id="refresh-visitor-count" aria-label="Refresh visitor list">Refresh</button>
+        <button type="button" class="button button-ghost" id="refresh-visitor-count" aria-label="Refresh visitor totals">Refresh</button>
       </div>
-      <p class="small">Anonymous browser visitors and their most recent visit.</p>
-      <p class="small" id="visitor-status" role="status">Loading visitors…</p>
+      <p class="small" id="visitor-status" role="status">Loading visitor totals…</p>
       <div id="visitor-list" aria-live="polite"></div>
     </section>`;
   }
@@ -2794,19 +2793,19 @@ const App = (() => {
       if(busy||!isCurrent()) return;
       busy=true;
       refreshButton.setAttribute("aria-disabled","true");
-      status.textContent=String(list.innerHTML||"").includes("visitor-roster")?"Refreshing…":"Loading visitors…";
+      status.textContent=String(list.innerHTML||"").includes("visitor-summary")?"Refreshing…":"Loading visitor totals…";
       try {
-        const {visitors}=await CookbookConnection.loadVisitorStats(authorization);
+        const {visitorCount,googleAccountCount,recipeAuthorCount}=await CookbookConnection.loadVisitorStats(authorization);
         if(!isCurrent()) return;
-        list.innerHTML=visitors.length?`<ul class="visitor-roster">${visitors.map(visitor=>{
-          const date=new Date(visitor.lastVisited);
-          const iso=date.toISOString();
-          return `<li class="visitor-entry"><code>${Forms.escapeHtml(visitor.id)}</code><time datetime="${iso}">${Forms.escapeHtml(date.toLocaleString(undefined,{dateStyle:"medium",timeStyle:"short"}))}</time></li>`;
-        }).join("")}</ul>`:'<p class="small visitor-empty">No visits recorded yet.</p>';
+        list.innerHTML=`<dl class="visitor-summary">
+          <div class="visitor-metric"><dt>Visitors</dt><dd>${(visitorCount+googleAccountCount).toLocaleString()}</dd></div>
+          <div class="visitor-metric"><dt>Sign-ins</dt><dd>${googleAccountCount.toLocaleString()}</dd></div>
+          <div class="visitor-metric"><dt>Authors</dt><dd>${recipeAuthorCount.toLocaleString()}</dd></div>
+        </dl>`;
         status.textContent="";
       } catch(error) {
         if(!isCurrent()) return;
-        status.textContent="Could not load visitors. Use Refresh to try again.";
+        status.textContent="Could not load visitor totals. Use Refresh to try again.";
         void reconcileContributorError(error,authorization);
       } finally {
         busy=false;

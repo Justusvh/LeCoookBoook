@@ -1084,8 +1084,13 @@ export function createNeonStore(pool) {
 
   async function visitorStats(actor) {
     requireAdmin(actor);
-    const {rows} = await pool.query("SELECT id, last_visited AS \"lastVisited\" FROM cookbook_visitors ORDER BY last_visited DESC, id");
-    return {visitors:rows.map(({id,lastVisited})=>({id,lastVisited:lastVisited instanceof Date?lastVisited.toISOString():new Date(lastVisited).toISOString()}))};
+    const {rows: [counts]} = await pool.query(
+      `SELECT (SELECT count(*)::integer FROM cookbook_visitors) AS "visitorCount",
+         (SELECT count(*)::integer FROM cookbook_signed_in_accounts) AS "googleAccountCount",
+         (SELECT count(DISTINCT COALESCE(creator_sub, author_email))::integer
+          FROM cookbook_recipes WHERE creator_sub IS NOT NULL OR author_email IS NOT NULL) AS "recipeAuthorCount"`
+    );
+    return counts;
   }
 
   async function databaseUsage(actor) {
