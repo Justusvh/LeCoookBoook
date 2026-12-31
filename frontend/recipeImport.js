@@ -57,7 +57,7 @@ Follow the example's structure only. Give ingredients, steps and components uniq
 - cook_time: elapsed minutes rounded up, minimum 1. Include checklist, hands-on advance prep, untimed work, cooking and rests. Count overlap once. Exclude passive advance waits. Cover longest timer. Ask if unknown.
 
 ingredients
-- Each row needs id, name and quantity (string). Keep separate rows and IDs for amounts in different sections. Preserve source headings in optional section on ingredients and steps. Add tags for useful aliases and short names.
+- Each row needs id, name and quantity (string). Keep separate rows and IDs for amounts in different sections. Preserve source headings in optional section on ingredients and steps. Add tags for useful aliases and short names: compare every ingredient name with the wording in all cooking steps, and add a tag for each clear alternate name or shorter form used for that ingredient in a step, so the ingredient is highlighted when mentioned. For example, if the ingredient is "Mild curry powder" and a step says "stir in the curry powder", add the tag "curry powder". Keep tags specific to that ingredient; do not add generic or unrelated terms.
 - Optional prep goes on the initial checklist. Include upfront prep, alternatives and optionality. Keep timed or dependent prep in sequence.
 - One amount per quantity, e.g. "1 1/2 tbsp", "2–3 g", "120 mL (maximum)". Include totals given only in the method. Keep counts, pinches, known pack sizes ("1/2 pack (20 g)"), "to taste" or "" if unmeasured. Never guess.
 - Except for spoons and counts, prefer source metric values (check metric toggle), solids in g or kg and liquids in mL or L. Distinguish oz from US/UK fl oz. Keep uncertain measures qualified.
