@@ -216,5 +216,9 @@ CREATE UNIQUE INDEX IF NOT EXISTS cookbook_contributors_by_email
 ON cookbook_contributors (lower(email));
 
 CREATE TABLE IF NOT EXISTS cookbook_visitors (
-  id uuid PRIMARY KEY
+  id uuid PRIMARY KEY,
+  last_visited timestamptz NOT NULL DEFAULT now()
 );
+
+ALTER TABLE cookbook_visitors
+ADD COLUMN IF NOT EXISTS last_visited timestamptz NOT NULL DEFAULT now();

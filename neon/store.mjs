@@ -1078,14 +1078,14 @@ export function createNeonStore(pool) {
     if (!uuid(id)) {
       throw failure(400, "invalidVisitor", "The visitor identifier is invalid.");
     }
-    await pool.query("INSERT INTO cookbook_visitors (id) VALUES ($1) ON CONFLICT DO NOTHING", [id]);
+    await pool.query("INSERT INTO cookbook_visitors (id) VALUES ($1) ON CONFLICT (id) DO UPDATE SET last_visited = now()", [id]);
     return {recorded: true};
   }
 
   async function visitorStats(actor) {
     requireAdmin(actor);
-    const {rows: [row]} = await pool.query("SELECT count(*)::text AS count FROM cookbook_visitors");
-    return {uniqueVisitors: Number(row.count)};
+    const {rows} = await pool.query("SELECT id, last_visited AS \"lastVisited\" FROM cookbook_visitors ORDER BY last_visited DESC, id");
+    return {visitors:rows.map(({id,lastVisited})=>({id,lastVisited:lastVisited instanceof Date?lastVisited.toISOString():new Date(lastVisited).toISOString()}))};
   }
 
   async function databaseUsage(actor) {

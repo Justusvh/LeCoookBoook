@@ -432,16 +432,13 @@ const CookbookConnection = (() => {
 
   async function registerVisit() {
     try {
-      const target = backend();
+      backend();
       const locks = window.navigator?.locks;
       // Share the initial ID across tabs and let the server deduplicate concurrent requests.
       const visitor = locks ? await locks.request(VISITOR_KEY, getVisitor) : getVisitor();
-      if (visitor.recordedFor === target) return;
       const body = {visitorId:visitor.id};
       const result = await request("/api/visitors", {method:"POST",body,timeout:15000});
-      if (result?.recorded === true && readVisitor()?.id === visitor.id) {
-        localStorage.setItem(VISITOR_KEY, JSON.stringify({...visitor, recordedFor:target}));
-      }
+      if (result?.recorded === true && readVisitor()?.id === visitor.id) return;
     } catch { /* Recording a visit is optional and will retry on a subsequent load. */ }
   }
 
@@ -453,8 +450,9 @@ const CookbookConnection = (() => {
   async function loadVisitorStats(session) {
     await visitRegistration;
     const stats = await request("/api/visitors", {token:session.token});
-    if (!Number.isSafeInteger(stats?.uniqueVisitors) || stats.uniqueVisitors < 0) {
-      throw new Error("The cookbook returned an invalid visitor count.");
+    if (!Array.isArray(stats?.visitors) || stats.visitors.some(visitor =>
+      typeof visitor?.id !== "string" || Number.isNaN(Date.parse(visitor?.lastVisited)))) {
+      throw new Error("The cookbook returned an invalid visitor list.");
     }
     return stats;
   }

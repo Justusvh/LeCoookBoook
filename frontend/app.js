@@ -1009,7 +1009,7 @@ const App = (() => {
     const badge=r.advance_prep===true?`<span class="advance-prep-badge" title="${Forms.escapeDisplayText(note||"Prepare some steps hours or a day before cooking.")}"><span aria-hidden="true">◷</span> Advanced prep</span>`:"";
     const experimental=showExperimental&&r.experimental===true?'<span class="card-experimental">Experimental</span>':"";
     const spicy=r.spicy===true?`<span class="recipe-card-markers" role="img" aria-label="Spicy" title="Spicy">🌶️</span>`:"";
-    const stLuciaMarker=canManageCookbook()&&stLuciaRecipeIds?.has(r.id)?'<span class="st-lucia-card-marker" role="img" aria-label="Available on St Lucia version" title="Available on St Lucia version">SL</span>':"";
+    const stLuciaMarker=canManageCookbook()&&stLuciaRecipeIds?.has(r.id)?'<span class="st-lucia-card-marker" role="img" aria-label="Available on St Lucia version" title="Available on St Lucia version"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 21V10m0 2c-2-3-4-4-7-4 1 3 3 5 7 5m0-4c1-3 3-5 6-6 0 3-2 6-6 7m0-2c-1-3-3-4-6-5 0 3 2 5 6 6m0 0c2-2 4-2 6-2-1 2-3 3-6 3M8 21h8"/></svg></span>':"";
     return `<article class="card recipe-card" data-id="${Forms.escapeHtml(r.id)}"><div class="meat-type-stripe" style="background:${Forms.escapeHtml(stripeColor)}"></div><div class="card-image">${recipeArtwork(r,"card-placeholder",{lazy:true})}${badge}${stLuciaMarker}${favouriteButton(r,selected,{card:true})}</div><div class="card-body"><div class="card-title-row"><h3>${Forms.escapeDisplayText(r.title)}</h3>${rating?`<span class="rating" title="${recipeRatingSource(r)}">${rating}</span>`:""}</div><div class="card-meta">${length?`<span class="time-mention">${length}</span>`:""}<span class="card-diets">${Forms.escapeHtml(r.meat_type)}</span>${experimental}${spicy}</div></div></article>`;
   }
   function detailStep(index,instruction,componentNotes,time) {
@@ -2754,22 +2754,19 @@ const App = (() => {
   function renderVisitorSettings() {
     return `<section class="admin-section visitor-settings" id="visitor-settings" aria-labelledby="visitor-settings-heading">
       <div class="settings-section-heading">
-        <h3 id="visitor-settings-heading">Unique visitors</h3>
-        <button type="button" class="button button-ghost" id="refresh-visitor-count" aria-label="Refresh visitor count">Refresh</button>
+        <h3 id="visitor-settings-heading">Visitors</h3>
+        <button type="button" class="button button-ghost" id="refresh-visitor-count" aria-label="Refresh visitor list">Refresh</button>
       </div>
-      <div class="visitor-summary">
-        <p class="visitor-count" role="status" aria-label="Visitor count">
-          <strong id="visitor-total"></strong><span id="visitor-status">Loading visitor count…</span>
-        </p>
-        <p class="small">All-time estimate per browser.</p>
-      </div>
+      <p class="small">Anonymous browser visitors and their most recent visit.</p>
+      <p class="small" id="visitor-status" role="status">Loading visitors…</p>
+      <div id="visitor-list" aria-live="polite"></div>
     </section>`;
   }
   function bindVisitorSettings() {
     const panel=document.getElementById("visitor-settings");
     if(!panel||!canManageContributors()) return;
     const authorization=managedAuthorization;
-    const total=document.getElementById("visitor-total");
+    const list=document.getElementById("visitor-list");
     const status=document.getElementById("visitor-status");
     const refreshButton=document.getElementById("refresh-visitor-count");
     const isCurrent=()=>panel.isConnected&&location.hash==="#/settings"&&managedAuthorization?.token===authorization.token&&canManageContributors();
@@ -2778,16 +2775,19 @@ const App = (() => {
       if(busy||!isCurrent()) return;
       busy=true;
       refreshButton.setAttribute("aria-disabled","true");
-      status.textContent=total.textContent?"Refreshing…":"Loading visitor count…";
+      status.textContent=list.querySelector(".visitor-roster")?"Refreshing…":"Loading visitors…";
       try {
-        const {uniqueVisitors}=await CookbookConnection.loadVisitorStats(authorization);
+        const {visitors}=await CookbookConnection.loadVisitorStats(authorization);
         if(!isCurrent()) return;
-        total.textContent=uniqueVisitors.toLocaleString();
+        list.innerHTML=visitors.length?`<ul class="visitor-roster">${visitors.map(visitor=>{
+          const date=new Date(visitor.lastVisited);
+          const iso=date.toISOString();
+          return `<li class="visitor-entry"><code>${Forms.escapeHtml(visitor.id)}</code><time datetime="${iso}">${Forms.escapeHtml(date.toLocaleString(undefined,{dateStyle:"medium",timeStyle:"short"}))}</time></li>`;
+        }).join("")}</ul>`:'<p class="small visitor-empty">No visits recorded yet.</p>';
         status.textContent="";
       } catch(error) {
         if(!isCurrent()) return;
-        total.textContent="";
-        status.textContent="Could not load the visitor count. Use Refresh to try again.";
+        status.textContent="Could not load visitors. Use Refresh to try again.";
         void reconcileContributorError(error,authorization);
       } finally {
         busy=false;
@@ -2892,7 +2892,6 @@ const App = (() => {
     return `<section class="card settings-card admin-settings" id="admin-settings" aria-labelledby="admin-settings-heading">
       <h2 id="admin-settings-heading">Administration</h2>
       <p><button type="button" class="button button-ghost" id="toggle-admin-preview">View as non-admin</button></p>
-      ${renderContributorSettings()}
       <div class="admin-overview">
         ${renderNeonUsageSettings()}
         <div class="admin-utilities">
@@ -2992,7 +2991,6 @@ const App = (() => {
     TimerAlerts.bindSettings();
     document.getElementById("share-cookbook")?.addEventListener("click",openCookbookShare);
     document.getElementById("settings-cookbook-auth")?.addEventListener("click",connectCookbook);
-    bindContributorSettings();
     bindVisitorSettings();
     bindNeonUsageSettings();
     bindDevRefresh();
