@@ -54,6 +54,7 @@ const App = (() => {
   let leavingForGoogle=false, neonSessionReady=false;
   let stLuciaMode=false, stLuciaStatus=null, stLuciaRequest=null, stLuciaSnapshot=null;
   let stLuciaAccountFavourites=null;
+  let stLuciaRecipeIds=null, stLuciaAdminRequest=null;
 
   function neonCookbook() { return Boolean(window.LECOOOKBOOOK_CONFIG?.neonBackendUrl); }
   function canInstallCookbook() { return !stLuciaMode&&appInstall?.available(); }
@@ -768,11 +769,22 @@ const App = (() => {
       document.getElementById("switch-layout").focus({preventScroll:true});
     });
     bindDashboardResults();
+    refreshStLuciaAdminMarkers();
     if(focusedSearch) {
       const search=document.getElementById("search");
       search.focus({preventScroll:true});
       search.setSelectionRange(focusedSearch.selectionStart,focusedSearch.selectionEnd,focusedSearch.selectionDirection);
     }
+  }
+  function refreshStLuciaAdminMarkers() {
+    if(!canManageCookbook()||!managedAuthorization||stLuciaRecipeIds!==null||stLuciaAdminRequest||typeof CookbookConnection==="undefined") return;
+    const authorization=managedAuthorization;
+    const hash=location.hash;
+    stLuciaAdminRequest=CookbookConnection.loadStLuciaAdmin(authorization).then(({recipeIds})=>{
+      if(managedAuthorization?.token!==authorization.token) return;
+      stLuciaRecipeIds=new Set(recipeIds);
+      if(location.hash===hash&&!stLuciaMode) renderDashboard();
+    }).catch(()=>{}).finally(()=>{stLuciaAdminRequest=null;});
   }
   function bindDashboardFilters() {
     const panel=document.getElementById("filter-panel");
@@ -997,7 +1009,8 @@ const App = (() => {
     const badge=r.advance_prep===true?`<span class="advance-prep-badge" title="${Forms.escapeDisplayText(note||"Prepare some steps hours or a day before cooking.")}"><span aria-hidden="true">◷</span> Advanced prep</span>`:"";
     const experimental=showExperimental&&r.experimental===true?'<span class="card-experimental">Experimental</span>':"";
     const spicy=r.spicy===true?`<span class="recipe-card-markers" role="img" aria-label="Spicy" title="Spicy">🌶️</span>`:"";
-    return `<article class="card recipe-card" data-id="${Forms.escapeHtml(r.id)}"><div class="meat-type-stripe" style="background:${Forms.escapeHtml(stripeColor)}"></div><div class="card-image">${recipeArtwork(r,"card-placeholder",{lazy:true})}${badge}${favouriteButton(r,selected,{card:true})}</div><div class="card-body"><div class="card-title-row"><h3>${Forms.escapeDisplayText(r.title)}</h3>${rating?`<span class="rating" title="${recipeRatingSource(r)}">${rating}</span>`:""}</div><div class="card-meta">${length?`<span class="time-mention">${length}</span>`:""}<span class="card-diets">${Forms.escapeHtml(r.meat_type)}</span>${experimental}${spicy}</div></div></article>`;
+    const stLuciaMarker=canManageCookbook()&&stLuciaRecipeIds?.has(r.id)?'<span class="st-lucia-card-marker" role="img" aria-label="Available on St Lucia version" title="Available on St Lucia version">SL</span>':"";
+    return `<article class="card recipe-card" data-id="${Forms.escapeHtml(r.id)}"><div class="meat-type-stripe" style="background:${Forms.escapeHtml(stripeColor)}"></div><div class="card-image">${recipeArtwork(r,"card-placeholder",{lazy:true})}${badge}${stLuciaMarker}${favouriteButton(r,selected,{card:true})}</div><div class="card-body"><div class="card-title-row"><h3>${Forms.escapeDisplayText(r.title)}</h3>${rating?`<span class="rating" title="${recipeRatingSource(r)}">${rating}</span>`:""}</div><div class="card-meta">${length?`<span class="time-mention">${length}</span>`:""}<span class="card-diets">${Forms.escapeHtml(r.meat_type)}</span>${experimental}${spicy}</div></div></article>`;
   }
   function detailStep(index,instruction,componentNotes,time) {
     const number=index+1;
@@ -1486,6 +1499,10 @@ const App = (() => {
         const confirmed=await request();
         if(!isCurrent()) return;
         enabled=confirmed;
+        if(stLuciaRecipeIds instanceof Set) {
+          if(enabled) stLuciaRecipeIds.add(id);
+          else stLuciaRecipeIds.delete(id);
+        }
         toggle.textContent=enabled?"Remove from St Lucia":"Add to St Lucia";
         toggle.setAttribute("aria-label",`${enabled?"Remove from":"Add to"} the St Lucia guest cookbook`);
         toggle.setAttribute("aria-pressed",String(enabled));
