@@ -564,8 +564,11 @@ const ShoppingList = (() => {
     });
     checklist.addEventListener("keydown",event => {
       if(event.key!=="Enter" || event.isComposing || !event.target.matches("[data-item-note]")) return;
-      const button = event.target.closest(".shopping-item").querySelector(".shopping-edit-note");
-      button.click();
+      event.preventDefault();
+      const input = event.target;
+      const button = input.closest(".shopping-item").querySelector(".shopping-edit-note");
+      input.hidden = true;
+      button.setAttribute("aria-expanded","false");
       button.focus();
     });
     checklist.addEventListener("change",event => {
