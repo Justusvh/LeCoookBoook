@@ -37,7 +37,8 @@ const App = (() => {
   const backgrounds=[
     {file:"default.png",label:"Default",src:"assets/backgrounds/default.webp",preview:"assets/backgrounds/default-preview.webp"},
     {file:"christmas.png",label:"Christmas",src:"assets/backgrounds/christmas.webp",preview:"assets/backgrounds/christmas-preview.webp"},
-    {file:"easter.png",label:"Easter",src:"assets/backgrounds/easter.webp",preview:"assets/backgrounds/easter-preview.webp"}
+    {file:"easter.png",label:"Easter",src:"assets/backgrounds/easter.webp",preview:"assets/backgrounds/easter-preview.webp"},
+    {file:"StLucia.png",label:"St Lucia",src:"assets/backgrounds/StLucia.webp",preview:"assets/backgrounds/StLucia-preview.webp"}
   ];
   const cookingColorProperties={
     instructions:"--cook-instruction-color",
@@ -169,6 +170,7 @@ const App = (() => {
   async function initStLucia(handoff) {
     Inventory.setGuestCollection(ST_LUCIA_COLLECTION);
     ShoppingList.setGuestCollection(ST_LUCIA_COLLECTION);
+    applyTheme();
     stLuciaStatus="loading";
     route();
     const revalidate=()=>{
@@ -217,7 +219,7 @@ const App = (() => {
   }
   function selectedBackgroundFile(settings=Inventory.getSettings()) {
     const configured=window.LECOOOKBOOOK_CONFIG?.appBackgroundFile;
-    return normalizeBackgroundFile(settings.backgroundFile)||normalizeBackgroundFile(configured)||"default.png";
+    return normalizeBackgroundFile(settings.backgroundFile)||(stLuciaMode?"StLucia.png":normalizeBackgroundFile(configured))||"default.png";
   }
   function backgroundPercent(value,maximum) {
     return typeof value==="number"&&Number.isFinite(value)?Math.round(Math.max(0,Math.min(maximum,value))):null;
@@ -225,14 +227,14 @@ const App = (() => {
   function backgroundAppearance(settings) {
     const theme=settings.theme||"system";
     const dark=theme==="dark"||(theme==="system"&&matchMedia("(prefers-color-scheme:dark)").matches);
-    return {dark,saturation:backgroundPercent(settings.backgroundSaturation,150)??(dark?82:88),opacity:backgroundPercent(settings.backgroundOpacity,100)??100};
+    const stLuciaDefault=stLuciaMode?50:null;
+    return {dark,saturation:backgroundPercent(settings.backgroundSaturation,150)??stLuciaDefault??(dark?82:88),opacity:backgroundPercent(settings.backgroundOpacity,100)??stLuciaDefault??100};
   }
   function applyBackgroundAppearance(settings,appearance) {
     const style=document.documentElement.style;
-    for(const [key,value,maximum] of [["--app-bg-saturation",settings.backgroundSaturation,150],["--app-bg-opacity",settings.backgroundOpacity,100]]) {
-      const percent=backgroundPercent(value,maximum);
-      if(percent===null) style.removeProperty(key);
-      else style.setProperty(key,String(percent/100));
+    for(const [key,value,maximum,fallback] of [["--app-bg-saturation",settings.backgroundSaturation,150,appearance.saturation],["--app-bg-opacity",settings.backgroundOpacity,100,appearance.opacity]]) {
+      const percent=backgroundPercent(value,maximum)??fallback;
+      style.setProperty(key,String(percent/100));
     }
     const fadedLight=!appearance.dark&&(appearance.opacity<=60||selectedBackgroundFile(settings)==="easter.png");
     style.setProperty("--page-heading-color",fadedLight?"var(--text-primary)":"#FFF3DB");
