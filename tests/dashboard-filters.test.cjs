@@ -1069,21 +1069,28 @@ test("the clear filters control resets all selections while retaining the search
   assert.deepEqual(page.ids(),["vegan-dinner","vegan-sauce","vegetarian-dinner"]);
 });
 
-test("main navigation links directly to the right planner and stays active on the shopping list",()=>{
-  const page=dashboard();
+test("main Planner navigation opens the last planning page and defaults to the shopping list",()=>{
+  const storage=new Map();
+  const page=dashboard(undefined,undefined,{storage});
   for(const base of ["#","#/guest/st-lucia"]) {
     if(base!=="#") page.api.setGuestMode();
     for(const route of ["/planning","/shopping-list"]) {
-      page.location.hash=base+route;
+      page.render(base+route);
       const shell=page.api.shell("");
       const main=shell.match(/<nav class="recipe-tabs"[^>]*>(.*?)<\/nav>/s)[1];
       assert.equal((main.match(/aria-current="page"/g)||[]).length,1);
-      assert.ok(main.includes('href="'+base+'/planning" data-nav="'+base+'/planning" aria-current="page"'));
+      assert.ok(main.includes('href="'+base+'/shopping-list" data-nav="'+base+'/shopping-list" aria-current="page"'));
       assert.match(main,/<\/svg>Planner<\/a>/);
       assert.equal(main.includes("Experimental"),base==="#");
       assert.doesNotMatch(shell,/<button[^>]+data-nav="[^"]*\/planning"/);
     }
   }
+  storage.set("lecoookboook.planner-page","planning");
+  page.location.hash="#/shopping-list";
+  const expected=page.api.shell("").includes('href="#/guest/st-lucia/planning"')
+    ? 'href="#/guest/st-lucia/planning" data-nav="#/guest/st-lucia/planning"'
+    : 'href="#/planning" data-nav="#/planning"';
+  assert.ok(page.api.shell("").includes(expected));
 });
 
 test("recipe tabs group shared status and personal favourites independently",()=>{
@@ -1125,7 +1132,7 @@ test("recipe tabs group shared status and personal favourites independently",()=
   assert.match(page.render("#/"),/data-favourite-recipe="carrot"[^>]*aria-pressed="false"/);
 });
 
-test("manual search in Recipes includes matching approved and experimental recipes",()=>{
+test("manual search collection scope works from Recipes and Experimental",()=>{
   const page=dashboard([
     recipe("family-soup",{title:"Tomato soup",meat_type:"Vegetarian"}),
     recipe("test-soup",{title:"Tomato soup experimental",experimental:true,meat_type:"Vegetarian"}),
@@ -1137,7 +1144,14 @@ test("manual search in Recipes includes matching approved and experimental recip
   page.select("meat","Vegetarian");
   assert.deepEqual(page.ids(),["family-soup","test-soup"]);
 
-  assert.deepEqual(cardIds(page.render("#/experimental")),["test-soup"]);
+  assert.deepEqual(cardIds(page.render("#/experimental")),["family-soup","test-soup"]);
+  const scope=page.element("recipe-search-scope");
+  scope.value="approved";
+  scope.fire("change");
+  assert.deepEqual(page.ids(),["family-soup"]);
+  scope.value="experimental";
+  scope.fire("change");
+  assert.deepEqual(page.ids(),["test-soup"]);
 });
 
 test("Favourites first sorts both shared collections",()=>{

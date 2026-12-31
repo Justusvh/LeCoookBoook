@@ -761,9 +761,15 @@ button.plan-empty { display:none; min-height:44px; text-align:left; }
 .shopping-edit-note,.shopping-dismiss { display:grid; place-items:center; flex:none; min-width:44px; min-height:44px; background:transparent; color:var(--text-secondary); border:0; border-radius:8px; }
 .shopping-edit-note svg { pointer-events:none; }
 .shopping-dismiss .delete-icon { width:17px; height:17px; color:inherit; }
+.shopping-dismiss { color:var(--text-red); }
 .shopping-undo { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:4px 0 4px 12px; border-top:1px solid var(--border); background:var(--surface-raised); color:var(--text-secondary); font-size:14px; overflow-wrap:anywhere; }
 .shopping-undo button { min-height:44px; padding-inline:12px; background:transparent; border:0; color:var(--text-green); font-weight:700; }
 .shopping-dismiss:is(:hover,:focus-visible) { background:var(--surface-raised); color:var(--text-red); }
+.shopping-add-ingredient { margin-block:12px; }
+.shopping-add-ingredient > summary { display:inline-flex; align-items:center; gap:8px; min-height:44px; padding:0 16px; border-radius:8px; background:var(--primary); color:white; font-weight:700; cursor:pointer; list-style:none; }
+.shopping-add-ingredient > summary::-webkit-details-marker { display:none; }
+.shopping-add-ingredient > summary:hover { background:var(--primary-hover); }
+.shopping-add-ingredient > label { display:block; margin-top:12px; }
 .shopping-removed summary { cursor:pointer; padding-block:12px; color:var(--text-secondary); }
 .shopping-removed li { display:flex; align-items:center; justify-content:space-between; gap:8px; overflow-wrap:anywhere; }
 .shopping-item-label { flex:1; min-width:0; display:flex; align-items:flex-start; gap:12px; min-height:44px; padding-block:8px; cursor:pointer; }

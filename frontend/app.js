@@ -399,7 +399,7 @@ const App = (() => {
   }
   function shell(content) {
     const helpActive=isActive("/help");
-    const planner={hash:appHash("#/planning"),label:"Planner",icon:plannerIcon};
+    const planner={hash:appHash(`#/${lastPlanningPage()}`),label:"Planner",icon:plannerIcon};
     const activeTab=isActive("/planning")||isActive("/shopping-list")?planner:recipeTab();
     return `<div class="app-shell"><header class="navbar"><div class="nav-inner"><button class="brand" data-nav="${appHash("#/")}" aria-label="${stLuciaMode?"St Lucia recipes":"Le CoookBoook home"}"><img class="brand-mark" src="assets/app-icon-192.png" width="38" height="38" alt=""><span class="brand-name">Le CoookBoook</span></button>
       <nav class="recipe-tabs" aria-label="Main">
@@ -597,6 +597,7 @@ const App = (() => {
       }
     } else if(hash.startsWith("/cook/"))renderCook(decodeURIComponent(hash.split("/")[2]));
     else if(hash==="/planning"||hash==="/shopping-list") {
+      try { localStorage.setItem("lecoookboook.planner-page",hash.slice(1)); } catch { /* The default remains the shopping list. */ }
       renderPlanning(hash==="/planning",returningToRecipeList?listReturn.scrollY:undefined);
       if(routeChanged&&!hasRouteIndex) window.scrollTo(0,0);
     }
@@ -650,7 +651,7 @@ const App = (() => {
     const visibleRecipes=sourceRecipes.filter(recipe=>favouritesOnly
       ? favourites[recipe.id]===true
       : ghostOnly?true:stLuciaMode?true:searching
-        ? experimentalOnly?recipe.experimental===true:searchScope==="all"||searchScope===(recipe.experimental===true?"experimental":"approved")
+        ? searchScope==="all"||searchScope===(recipe.experimental===true?"experimental":"approved")
         : (recipe.experimental===true)===experimentalOnly);
     const searchMatches=visibleRecipes.map(recipe=>{
       const cuisine=Inventory.originName(recipe.origin,cuisineNames);
@@ -1968,6 +1969,10 @@ const App = (() => {
   }
   function planningCollection() {
     return stLuciaMode?ST_LUCIA_COLLECTION:"family";
+  }
+  function lastPlanningPage() {
+    try { return localStorage.getItem("lecoookboook.planner-page") === "planning" ? "planning" : "shopping-list"; }
+    catch { return "shopping-list"; }
   }
   function startPlanningAccount(authorization) {
     planningAccount?.close();

@@ -237,7 +237,7 @@ const ShoppingList = (() => {
       <button type="button" class="shopping-edit-note" aria-label="Edit note for ${Forms.escapeDisplayText(item.name)}" title="Edit note" aria-expanded="false">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 5 4 4M4 20l5-1L21 7a2.83 2.83 0 0 0-4-4L5 15z"/></svg>
       </button>
-      <input class="input shopping-note-input" type="text" maxlength="250" data-item-note="${escape(item.id)}" value="${escape(item.note)}" aria-label="Note for ${Forms.escapeDisplayText(item.name)}" placeholder="Add a note, e.g. small pot" hidden>
+      <input class="input shopping-note-input" type="text" maxlength="250" data-item-note="${escape(item.id)}" value="${escape(item.note || item.quantity)}" aria-label="Quantity or note for ${Forms.escapeDisplayText(item.name)}" placeholder="Edit quantity or add a note" hidden>
     </li>`;
   }
   function renderRemoved(all) {
@@ -290,8 +290,8 @@ const ShoppingList = (() => {
             <label class="shopping-source-control"><input type="checkbox" id="shopping-show-recipes">Show relevant recipe</label>
             ${fixed ? '<label class="shopping-source-control"><input type="checkbox" id="shopping-show-days">Show days needed</label>' : ""}
           </div>
-          <details class="shopping-print-options">
-            <summary>Add extra ingredients or notes to print</summary>
+          <details class="shopping-print-options shopping-add-ingredient">
+            <summary><span aria-hidden="true">＋</span> Add ingredient</summary>
             <label>Extra ingredients (one per line)
               <textarea class="input" id="shopping-extras" rows="3" placeholder="Milk — 1 L&#10;Apples — 6"></textarea>
             </label>
