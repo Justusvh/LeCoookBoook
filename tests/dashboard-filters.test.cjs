@@ -859,8 +859,11 @@ test("quick picks share the full panel, which opens as a sheet only on mobile",(
     const html=page.render();
     assert.deepEqual([...html.matchAll(/<fieldset data-filter="(\w+)">/g)].map(m=>m[1]),
       ["category","time","rating","cuisine","meat","pots"]);
+    assert.match(html,/<details class="sort-menu"><summary aria-label="Sort recipes"/);
+    assert.match(html,/<select class="input recipe-search-mode" id="recipe-search-mode"/);
+    assert.doesNotMatch(html,/id="pick-time"/);
     const panel=page.element("filter-panel");
-    for(const [id,mode] of [["pick-time","time"],["pick-meat","meat"],["toggle-filters","all"]]) {
+    for(const [id,mode] of [["pick-meat","meat"],["toggle-filters","all"]]) {
       page.click(id);
       assert.equal(panel.open,true);
       assert.equal(panel.dataset.mode,mode);
@@ -868,8 +871,8 @@ test("quick picks share the full panel, which opens as a sheet only on mobile",(
     }
     page.click("show-recipes");
     assert.equal(panel.open,false);
-    page.click("pick-time");
-    page.click("pick-time");
+    page.click("pick-meat");
+    page.click("pick-meat");
     assert.equal(panel.open,false);
   }
 });

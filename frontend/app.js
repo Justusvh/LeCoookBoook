@@ -729,25 +729,26 @@ const App = (() => {
       <div class="recipe-search">
         <div class="search-toolbar">
           <div class="search"><span class="search-icon" aria-hidden="true">${navIcon('<circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/>')}</span><input id="search" class="input" aria-label="Search recipes" placeholder="Search recipes or ingredients…" title="Try sugar or !sugar to exclude it" value="${Forms.escapeHtml(filter.search)}"></div>
-          <label class="search-mode-label"><span class="sr-only">Search by</span><select class="input recipe-search-mode" id="recipe-search-mode" aria-label="Search by"><option value="all" ${searchMode==="all"?"selected":""}>Name or ingredient</option><option value="name" ${searchMode==="name"?"selected":""}>Name only</option><option value="ingredient" ${searchMode==="ingredient"?"selected":""}>Ingredient only</option></select></label>
           ${!stLuciaMode&&!isActive("/favourites")&&!isActive("/ghosted")?`<select class="input recipe-search-scope" id="recipe-search-scope" aria-label="Search recipe collection"><option value="all" ${searchScope==="all"?"selected":""}>Search all</option><option value="approved" ${searchScope==="approved"?"selected":""}>Search approved</option><option value="experimental" ${searchScope==="experimental"?"selected":""}>Search experimental</option></select>`:""}
           <div class="quick-picks" role="group" aria-label="Quick picks">
-            <button type="button" id="pick-time" aria-controls="filter-panel" aria-expanded="false">${navIcon('<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>')}Time</button>
             <button type="button" id="pick-meat" aria-controls="filter-panel" aria-expanded="false">${navIcon('<path d="M9 15c-3-3-1-8 3-11a6 6 0 0 1 8 8c-3 4-8 6-11 3Zm0 0-3 3a2 2 0 1 0-2 2 2 2 0 1 0 2-2"/>')}Meat</button>
             <button type="button" id="toggle-filters" aria-controls="filter-panel" aria-expanded="false">${navIcon('<path d="M3 7h3m5 0h10M3 17h10m5 0h3"/><circle cx="8.5" cy="7" r="2.5"/><circle cx="15.5" cy="17" r="2.5"/>')}<span>Filters<span id="filter-count">${countLabel}</span></span></button>
           </div>
-          <select class="input recipe-sort" id="recipe-sort" aria-label="Sort recipes">
-            <option value="title-asc" ${visibleSort==="title-asc"?"selected":""}>Alphabetical</option>
-            <option value="time-asc" ${visibleSort==="time-asc"?"selected":""}>Shortest cook time</option>
-            <option value="rating-desc" ${visibleSort==="rating-desc"?"selected":""}>Highest rated</option>
-            ${showFavouritesSort?`<option value="favourites-first" ${visibleSort==="favourites-first"?"selected":""}>Favourites first</option>`:""}
-          </select>
+          <details class="sort-menu"><summary aria-label="Sort recipes" title="Sort recipes">${navIcon('<path d="M4 6h16M7 12h10m-7 6h4"/><path d="M6 4v4m12 4v4m-6 4v4"/>')}</summary><div class="sort-options">
+            <select class="input recipe-sort" id="recipe-sort" aria-label="Sort recipes">
+              <option value="title-asc" ${visibleSort==="title-asc"?"selected":""}>Alphabetical</option>
+              <option value="time-asc" ${visibleSort==="time-asc"?"selected":""}>Shortest cook time</option>
+              <option value="rating-desc" ${visibleSort==="rating-desc"?"selected":""}>Highest rated</option>
+              ${showFavouritesSort?`<option value="favourites-first" ${visibleSort==="favourites-first"?"selected":""}>Favourites first</option>`:""}
+            </select>
+          </div></details>
           <button type="button" id="switch-layout" aria-label="${layout==="grid"?"List view":"Grid view"}">${layout==="grid"
             ?navIcon('<path d="M3 5h1m4 0h13M3 12h1m4 0h13M3 19h1m4 0h13"/>')
             :navIcon('<path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z"/>')}</button>
         </div>
         <dialog id="filter-panel" aria-label="Recipe filters">
           <div class="filter-sheet-heading"><strong>Filters</strong><button type="button" id="close-filters" aria-label="Close filters">×</button></div>
+          <label class="filter-search-mode"><span>Search by</span><select class="input recipe-search-mode" id="recipe-search-mode" aria-label="Search by"><option value="all" ${searchMode==="all"?"selected":""}>Name or ingredient</option><option value="name" ${searchMode==="name"?"selected":""}>Name only</option><option value="ingredient" ${searchMode==="ingredient"?"selected":""}>Ingredient only</option></select></label>
           <div id="recipe-filters">${filterMenus}</div>
           <div class="filter-footer">
             <button type="button" id="reset-panel" ${chips?"":"disabled"}>Clear filters</button>
@@ -763,10 +764,10 @@ const App = (() => {
     bindShell();
     document.getElementById("add-recipe")?.addEventListener("click",()=>location.hash="#/add");
     bindDashboardFilters();
-    document.getElementById("recipe-sort").addEventListener("change",e=>{
-      recipeSort=e.target.value;
+    document.getElementById("recipe-sort").addEventListener("change",event=>{
+      recipeSort=event.target.value;
       renderDashboard();
-      document.getElementById("recipe-sort").focus({preventScroll:true});
+      document.getElementById("recipe-sort")?.focus({preventScroll:true});
     });
     document.getElementById("switch-layout").addEventListener("click",()=>{
       layout=layout==="grid"?"list":"grid";
@@ -799,7 +800,6 @@ const App = (() => {
     const reset=document.getElementById("reset-panel");
     const show=document.getElementById("show-recipes");
     const triggers={
-      time:document.getElementById("pick-time"),
       meat:document.getElementById("pick-meat"),
       all:document.getElementById("toggle-filters")
     };
