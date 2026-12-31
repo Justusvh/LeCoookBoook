@@ -2795,8 +2795,11 @@ const App = (() => {
       refreshButton.setAttribute("aria-disabled","true");
       status.textContent=String(list.innerHTML||"").includes("visitor-summary")?"Refreshing…":"Loading visitor totals…";
       try {
-        const {visitorCount,googleAccountCount,recipeAuthorCount}=await CookbookConnection.loadVisitorStats(authorization);
+        const stats=await CookbookConnection.loadVisitorStats(authorization);
         if(!isCurrent()) return;
+        const {visitorCount,googleAccountCount}=stats;
+        const recipeAuthorCount=Number.isSafeInteger(stats.recipeAuthorCount)?stats.recipeAuthorCount:
+          new Set(RecipeService.getCache().map(recipe=>typeof recipe.author==="string"?recipe.author.trim().toLowerCase():"").filter(Boolean)).size;
         list.innerHTML=`<dl class="visitor-summary">
           <div class="visitor-metric"><dt>Visitors</dt><dd>${(visitorCount+googleAccountCount).toLocaleString()}</dd></div>
           <div class="visitor-metric"><dt>Sign-ins</dt><dd>${googleAccountCount.toLocaleString()}</dd></div>

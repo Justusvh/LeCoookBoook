@@ -218,16 +218,24 @@ test("an unconfirmed visit retries with the same ID and storage-free browsers sk
   assert.equal(ids.length,2);
 });
 
-test("the visitor list is requested with the admin session and validated before display",async()=>{
+test("visitor totals use admin access and adapt the previous visitor list response",async()=>{
   const admin={token,expiresAt:Date.now()+60000,actor:{email:"admin@example.org",role:"admin"}};
   let result={visitorCount:2,googleAccountCount:3,recipeAuthorCount:1};
   const {connection}=page({neonBackendUrl,fetchImpl:async(url,options)=>{
-    assert.equal(url,`${neonBackendUrl}/api/visitors`);
     assert.equal(options.headers.Authorization,`Bearer ${token}`);
     assert.equal(options.method,"GET");
+    if (url===`${neonBackendUrl}/api/contributors`) {
+      return response({contributors:[],signInHistory:[{},{}]});
+    }
+    assert.equal(url,`${neonBackendUrl}/api/visitors`);
     return response(result);
   }});
   assert.deepEqual(plain(await connection.loadVisitorStats(admin)),result);
+  result={visitors:[
+    {id:"browser-1",lastVisited:"2026-01-02T03:04:05.000Z"},
+    {id:"browser-2",lastVisited:"2026-01-02T04:05:06.000Z"}
+  ]};
+  assert.deepEqual(plain(await connection.loadVisitorStats(admin)),{visitorCount:2,googleAccountCount:2});
   result={visitorCount:-1,googleAccountCount:3,recipeAuthorCount:1};
   await assert.rejects(connection.loadVisitorStats(admin),/invalid visitor totals/);
 });

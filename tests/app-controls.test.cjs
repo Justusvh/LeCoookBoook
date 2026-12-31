@@ -92,6 +92,7 @@ function controls(options={}) {
       canCreateRecipe:()=>options.connected??false,
       canRateRecipe:()=>!options.neon||options.connected===true,
       canModifyRecipe:()=>false,
+      getCache:()=>options.recipeCache??initial,
       async rate(id,rating) {writes.push({id,rating});return options.rate?await options.rate(id,rating):{...initial.find(item=>item.id===id),rating,ratingCount:1,myRating:rating};}
     },
     DevRefresh:{async refresh(settings){refreshes.push(settings);return options.refresh?await options.refresh(settings):"https://cook.example/?_dev_reload=new#/settings";}}
@@ -614,7 +615,7 @@ test("visitor stats can refresh in place and discard results when administrator 
   const {api,node,document}=controls({neon:true,connected:true,admin:true,hash:"#/settings",loadVisitorStats:async session=>{
     requests.push(session);
     if(requests.length===1) throw new Error("Offline");
-    if(requests.length===2) return {visitorCount:0,googleAccountCount:0,recipeAuthorCount:0};
+    if(requests.length===2) return {visitorCount:0,googleAccountCount:0};
     return pending.promise;
   }});
   const authorization={actor:{role:"admin"},token:"session",expiresAt:Date.now()+60_000};
@@ -637,6 +638,7 @@ test("visitor stats can refresh in place and discard results when administrator 
   assert.match(list.innerHTML,/Visitors/);
   assert.match(list.innerHTML,/Sign-ins/);
   assert.match(list.innerHTML,/Authors/);
+  assert.match(list.innerHTML,/>1</);
   assert.equal(status.textContent,"");
   assert.equal(refresh.getAttribute("aria-disabled"),null);
 

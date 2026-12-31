@@ -450,9 +450,18 @@ const CookbookConnection = (() => {
   async function loadVisitorStats(session) {
     await visitRegistration;
     const stats = await request("/api/visitors", {token:session.token});
+    if (Array.isArray(stats?.visitors)) {
+      if (stats.visitors.some(visitor => typeof visitor?.id !== "string" ||
+          Number.isNaN(Date.parse(visitor?.lastVisited)))) {
+        throw new Error("The cookbook returned an invalid visitor list.");
+      }
+      const {signInHistory} = await contributorRequest("contributors", session);
+      return {visitorCount:stats.visitors.length, googleAccountCount:signInHistory.length};
+    }
     if (!Number.isSafeInteger(stats?.visitorCount) || stats.visitorCount < 0 ||
         !Number.isSafeInteger(stats?.googleAccountCount) || stats.googleAccountCount < 0 ||
-        !Number.isSafeInteger(stats?.recipeAuthorCount) || stats.recipeAuthorCount < 0) {
+        (stats.recipeAuthorCount !== undefined &&
+         (!Number.isSafeInteger(stats.recipeAuthorCount) || stats.recipeAuthorCount < 0))) {
       throw new Error("The cookbook returned invalid visitor totals.");
     }
     return stats;
