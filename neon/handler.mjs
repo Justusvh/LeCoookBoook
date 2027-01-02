@@ -43,9 +43,9 @@ async function readJson(request, maxBytes = maxJsonBytes, allowPlainText = false
   throw error(400, "invalidJson", "The request must contain a JSON object.");
 }
 
-function requireContributor(actor, creating = false) {
-  if (!creating && actor.role === "reader") {
-    throw error(403, "contributorRequired", "Only cookbook contributors can change shared recipes.");
+function requireContributor(actor) {
+  if (actor.role === "reader") {
+    throw error(403, "contributorRequired", "Only contributors and cookbook admins can delete or rate shared recipes.");
   }
 }
 
@@ -210,10 +210,10 @@ export function createNeonHandler({frontendURL, backendOrigin, googleClientId, g
 
       const publicRecipe = recipePath.exec(pathname);
       if (method === "GET" && publicRecipe && !publicRecipe[2]) {
-        const directAuthorization = request.headers.get("authorization");
-        const directActor = directAuthorization && auth ? await auth.authenticate(directAuthorization) : null;
+        const directActor = authorization && auth ? await auth.authenticate(authorization) : null;
         const ghost = await store.directGhostRecipe(decodeURIComponent(publicRecipe[1]), directActor);
-        if (ghost) return send(200, ghost);
+        if (!ghost) throw error(404, "recipeNotFound", "This recipe is unavailable at this link.");
+        return send(200, ghost);
       }
 
       const actor = await signIn().authenticate(authorization);
@@ -314,7 +314,6 @@ export function createNeonHandler({frontendURL, backendOrigin, googleClientId, g
 
       if (method === "POST" && pathname === "/api/recipes") {
         requireWritable();
-        requireContributor(actor, true);
         const {saveId, ...recipe} = await readJson(request, maxRecipeBytes);
         const {prepared, replay, requestDigest} = await prepareRecipe(actor, recipe.id, recipe, {saveId, creating:true});
         if (replay) return send(201, replay);
@@ -329,7 +328,6 @@ export function createNeonHandler({frontendURL, backendOrigin, googleClientId, g
         requireWritable();
         return send(200, await store.recordRecipeCook(actor, id));
       }
-      requireContributor(actor);
       if (method === "GET" && action === "save-status") {
         const result = await store.confirmSave(actor, id, searchParams.get("saveId"));
         return send(200, result.recipe);
@@ -342,6 +340,7 @@ export function createNeonHandler({frontendURL, backendOrigin, googleClientId, g
         const result = await store.updateRecipe(actor, id, prepared, {saveId, contentVersion, requestDigest});
         return send(200, result.recipe);
       }
+      requireContributor(actor);
       if (method === "DELETE" && !action) {
         const {contentVersion, saveId} = await readJson(request);
         return send(200, await store.removeRecipe(actor, id, {contentVersion, saveId}));
@@ -358,6 +357,7 @@ export function createNeonHandler({frontendURL, backendOrigin, googleClientId, g
       }
       if (Number.isInteger(failure?.status) && failure.status >= 400 && failure.status <= 599 && failure.reason) {
         return send(failure.status, {reason:failure.reason, message:failure.message,
+          ...(failure.invalidFields && {invalidFields:failure.invalidFields}),
           ...(failure.savedRecipe && {savedRecipe:failure.savedRecipe})});
       }
       logger.error("Unexpected Neon cookbook request failure.", {method});

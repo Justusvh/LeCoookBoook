@@ -534,6 +534,19 @@ test("repeat meals count separately without changing the main shopping list",() 
   assert.equal(list.getState().selections[0].id,"pasta");
 });
 
+test("repeated packages and ranges show a multiple only for identical portions",()=>{
+  const dish = recipe("Stew",[["Canned Tomatoes","1 can (400 g)"],["Carrot","2–3"],["Rice","200 g"]]);
+  const servings = [2,4,2].map(servings => ({id:dish.id,servings}));
+  const list = shopping();
+  const items = list.generate([dish],servings);
+  const amounts = name => Array.from(items.filter(item => item.name===name),item => item.quantity).sort();
+  assert.deepEqual(amounts("Canned Tomatoes"),["2 cans (400 g each)","2 × 1 can (400 g)"]);
+  assert.deepEqual(amounts("Carrot"),["2 × 2–3","4–6"]);
+  assert.deepEqual(amounts("Rice"),["800 g"]);
+  const imperial = list.generate([dish],servings,"imperial").find(item => item.quantity==="2 × 1 can (14.1 oz)");
+  assert.deepEqual(Array.from(imperial.sources,source => source.quantity),["1 can (14.1 oz)","1 can (14.1 oz)"]);
+});
+
 function shoppingPage() {
   const controls = new Map();
   return {
@@ -545,6 +558,62 @@ function shoppingPage() {
     }
   };
 }
+
+test("adding and removing a repeat updates the checklist, copy and print and clears old checks",async()=>{
+  const dish = recipe("Stew",[["Canned Tomatoes","1 can (400 g)"],["Carrot","2–3"],["Rice","200 g"]]);
+  const meals = [
+    {recipe:dish,dayNumber:1,day:"Mon",start:"2027-01-04"},
+    {recipe:dish,dayNumber:3,day:"Wed",start:"2027-01-06"}
+  ];
+  let copied;
+  const list = shopping({clipboard:{writeText:text=>{ copied=text; }}});
+  const page = shoppingPage();
+  const open = count => list.showPlanList(page,{id:"week"},meals.slice(0,count),assert.fail);
+  function checkAll() {
+    for(const {id} of list.generate([],[dish])) {
+      page.querySelector(".shopping-items").change({target:{matches:()=>true,dataset:{shoppingItemId:id},checked:true}});
+    }
+    assert.equal(page.querySelector(".shopping-printout").textContent,"");
+  }
+  async function expectList(expected) {
+    assert.match(page.html,/0 of 3 picked up/);
+    assert.equal(page.querySelector(".shopping-printout").textContent,expected);
+    await page.querySelector("#shopping-copy").click();
+    assert.equal(copied,expected);
+  }
+  const once = "Canned Tomatoes — 1 can (400 g)\nCarrot — 2–3\nRice — 200 g";
+  const twice = "Canned Tomatoes — 2 × 1 can (400 g)\nCarrot — 2 × 2–3\nRice — 400 g";
+  await open(1);
+  checkAll();
+  await open(2);
+  assert.match(page.html,/2 × 1 can \(400 g\)/);
+  assert.match(page.html,/2 × 2–3/);
+  await expectList(twice);
+  await open(1);
+  await expectList(once);
+  await open(2);
+  checkAll();
+  await open(2);
+  assert.match(page.html,/3 of 3 picked up/);
+  await open(1);
+  await expectList(once);
+});
+
+test("rechecking a repeated package keeps the account's custom note",async()=>{
+  const list = shopping();
+  const dish = recipe("Stew",[["Canned Tomatoes","1 can (400 g)"]]);
+  const [{id,quantity}] = list.generate([],[dish]);
+  let saved = {unitSystem:"metric",defaultUnitSystem:"original",showRecipes:false,sortBy:"name",showDays:false,
+    items:[{id,quantity,note:"No added salt",checked:true}]};
+  list.setAccount({load:async()=>saved,save:(_,data)=>{ saved=structuredClone(data); }});
+  const page = shoppingPage();
+  await list.showPlanList(page,{id:"week"},[
+    {recipe:dish,dayNumber:1,day:"Mon",start:"2027-01-04"},
+    {recipe:dish,dayNumber:3,day:"Wed",start:"2027-01-06"}
+  ],assert.fail);
+  assert.match(page.html,/0 of 1 picked up/);
+  assert.deepEqual(saved.items,[{id,quantity:"2 × 1 can (400 g)",note:"No added salt",checked:false}]);
+});
 
 test("a plan shows each ingredient date once and keeps both toggles across unit changes", () => {
   const list = shopping();

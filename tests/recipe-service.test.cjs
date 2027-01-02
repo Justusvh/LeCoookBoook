@@ -47,6 +47,86 @@ test("new browser recipes start experimental and local edits preserve existing a
   assert.equal(recipeClient({},storage).service.getCache().find(item=>item.id===saved.id).experimental,true);
 });
 
+test("reading a direct ghost link leaves a pending public catalog load and write receipts alone",async()=>{
+  const {service,context}=recipeClient({neonBackendUrl:"https://neon.example"});
+  const catalog=Promise.withResolvers();
+  context.CookbookConnection={
+    rememberNeonRecipe:()=>assert.fail("A direct read must not create a write receipt"),
+    invalidateNeonCatalog:()=>assert.fail("A direct read must not invalidate the public catalog")
+  };
+  const loading=service.list(null,catalog.promise);
+  const ghost=service.cacheDirectRecipe(recipe("ghost",{ghosted:true,canModify:false,contentVersion:"1",category:"Dinner"}));
+  assert.equal(ghost.category,"Main");
+  assert.equal(service.getCache().length,0);
+  catalog.resolve({catalogRevision:"2",recipes:[recipe("public",{canModify:false,contentVersion:"2"})]});
+  assert.deepEqual(Array.from(await loading,item=>item.id),["public"]);
+  assert.deepEqual(Array.from(service.getCache(),item=>item.id),["public"]);
+  assert.equal(service.getGhostRecipe("ghost"),ghost);
+  service.disconnect();
+  assert.equal(service.getGhostRecipes().length,0);
+});
+
+test("writers can rate a direct ghost and delete their own without publishing either recipe",async()=>{
+  const {service,context}=recipeClient({neonBackendUrl:"https://neon.example"});
+  const catalog={publicCatalog:{catalogRevision:"1",recipes:[]},overlay:{catalogRevision:"1",editableIds:[],ratings:{}}};
+  const other=recipe("other",{ghosted:true,canModify:false,isOwner:false,contentVersion:"1"});
+  const requests=[];
+  context.CookbookConnection={
+    rememberNeonRecipe:()=>assert.fail("Ghost writes cannot create public receipts"),
+    forgetPublicRecipe() {},
+    async request(path,{method,body}) {
+      requests.push([path,method]);
+      if(method==="PATCH") return {...other,myRating:body.rating};
+      if(method==="PUT") {
+        assert.equal(Object.hasOwn(body,"ghosted"),false);
+        assert.equal(Object.hasOwn(body,"isOwner"),false);
+        return {...mine,contentVersion:"2"};
+      }
+      return {publishedChanged:false};
+    }
+  };
+  await service.init({token:"writer",actor:{role:"writer"}},catalog);
+  const mine=service.cacheDirectRecipe(recipe("mine",{ghosted:true,canModify:true,isOwner:true,contentVersion:"1"}));
+  service.cacheDirectRecipe(other);
+  assert.equal(service.canModifyRecipe({...other,canModify:true}),false);
+  await assert.rejects(service.save({...other,canModify:true}),{status:403});
+  await assert.rejects(service.remove(other.id),{status:403});
+  await service.rate(other.id,5);
+  assert.equal(service.getGhostRecipe(other.id).myRating,5);
+  await service.save({...mine,ghosted:false,isOwner:false});
+  assert.equal(service.getGhostRecipe(mine.id).isOwner,true);
+  assert.equal(service.canDeleteRecipe(mine),true);
+  await service.remove(mine.id);
+  assert.deepEqual(requests,[["/api/recipes/other/rating","PATCH"],["/api/recipes/mine","PUT"],["/api/recipes/mine","DELETE"]]);
+  assert.deepEqual(Array.from(service.getGhostRecipes(),item=>item.id),["other"]);
+  assert.equal(service.getCache().length,0);
+  await service.init({token:"another",actor:{role:"writer"}},catalog);
+  assert.equal(service.getGhostRecipes().length,0);
+});
+
+test("only confirmed visibility changes from the current admin session update the cache",async()=>{
+  const {service,context}=recipeClient({neonBackendUrl:"https://neon.example"});
+  const soup=recipe("soup",{canModify:false,contentVersion:"1"});
+  const catalog={publicCatalog:{catalogRevision:"1",recipes:[soup]},overlay:{catalogRevision:"1",editableIds:["soup"],ratings:{}}};
+  const pending=Promise.withResolvers();
+  let requests=0;
+  context.CookbookConnection={
+    setRecipeGhosted() { return ++requests===1?{...soup,ghosted:false}:pending.promise; },
+    forgetPublicRecipe:()=>assert.fail("An unconfirmed change must not remove the public recipe")
+  };
+  await service.init({token:"writer",actor:{role:"writer"}},catalog);
+  await assert.rejects(service.setRecipeGhosted("soup",true,"1"),{status:403});
+  assert.equal(requests,0);
+  await service.init({token:"admin",actor:{role:"admin"}},catalog);
+  await assert.rejects(service.setRecipeGhosted("soup",true,"1"),/did not confirm/);
+  assert.equal(service.getCache()[0].id,"soup");
+  const changing=service.setRecipeGhosted("soup",true,"1");
+  service.disconnect();
+  pending.resolve({...soup,ghosted:true,contentVersion:"2"});
+  await assert.rejects(changing,{reason:"cookbookSessionChanged"});
+  assert.equal(service.getGhostRecipes().length,0);
+});
+
 test("recipe approval sends a versioned status-only write for an admin",async()=>{
   const {service,context}=recipeClient({neonBackendUrl:"https://neon.example"});
   const trial=recipe("trial",{version:"3",contentVersion:"2",experimental:true,image_paths:["https://photos.example/trial.webp"]});
@@ -242,6 +322,101 @@ test("legacy device drafts keep their fields and photos after an edit and reload
 
   await reloaded.remove(legacy.id);
   assert.equal(recipeClient(config,storage).service.getCache().length,0);
+});
+
+test("readers edit only their own shared recipes before and after reload and can still delete device copies",async()=>{
+  const {service,context,storage}=recipeClient({neonBackendUrl:"https://neon.example"});
+  const reader={token:"reader",actor:{role:"reader"}};
+  const requests=[];
+  context.CookbookConnection={
+    rememberNeonRecipe() {},
+    async request(path,{method,body}) {
+      requests.push([path,method]);
+      return {...body,canModify:true,contentVersion:String(requests.length+1)};
+    }
+  };
+  await service.init(reader,{
+    publicCatalog:{catalogRevision:"1",recipes:[]},
+    overlay:{catalogRevision:"1",editableIds:[],ratings:{}}
+  });
+  const created=await service.save(recipe("soup"));
+  async function checkPermissions(mine) {
+    assert.equal(service.canModifyRecipe(mine),true);
+    assert.equal(service.canDeleteRecipe(mine),false);
+    assert.equal(service.canRateRecipe(mine),false);
+    await assert.rejects(service.remove(mine.id),{status:403,reason:"contributorRequired"});
+    await assert.rejects(service.rate(mine.id,4),{status:403,reason:"contributorRequired"});
+  }
+  await checkPermissions(created);
+  const publicCatalog={catalogRevision:"2",recipes:[{...created,canModify:false}]};
+  const [mine]=await service.init(reader,{publicCatalog,overlay:{catalogRevision:"2",editableIds:["soup"],ratings:{}}});
+  await checkPermissions(mine);
+  await service.save({...mine,title:"Tomato soup"});
+  await service.init({...reader,token:"other"},{publicCatalog,overlay:{catalogRevision:"2",editableIds:[],ratings:{}}});
+  await assert.rejects(service.save(mine),{status:403});
+  storage.set("lecoookboook.managed-local-recipes.v1",JSON.stringify([recipe("device")]));
+  assert.equal(service.canDeleteRecipe({id:"device"}),true);
+  await service.remove("device");
+  assert.equal(service.isDeviceOnlyRecipe("device"),false);
+  assert.deepEqual(requests,[["/api/recipes","POST"],["/api/recipes/soup","PUT"]]);
+});
+
+test("a reader recovers a lost create response with their own receipt without a second upload",async()=>{
+  const {service,context}=recipeClient({neonBackendUrl:"https://neon.example"});
+  const draft=recipe("reader-soup",{servings:4});
+  const requests=[];
+  let saveId;
+  context.CookbookConnection={
+    rememberNeonRecipe() {},
+    async request(path,options) {
+      requests.push([path,options.token]);
+      if(options.method==="POST") {
+        saveId=options.saveId;
+        throw Object.assign(new Error("Response lost"),{reason:"cookbookRequestTimeout"});
+      }
+      return {...draft,experimental:true,canModify:true,version:"2",contentVersion:"2"};
+    }
+  };
+  await service.init({token:"reader-session",actor:{role:"reader"}},{
+    publicCatalog:{catalogRevision:"1",recipes:[]},
+    overlay:{catalogRevision:"1",editableIds:[],ratings:{}}
+  });
+  const saved=await service.save(draft);
+  assert.equal(saved.contentVersion,"2");
+  assert.ok(saveId);
+  assert.deepEqual(requests,[
+    ["/api/recipes","reader-session"],
+    [`/api/recipes/reader-soup/save-status?saveId=${saveId}`,"reader-session"]
+  ]);
+});
+
+test("a reader retries a create that never reached the cookbook using the original save ID",async()=>{
+  const {service,context}=recipeClient({neonBackendUrl:"https://neon.example"});
+  const draft=recipe("reader-soup",{servings:4});
+  const requests=[];
+  let saveId;
+  context.CookbookConnection={
+    rememberNeonRecipe() {},
+    async request(path,options) {
+      requests.push(path);
+      if(options.method!=="POST") return null;
+      if(!saveId) {
+        saveId=options.saveId;
+        throw Object.assign(new Error("Offline"),{reason:"cookbookUnavailable"});
+      }
+      assert.equal(options.saveId,saveId);
+      return {...draft,experimental:true,canModify:true,version:"2",contentVersion:"2"};
+    }
+  };
+  await service.init({token:"reader-session",actor:{role:"reader"}},{
+    publicCatalog:{catalogRevision:"1",recipes:[]},
+    overlay:{catalogRevision:"1",editableIds:[],ratings:{}}
+  });
+  await assert.rejects(service.save(draft),error=>Boolean(saveId)&&error.saveId===saveId);
+  await service.save(draft,{saveId});
+  const lookup=`/api/recipes/reader-soup/save-status?saveId=${saveId}`;
+  assert.deepEqual(requests,["/api/recipes",lookup,lookup,"/api/recipes"]);
+  assert.deepEqual(Array.from(service.getCache(),item=>item.id),[draft.id]);
 });
 
 test("retrying a Neon recipe save reuses the receipt before uploading photos again",async()=>{

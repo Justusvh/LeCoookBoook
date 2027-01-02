@@ -3,6 +3,8 @@ const RecipeService = (() => {
   const LOCAL_RECIPES_KEY = "lecoookboook.local-recipes.v1";
   const DEVICE_RECIPES_KEY = "lecoookboook.managed-local-recipes.v1";
   const pendingRemovals = new Map();
+  // Direct links and per-account ghost lists never populate the public recipe list.
+  const ghostRecipes = new Map();
   let session = null, sessionGeneration = 0;
   let sharedRecipes = [];
   let appliedCatalog = null, appliedOverlayKey = null, catalogMutation = 0;
@@ -84,10 +86,10 @@ const RecipeService = (() => {
     return isVote(rating)?rating:undefined;
   }
   function recipeContent(recipe) {
-    const {rating,ratingCount,myRating,ratings,...content}=recipe;
+    const {rating,ratingCount,myRating,ratings,ghosted,isOwner,...content}=recipe;
     return content;
   }
-  function publicRecipe({ratings,...recipe}) { return recipe; }
+  function publicRecipe({ratings,isOwner,...recipe}) { return recipe; }
   function withDeviceRating(recipe,existing,vote=existing?.myRating) {
     const content=recipeContent(recipe);
     if(isVote(vote)) return {...content,rating:vote,ratingCount:1,myRating:vote};
@@ -99,7 +101,8 @@ const RecipeService = (() => {
     if(neonMode()) {
       const sharedIds=new Set(sharedRecipes.map(recipe=>recipe.id));
       const recipes=[...deviceRecipes().filter(recipe=>!sharedIds.has(recipe.id)),...sharedRecipes];
-      return recipes.map(recipe=>CookbookSettings.normalizeRecipe(publicRecipe(recipe)));
+      return recipes.filter(recipe=>recipe.ghosted!==true&&!ghostRecipes.has(recipe.id))
+        .map(recipe=>CookbookSettings.normalizeRecipe(publicRecipe(recipe)));
     }
     const {ids}=localRecipeState();
     return (readRecipes(CACHE_KEY)||seed).map(recipe=>{
@@ -114,6 +117,7 @@ const RecipeService = (() => {
     appliedCatalog=null;
     appliedOverlayKey=null;
     pendingRemovals.clear();
+    ghostRecipes.clear();
   }
   function assertSession(generation) {
     if(generation!==sessionGeneration) {
@@ -128,7 +132,7 @@ const RecipeService = (() => {
   }
   async function init(authorization=null,{publicCatalog=null,overlay=null}={}) {
     // Serve cached public recipes while the live result or the signed-in catalog loads.
-    if(!authorization||!publicCatalog) disconnect();
+    if(!authorization||!publicCatalog||(session&&session.token!==authorization.token)) disconnect();
     if(!authorization&&neonMode()) {
       const cached=CookbookConnection.cachedPublicCatalog();
       if(cached) {
@@ -182,20 +186,38 @@ const RecipeService = (() => {
       }
       return CookbookSettings.normalizeRecipe(visible);
     });
+    if(session?.token!==authorization?.token) ghostRecipes.clear();
+    else if(ghostRecipes.size) {
+      for(const recipe of loaded) ghostRecipes.delete(recipe.id);
+    }
     sharedRecipes=loaded;
     session=authorization;
     appliedCatalog=snapshot;
     appliedOverlayKey=overlayKey;
     return getCache();
   }
-  function updateSharedRecipe(recipe) {
-    const updated=CookbookSettings.normalizeRecipe(publicRecipe(recipe));
-    catalogMutation++;
-    CookbookConnection.rememberNeonRecipe(recipe);
-    sharedRecipes=[updated,...sharedRecipes.filter(item=>item.id!==updated.id)];
+  function getGhostRecipe(id) { return ghostRecipes.get(id); }
+  function getGhostRecipes() { return [...ghostRecipes.values()]; }
+  function cacheDirectRecipe(recipe) {
+    if(recipe?.ghosted!==true||!recipe.id) throw new Error("The cookbook returned an invalid ghost recipe.");
+    const {ratings,...visible}=recipe;
+    const updated=CookbookSettings.normalizeRecipe(visible);
+    ghostRecipes.set(updated.id,updated);
     return updated;
   }
-  function cacheDirectRecipe(recipe) { return updateSharedRecipe(recipe); }
+  function updateSharedRecipe(recipe) {
+    catalogMutation++;
+    sharedRecipes=sharedRecipes.filter(item=>item.id!==recipe.id);
+    if(recipe.ghosted===true) {
+      CookbookConnection.forgetPublicRecipe(recipe.id);
+      return cacheDirectRecipe(recipe);
+    }
+    ghostRecipes.delete(recipe.id);
+    const updated=CookbookSettings.normalizeRecipe(publicRecipe(recipe));
+    sharedRecipes.unshift(updated);
+    CookbookConnection.rememberNeonRecipe(recipe);
+    return updated;
+  }
   function mergeRecipe(existing,recipe,changes=recipe) {
     const merged={...existing,...recipe};
     // Keep an explicit note deletion intact when merging saved recipe fields.
@@ -215,7 +237,8 @@ const RecipeService = (() => {
     if(existing&&Object.hasOwn(existing,"human")) recipe.human=existing.human;
     else delete recipe.human;
   }
-  function sharedRecipe(id) { return sharedRecipes.find(recipe=>recipe.id===id); }
+  function sharedRecipe(id) { return getGhostRecipe(id)||sharedRecipes.find(recipe=>recipe.id===id); }
+  function existingRecipe(id) { return sharedRecipe(id)||getCache().find(recipe=>recipe.id===id); }
   function deviceOnlyRecipe(id) {
     if(neonMode()&&sharedRecipe(id)) return undefined;
     if(!neonMode()&&!localRecipeState().ids.has(id)) return undefined;
@@ -238,13 +261,17 @@ const RecipeService = (() => {
   function canCreateRecipe() { return !neonMode()||Boolean(session&&["reader","writer","admin"].includes(session.actor.role)); }
   function canModifyRecipe(recipe) {
     if(!neonMode()) return true;
-    if(recipe?.ghosted===true) return recipe.canModify===true;
     const shared=sharedRecipe(recipe?.id);
     if(shared) return canCreateRecipe()&&shared.canModify===true;
+    if(recipe?.ghosted===true) return false;
     return canCreateRecipe()||(!session&&deviceRecipes().some(item=>item.id===recipe?.id));
   }
+  function contributorAccess() { return ["writer","admin"].includes(session?.actor.role); }
+  function canDeleteRecipe(recipe) {
+    return Boolean(recipe&&canModifyRecipe(recipe)&&(!neonMode()||contributorAccess()||isDeviceOnlyRecipe(recipe.id)));
+  }
   function canRateRecipe(recipe) {
-    if(neonMode()) return ["writer","admin"].includes(session?.actor.role)&&(sharedRecipe(recipe?.id)?true:canModifyRecipe(recipe));
+    if(neonMode()) return contributorAccess()&&Boolean(sharedRecipe(recipe?.id)||canModifyRecipe(recipe));
     const {ids,reconciled}=localRecipeState();
     return ids.has(recipe?.id)||!reconciled;
   }
@@ -252,6 +279,11 @@ const RecipeService = (() => {
     return Object.assign(new Error(message),{reason:"cookbookOwnerRequired",status:403});
   }
   function recipePermissionError(action) {
+    if(session?.actor.role==="reader"&&(action==="delete"||action==="rate")) {
+      return Object.assign(new Error("Only contributors and cookbook admins can delete or rate shared recipes."),{
+        status:403,reason:"contributorRequired"
+      });
+    }
     return Object.assign(new Error(`Only the recipe creator or a cookbook admin can ${action} this recipe.`),{
       status:403,reason:"recipeOwnedByAnotherAuthor"
     });
@@ -282,7 +314,7 @@ const RecipeService = (() => {
   async function rate(id,rating) {
     if(typeof id!=="string"||!id.trim()) throw new TypeError("Choose a recipe to rate.");
     if(!isVote(rating)) throw new RangeError("Choose a whole number from 1 to 5 stars.");
-    const existing=getCache().find(recipe=>recipe.id===id);
+    const existing=existingRecipe(id);
     if(!existing) throw recipeNotFoundError();
     if(!canRateRecipe(existing)) throw recipePermissionError("rate");
     if(sharedRecipe(id)) {
@@ -328,7 +360,7 @@ const RecipeService = (() => {
     }
   }
   async function save(recipe,options={}) {
-    const existing=getCache().find(item=>item.id===recipe.id);
+    const existing=existingRecipe(recipe.id);
     if(existing?!canModifyRecipe(existing):!canCreateRecipe()) throw recipePermissionError("save");
     if(recipe.human!==undefined&&typeof recipe.human!=="boolean") throw new TypeError("The Human marker must be a boolean when provided.");
     if(!session) return saveDeviceRecipe(recipe,existing);
@@ -365,10 +397,21 @@ const RecipeService = (() => {
     assertSession(generation);
     return updateSharedRecipe(saved);
   }
+  async function setRecipeGhosted(id,ghosted,contentVersion) {
+    if(!canManageCookbook()) throw cookbookOwnerError("Only a cookbook administrator can change recipe visibility.");
+    if(!sharedRecipe(id)) throw recipeNotFoundError();
+    const generation=sessionGeneration;
+    const saved=await CookbookConnection.setRecipeGhosted(session,{id,contentVersion},ghosted);
+    assertSession(generation);
+    if(saved?.id!==id||saved.ghosted!==ghosted||!saved.contentVersion) {
+      throw new Error("The cookbook did not confirm the recipe visibility change.");
+    }
+    return updateSharedRecipe(saved);
+  }
   async function remove(id,{contentVersion}={}) {
-    const existing=getCache().find(recipe=>recipe.id===id);
+    const existing=existingRecipe(id);
     if(!existing) throw recipeNotFoundError();
-    if(!canModifyRecipe(existing)) throw recipePermissionError("delete");
+    if(!canDeleteRecipe(existing)) throw recipePermissionError("delete");
     if(!neonMode()) {
       const state=localRecipeState();
       state.ids.delete(id);
@@ -390,13 +433,15 @@ const RecipeService = (() => {
     pendingRemovals.delete(id);
     if(result.publishedChanged) CookbookConnection.forgetPublicRecipe(id);
     catalogMutation++;
+    ghostRecipes.delete(id);
     sharedRecipes=sharedRecipes.filter(recipe=>recipe.id!==id);
     if(result.recipe) return updateSharedRecipe(result.recipe);
   }
 
   return {
-    list,save,rate,setRecipeExperimental,remove,init,disconnect,getCache,cacheDirectRecipe,
+    list,save,rate,setRecipeExperimental,setRecipeGhosted,remove,init,disconnect,getCache,
+    cacheDirectRecipe,getGhostRecipe,getGhostRecipes,
     isDeviceOnlyRecipe,canUploadDeviceOnlyRecipe,uploadDeviceOnlyRecipe,
-    canModifyRecipe,canCreateRecipe,canRateRecipe,canManageCookbook
+    canModifyRecipe,canDeleteRecipe,canCreateRecipe,canRateRecipe,canManageCookbook
   };
 })();

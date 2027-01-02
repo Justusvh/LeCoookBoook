@@ -112,12 +112,13 @@ const CookSession = (() => {
     if(step.timing) return step.timing==="hands-off";
     if(step.meanwhile||step.batch_size) return false;
     const action=String(step.action||"").trim();
-    if(/\b(?:constantly|frequently|regularly|continuously|keep (?:an eye|watch)|stay with|watch closely)\b/i.test(action)) return false;
+    // A monitored action can come before the wait phrase, as in “Stir while simmering”.
+    if(/\b(?:constantly|frequently|regularly|continuously|keep (?:an|a close) eye|stay with|watch\w*|monitor\w*|(?:not|never|don['’]t) leave)\b/i.test(action)||
+      /\b(?:stir\w*|whisk\w*|turn(?:s|ing|ed)?|bast\w*|toss\w*|fry\w*|knead\w*)\b/i.test(action)) return false;
     if(/^(?:simmer|bake|roast|rest|chill|cool|freeze|proof)\b[^0-9,;.!?]*\.?$/i.test(action)&&
-      !/\b(?:and|then|while|of|stir\w*|whisk\w*|turn\w*|bast\w*|toss\w*|fry\w*)\b/i.test(action)) return true;
+      !/\b(?:and|then|while|of)\b/i.test(action)) return true;
     const interval=action.match(/\b(?:simmer(?:ing)?(?! water)|bake|roast|rest(?! of)|chill|cool|freeze|proof|rise|in(?:to)? the oven)\b[^.;!?]{0,135}?\b(\d+)(?:\s*(?:[-–—]|to)\s*\d+)?\s*(min(?:ute)?s?|hours?|hrs?|h)\b/i);
-    if(!interval||Number(interval[1])*(/^h/i.test(interval[2])?3600:60)!==seconds) return false;
-    return !/\b(?:stir\w*|whisk\w*|turn\w*|bast\w*|toss\w*|fry\w*|knead\w*)\b/i.test(action.slice(interval.index));
+    return Boolean(interval)&&Number(interval[1])*(/^h/i.test(interval[2])?3600:60)===seconds;
   }
   // A local Meanwhile offer must also fit before another dish needs attention.
   function workWindow(meal,active,host,now) {

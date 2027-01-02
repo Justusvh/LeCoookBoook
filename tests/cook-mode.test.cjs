@@ -1748,6 +1748,40 @@ test("a timed simmer opens quick prep immediately and both dishes share the eigh
   assert.equal(ui.text(),"00:30");
 });
 
+test("monitored countdowns keep the cook on the dish even when another task would fit",()=>{
+  const side={id:"side",title:"Salad",steps:[{stage:"prep",action:"Wash the greens",duration_seconds:30}]};
+  for(const step of [
+    {action:"Simmer for 8 minutes.",timing:"hands-on"},
+    {action:"Keep stirring while simmering for 8 minutes."},
+    {action:"Monitor the sauce as it comes to a simmer for 8 minutes."},
+    {action:"Simmer for 8 minutes. Do not leave unattended."},
+    {action:"Simmer for 8 minutes, whisking occasionally."}
+  ]) {
+    const main={id:"main",title:"Sauce",schema_version:5,steps:[{id:"sauce",duration_seconds:480,...step}]};
+    const ui=dinner({recipe:main,selections:[{recipe:main},{recipe:side}]});
+    assert.match(ui.element("meal-finish").textContent,/8 min 30 sec left/);
+    ui.click("cook-next");
+    assert.doesNotMatch(ui.element("cook-next").textContent,/Start wait/);
+    ui.click("timer-toggle");
+    ui.returnAfter(15);
+    assert.equal(ui.read().active,1);
+    assert.equal(ui.text(),"07:45");
+  }
+});
+
+test("an explicitly hands-off simmer opens a short side task when its timer starts",()=>{
+  const main={id:"main",title:"Sauce",schema_version:5,steps:[
+    {id:"sauce",action:"Leave the sauce covered on low heat.",duration_seconds:480,timing:"hands-off"}
+  ]};
+  const side={id:"side",title:"Salad",steps:[{stage:"prep",action:"Wash the greens",duration_seconds:30}]};
+  const ui=dinner({recipe:main,selections:[{recipe:main},{recipe:side}]});
+  ui.click("cook-next");
+  assert.match(ui.element("cook-next").textContent,/Start wait/);
+  ui.click("timer-toggle");
+  assert.equal(ui.read().active,2);
+  assert.equal(ui.element("meal-time-1-1").textContent,"08:00");
+});
+
 test("starting a wait on the dial opens a fitting task without delaying it until plating",()=>{
   const main={id:"main",title:"Stew",steps:[{action:"Simmer for 8 minutes",duration_seconds:480}]};
   const side={id:"side",title:"Salad",steps:[

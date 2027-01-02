@@ -102,6 +102,15 @@ const ShoppingList = (() => {
     const info = Inventory.ingredientInfo(name);
     return RecipeUnits.ingredientAmount(quantity,name,info.unit);
   }
+  function totalQuantity(group,unitSystem) {
+    if(group.dimension) return RecipeUnits.formatShoppingAmount(group.amount,group.dimension,unitSystem,{
+      ingredient:group.name,sourceUnits:group.sourceUnits
+    });
+    // Identical ranges and package descriptions keep their per-meal meaning.
+    // Include the repeat count in both the displayed and saved quantity.
+    const quantity = group.quantity || "As needed";
+    return group.sources.length>1 ? `${group.sources.length} × ${quantity}` : quantity;
+  }
   function generate(recipes,selections,unitSystem = "metric",days = []) {
     const plan=currentPlan(recipes,selections);
     const groups = new Map();
@@ -131,7 +140,7 @@ const ShoppingList = (() => {
       }
     }
     return [...groups.values()].map(group => ({
-      id:group.id,name:group.name,quantity:group.dimension ? RecipeUnits.formatShoppingAmount(group.amount,group.dimension,unitSystem,{ingredient:group.name,sourceUnits:group.sourceUnits}) : group.quantity || "As needed",
+      id:group.id,name:group.name,quantity:totalQuantity(group,unitSystem),
       sources:group.sources,warning:group.warning,checked:false,
       ...(group.days && {days:[...group.days]})
     })).sort((a,b) => a.name.localeCompare(b.name) || a.quantity.localeCompare(b.quantity));
@@ -675,7 +684,14 @@ const ShoppingList = (() => {
       else localStorage.setItem(storageKey,JSON.stringify(data));
       state = next;
     }
-    if(current && saved && (importing || saved.defaultUnitSystem!==state.defaultUnitSystem)) write(state);
+    // A repeat can be added and removed without another checklist interaction.
+    // Save cleared checks now so the old total cannot bring a tick back.
+    const checked = new Set(previous.filter(item => item.checked).map(item => item.id));
+    const reset = state.items.some(item => !item.checked && checked.has(item.id));
+    if(reset || (current && saved && (importing || saved.defaultUnitSystem!==state.defaultUnitSystem))) {
+      try { write(state); }
+      catch { toast("Could not save your updated shopping list."); }
+    }
     function redraw(focus,undo) {
       page.innerHTML = renderChecklist(state,plan.name || "Plan shopping list",false,true,undo);
       page.querySelector("#back-to-plan").onclick = backToPlan;

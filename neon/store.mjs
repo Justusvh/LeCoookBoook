@@ -13,6 +13,11 @@ const recipeVersionSql = "GREATEST(content_version, catalog_version)";
 const publicRecipeVersion = `${recipeVersionSql}::text`;
 const publicRecipeColumns = `id, content_version::text, ${publicRecipeVersion} AS catalog_version,
   content, legacy_rating, legacy_rating_count, vote_sum, vote_count`;
+const accountGhostQuery = `SELECT ${publicRecipeColumns}, creator_sub, legacy_author_fallback, author_email, created_at,
+         vote.stars AS my_rating
+  FROM cookbook_recipes r
+  LEFT JOIN cookbook_ratings vote ON vote.recipe_id = r.id AND vote.voter_sub = $1
+  WHERE content->>'ghosted' = 'true'`;
 const maximumContributors = 100;
 const digest = value => createHash("sha256").update(value).digest("base64url");
 const json = JSON.stringify;
@@ -59,21 +64,21 @@ function requireWriter(actor) {
     throw failure(403, "contributorRequired", "Ask a cookbook admin for contributor access.");
   }
 }
-function requireRecipeAuthor(actor) {
-  requireActor(actor);
-}
 
 function requireAdmin(actor, reason = "cookbookAdminRequired") {
   requireActor(actor);
   if (actor.role !== "admin") throw failure(403, reason, "Only a cookbook admin can make this change.");
 }
 
-function mayModify(actor, row) {
-  if (actor?.role === "admin") return true;
-  if (!actor || !["reader", "writer", "admin"].includes(actor.role)) return false;
+function ownsRecipe(actor, row) {
+  if (!actor) return false;
   if (row.creator_sub !== null) return row.creator_sub === actor.sub;
   return row.legacy_author_fallback === true && actor.authoritative === true &&
     row.author_email === actor.email.toLowerCase();
+}
+
+function mayModify(actor, row) {
+  return actor?.role === "admin" || ownsRecipe(actor, row);
 }
 
 function requireOwner(actor, row) {
@@ -93,11 +98,6 @@ function checkExperimentalStatus(actor, row, input) {
   if (row && experimental !== (row.content.experimental === true)) {
     requireAdmin(actor, "recipeApprovalAdminRequired");
   }
-}
-function checkGhostStatus(actor, row, input) {
-  if (input?.ghosted === undefined) return;
-  if (!flag(input.ghosted)) throw invalidRecipe("Check the value for ghosted.");
-  if (row && input.ghosted !== (row.content.ghosted === true)) requireAdmin(actor);
 }
 
 function pickFields(input, fields, valid) {
@@ -178,7 +178,9 @@ function recipeContent(id, input, {previous = {}, importing = false, creating = 
   const fields = {
     ...pickFields(input, ["category", "cuisine", "origin", "meat_type", "imageEmoji", "advance_prep_note"], text),
     ...pickFields(input, ["schema_version", "cook_time", "servings", "pot_count"], numeric),
-    ...pickFields(input, ["advance_prep", "cook_time_excludes_advance_wait", "spicy", "human", "experimental", "ghosted"], flag),
+    ...pickFields(input, ["advance_prep", "cook_time_excludes_advance_wait", "spicy", "human", "experimental"], flag),
+    // Editors may send an old flag. Only the admin visibility action can change it.
+    ...(importing && pickFields(input, ["ghosted"], flag)),
     ...(creating && {experimental: true}),
     id,
     title: input.title.trim()
@@ -216,10 +218,14 @@ function recipeContent(id, input, {previous = {}, importing = false, creating = 
     normalized = CookbookSettings.normalizeRecipe(content);
   }
   catch (error) { throw invalidRecipe(error.message); }
-  if (Buffer.byteLength(json(normalized)) > maximumRecipeBytes) {
+  return limitRecipeSize(normalized);
+}
+
+function limitRecipeSize(content) {
+  if (Buffer.byteLength(json(content)) > maximumRecipeBytes) {
     throw failure(413, "recipeTooLarge", "This recipe is too large to save.");
   }
-  return normalized;
+  return content;
 }
 
 function ratingFields(row) {
@@ -244,6 +250,7 @@ function viewRecipe(row, actor = null, myRating = undefined) {
     contentVersion,
     version: publicVersion,
     canModify: mayModify(actor, row),
+    ...(actor && row.content.ghosted === true && {isOwner: ownsRecipe(actor, row)}),
     ...(actor?.role === "admin" && {author: row.author_email ?? null,
       createdAt: row.created_at instanceof Date ? row.created_at.toISOString() : row.created_at ?? null}),
     ...(star(myRating) && {myRating})
@@ -335,7 +342,7 @@ function validatedPlanningState(slot, input) {
 
 const preferenceFields = {
   theme: value => ["system", "light", "dark"].includes(value),
-  backgroundFile: value => [null, "", "default.png", "easter.png", "christmas.png"].includes(value),
+  backgroundFile: value => value === null || value === "" || CookbookSettings.backgrounds.some(({file}) => file === value),
   backgroundOpacity: value => percent(value, 100),
   backgroundSaturation: value => percent(value, 150),
   cookingTextColors: value => object(value) && Object.entries(value).every(([mode, colors]) =>
@@ -348,10 +355,14 @@ const preferenceFields = {
   favouriteRecipes: value => object(value) && Object.entries(value).every(([id, selected]) => validId(id) && flag(selected))
 };
 
-function validatePreferences(input) {
-  if (!object(input) || !Object.entries(input).every(([key, value]) => Object.hasOwn(preferenceFields, key) && preferenceFields[key](value))) {
-    throw failure(400, "invalidPreferences", "The account preferences have invalid values.");
+function validatePreferences(input, initial = {}) {
+  const invalid = () => failure(400, "invalidPreferences", "The account preferences have invalid values.");
+  if (!object(input) || !object(initial)) throw invalid();
+  const invalidFields = new Set();
+  for (const [key, value] of [...Object.entries(input), ...Object.entries(initial)]) {
+    if (!Object.hasOwn(preferenceFields, key) || !preferenceFields[key](value)) invalidFields.add(key);
   }
+  if (invalidFields.size) throw Object.assign(invalid(), {invalidFields:[...invalidFields]});
 }
 
 function mergePreferences(current, patch) {
@@ -501,26 +512,26 @@ export function createNeonStore(pool) {
 
   async function ghostRecipes(actor) {
     requireAdmin(actor);
-    const {rows} = await pool.query(`SELECT ${publicRecipeColumns} FROM cookbook_recipes
-      WHERE content->>'ghosted' = 'true' ORDER BY lower(content->>'title'), id`);
-    return {recipes:rows.map(recipe => viewRecipe(recipe, actor))};
+    const {rows} = await pool.query(`${accountGhostQuery} ORDER BY lower(content->>'title'), id`, [actor.sub]);
+    return {recipes:rows.map(row => viewRecipe(row, actor, row.my_rating))};
   }
 
   async function myGhostRecipes(actor) {
     requireActor(actor);
-    const {rows} = await pool.query(`SELECT ${publicRecipeColumns} FROM cookbook_recipes
-      WHERE content->>'ghosted' = 'true' AND (creator_sub = $1 OR
-        (creator_sub IS NULL AND legacy_author_fallback AND author_email = $2)) ORDER BY lower(content->>'title'), id`,
-      [actor.sub, actor.email.toLowerCase()]);
-    return {recipes:rows.map(recipe => viewRecipe(recipe, actor))};
+    const {rows} = await pool.query(`${accountGhostQuery}
+      AND (creator_sub = $1 OR ($2 AND creator_sub IS NULL AND legacy_author_fallback AND author_email = $3))
+      ORDER BY lower(content->>'title'), id`, [actor.sub, actor.authoritative === true, actor.email.toLowerCase()]);
+    return {recipes:rows.map(row => viewRecipe(row, actor, row.my_rating))};
   }
 
   async function directGhostRecipe(id, actor = null) {
     if (!validId(id)) return null;
-    const {rows:[row]} = await pool.query(`SELECT ${publicRecipeColumns} FROM cookbook_recipes
-      WHERE id = $1 AND content->>'ghosted' = 'true'`, [id]);
-    if (!row) return null;
-    return viewRecipe(row, actor);
+    if (actor) requireActor(actor);
+    const {rows:[row]} = actor
+      ? await pool.query(`${accountGhostQuery} AND r.id = $2`, [actor.sub, id])
+      : await pool.query(`SELECT ${publicRecipeColumns} FROM cookbook_recipes
+                         WHERE id = $1 AND content->>'ghosted' = 'true'`, [id]);
+    return row ? viewRecipe(row, actor, row.my_rating) : null;
   }
 
   async function manifest(knownRevision = null, {includeRecipes = false} = {}) {
@@ -621,11 +632,10 @@ export function createNeonStore(pool) {
     requireActor(actor);
     const {rows: [row]} = await pool.query(
       `SELECT c.revision::text AS "catalogRevision",
-          CASE WHEN $3 = 'reader' THEN '[]'::jsonb ELSE
-            (SELECT COALESCE(jsonb_agg(id ORDER BY id), '[]'::jsonb)
-             FROM cookbook_recipes
-             WHERE $3 = 'admin' OR creator_sub = $1 OR
-               ($4 AND creator_sub IS NULL AND legacy_author_fallback AND author_email = $5)) END AS "editableIds",
+          (SELECT COALESCE(jsonb_agg(id ORDER BY id), '[]'::jsonb)
+           FROM cookbook_recipes
+           WHERE $3 = 'admin' OR creator_sub = $1 OR
+             ($4 AND creator_sub IS NULL AND legacy_author_fallback AND author_email = $5)) AS "editableIds",
           (SELECT COALESCE(jsonb_object_agg(recipe_id, stars), '{}'::jsonb)
            FROM cookbook_ratings WHERE voter_sub = $1) AS ratings,
           CASE WHEN $3 = 'admin' THEN
@@ -647,7 +657,7 @@ export function createNeonStore(pool) {
   const bootstrap = actor => accountSnapshot(actor, {includePreferences:true});
 
   async function assertRecipeWritable(actor, id, {contentVersion, creating = false, saveId, requestInput} = {}) {
-    requireRecipeAuthor(actor);
+    requireActor(actor);
     if (!validId(id) || requestInput?.id !== id || !text(requestInput.title) || !requestInput.title.trim()) {
       throw invalidRecipe("A recipe needs its original ID and a title.");
     }
@@ -667,12 +677,11 @@ export function createNeonStore(pool) {
       expectVersion(row, contentVersion);
     }
     if (!receipt) checkExperimentalStatus(actor, row, requestInput);
-    if (!receipt) checkGhostStatus(actor, row, requestInput);
     return {requestDigest: saveId ? "upload:" + recipeRequestDigest(requestInput, contentVersion) : null};
   }
 
   async function writeRecipe(actor, id, input, {contentVersion = input?.contentVersion, saveId, requestDigest: uploadDigest} = {}, operation) {
-    requireRecipeAuthor(actor);
+    requireActor(actor);
     if (!validId(id)) throw invalidRecipe("A recipe needs a valid ID.");
     validateSaveId(saveId);
     const requestDigest = saveId ? uploadDigest ?? recipeRequestDigest(input, contentVersion) : null;
@@ -695,8 +704,7 @@ export function createNeonStore(pool) {
         expectVersion(row, contentVersion);
       }
       checkExperimentalStatus(actor, row, input);
-      checkGhostStatus(actor, row, input);
-      const content = recipeContent(id, input, {
+      const content = operation === "ghost" ? limitRecipeSize({...row.content, ghosted:input.ghosted}) : recipeContent(id, input, {
         previous: row?.content, creating: operation === "create", mayMarkHuman: actor.role === "admin"
       });
       if (row && isDeepStrictEqual(row.content, content)) {
@@ -727,10 +735,9 @@ export function createNeonStore(pool) {
   const updateRecipe = (actor, id, input, options) => writeRecipe(actor, id, input, options, "update");
   async function setRecipeGhosted(actor, id, ghosted, contentVersion) {
     requireAdmin(actor);
-    const {rows:[row]} = await pool.query("SELECT * FROM cookbook_recipes WHERE id = $1", [id]);
-    if (!row) throw missingRecipe();
-    const result = await updateRecipe(actor, id, {...row.content, ghosted}, {contentVersion});
-    return result.recipe;
+    if (!flag(ghosted)) throw invalidRecipe("Check the value for ghosted.");
+    const {recipe} = await writeRecipe(actor, id, {ghosted}, {contentVersion}, "ghost");
+    return recipe;
   }
 
   async function confirmSave(actor, id, saveId) {
@@ -937,8 +944,7 @@ export function createNeonStore(pool) {
 
   async function savePreferences(actor, {patch, initial}) {
     requireActor(actor);
-    validatePreferences(patch);
-    if (initial !== undefined) validatePreferences(initial);
+    validatePreferences(patch, initial);
     return transaction(pool, async client => {
       const readPreferences = () => client.query(
         `SELECT account.preferences AS stored_preferences, COALESCE(account.preferences, legacy.preferences) AS preferences

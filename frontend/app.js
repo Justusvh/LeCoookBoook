@@ -1,8 +1,8 @@
 const App = (() => {
   const app=document.getElementById("app");
   const appInstall=typeof AppInstall==="undefined"?null:AppInstall;
-  let recipes=[], ghostRecipes=[], ownedGhostIds=new Set(), layout="grid", recipeSort="title-asc", searchScope="all", searchMode="all", catalogConnected=false, connectingCookbook=false, filter={search:"",category:[],time:[],rating:[],cuisine:[],meat:[],pots:[]};
-  let draftCheck=null, renderedHash=null, routeIndex=0, cookActionObserver=null;
+  let recipes=[], ghostRecipes=[], layout="grid", recipeSort="title-asc", searchScope="all", searchMode="all", catalogConnected=false, connectingCookbook=false, filter={search:"",category:[],time:[],rating:[],cuisine:[],meat:[],pots:[]};
+  let draftCheck=null, renderedHash=null, routeIndex=0, routeGeneration=0, cookActionObserver=null;
   const dashboardSearches=new WeakMap();
   const searchModes={all:"Name or ingredient",name:"Name only",ingredient:"Ingredient only"};
   const pendingRatings=new Map();
@@ -36,12 +36,7 @@ const App = (() => {
     {hash:ST_LUCIA_ROOT,label:"St Lucia recipes",icon:bookIcon}
   ];
   const thresholdFilters=new Set(["time","rating","pots"]);
-  const backgrounds=[
-    {file:"default.png",label:"Default",src:"assets/backgrounds/default.webp",preview:"assets/backgrounds/default-preview.webp"},
-    {file:"christmas.png",label:"Christmas",src:"assets/backgrounds/christmas.webp",preview:"assets/backgrounds/christmas-preview.webp"},
-    {file:"easter.png",label:"Easter",src:"assets/backgrounds/easter.webp",preview:"assets/backgrounds/easter-preview.webp"},
-    {file:"StLucia.png",label:"St Lucia",src:"assets/backgrounds/StLucia.webp",preview:"assets/backgrounds/StLucia-preview.webp"}
-  ];
+  const backgrounds=CookbookSettings.backgrounds;
   const cookingColorProperties={
     instructions:"--cook-instruction-color",
     ingredients:"--cook-ingredient-color",
@@ -65,12 +60,12 @@ const App = (() => {
   function canAddRecipe() { return !stLuciaMode&&(!neonCookbook()||(catalogConnected&&!sessionExpired()&&RecipeService.canCreateRecipe())); }
   function sessionExpiredMessage() { return "Your cookbook session expired. Sign in again and retry."; }
   function editPermissionMessage() {
-    return canAddRecipe()?"Only the recipe creator or a cookbook admin can change this recipe.":"Sign in with contributor access to change this recipe.";
+    return canAddRecipe()?"Only the recipe creator or a cookbook admin can change this recipe.":"Sign in to edit recipes you created.";
   }
 
-  function cuisineOptions() {
+  function cuisineOptions(source=recipes) {
     const options = new Map(countries.map(name => [Inventory.originKey(name), name]));
-    Inventory.cuisineNames(recipes).forEach(name => options.set(Inventory.originKey(name), name));
+    Inventory.cuisineNames(source).forEach(name => options.set(Inventory.originKey(name), name));
     return [...options.values()].sort((a,b) => a.localeCompare(b));
   }
 
@@ -490,13 +485,34 @@ const App = (() => {
     }
     return Boolean(recipe&&!sessionExpired()&&RecipeService.canModifyRecipe(recipe));
   }
+  function canDeleteRecipe(recipe) {
+    return !stLuciaMode&&canModifyRecipe(recipe)&&RecipeService.canDeleteRecipe(recipe);
+  }
+  // The main collection includes the signed-in cook's own ghosts. Other ghosts
+  // are available by direct link or in the admin tab only.
+  function inRecipeCollection(recipe) {
+    return recipe.ghosted!==true||(!stLuciaMode&&recipe.isOwner===true);
+  }
+  function recipeById(id) {
+    return recipes.find(item=>item.id===id)||
+      (!stLuciaMode&&neonCookbook()?RecipeService.getGhostRecipe(id):undefined);
+  }
+  function cacheGhostRecipes(records) {
+    const ghosts=records.map(RecipeService.cacheDirectRecipe);
+    const ids=new Set(ghosts.map(recipe=>recipe.id));
+    recipes=[...recipes.filter(recipe=>!ids.has(recipe.id)),...ghosts.filter(inRecipeCollection)];
+    return ghosts;
+  }
   function recipeNameKey(name) {
     return String(name||"").trim().toLowerCase();
   }
   function recipeConflict(recipe,editingId) {
     const id=recipe.id||Forms.recipeId(recipe.title);
     const name=recipeNameKey(recipe.title);
-    const others=recipes.filter(item=>item.id!==editingId);
+    // An admin can overwrite an unlisted recipe they just ghosted, even when
+    // it belongs to another cook and has left the main collection.
+    const candidates=canManageCookbook()?[...recipes,...RecipeService.getGhostRecipes()]:recipes;
+    const others=candidates.filter(item=>item.id!==editingId);
     return others.find(item=>recipeNameKey(item.title)===name) || others.find(item=>item.id===id) || null;
   }
   function approveRecipeOverwrite(conflict, draftTitle) {
@@ -531,6 +547,9 @@ const App = (() => {
       return;
     }
 
+    const generation=++routeGeneration;
+    const authorization=managedAuthorization;
+    const isCurrent=()=>generation===routeGeneration&&locationHash()===nextHash&&authorization===managedAuthorization;
     applyTheme();
     EmojiPicker.close();
     const helpDialog=document.getElementById("help-dialog");
@@ -569,18 +588,20 @@ const App = (() => {
       const [encodedId,query]=parts[2].split("?");
       const id=decodeURIComponent(encodedId);
       const plannedServings=query && RecipeUnits.servingCount(new URLSearchParams(query).get("servings"));
-      let recipe=recipes.find(r=>r.id===id);
-      if(!recipe&&neonCookbook()) {
-        try {
-          const ghost=await CookbookConnection.request(`/api/recipes/${encodeURIComponent(id)}`,{token:managedAuthorization?.token});
-          if(ghost?.id===id&&ghost.ghosted===true) {
-            if(location.hash!==nextHash) return;
-            recipe=RecipeService.cacheDirectRecipe(ghost);
-            recipes=[...recipes.filter(item=>item.id!==id),recipe];
-          }
-        } catch { /* Missing direct links use the regular not found view. */ }
-      }
       const draft=stLuciaMode?null:submittedRecipeDrafts.get(id);
+      let recipe=recipeById(id);
+      // Loading the catalog or restoring a session routes here again with the correct access.
+      if(!recipe&&!draft&&!stLuciaMode&&neonCookbook()&&managedCatalogStatus!=="loading"&&!connectingCookbook) {
+        let ghost;
+        try {
+          ghost=await CookbookConnection.request(`/api/recipes/${encodeURIComponent(id)}`,{token:authorization?.token});
+        } catch { /* Missing direct links use the regular not found view. */ }
+        if(!isCurrent()) return;
+        if(ghost?.id===id&&ghost.ghosted===true) {
+          recipe=RecipeService.cacheDirectRecipe(ghost);
+          rememberSavedRecipe(recipe);
+        }
+      }
       if(parts[3]==="edit" && (recipe||draft)) {
         if(recipeWritePending(id)) {
           toast("This recipe is still saving. You can reopen its editor when the save finishes.");
@@ -611,9 +632,15 @@ const App = (() => {
     else if(hash==="/help")renderHelp();
     else {
       if(nextHash==="#/ghosted"&&canManageCookbook()) {
-        try { ghostRecipes=await CookbookConnection.loadGhostRecipes(managedAuthorization); }
-        catch(error) { toast(error.message); ghostRecipes=[]; }
-        if(location.hash!==nextHash) return;
+        try {
+          const ghosts=await CookbookConnection.loadGhostRecipes(authorization);
+          if(!isCurrent()) return;
+          ghostRecipes=cacheGhostRecipes(ghosts);
+        } catch(error) {
+          if(!isCurrent()) return;
+          toast(error.message);
+          ghostRecipes=[];
+        }
       }
       renderDashboard();
       // Restore after the browser finishes traversing history and the list is rendered.
@@ -633,10 +660,13 @@ const App = (() => {
   }
   function dashboardContent(canAdd,query=filter.search) {
     const categories=CookbookSettings.categories();
-    const potCounts=[...new Set(recipes.map(recipePotCount).filter(value=>value!==null))].sort((a,b)=>a-b);
+    const collection=recipeTab()?.hash;
+    const ghostOnly=collection==="#/ghosted";
+    const sourceRecipes=ghostOnly?ghostRecipes:recipes;
+    const potCounts=[...new Set(sourceRecipes.map(recipePotCount).filter(value=>value!==null))].sort((a,b)=>a-b);
     filter.category=CookbookSettings.categoryFilter(filter.category);
     filter.pots=filter.pots.filter(value=>potCounts.includes(Number(value)));
-    const cuisineNames=cuisineOptions();
+    const cuisineNames=cuisineOptions(sourceRecipes);
     const filterGroups={
       category:{label:"Category",options:categories,matches:(item,value)=>item.category===value},
       time:{label:"Time",options:timeOptions,matches:({cookMinutes},value)=>cookMinutes<=Number(value)},
@@ -647,11 +677,8 @@ const App = (() => {
     };
     const activeFilters=Object.keys(filterGroups).filter(key=>filter[key].length);
     const favourites=favouriteRecipes();
-    const collection=recipeTab()?.hash;
     const favouritesOnly=collection===appHash("#/favourites");
     const experimentalOnly=collection==="#/experimental";
-    const ghostOnly=collection==="#/ghosted";
-    const sourceRecipes=ghostOnly?ghostRecipes:recipes.filter(recipe=>recipe.ghosted!==true||ownedGhostIds.has(recipe.id));
     const matchesSearch=Forms.recipeSearch(query,searchMode);
     const searching=Boolean(query.trim());
     const visibleRecipes=sourceRecipes.filter(recipe=>favouritesOnly
@@ -689,7 +716,7 @@ const App = (() => {
       return dashboardFilterGroup(key,label,visible);
     }).join("");
     let empty="";
-    const catalogReady=recipes.length>0||!managedCatalogNotice();
+    const catalogReady=sourceRecipes.length>0||!managedCatalogNotice();
     if(!filtered.length&&catalogReady) {
       let message=canAdd?"Add your first recipe to get started.":"No recipes have been added yet.";
       if(visibleRecipes.length) message="No recipes made the cut. Try a different search or fewer filters.";
@@ -1126,6 +1153,7 @@ const App = (() => {
   function favouriteButton(recipe,selected,{card=false}={}) {
     const title=selected?"Remove from favourites":"Add to favourites";
     const placement=card?" card-favourite":"";
+    if(!inRecipeCollection(recipe)) return "";
     return `<button type="button" class="button button-ghost favourite-button${placement}" data-favourite-recipe="${Forms.escapeHtml(recipe.id)}" aria-label="Favourite ${Forms.escapeDisplayText(recipe.title)}" aria-pressed="${selected}" title="${title}" ${canToggleFavourite()?"":"disabled"}>${favouriteHeart}${card?"":"Favourite"}</button>`;
   }
   function refreshFavouriteView(button=null) {
@@ -1166,7 +1194,7 @@ const App = (() => {
     const badge=r.advance_prep===true?`<span class="advance-prep-badge" title="${Forms.escapeDisplayText(note||"Prepare some steps hours or a day before cooking.")}"><span aria-hidden="true">◷</span> Advanced prep</span>`:"";
     const experimental=showExperimental&&r.experimental===true?'<span class="card-experimental">Experimental</span>':"";
     const spicy=r.spicy===true?`<span class="recipe-card-markers" role="img" aria-label="Spicy" title="Spicy">🌶️</span>`:"";
-    const stLuciaMarker=canManageCookbook()&&stLuciaRecipeIds?.has(r.id)?'<span class="st-lucia-card-marker" role="img" aria-label="Available on St Lucia version" title="Available on St Lucia version"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 21V10m0 2c-2-3-4-4-7-4 1 3 3 5 7 5m0-4c1-3 3-5 6-6 0 3-2 6-6 7m0-2c-1-3-3-4-6-5 0 3 2 5 6 6m0 0c2-2 4-2 6-2-1 2-3 3-6 3M8 21h8"/></svg></span>':"";
+    const stLuciaMarker=canManageCookbook()&&r.ghosted!==true&&stLuciaRecipeIds?.has(r.id)?'<span class="st-lucia-card-marker" role="img" aria-label="Available on St Lucia version" title="Available on St Lucia version"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 21V10m0 2c-2-3-4-4-7-4 1 3 3 5 7 5m0-4c1-3 3-5 6-6 0 3-2 6-6 7m0-2c-1-3-3-4-6-5 0 3 2 5 6 6m0 0c2-2 4-2 6-2-1 2-3 3-6 3M8 21h8"/></svg></span>':"";
     return `<article class="card recipe-card" data-id="${Forms.escapeHtml(r.id)}"><div class="meat-type-stripe" style="background:${Forms.escapeHtml(stripeColor)}"></div><div class="card-image">${recipeArtwork(r,"card-placeholder",{lazy:true})}${badge}${stLuciaMarker}${favouriteButton(r,selected,{card:true})}</div><div class="card-body"><div class="card-title-row"><h3>${Forms.escapeDisplayText(r.title)}</h3>${rating?`<span class="rating" title="${recipeRatingSource(r)}">${rating}</span>`:""}</div><div class="card-meta">${length?`<span class="time-mention">${length}</span>`:""}<span class="card-diets">${Forms.escapeHtml(r.meat_type)}</span>${experimental}${spicy}</div></div></article>`;
   }
   function detailStep(index,instruction,componentNotes,time) {
@@ -1270,7 +1298,7 @@ const App = (() => {
       <div class="ingredients-heading">
         <div class="ingredients-title-row">
           <h2>Ingredients</h2>
-          <button type="button" class="button button-ghost" id="add-shopping-list" aria-live="polite" ${locked?"disabled":""}>Add to shopping list</button>
+          ${inRecipeCollection(recipe)?`<button type="button" class="button button-ghost" id="add-shopping-list" aria-live="polite" ${locked?"disabled":""}>Add to shopping list</button>`:""}
         </div>
         <div class="recipe-quantity-controls">
           ${servings?`<div class="recipe-servings-controls">
@@ -1328,7 +1356,7 @@ const App = (() => {
       });
       const pieces=document.getElementById("recipe-pieces");
       if(pieces) pieces.textContent=`Makes ${RecipeSchedule.scaledYield(recipe,scale)} pieces`;
-      syncShoppingButton(shoppingButton,ShoppingList.hasRecipe(recipe,servings));
+      if(shoppingButton) syncShoppingButton(shoppingButton,ShoppingList.hasRecipe(recipe,servings));
     }
     swap?.addEventListener("click",()=>{
       RecipeUnits.swapSystem(recipe);
@@ -1363,7 +1391,7 @@ const App = (() => {
       saveServings(null);
       servingInput.focus();
     });
-    if(!connectingCookbook && !managedAuthorization) syncShoppingButton(shoppingButton,ShoppingList.hasRecipe(recipe));
+    if(shoppingButton&&!connectingCookbook&&!managedAuthorization) syncShoppingButton(shoppingButton,ShoppingList.hasRecipe(recipe));
   }
   function bindIngredientSteps() {
     const buttons=document.querySelectorAll(".ingredient-step-toggle");
@@ -1462,7 +1490,7 @@ const App = (() => {
     summary.textContent=recipeRatingLabel(recipe)||"Not rated";
     summary.title=recipeRatingSource(recipe);
     document.getElementById("recipe-rating-status").textContent=busy?"Saving rating…":current?`${current} out of 5 stars`:"You haven’t rated this recipe";
-    for(const id of ["edit-detail","recipe-approval"]) {
+    for(const id of ["edit-detail","recipe-approval","recipe-ghost"]) {
       const button=document.getElementById(id);
       if(button) button.disabled=busy;
     }
@@ -1472,7 +1500,7 @@ const App = (() => {
     if(!group) return;
     const buttons=[...group.querySelectorAll("[data-rating]")];
     async function rate(rating) {
-      const recipe=recipes.find(item=>item.id===id);
+      const recipe=recipeById(id);
       if(!recipe||!RecipeService.canRateRecipe(recipe)) return;
       if(sessionExpired()) { toast(sessionExpiredMessage()); return; }
       if(rating<1||rating>5||!Number.isInteger(rating)||rating===selectedRecipeRating(recipe)) return;
@@ -1515,7 +1543,7 @@ const App = (() => {
         toast(message);
       } finally {
         pendingRatings.delete(id);
-        const saved=recipes.find(item=>item.id===id);
+        const saved=recipeById(id);
         if(saved) setRatingControls(saved);
         refreshDashboardIfVisible();
       }
@@ -1548,7 +1576,7 @@ const App = (() => {
   function canRetryRecipeUpload(id,draft) {
     if(!catalogConnected||sessionExpired()||!canAddRecipe()) return false;
     if(!draft) return RecipeService.canUploadDeviceOnlyRecipe(id);
-    const saved=recipes.find(recipe=>recipe.id===id);
+    const saved=recipeById(id);
     return !saved||canModifyRecipe(saved);
   }
   function renderRecipeSyncStatus(id,deviceOnly,draft) {
@@ -1577,27 +1605,37 @@ const App = (() => {
     return Boolean(recipe?.contentVersion&&canManageCookbook()&&canModifyRecipe(recipe)&&
       !submittedRecipeDrafts.has(recipe.id)&&!RecipeService.isDeviceOnlyRecipe(recipe.id));
   }
-  async function toggleRecipeExperimental(id) {
-    const recipe=recipes.find(item=>item.id===id);
+  async function toggleRecipeStatus(id,field) {
+    const recipe=recipeById(id);
     if(!canReviewRecipe(recipe)||connectingCookbook||refreshingApp||deletingRecipeId!==null||
         recipeWritePending(id)||pendingRatings.has(id)) return;
-    const experimental=recipe.experimental!==true;
+    const ghost=field==="ghosted";
+    const next=recipe[field]!==true;
+    const buttonId=ghost?"recipe-ghost":"recipe-approval";
     const authorization=managedAuthorization;
-    const hash=`#/recipe/${encodeURIComponent(id)}`;
-    const hadFocus=document.activeElement?.id==="recipe-approval";
+    const hash=locationHash();
+    const hadFocus=document.activeElement?.id===buttonId;
     pendingRecipeSaves.set(id,{
       name:recipeNameKey(recipe.title),
-      status:experimental?"Moving to Experimental…":"Approving recipe…"
+      status:ghost?"Changing recipe visibility…":next?"Moving to Experimental…":"Approving recipe…"
     });
     syncDraftWarning();
     refreshRecipeSaveView(hash);
     try {
-      const saved=await RecipeService.setRecipeExperimental(id,experimental,recipe.contentVersion);
+      const saved=ghost
+        ?await RecipeService.setRecipeGhosted(id,next,recipe.contentVersion)
+        :await RecipeService.setRecipeExperimental(id,next,recipe.contentVersion);
+      if(managedAuthorization!==authorization) return;
       rememberSavedRecipe(saved);
-      if(saved.experimental!==experimental) throw new Error("The cookbook did not confirm the recipe status change.");
-      toast(experimental?"Recipe moved to Experimental.":"Recipe approved.");
+      if((saved[field]===true)!==next) throw new Error("The cookbook did not confirm the recipe status change.");
+      if(ghost) {
+        stLuciaRecipeIds=null;
+        toast(next?"Recipe ghosted.":"Recipe unghosted.");
+      }
+      else toast(next?"Recipe moved to Experimental.":"Recipe approved.");
     } catch(error) {
-      if(managedAuthorization===authorization&&error?.savedRecipe?.id===id) rememberSavedRecipe(error.savedRecipe);
+      if(managedAuthorization!==authorization) return;
+      if(error?.savedRecipe?.id===id) rememberSavedRecipe(error.savedRecipe);
       toast(error?.saveId?"Could not confirm the change. Reload the cookbook to check the recipe status.":cookbookErrorMessage(error));
       void reconcileContributorError(error,authorization);
     } finally {
@@ -1605,28 +1643,13 @@ const App = (() => {
       syncDraftWarning();
       refreshRecipeSaveView(hash);
       if(hadFocus&&location.hash===hash&&document.activeElement===document.body) {
-        document.getElementById("recipe-approval")?.focus({preventScroll:true});
+        document.getElementById(buttonId)?.focus({preventScroll:true});
       }
     }
   }
-  async function toggleRecipeGhost(id) {
-    if(!canManageCookbook()||!managedAuthorization) return;
-    const recipe=recipes.find(item=>item.id===id)||ghostRecipes.find(item=>item.id===id);
-    if(!recipe) return;
-    try {
-      const saved=await CookbookConnection.setRecipeGhosted(managedAuthorization,recipe,recipe.ghosted!==true);
-      recipes=recipes.map(item=>item.id===id?saved:item);
-      ghostRecipes=ghostRecipes.map(item=>item.id===id?saved:item);
-      const ownedGhosts=await CookbookConnection.loadMyGhostRecipes(managedAuthorization);
-      ownedGhostIds=new Set(ownedGhosts.map(item=>item.id));
-      ghostRecipes=await CookbookConnection.loadGhostRecipes(managedAuthorization);
-      CookbookConnection.invalidateNeonCatalog();
-      toast(recipe.ghosted===true?"Recipe unghosted.":"Recipe ghosted.");
-      route();
-    } catch(error) { toast(cookbookErrorMessage(error)); }
-  }
   function renderStLuciaRecipeControl(recipe) {
     if(!recipe?.contentVersion||!canManageContributors()||RecipeService.isDeviceOnlyRecipe(recipe.id)) return "";
+    if(recipe.ghosted) return '<p class="small">Ghost recipes are hidden from St Lucia.</p>';
     return `<div class="st-lucia-recipe-sharing" id="st-lucia-recipe-sharing">
       <button type="button" class="button button-ghost" id="st-lucia-recipe" disabled>Loading St Lucia…</button>
       <p class="small" id="st-lucia-recipe-status" role="status"></p>
@@ -1779,7 +1802,7 @@ const App = (() => {
     });
   }
   function renderDetail(id,plannedServings) {
-    const saved=recipes.find(x=>x.id===id);
+    const saved=recipeById(id);
     const draft=stLuciaMode?null:submittedRecipeDrafts.get(id);
     const source=draft?.recipe||saved;
     const r=plannedServings && source?.servings ? {...source,plannedServings} : source;
@@ -1858,7 +1881,7 @@ const App = (() => {
         <p class="small recipe-cook-count-note">Counts distinct signed-in accounts that mark this recipe cooked.</p>
         <div class="recipe-admin-actions">
           ${renderStLuciaRecipeControl(saved)}
-          ${showAdminInfo?`<button type="button" class="button button-ghost" id="recipe-ghost" ${recipeWritePending(id)||pendingRatings.has(id)?"disabled":""}>${r.ghosted===true?"UnGhost":"Ghost"}</button>`:""}
+          ${approvalAction?`<button type="button" class="button button-ghost" id="recipe-ghost" ${recipeWritePending(id)||pendingRatings.has(id)?"disabled":""}>${r.ghosted===true?"UnGhost":"Ghost"}</button>`:""}
         </div>
       </section>`:""}
       <div class="recipe-detail-content${steps.html?"":" prep-only"}">
@@ -1880,8 +1903,8 @@ const App = (() => {
     bindRecipeRating(id);
     bindFavouriteButtons();
     bindRecipeCookCount(id);
-    document.getElementById("recipe-approval")?.addEventListener("click",()=>void toggleRecipeExperimental(id));
-    document.getElementById("recipe-ghost")?.addEventListener("click",()=>void toggleRecipeGhost(id));
+    document.getElementById("recipe-approval")?.addEventListener("click",()=>void toggleRecipeStatus(id,"experimental"));
+    document.getElementById("recipe-ghost")?.addEventListener("click",()=>void toggleRecipeStatus(id,"ghosted"));
     bindStLuciaRecipeControl(id);
     document.getElementById("recipe-upload")?.addEventListener("click",()=>void retryRecipeUpload(id));
     bindRecipeUnits(r,steps.instructions);
@@ -1903,8 +1926,8 @@ const App = (() => {
       }
       shoppingButton.disabled=false;
     }
-    if(!locked && (managedAuthorization || connectingCookbook)) void prepareList();
-    shoppingButton.addEventListener("click",event=>{
+    if(shoppingButton&&!locked&&(managedAuthorization||connectingCookbook)) void prepareList();
+    shoppingButton?.addEventListener("click",event=>{
       if(locked) return;
       if(!listReady) return planningAccount?prepareList():connectManagedOnLoad(null);
       try {
@@ -1943,14 +1966,15 @@ const App = (() => {
   }
   function renderEditor(recipe,draft) {
     const cuisineNames=cuisineOptions();
-    const savedRecipe=recipes.find(item=>item.id===recipe.id)??null;
+    const savedRecipe=recipeById(recipe.id)??null;
+    const deletable=!draft&&canDeleteRecipe(savedRecipe);
     if(draft) recipe={...recipe,spicy:recipe.spicy??savedRecipe?.spicy};
     app.innerHTML=shell(`<main class="main recipe-editor-page">
       <header class="recipe-editor-header">
         <div class="recipe-editor-summary">
           <div class="recipe-editor-heading">
             <h1>${draft?"Edit recipe draft":"Edit Recipe"}</h1>
-            ${draft?"":`<button type="button" class="icon-button" id="delete-recipe" aria-label="Delete recipe" title="Delete recipe">
+            ${!deletable?"":`<button type="button" class="icon-button" id="delete-recipe" aria-label="Delete recipe" title="Delete recipe">
               ${Forms.deleteIcon}
             </button>`}
           </div>
@@ -1961,7 +1985,7 @@ const App = (() => {
       ${draft?.error?`<p class="recipe-save-status" data-state="error">${Forms.escapeDisplayText(draft.error)}</p>`:""}
       ${Forms.renderEditor(recipe,cuisineNames)}
     </main>`);
-    bindShell(()=>!sessionExpired()&&(savedRecipe?canModifyRecipe(savedRecipe):canAddRecipe())?"editor":"access",{draft});
+    bindShell(()=>!sessionExpired()&&(savedRecipe?canModifyRecipe(savedRecipe):canAddRecipe())?"editor":"access",{draft,recipe:savedRecipe});
     const form=document.getElementById("recipe-form");
     const isDirty=Forms.bindEditor(recipe,{
       ...(draft?{savedRecipe}:{}),
@@ -1972,7 +1996,7 @@ const App = (() => {
       onDraftStateChange:syncDraftWarning
     });
     watchDraft(isDirty);
-    if(!draft) bindRecipeDelete(recipe,form,isDirty);
+    if(deletable) bindRecipeDelete(recipe,form,isDirty);
   }
   function bindRecipeDelete(recipe,form,isDirty) {
     const button=document.getElementById("delete-recipe");
@@ -1981,8 +2005,8 @@ const App = (() => {
     const saveButton=header.querySelector("[data-save-recipe]");
     const status=editor.querySelector("#recipe-save-status");
     button.addEventListener("click",async()=>{
-      if(!canModifyRecipe(recipe)) {
-        toast(editPermissionMessage());
+      if(!canDeleteRecipe(recipe)) {
+        toast("You don’t have permission to delete this recipe.");
         return;
       }
       if(form.inert || saveButton.disabled) return;
@@ -2034,6 +2058,7 @@ const App = (() => {
         try { Inventory.removeCookedRecipe(recipe.id); }
         catch { toast("Recipe deleted, but cooking history could not be updated."); }
         recipes=recipes.filter(item=>item.id!==recipe.id);
+        ghostRecipes=ghostRecipes.filter(item=>item.id!==recipe.id);
       }
       toast("Recipe deleted");
       if(editor.isConnected&&location.hash===startHash) {
@@ -2125,9 +2150,13 @@ const App = (() => {
   }
   function startPlanningAccount(authorization) {
     planningAccount?.close();
-    planningAccount=createPlanningSync(authorization,planningCollection(),updatePlanningStatus);
+    planningAccount=createPlanningSync(authorization,planningCollection(),updatePlanningStatus,refreshPlanningSlot);
     ShoppingList.setAccount(planningAccount);
     planningAccount.restore();
+  }
+  function refreshPlanningSlot(slot) {
+    if(isActive(slot==="shopping"?"/shopping-list":"/planning")||
+      (slot==="shopping"&&document.getElementById("add-shopping-list"))) route();
   }
   function updatePlanningStatus() {
     syncDraftWarning();
@@ -2138,9 +2167,15 @@ const App = (() => {
     if(!failed) return;
     const label=failed.slot==="filters"?"planner filters":failed.slot==="planner"?"planner draft":failed.slot==="shopping"?"shopping list":"plan shopping list";
     const conflict=planningAccount.conflict(failed);
+    const path=failed.slot==="shopping"?"/shopping-list":"/planning";
+    if(failed.review&&!isActive(path)) {
+      status.innerHTML=`<span>${Forms.escapeHtml(failed.error.message)}</span>
+        <a class="button button-ghost" href="${appHash("#"+path)}">Review ${label}</a>`;
+      return;
+    }
     status.innerHTML=`<span>Could not sync your ${label}. ${Forms.escapeHtml(failed.error.message)}</span>
       ${conflict?'<button class="button button-ghost" id="keep-planning">Keep my changes</button>':'<button class="button button-ghost" id="retry-planning">Retry sync</button>'}
-      <button class="button button-ghost" id="reload-planning">Use account version</button>`;
+      <button class="button button-ghost" id="reload-planning">${failed.next?"Discard this copy":"Use account version"}</button>`;
     document.getElementById("retry-planning")?.addEventListener("click",()=>planningAccount.retry());
     document.getElementById("keep-planning")?.addEventListener("click",async()=>{
       if(!confirm(`Replace the account’s ${label} with your changes?`)) return;
@@ -2148,9 +2183,10 @@ const App = (() => {
       catch(error) { toast(error.message); }
     });
     document.getElementById("reload-planning").onclick=()=>{
-      if(!confirm(`Discard your unsynced ${label} changes and use the account version?`)) return;
+      const action=failed.next?"review the next copy":"use the account version";
+      if(!confirm(`Discard these unsynced ${label} changes and ${action}?`)) return;
       planningAccount.discard(failed);
-      if(isActive("/planning")||isActive("/shopping-list")||document.getElementById("add-shopping-list")) route();
+      refreshPlanningSlot(failed.slot);
     };
   }
   async function renderPlanning(week,scrollY) {
@@ -2237,7 +2273,7 @@ const App = (() => {
       <p><strong>Clear list</strong> removes the selected recipes and their checklist. Each week plan keeps its own separate list.</p>
       ${signedIn&&(overview||document.getElementById("import-shopping"))?"<p>When your account list is empty and this browser has a saved list, choose <strong>Copy list from this browser</strong> to bring it over.</p>":""}`;
     return helpCard(planned?"Shopping for a plan":"Using the shopping list",intro)
-      +(planned&&overview?"":helpCard(overview?"Both checklists":"Check off groceries",`<p>The list combines compatible quantities. Switch between <strong>Metric</strong> and <strong>Imperial</strong>, or turn on <strong>Show relevant recipe</strong> to see which recipes need each item and how much.</p>
+      +(planned&&overview?"":helpCard(overview?"Both checklists":"Check off groceries",`<p>The list combines compatible quantities. Repeated ranges and package sizes show a multiplier such as <strong>2 × 1 can (400 g)</strong>. Switch between <strong>Metric</strong> and <strong>Imperial</strong>, or turn on <strong>Show relevant recipe</strong> to see which recipes need each item and how much.</p>
         <p>Tick items as you shop. Tap the pencil to add a note beside an ingredient. Clear the note to remove it. Tap the bin to remove an ingredient. Choose <strong>Undo</strong> to put it back immediately, or open <strong>Removed items</strong> to restore it. <strong>Copy list</strong> and <strong>Print</strong> include only unchecked items. You can add extra ingredients and notes for printing only. Each plan saves these additions ${signedIn?"to your account across devices":"in this browser"}. On the regular shopping list, they clear when you leave. ${signedIn?"Checks and display options sync with your account.":"Checks and display options stay in this browser."}</p>`));
   }
   function planningSyncHelp() {
@@ -2256,15 +2292,17 @@ const App = (() => {
       ${overview||RecipeUnits.recipeServings(recipe)?"<p>When <strong>Servings</strong> is shown, change it to scale the ingredients. Use the reset arrow to return to your default.</p>":""}
       ${overview||RecipeUnits.recipeSwapTarget(recipe)?"<p>Use the units button when available to switch measurements. Converted amounts are approximate.</p>":""}
       ${overview||document.querySelector(".ingredient-step-toggle")?"<p>Select a linked ingredient to highlight the steps that use it. Select it again to clear the highlight.</p>":""}
-      <p>Choose <strong>Add to shopping list</strong> to add the current amounts to your regular list. Tap <strong>Added ✓</strong> to open it. <strong>Start coooking</strong> opens the prep checklist and step-by-step instructions.</p>
-      <p>${canToggleFavourite()?"Tap the heart to add or remove a favourite. ":""}<strong>Share</strong> sends ${device?"the recipe text":"a recipe link"} or lets you copy it.${overview&&!stLuciaMode?" Device-only recipes are shared as text.":""}</p>
+      ${overview||inRecipeCollection(recipe)?"<p>Choose <strong>Add to shopping list</strong> to add the current amounts to your regular list. Tap <strong>Added ✓</strong> to open it.</p>":""}
+      <p><strong>Start coooking</strong> opens the prep checklist and step-by-step instructions.</p>
+      <p>${canToggleFavourite()&&(overview||inRecipeCollection(recipe))?"Tap the heart to add or remove a favourite. ":""}<strong>Share</strong> sends ${device?"the recipe text":"a recipe link"} or lets you copy it.${overview&&!stLuciaMode?" Device-only recipes are shared as text.":""}</p>
       ${overview&&neonCookbook()?`${RecipeService.canRateRecipe(recipe)?"<p>You can rate shared recipes with the stars.</p>":""}<p><strong>Edit</strong> is available on ${canManageCookbook()?"all shared recipes.":"shared recipes you created."}</p>`:""}
-      ${overview&&canManageContributors()?"<p>On a shared recipe, choose <strong>Approve recipe</strong> or <strong>Mark experimental</strong> to change its collection. The <strong>St Lucian</strong> control sets guest access separately.</p>":""}
+      ${overview&&canManageContributors()?"<p>On a shared recipe, choose <strong>Approve recipe</strong> or <strong>Mark experimental</strong> to change its collection. The <strong>St Lucia</strong> control sets guest access separately. Ghost recipes stay hidden from guests.</p>":""}
       ${canAct&&!stLuciaMode&&RecipeService.canRateRecipe(recipe)?"<p>Choose a star to rate this recipe from 1 to 5. Select another star to change your rating.</p>":""}
-      ${editable?"<p>Choose <strong>Edit</strong> to change this recipe. The bin beside the editor heading lets you delete it after confirmation.</p>":""}
+      ${editable?"<p>Choose <strong>Edit</strong> to change this recipe.</p>":""}
+      ${editable&&canDeleteRecipe(recipe)?"<p>The bin beside the editor heading lets you delete this recipe after confirmation.</p>":""}
       ${device&&canRetryRecipeUpload(recipe.id)&&canAct?"<p>Use the upload button to check or retry sharing this device’s copy with the cookbook.</p>":""}
       ${review?`<p>${recipe.experimental?"<strong>Approve recipe</strong> moves this recipe to Recipes.":"<strong>Mark experimental</strong> moves this recipe to Experimental."}</p>`:""}
-      ${canManageContributors()&&recipe?.contentVersion&&!device?"<p>Choose <strong>St Lucian</strong> to add this recipe to the guest cookbook. Choose <strong>Not St Lucian</strong> to remove it.</p>":""}`);
+      ${canManageContributors()&&recipe?.contentVersion&&!recipe.ghosted&&!device?"<p>Choose <strong>Add to St Lucia</strong> to share this recipe with guests or <strong>Remove from St Lucia</strong> to stop sharing it.</p>":""}`);
   }
   function draftHelp(recipe,draft) {
     if(!draft.error&&!draft.uploadFailed) return helpCard("Saving your recipe","<p>Wait for the save to finish. You can start coooking or add ingredients to your list once the recipe is saved.</p>");
@@ -2344,7 +2382,7 @@ const App = (() => {
           <li>Drag an ingredient handle or use its arrow keys to reorder ingredients. Expand a step and choose <strong>Move step up</strong> or <strong>Move step down</strong> to change the order.</li>
           <li>Upload a photo, choose <strong>Paste image</strong> or enter an image address and choose <strong>Add URL</strong>. Choose <strong>Save Recipe</strong> when finished.</li>
           ${topic==="manual"?"<li>New recipes start in <strong>Experimental</strong>. After saving, choose <strong>Add another recipe</strong> to start a fresh entry.</li>":""}
-          ${topic==="editor"&&!draft?"<li>To remove the recipe, use the bin beside the heading and confirm deletion.</li>":""}
+          ${topic==="editor"&&!draft&&canDeleteRecipe(recipe)?"<li>To remove the recipe, use the bin beside the heading and confirm deletion.</li>":""}
         </ul>`)
         +helpCard("Recipe timing",`<p>Set minutes and seconds for timed steps. Choose <strong>Recalculate</strong> beside <strong>Recipe time</strong> to estimate the total from timers. Allow for untimed work and rests.</p>
           <p>For overnight marinating or similar waits, tick <strong>Requires advanced prep</strong>. Select <strong>Advanced prep wait</strong> under <strong>Step timing</strong> and give the lead time in the <strong>Advanced prep note</strong>.</p>
@@ -2352,7 +2390,7 @@ const App = (() => {
           ${overview?'<a class="button button-ghost" href="#/add/manual">Enter a recipe manually</a>':topic==="manual"?"<p>Choose <strong>Use recipe prompt</strong> to switch to import.</p>":""}`);
       case "access":
         if(sessionExpired()||managedExpired) return helpCard("Recipe access","<p>Your session expired. Sign in again to check your access.</p>");
-        if(signedInReader()) return helpCard("Recipe access","<p>You can add recipes and edit recipes you created. If the editor is unavailable, check your connection and reload the cookbook.</p>");
+        if(signedInReader()) return helpCard("Recipe access","<p>You can add recipes and edit recipes you created. Deleting or rating shared recipes requires contributor access. If the editor is unavailable, check your connection and reload the cookbook.</p>");
         return helpCard("Recipe access",signedIn?"<p>Only the creator or an admin can change a shared recipe. Check your account and connection.</p>":"<p>Sign in with Google to add recipes and edit your own.</p>");
     }
   }
@@ -2541,7 +2579,7 @@ const App = (() => {
     accountPreferencesFailed=false;
     void flushAccountPreferences();
   }
-  async function flushAccountPreferences() {
+  async function flushAccountPreferences(omitDefaults=[]) {
     const authorization=managedAuthorization;
     if(!authorization||!pendingAccountPreferences||sendingAccountPreferences||accountPreferencesFailed||
       connectingCookbook||sessionExpired()||(stLuciaMode&&stLuciaStatus!=="available")) return;
@@ -2567,11 +2605,12 @@ const App = (() => {
     updateConnectionControls();
     syncDraftWarning();
     const previousUnitSystem=RecipeUnits.defaultSystem();
-    let previousFavourites;
+    let previousFavourites, rejected=[];
+    const body={preferences:submission};
     try {
-      const body={preferences:submission};
       if(!stLuciaMode&&!accountPreferencesStored) {
         body.initialPreferences=preferenceSnapshot(Inventory.getSettings());
+        for(const key of omitDefaults) delete body.initialPreferences[key];
         for(const key of Object.keys(submission)) {
           if(key!=="cookingTextColors") delete body.initialPreferences[key];
         }
@@ -2599,10 +2638,24 @@ const App = (() => {
         toast(stLuciaMode?"Your favourites could not sync. Sign in again to continue.":"Your preferences could not sync. Sign in again to continue.");
         return;
       }
-      pendingAccountPreferences=mergePreferenceChanges(submission,pendingAccountPreferences);
-      accountPreferencesFailed=true;
-      accountPreferencesMessage=`Could not sync your ${stLuciaMode?"favourites":"preferences"}. ${error.message}`;
-      if(pendingAccountPreferences.favouriteRecipes) {
+      if(cookbookErrorStatus(error)===400&&error.reason==="invalidPreferences"&&Array.isArray(error.invalidFields)) {
+        rejected=error.invalidFields.filter(key=>Object.hasOwn(submission,key)||Object.hasOwn(body.initialPreferences||{},key));
+      }
+      if(rejected.length) {
+        // Retry only the valid fields. A newer edit to the rejected field still gets its own attempt.
+        if(rejected.includes("favouriteRecipes")) {
+          previousFavourites=favouriteRecipes();
+          acknowledgeFavouriteChanges(authorization,submission.favouriteRecipes);
+        }
+        for(const key of rejected) delete submission[key];
+        accountPreferencesMessage=rejected.includes("backgroundFile")?"The cookbook could not save this background.":"The cookbook rejected some preferences. Check your settings.";
+        toast(accountPreferencesMessage);
+      } else {
+        accountPreferencesFailed=true;
+        accountPreferencesMessage=`Could not sync your ${stLuciaMode?"favourites":"preferences"}. ${error.message}`;
+      }
+      if(Object.keys(submission).length) pendingAccountPreferences=mergePreferenceChanges(submission,pendingAccountPreferences);
+      if(accountPreferencesFailed&&pendingAccountPreferences?.favouriteRecipes) {
         const retry=favouriteChangesStored?"Favourites will retry after reload or reconnection.":"Keep this page open and retry from Settings.";
         accountPreferencesMessage+=" "+retry;
         if(!isActive("/settings")) toast("Could not sync your favourites. "+retry);
@@ -2613,7 +2666,7 @@ const App = (() => {
       updateConnectionControls();
       syncDraftWarning();
     }
-    if(pendingAccountPreferences&&!accountPreferencesFailed) void flushAccountPreferences();
+    if(pendingAccountPreferences&&!accountPreferencesFailed) void flushAccountPreferences([...omitDefaults,...rejected]);
     if(previousFavourites) {
       const nextFavourites=favouriteRecipes();
       const changed=Object.keys({...previousFavourites,...nextFavourites}).some(id=>
@@ -2894,7 +2947,7 @@ const App = (() => {
       const id=adding?button.dataset.addContributor:button.dataset.removeContributor;
       const entry=(history?roster.signInHistory:roster.contributors).find(person=>person.id===id);
       if(!entry||(!adding&&!confirm(`Remove contributor access for ${entry.email}?`))) return;
-      const success=adding?"Contributor added. Ask them to reload the cookbook to add recipes and edit their own.":"Contributor removed.";
+      const success=adding?"Contributor added. Ask them to reload the cookbook to rate recipes and delete their own.":"Contributor removed.";
       void run(adding?"Adding contributor…":"Removing contributor…",async()=>{
         await CookbookConnection.contributorRequest(adding?"addContributor":"removeContributor",authorization,{id});
         if(!isCurrent()) return;
@@ -3346,7 +3399,7 @@ const App = (() => {
     }
     const previous=pendingCooking();
     const saved=previous?.anchor===id?previous:null;
-    const r=recipes.find(x=>x.id===id)||(saved&&{id});
+    const r=recipeById(id)||(saved&&{id});
     const goHome=()=>{
       history.replaceState({recipeRouteIndex:routeIndex},"",appHash("#/"));
       route();
@@ -3361,7 +3414,9 @@ const App = (() => {
       }
     };
     const catalog=()=>recipes.filter(item=>!submittedRecipeDrafts.has(item.id)&&!recipeWritePending(item.id));
-    const selections=!saved&&history.state?.cookDishes?.map(({id,servings})=>({recipe:recipes.find(item=>item.id===id),servings}));
+    const selections=!saved&&history.state?.cookDishes?.map(({id:dishId,servings})=>({
+      recipe:dishId===id?r:recipes.find(item=>item.id===dishId),servings
+    }));
     if(selections&&selections.some(item=>!item.recipe)) {
       if(managedCatalogStatus==="loading") return renderMissingRecipe();
       toast("A selected recipe is no longer available. Choose dishes again.");
@@ -3377,7 +3432,7 @@ const App = (() => {
   }
   function renderCookRating(container) {
     const id=container.dataset.recipeId;
-    const recipe=recipes.find(item=>item.id===id);
+    const recipe=recipeById(id);
     let reason="";
     if(stLuciaMode) reason="Ratings are read-only in St Lucia.";
     else if(connectingCookbook||(!recipe&&managedCatalogStatus==="loading")) reason="Loading rating options…";
@@ -3403,8 +3458,12 @@ const App = (() => {
     return await RecipeService.save({...recipe,origin:cuisine},options);
   }
   function rememberSavedRecipe(saved) {
-    if (recipes.some(item=>item.id===saved.id)) recipes=recipes.map(item=>item.id===saved.id?saved:item);
+    const replace=item=>item.id===saved.id?saved:item;
+    const other=item=>item.id!==saved.id;
+    if(!inRecipeCollection(saved)) recipes=recipes.filter(other);
+    else if(recipes.some(item=>item.id===saved.id)) recipes=recipes.map(replace);
     else recipes=[saved,...recipes];
+    if(ghostRecipes.length) ghostRecipes=saved.ghosted===true?ghostRecipes.map(replace):ghostRecipes.filter(other);
   }
   function refreshDashboardIfVisible() {
     if(renderedHash!==(location.hash||"#/")||!recipeTab(renderedHash)) return;
@@ -3415,13 +3474,16 @@ const App = (() => {
       const focusedId=document.activeElement?.id;
       route();
       if(focusedId) document.getElementById(focusedId)?.focus({preventScroll:true});
+    } else if(locationHash()==="#/ghosted"&&canManageCookbook()) {
+      // Supersede any gallery request that started before the write finished.
+      route();
     } else if(document.getElementById("cooking-overlay")) refreshCookRating();
     else refreshDashboardIfVisible();
   }
   async function retryRecipeUpload(id) {
     if(signInBusy()||recipeWritePending(id)) return;
     const draft=submittedRecipeDrafts.get(id);
-    const recipe=draft?.recipe||recipes.find(item=>item.id===id);
+    const recipe=draft?.recipe||recipeById(id);
     if(!recipe||(draft?!draft.uploadFailed:!RecipeService.isDeviceOnlyRecipe(id))) return;
     if(!canRetryRecipeUpload(id,draft)) {
       if(!draft&&(managedAuthorization?.actor.role!=="reader"||sessionExpired())) connectCookbook();
@@ -3461,8 +3523,10 @@ const App = (() => {
     const onStartingPage=()=>form?.isConnected&&location.hash===startHash;
     const submitted={...recipe,id:saveId};
     delete submitted.experimental;
+    delete submitted.ghosted;
+    delete submitted.isOwner;
     if(neonCookbook()&&conflict?.contentVersion!==undefined) submitted.contentVersion=conflict.contentVersion;
-    const current=recipes.find(item=>item.id===saveId);
+    const current=recipeById(saveId);
     if(current&&!deviceUpload&&!canModifyRecipe(current)) throw new Error(editPermissionMessage());
     for(const field of ["rating","ratingCount","myRating"]) {
       if(current&&Object.hasOwn(current,field)) submitted[field]=current[field];
@@ -3628,11 +3692,8 @@ const App = (() => {
       managedCatalogStatus="available";
       try {
         const ownedGhosts=await CookbookConnection.loadMyGhostRecipes(authorization);
-        ownedGhostIds=new Set(ownedGhosts.map(ghost=>ghost.id));
-        for(const ghost of ownedGhosts) {
-          const cachedGhost=RecipeService.cacheDirectRecipe(ghost);
-          recipes=[...recipes.filter(item=>item.id!==cachedGhost.id),cachedGhost];
-        }
+        if(managedAuthorization!==authorization) return;
+        cacheGhostRecipes(ownedGhosts);
       } catch { /* Recipe access remains available if this optional account list is unavailable. */ }
       const preferencesError=await preferencesLoad;
       if(managedAuthorization?.token!==authorization.token) return;
@@ -3701,6 +3762,7 @@ const App = (() => {
   }
   function resetManagedCatalog() {
     catalogConnected=false;
+    ghostRecipes=[];
     RecipeService.disconnect();
     recipes=RecipeService.getCache();
   }

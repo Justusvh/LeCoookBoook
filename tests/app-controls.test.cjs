@@ -5,7 +5,8 @@ const {test}=require("node:test");
 const {runInNewContext}=require("node:vm");
 
 const source=readFileSync(join(__dirname,"..","frontend","app.js"),"utf8");
-const formsSource=readFileSync(join(__dirname,"..","frontend","forms.js"),"utf8");
+const dependencies=["cookbookSettings.js","forms.js"]
+  .map(file=>readFileSync(join(__dirname,"..","frontend",file),"utf8")).join("\n");
 const exposed=source.replace("return {init,toast};",`route=()=>{};
 return {
   renderRecipeRating,bindRecipeRating,setRatingControls,bindDevRefresh,applyCookingTextColors,bindPermanentIngredients,bindGlobal,updateConnectionControls,
@@ -80,7 +81,7 @@ function controls(options={}) {
   const location={hash:options.hash??"#/recipe/soup",replace:url=>navigations.push(url)};
   const initial=options.recipes??[recipe()];
   const browserEvents=new Map();
-  const api=runInNewContext(formsSource+"\n"+exposed+"\nApp;",{
+  const api=runInNewContext(dependencies+"\n"+exposed+"\nApp;",{
     document,location,URL,Error,AppInstall:options.appInstall,confirm:options.confirm,setTimeout:()=>0,window:{
       LECOOOKBOOOK_CONFIG:options.config??(options.neon?{neonBackendUrl:"https://cookbook-api.neon.example"}:{}),
       addEventListener(name,listener){browserEvents.set(name,listener);},
@@ -91,6 +92,7 @@ function controls(options={}) {
       canManageCookbook:()=>options.admin??false,
       canCreateRecipe:()=>options.connected??false,
       canRateRecipe:()=>!options.neon||options.connected===true,
+      getGhostRecipe:()=>undefined,
       canModifyRecipe:()=>false,
       getCache:()=>options.recipeCache??initial,
       async rate(id,rating) {writes.push({id,rating});return options.rate?await options.rate(id,rating):{...initial.find(item=>item.id===id),rating,ratingCount:1,myRating:rating};}

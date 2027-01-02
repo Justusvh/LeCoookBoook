@@ -7,15 +7,15 @@ const {runInNewContext} = require("node:vm");
 const source = readFileSync(join(__dirname,"..","frontend","planningSync.js"),"utf8");
 const nextTurn = () => new Promise(resolve=>setImmediate(resolve));
 
-function setup(request) {
+function setup(request,showRecovered) {
   const values = new Map();
   const localStorage = {
     get length() { return values.size; },key:index=>[...values.keys()][index],
     setItem:(key,value)=>values.set(key,value),getItem:key=>values.get(key),removeItem:key=>values.delete(key)
   };
-  const create = runInNewContext(source+"\ncreatePlanningSync;",{structuredClone,localStorage,CookbookConnection:{request}});
+  const create = runInNewContext(source+"\ncreatePlanningSync;",{crypto,structuredClone,localStorage,CookbookConnection:{request}});
   return {values,session:(sub="reader",collection="family",origin="https://api.example")=>
-    create({origin,actor:{sub},token:"session"},collection,()=>{})};
+    create({origin,actor:{sub},token:"session"},collection,()=>{},showRecovered)};
 }
 
 test("pending planning changes replay in order only for the same account, host and collection",async()=>{
@@ -97,4 +97,121 @@ test("deleting a plan forgets its unsynced checklist without dropping filter cha
   sync.forgetChecklist("plan-id");
   assert.equal(values.size,1);
   assert.deepEqual(Array.from(sync.pending(),entry=>entry.slot),["filters"]);
+});
+
+test("offline drafts from two tabs survive closing both and are resolved one at a time",async()=>{
+  let online=false, account={version:4,state:{name:"Original"}};
+  const writes=[], shown=[];
+  const {session,values}=setup(async(path,{method,body})=>{
+    assert.equal(path,"/api/planning?collection=family&slot=planner");
+    if(!method) return account;
+    if(!online) throw Error("offline");
+    writes.push(body.state.name);
+    assert.equal(body.version,account.version);
+    account={version:account.version+1,state:body.state};
+    return {version:account.version};
+  },slot=>shown.push(slot));
+  const a=session(), b=session();
+  await Promise.all([a.load("planner"),b.load("planner")]);
+  a.save("planner",{name:"Tab A"});
+  b.save("planner",{name:"Tab B"});
+  await nextTurn();
+  a.close();
+  b.close();
+  assert.equal(values.size,2);
+  online=true;
+  const resumed=session();
+  resumed.restore();
+  resumed.retry();
+  await nextTurn();
+  assert.deepEqual(writes,[]);
+  const [first]=resumed.pending();
+  assert.equal(resumed.conflict(first),true);
+  const keep=(await resumed.load("planner")).name;
+  await resumed.replace(first);
+  await nextTurn();
+  assert.deepEqual(writes,[keep]);
+  assert.equal(values.size,1);
+  assert.deepEqual(shown,["planner"]);
+  resumed.close();
+  const reloaded=session();
+  reloaded.restore();
+  const [second]=reloaded.pending();
+  assert.equal(reloaded.conflict(second),true);
+  const discard=(await reloaded.load("planner")).name;
+  assert.deepEqual([keep,discard].sort(),["Tab A","Tab B"]);
+  reloaded.discard(second);
+  assert.equal(values.size,0);
+  assert.equal((await reloaded.load("planner")).name,keep);
+});
+
+test("discarding one shopping list backup preserves the other and its edits until confirmation",async()=>{
+  const writes=[];
+  let online=false;
+  const {session,values}=setup(async(path,{method,body})=>{
+    if(!method) return {version:2,state:{items:[]}};
+    if(!online) throw Error("offline");
+    writes.push(body.state.items);
+    return {version:3};
+  });
+  const a=session(), b=session();
+  await Promise.all([a.load("shopping"),b.load("shopping")]);
+  a.save("shopping",{items:["milk"]});
+  b.save("shopping",{items:["bread"]});
+  await nextTurn();
+  a.close();
+  b.close();
+  online=true;
+  const sync=session();
+  sync.restore();
+  const [first]=sync.pending();
+  const discarded=first.state.items[0];
+  sync.discard(first);
+  const remaining=await sync.load("shopping");
+  assert.deepEqual([discarded,remaining.items[0]].sort(),["bread","milk"]);
+  remaining.items.push("eggs");
+  sync.save("shopping",remaining);
+  assert.equal(values.size,1);
+  assert.deepEqual(writes,[]);
+  await sync.replace(sync.pending()[0]);
+  await nextTurn();
+  assert.deepEqual(writes,[remaining.items]);
+  assert.equal(values.size,0);
+});
+
+test("two tabs continuing the same existing checklist backup fork independently",async()=>{
+  const {session,values}=setup(async()=>{ throw Error("offline"); });
+  const key='lecoookboook.planning.pending.v1.["https://api.example","reader","family"].plan-id';
+  values.set(key,JSON.stringify({version:2,state:{items:["milk"]},submitted:null}));
+  const a=session(), b=session();
+  a.restore();
+  b.restore();
+  await nextTurn();
+  assert.deepEqual(Array.from((await a.load("plan-id")).items),["milk"]);
+  a.save("plan-id",{items:["milk","eggs"]});
+  b.save("plan-id",{items:["milk","bread"]});
+  await nextTurn();
+  a.close();
+  b.close();
+  assert.equal(values.has(key),false);
+  assert.deepEqual([...values.values()].map(raw=>JSON.parse(raw).state.items[1]).sort(),["bread","eggs"]);
+  const resumed=session();
+  resumed.restore();
+  assert.equal(resumed.conflict(resumed.pending()[0]),true);
+  resumed.forgetChecklist("plan-id");
+  assert.equal(values.size,0);
+  assert.equal(resumed.pending().length,0);
+});
+
+test("a late save confirmation cannot remove an earlier client's newer backup",async()=>{
+  const ack=Promise.withResolvers();
+  const {session,values}=setup(()=>ack.promise);
+  const key='lecoookboook.planning.pending.v1.["https://api.example","reader","family"].shopping';
+  values.set(key,JSON.stringify({version:1,state:{items:["milk"]}}));
+  session().restore();
+  const newer=JSON.stringify({version:1,state:{items:["bread"]}});
+  values.set(key,newer);
+  ack.resolve({version:2});
+  await nextTurn();
+  assert.equal(values.get(key),newer);
 });

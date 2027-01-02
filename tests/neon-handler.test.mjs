@@ -71,6 +71,23 @@ function fixture({bootstrapFailure, ...overrides} = {}) {
       calls.push(["setStLuciaRecipe", actor.role, id, enabled]);
       return {enabled};
     },
+    async directGhostRecipe(id, actor) {
+      calls.push(["directGhostRecipe", id, actor?.role]);
+      if (id !== "soup") return null;
+      return {id, ghosted:true, canModify:Boolean(actor), ...(actor && {isOwner:true})};
+    },
+    async myGhostRecipes(actor) {
+      calls.push(["myGhostRecipes", actor.sub]);
+      return {recipes:[]};
+    },
+    async ghostRecipes(actor) {
+      calls.push(["ghostRecipes", actor.role]);
+      return {recipes:[]};
+    },
+    async setRecipeGhosted(actor, id, ghosted, contentVersion) {
+      calls.push(["setRecipeGhosted", actor.role, id, ghosted, contentVersion]);
+      return {id, ghosted, contentVersion:"4"};
+    },
     async overlay(actor) {
       calls.push(["overlay", actor.sub]);
       return {catalogRevision:"7", editableIds:[], drafts:[], ratings:{}};
@@ -122,6 +139,14 @@ function fixture({bootstrapFailure, ...overrides} = {}) {
       if (id !== "soup") throw Object.assign(new Error("Only the recipe author can edit it."), {status:403, reason:"notOwner"});
       return options.saveId === "confirmed_photo_upload" ? {recipe:{id:"soup", contentVersion:"3"}}
         : {requestDigest:"upload:fixture"};
+    },
+    async createRecipe(actor, recipe, options) {
+      calls.push(["create", actor.sub, recipe, options.saveId]);
+      return {recipe:{...recipe, contentVersion:"3", canModify:true}};
+    },
+    async confirmSave(actor, id, saveId) {
+      calls.push(["confirmSave", actor.sub, id, saveId]);
+      return {recipe:{id, contentVersion:"3", canModify:true}};
     },
     async updateRecipe(actor, id, recipe, options) {
       calls.push(["update", actor.sub, id, recipe, options]);
@@ -371,7 +396,70 @@ test("Neon usage keeps branch and monthly project metrics private to cookbook ad
   assert.deepEqual(calls.at(-1), ["databaseUsage", "admin"]);
 });
 
-test("only contributors can send media writes, and ownership is checked before uploading", async () => {
+test("readers can create, confirm and edit their recipes but cannot remove or rate shared recipes", async () => {
+  const {makeHandler, calls} = fixture();
+  const handler = makeHandler();
+  const {code, verifier} = await handoff(makeHandler);
+  const exchange = await handler(request("/auth/exchange", {method:"POST", body:{code, verifier}}));
+  const {token, actor} = await exchange.json();
+  assert.equal(actor.role, "reader");
+  const saveId = randomBytes(16).toString("hex");
+  const recipe = {id:"soup", title:"Soup", servings:4};
+  const created = await handler(request("/api/recipes", {method:"POST", token, body:{...recipe, saveId}}));
+  assert.equal(created.status, 201);
+  assert.deepEqual(calls.at(-1), ["create", actor.sub, recipe, saveId]);
+  const path = `/api/recipes/soup/save-status?saveId=${saveId}`;
+  assert.equal((await handler(request(path))).status, 401);
+  const status = await handler(request(path, {token}));
+  assert.equal(status.status, 200);
+  assert.deepEqual(await status.json(), {id:"soup", contentVersion:"3", canModify:true});
+  assert.deepEqual(calls.at(-1), ["confirmSave", actor.sub, "soup", saveId]);
+  const edit = () => request("/api/recipes/soup", {method:"PUT", token, body:{...recipe, title:"Red soup", contentVersion:"3"}});
+  assert.equal((await makeHandler({readOnly:true})(edit())).status, 503);
+  assert.equal((await handler(edit())).status, 200);
+  assert.deepEqual(calls.at(-1).slice(0, 3), ["update", actor.sub, "soup"]);
+  for (const [method, suffix] of [["DELETE", ""], ["PATCH", "/rating"]]) {
+    const response = await handler(request("/api/recipes/soup" + suffix, {method, token, body:{}}));
+    assert.equal(response.status, 403);
+    assert.equal((await response.json()).reason, "contributorRequired");
+  }
+});
+
+test("ghost links use the signed-in actor when present and only admins can list all ghosts or change visibility", async () => {
+  const {makeHandler, calls, contributors} = fixture();
+  const handler = makeHandler();
+  const {code, verifier} = await handoff(makeHandler);
+  const exchange = await handler(request("/auth/exchange", {method:"POST", body:{code, verifier}}));
+  const {token, actor} = await exchange.json();
+  const link = "/api/recipes/soup";
+  assert.deepEqual(await (await handler(request(link))).json(), {id:"soup", ghosted:true, canModify:false});
+  assert.deepEqual(calls.at(-1), ["directGhostRecipe", "soup", undefined]);
+  assert.equal((await (await handler(request(link, {token}))).json()).isOwner, true);
+  assert.deepEqual(calls.at(-1), ["directGhostRecipe", "soup", "reader"]);
+  for (const options of [{}, {token}]) {
+    const miss = await handler(request("/api/recipes/salad", options));
+    assert.equal(miss.status, 404);
+    assert.equal((await miss.json()).reason, "recipeNotFound");
+  }
+  assert.equal((await handler(request("/api/my-ghost-recipes"))).status, 401);
+  assert.equal((await handler(request("/api/my-ghost-recipes", {token}))).status, 200);
+  assert.deepEqual(calls.at(-1), ["myGhostRecipes", actor.sub]);
+
+  const all = "/api/admin/ghost-recipes";
+  const toggle = () => request(all + "/soup", {token, method:"PUT", body:{ghosted:false, contentVersion:"3"}});
+  assert.equal((await handler(toggle())).status, 403);
+  contributors.add(actor.sub);
+  assert.equal((await handler(request(all, {token}))).status, 403);
+  assert.equal((await handler(toggle())).status, 403);
+  const adminSubjects = [actor.sub];
+  assert.equal((await makeHandler({adminSubjects, readOnly:true})(toggle())).status, 503);
+  const admin = makeHandler({adminSubjects});
+  assert.equal((await admin(request(all, {token}))).status, 200);
+  assert.equal((await admin(toggle())).status, 200);
+  assert.deepEqual(calls.slice(-2), [["ghostRecipes", "admin"], ["setRecipeGhosted", "admin", "soup", false, "3"]]);
+});
+
+test("photo edits check recipe ownership before uploading for readers and contributors", async () => {
   const steps = [];
   const {makeHandler, contributors, calls} = fixture({
     media:{async savePhotos(recipe, {recipeId}) {
@@ -386,22 +474,22 @@ test("only contributors can send media writes, and ownership is checked before u
   const body = {id:"soup", title:"Soup", saveId:randomBytes(16).toString("hex"), contentVersion:"2",
     image_paths:["data:image/webp;base64,ZW1wdHk="]};
   const update = () => request("/api/recipes/soup", {method:"PUT", body, token});
-  const reader = await makeHandler()(update());
-  assert.equal(reader.status, 403);
-  assert.deepEqual(steps, []);
-  contributors.add(actor.sub);
   const preview = await makeHandler({readOnly:true})(update());
   assert.equal(preview.status, 503);
   assert.deepEqual(steps, []);
-  const otherRecipe = await makeHandler()(request("/api/recipes/salad", {method:"PUT", body:{...body, id:"salad"}, token}));
-  assert.equal(otherRecipe.status, 403);
-  assert.deepEqual(steps, []);
-  const ok = await makeHandler()(update());
-  assert.equal(ok.status, 200);
-  assert.deepEqual((await ok.json()).image_paths, ["https://photos.example/soup.webp"]);
-  assert.deepEqual(steps, ["soup"]);
-  assert.deepEqual(calls.at(-1).slice(0, 3), ["update", actor.sub, "soup"]);
-  assert.deepEqual(calls.at(-1).at(-1), {contentVersion:"2", saveId:body.saveId, requestDigest:"upload:fixture"});
+  for (const role of ["reader", "writer"]) {
+    if (role === "writer") contributors.add(actor.sub);
+    const otherRecipe = await makeHandler()(request("/api/recipes/salad", {method:"PUT", body:{...body, id:"salad"}, token}));
+    assert.equal(otherRecipe.status, 403);
+    assert.deepEqual(steps, []);
+    const ok = await makeHandler()(update());
+    assert.equal(ok.status, 200);
+    assert.deepEqual((await ok.json()).image_paths, ["https://photos.example/soup.webp"]);
+    assert.deepEqual(steps, ["soup"]);
+    assert.deepEqual(calls.at(-1).slice(0, 3), ["update", actor.sub, "soup"]);
+    assert.deepEqual(calls.at(-1).at(-1), {contentVersion:"2", saveId:body.saveId, requestDigest:"upload:fixture"});
+    steps.length = 0;
+  }
 
   const replay = await makeHandler({media:null})(request("/api/recipes/soup", {method:"PUT", token,
     body:{...body, saveId:"confirmed_photo_upload"}}));
@@ -410,7 +498,7 @@ test("only contributors can send media writes, and ownership is checked before u
   const textOnly = await makeHandler()(request("/api/recipes/soup", {method:"PUT", token,
     body:{id:"soup", title:"Updated soup", contentVersion:"3"}}));
   assert.equal(textOnly.status, 200);
-  assert.deepEqual(steps, ["soup"]);
+  assert.deepEqual(steps, []);
   assert.equal(Object.hasOwn(await textOnly.json(), "image_paths"), false);
 });
 

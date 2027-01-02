@@ -16,7 +16,7 @@ function storage() {
   return {getItem:key=>entries.get(key)??null,setItem:(key,value)=>entries.set(key,String(value)),removeItem:key=>entries.delete(key)};
 }
 
-function page({path="", hash="#/recipe/a%20b", neonBackendUrl="", legacyGuestFavouritesScope="", sessionStorage=storage(), localStorage=storage(), render, settingsPage=false, Notification, now=Date.now, navigationType="navigate",
+function page({path="", hash="#/recipe/a%20b", neonBackendUrl="", legacyGuestFavouritesScope="", sessionStorage=storage(), localStorage=storage(), render, settingsPage=false, recipePage=false, Notification, now=Date.now, navigationType="navigate",
   recordVisitor=async()=>response({recorded:true}), fetchImpl=async()=>{throw new Error("Unexpected request");}, navigator={onLine:true}}={}) {
   const navigations = [];
   const location = new URL(frontend+path+hash);
@@ -25,16 +25,26 @@ function page({path="", hash="#/recipe/a%20b", neonBackendUrl="", legacyGuestFav
   const scripts = ["inventory.js","cookbookSettings.js","cookbookConnection.js","recipeSchedule.js","recipeService.js"].map(source);
   const browser = {document:Object.assign(new EventTarget(),{baseURI:location.href,querySelector:()=>null}),EmojiPicker:{close(){}},CookMode:{close(){}}};
   if(render) {
-    scripts.push(source("recipeUnits.js"),source("forms.js"),source("planningSync.js"),source("shoppingList.js"),source("cookSession.js"),source("app.js").replace("  async function route() {",`  function route() {
-    ${settingsPage ? "renderSettings();" : ""}
-    render({recipes,canAdd:canAddRecipe(),signInLabel:connectionButtonLabel()});
-  }
-  async function browserRoute() {`).replace("return {init,toast};","return {init,toast,connectManaged,queueAccountPreferences,favouriteRecipes,saveFavourite};"));
+    const appSource=source("app.js").replace("return {init,toast};",recipePage ? `
+      renderDetail=id=>render({id,recipes,recipe:recipeById(id),draft:submittedRecipeDrafts.has(id)});
+      renderDashboard=()=>render({recipes});
+      renderStLuciaStatus=()=>{};
+      return {init,route,toggleRecipeStatus,saveAndOpen,submit:recipe=>submittedRecipeDrafts.set(recipe.id,{recipe})};
+    ` : `
+      route=()=>{
+        ${settingsPage ? "renderSettings();" : ""}
+        render({recipes,canAdd:canAddRecipe(),signInLabel:connectionButtonLabel()});
+      };
+      return {init,toast,connectManaged,queueAccountPreferences,favouriteRecipes,saveFavourite};
+    `);
+    scripts.push(source("recipeUnits.js"),source("forms.js"),source("planningSync.js"),source("shoppingList.js"),source("cookSession.js"),appSource);
+    if(recipePage) browser.confirm=()=>true;
+    window.scrollTo=()=>{};
     browser.render = render;
     browser.setTimeout = ()=>0;
     browser.matchMedia = ()=>({matches:false});
     Object.assign(browser.document,{
-      getElementById:id=>id==="toast-region"?{appendChild(){}}:null,
+      getElementById:id=>id==="toast-region"?{appendChild(){}}:id==="recipe-detail-title"?{focus(){}}:null,
       querySelectorAll:()=>[],
       createElement:()=>({}),
       documentElement:{dataset:{},style:{setProperty(){},removeProperty(){}}}
@@ -562,12 +572,15 @@ test("Neon reuses a saved recipe at its exact public version without sharing acc
   await connection.loadPublicCatalog();
   published={...neonSoup,version:"2",rating:5};
   revision="2";
-  connection.rememberNeonRecipe({...published,canModify:true,author:"author@example.org",myRating:5});
+  connection.rememberNeonRecipe({...published,canModify:true,author:"author@example.org",myRating:5,
+    createdAt:"2026-12-01T10:00:00Z",isOwner:true});
   const publicRecipe=(await connection.loadPublicCatalog()).recipes[0];
   assert.equal(publicRecipe.rating,5);
   assert.equal(publicRecipe.canModify,false);
   assert.equal(publicRecipe.author,undefined);
   assert.equal(publicRecipe.myRating,undefined);
+  assert.equal(publicRecipe.createdAt,undefined);
+  assert.equal(publicRecipe.isOwner,undefined);
 
   published={...neonSoup,version:"4",rating:4};
   revision="4";
@@ -575,6 +588,16 @@ test("Neon reuses a saved recipe at its exact public version without sharing acc
   assert.equal((await connection.loadPublicCatalog()).recipes[0].rating,4);
   assert.deepEqual(requests,["/api/catalog/manifest","/api/catalog/batch","/api/catalog/manifest",
     "/api/catalog/manifest","/api/catalog/batch"]);
+});
+
+test("the public catalog and St Lucia reject ghost recipes and private account fields",async()=>{
+  for(const field of [{ghosted:true},{isOwner:false},{createdAt:"2026-12-01T10:00:00Z"}]) {
+    const recipes=[{...neonSoup,...field}];
+    const {connection}=page({neonBackendUrl,fetchImpl:async()=>response({...showManifest("1",recipes),recipes})});
+    await assert.rejects(connection.loadPublicCatalog(),/invalid format/);
+    await assert.rejects(connection.loadStLucia(),/invalid format/);
+    assert.equal(connection.cachedPublicCatalog(),null);
+  }
 });
 
 test("Neon rejects a batch with the wrong version even when the recipe ID matches",async()=>{
@@ -655,6 +678,176 @@ test("a stale Neon refresh leaves a rating that finished during the refresh visi
   assert.deepEqual(requests,["/api/catalog/manifest","/api/catalog/manifest","/api/overlay","/api/recipes/soup/rating"]);
 });
 
+test("a cold ghost link waits for the public catalog and leaves it intact",async()=>{
+  const manifest=Promise.withResolvers();
+  const views=[], requests=[];
+  const {app,connection,location}=page({neonBackendUrl,hash:"#/recipe/hidden",recipePage:true,
+    render:view=>views.push(plain(view)),fetchImpl:async url=>{
+      const {pathname}=new URL(url);
+      requests.push(pathname);
+      if(pathname==="/api/catalog/manifest") return manifest.promise;
+      if(pathname==="/api/recipes/hidden") return response({...neonSalad,id:"hidden",ghosted:true});
+      throw new Error("Unexpected request "+pathname);
+    }});
+  const startup=app.init();
+  await nextTurn();
+  assert.deepEqual(requests,["/api/catalog/manifest"]);
+  manifest.resolve(response({...showManifest("1",[neonSoup]),recipes:[neonSoup]}));
+  await startup;
+  await nextTurn();
+  assert.equal(views.at(-1).id,"hidden");
+  assert.equal(views.at(-1).recipe.ghosted,true);
+  assert.deepEqual(views.at(-1).recipes.map(recipe=>recipe.id),["soup"]);
+  assert.deepEqual(plain(connection.cachedPublicCatalog().recipes),[neonSoup]);
+  location.hash="#/recipe/soup";
+  await app.route();
+  assert.equal(views.at(-1).id,"soup");
+  app.submit({id:"pending",title:"Still saving"});
+  location.hash="#/recipe/pending";
+  await app.route();
+  assert.equal(views.at(-1).draft,true);
+  assert.deepEqual(requests,["/api/catalog/manifest","/api/recipes/hidden"]);
+});
+
+test("a missing St Lucia link never falls back to the main cookbook’s ghost endpoint",async()=>{
+  const requests=[],views=[];
+  const {app}=page({neonBackendUrl,hash:"#/guest/st-lucia/recipe/hidden",recipePage:true,
+    render:view=>views.push(plain(view)),fetchImpl:async url=>{
+      requests.push(new URL(url).pathname);
+      return response({recipes:[neonSoup]});
+    }});
+  await app.init();
+  assert.deepEqual(requests,["/api/guest/st-lucia"]);
+  assert.equal(views.at(-1).id,"hidden");
+  assert.equal(views.at(-1).recipe,undefined);
+  assert.deepEqual(views.at(-1).recipes.map(recipe=>recipe.id),["soup"]);
+});
+
+test("a reader’s own ghosts stay selectable and editable when the account reopens",async()=>{
+  const localStorage=storage(),requests=[];
+  const actor={role:"reader",email:"owner@example.org",sub:"owner"};
+  localStorage.setItem("lecoookboook.neon-session.v1",JSON.stringify({
+    token,origin:neonBackendUrl,expiresAt:Date.now()+60000,actor
+  }));
+  const owned={...neonSalad,ghosted:true,isOwner:true,canModify:true};
+  for(let load=0;load<2;load++) {
+    const views=[];
+    const {app,recipes,connection}=page({neonBackendUrl,localStorage,hash:"#/recipe/salad",recipePage:true,
+      render:view=>views.push(plain(view)),fetchImpl:async url=>{
+        const {pathname}=new URL(url);
+        requests.push(pathname);
+        if(pathname==="/api/catalog/manifest") return response({...showManifest("1",[neonSoup]),recipes:[neonSoup]});
+        if(pathname==="/api/my-ghost-recipes") return response({recipes:[owned]});
+        if(pathname==="/api/session") return response({actor,preferences:{preferences:null},
+          overlay:{catalogRevision:"1",editableIds:["soup","salad"],ratings:{}}});
+        throw new Error("Unexpected request "+pathname);
+      }});
+    await app.init();
+    const view=views.at(-1);
+    assert.equal(view.recipe.isOwner,true);
+    assert.deepEqual(view.recipes.map(recipe=>recipe.id).sort(),["salad","soup"]);
+    for(const recipe of view.recipes) {
+      assert.equal(recipes.canModifyRecipe(recipe),true);
+      assert.equal(recipes.canDeleteRecipe(recipe),false);
+      assert.equal(recipes.canRateRecipe(recipe),false);
+    }
+    assert.deepEqual(plain(connection.cachedPublicCatalog().recipes),[neonSoup]);
+  }
+  assert.equal(requests.includes("/api/recipes/salad"),false);
+});
+
+test("ghosting and unghosting preserve the latest visibility and version on same-title imports",async()=>{
+  const localStorage=storage(),writes=[],views=[];
+  const actor={role:"admin",email:"admin@example.org",sub:"admin"};
+  localStorage.setItem("lecoookboook.neon-session.v1",JSON.stringify({
+    token,origin:neonBackendUrl,expiresAt:Date.now()+60000,actor
+  }));
+  let current={...neonSoup,canModify:true};
+  const open=()=>page({neonBackendUrl,localStorage,hash:"#/recipe/soup",recipePage:true,
+    render:view=>views.push(plain(view)),fetchImpl:async(url,options)=>{
+      const {pathname}=new URL(url);
+      if(pathname==="/api/catalog/manifest") {
+        const published=current.ghosted?[]:[{...neonSoup,contentVersion:current.contentVersion}];
+        return response({...showManifest(current.contentVersion,published),recipes:published});
+      }
+      if(pathname==="/api/session") return response({actor,preferences:{preferences:null},
+        overlay:{catalogRevision:current.contentVersion,editableIds:["soup"],ratings:{}}});
+      if(pathname==="/api/my-ghost-recipes") return response({recipes:[]});
+      if(pathname==="/api/recipes/soup"&&options.method==="GET"&&current.ghosted) return response({...current,isOwner:false});
+      if(options.method!=="PUT") throw new Error("Unexpected request "+pathname);
+      const body=JSON.parse(options.body);
+      writes.push([pathname,body]);
+      if(pathname==="/api/admin/ghost-recipes/soup") current.ghosted=body.ghosted;
+      current={...current,contentVersion:String(Number(current.contentVersion)+1)};
+      return response(current.ghosted?{...current,isOwner:false}:current);
+    }});
+  const {app,recipes,connection}=open();
+  await app.init();
+  for(const hidden of [true,false]) {
+    await app.toggleRecipeStatus("soup","ghosted");
+    assert.equal(views.at(-1).recipe.ghosted,hidden);
+    assert.equal(views.at(-1).recipes.length,hidden?0:1);
+    const saved=await app.saveAndOpen({id:"new-id",title:neonSoup.title,servings:4},"Imported",null,{recipeEntryMode:"import"});
+    assert.equal(saved.id,"soup");
+    assert.equal(saved.ghosted,hidden);
+    assert.equal(Object.hasOwn(writes.at(-1)[1],"ghosted"),false);
+    assert.equal(Object.hasOwn(writes.at(-1)[1],"isOwner"),false);
+    assert.equal(recipes.getCache().length,hidden?0:1);
+    if(hidden) assert.deepEqual(plain(connection.cachedPublicCatalog().recipes),[]);
+
+    const reopened=open();
+    await reopened.app.init();
+    await nextTurn();
+    assert.equal(views.at(-1).recipe.ghosted===true,hidden);
+    assert.equal(views.at(-1).recipe.contentVersion,current.contentVersion);
+    assert.equal(views.at(-1).recipes.length,hidden?0:1);
+    assert.equal(reopened.recipes.getCache().length,hidden?0:1);
+  }
+  assert.deepEqual(writes.map(([path,body])=>[path,body.contentVersion]),[
+    ["/api/admin/ghost-recipes/soup","1"],["/api/recipes/soup","2"],
+    ["/api/admin/ghost-recipes/soup","3"],["/api/recipes/soup","4"]
+  ]);
+});
+
+test("late ghost responses, misses and errors cannot replace a newer route or populate its cache",async()=>{
+  for(const outcome of ["found","missing","offline"]) {
+    const lookup=Promise.withResolvers();
+    const views=[], requests=[];
+    const {app,location,recipes}=page({neonBackendUrl,hash:"#/recipe/old",recipePage:true,
+      render:view=>views.push(plain(view)),fetchImpl:url=>{
+        requests.push(new URL(url).pathname);
+        return lookup.promise;
+      }});
+    const old=app.route();
+    assert.deepEqual(requests,["/api/recipes/old"]);
+    location.hash="#/";
+    await app.route();
+    if(outcome==="offline") lookup.reject(new Error("Offline"));
+    else lookup.resolve(outcome==="found" ? response({...neonSalad,id:"old",ghosted:true}) : new Response(null,{status:404}));
+    await old;
+    assert.deepEqual(views,[{recipes:[]}]);
+    assert.equal(recipes.getCache().length,0);
+  }
+});
+
+test("a submitted draft takes priority over an earlier lookup for the same URL",async()=>{
+  const lookup=Promise.withResolvers();
+  const views=[], requests=[];
+  const {app,recipes}=page({neonBackendUrl,hash:"#/recipe/soup",recipePage:true,
+    render:view=>views.push(plain(view)),fetchImpl:url=>{
+      requests.push(new URL(url).pathname);
+      return lookup.promise;
+    }});
+  const old=app.route();
+  app.submit(neonSoup);
+  await app.route();
+  lookup.resolve(response({...neonSoup,ghosted:true}));
+  await old;
+  assert.deepEqual(requests,["/api/recipes/soup"]);
+  assert.deepEqual(views,[{id:"soup",recipes:[],draft:true}]);
+  assert.equal(recipes.getCache().length,0);
+});
+
 test("an open Neon page keeps its snapshot until reload",async()=>{
   const requests=[], views=[];
   const localStorage=storage();
@@ -699,6 +892,7 @@ test("Neon restores a session separately and applies account permissions without
     if(pathname==="/api/catalog/manifest") return response(showManifest("3",[neonSoup,neonSalad]));
     if(pathname==="/api/catalog/batch") return response({revision:"3",recipes:[neonSoup,neonSalad]});
     if(pathname==="/api/overlay") return overlay.promise;
+    if(pathname==="/api/my-ghost-recipes") return response({recipes:[]});
     throw new Error(`Unexpected request ${pathname}`);
   }});
   const signInButton = {};
@@ -741,6 +935,7 @@ test("Neon session bootstrap validates a warm public catalog in the same request
     if(pathname==="/api/visitors") return response({recorded:true});
     requests.push(pathname+search);
     assert.equal(options.headers.Authorization,`Bearer ${token}`);
+    if(pathname==="/api/my-ghost-recipes") return response({recipes:[]});
     if(pathname==="/api/session") return response({actor,preferences:{preferences:{defaultServings:6}},
       overlay:{catalogRevision:"3",editableIds:["soup"],drafts:[],ratings:{soup:5}}});
     throw new Error(`Unexpected request ${pathname}`);
@@ -767,13 +962,15 @@ function neonFavouriteSession({localStorage,origin=neonBackendUrl,actor=favourit
       if(pathname==="/api/visitors") return response({recorded:true});
       if(pathname==="/api/catalog/manifest") return response({...showManifest("1",published),recipes:published});
       assert.equal(options.headers.Authorization,`Bearer ${sessionToken}`);
+      if(pathname==="/api/my-ghost-recipes") return response({recipes:[]});
       requests.push([pathname+search,options.method,options.body&&JSON.parse(options.body)]);
       if(pathname==="/api/session") return response({actor:verifiedActor,preferences:{preferences},
         overlay:{catalogRevision:"1",editableIds:[],drafts:[],ratings:{}}});
       assert.equal(pathname,"/api/preferences");
       assert.equal(options.method,"PUT");
       const {preferences:patch,initialPreferences}=JSON.parse(options.body);
-      await write(patch);
+      const failure=await write(patch,initialPreferences);
+      if(failure instanceof Response) return failure;
       const previous=preferences??initialPreferences??{};
       const favouriteRecipes={...previous.favouriteRecipes,...patch.favouriteRecipes};
       preferences={...previous,...patch,favouriteRecipes:Object.fromEntries(
@@ -894,7 +1091,7 @@ test("a failed favourite save replays the latest patch once for the same account
 test("the first account save carries browser defaults and batches subsequent preference edits",async()=>{
   const localStorage=storage();
   const settingsKey="lecoookboook.settings.v1";
-  const settings={theme:"light",permanentIngredients:["Salt"],recipeServingCounts:{soup:6}};
+  const settings={theme:"light",backgroundFile:"StLucia.png",permanentIngredients:["Salt"],recipeServingCounts:{soup:6}};
   localStorage.setItem(settingsKey,JSON.stringify(settings));
   const firstWrite=Promise.withResolvers();
   const {app,inventory,requests}=neonFavouriteSession({localStorage,preferences:null,
@@ -908,6 +1105,7 @@ test("the first account save carries browser defaults and batches subsequent pre
   assert.equal(requests.length,2);
   const firstBody=requests[1][2];
   assert.deepEqual(firstBody.preferences,{theme:"dark"});
+  assert.equal(firstBody.initialPreferences.backgroundFile,"StLucia.png");
   assert.deepEqual(firstBody.initialPreferences.permanentIngredients,["Salt"]);
   assert.equal(Object.hasOwn(firstBody.initialPreferences,"recipeServingCounts"),false);
   assert.equal(Object.hasOwn(firstBody.initialPreferences,"favouriteRecipes"),false);
@@ -918,9 +1116,49 @@ test("the first account save carries browser defaults and batches subsequent pre
     defaultServings:3,favouriteRecipes:{soup:true,salad:true}
   }}]);
   assert.equal(inventory.getSettings().theme,"dark");
+  assert.equal(inventory.getSettings().backgroundFile,"StLucia.png");
   assert.equal(inventory.getSettings().recipeServingCounts.soup,6);
   assert.deepEqual(JSON.parse(localStorage.getItem(settingsKey)),settings);
   assert.deepEqual(plain(app.favouriteRecipes()),{soup:true,salad:true});
+});
+
+test("a rejected background never blocks valid changes in the same patch or a newer selection",async()=>{
+  const navigator={onLine:true};
+  const rejection=Promise.withResolvers();
+  const {app,window,requests,inventory}=neonFavouriteSession({localStorage:storage(),navigator,
+    preferences:{backgroundFile:"default.png"},write:patch=>patch.backgroundFile==="unknown.png"?rejection.promise:undefined});
+  await app.init();
+  navigator.onLine=false;
+  app.queueAccountPreferences({backgroundFile:"unknown.png",defaultServings:2});
+  app.saveFavourite("soup",true);
+  navigator.onLine=true;
+  window.dispatchEvent(new Event("online"));
+  app.queueAccountPreferences({backgroundFile:"StLucia.png"});
+  rejection.resolve(Response.json({reason:"invalidPreferences",invalidFields:["backgroundFile"]},{status:400}));
+  await nextTurn();
+  assert.deepEqual(requests.slice(1).map(([,,body])=>body.preferences),[
+    {backgroundFile:"unknown.png",defaultServings:2,favouriteRecipes:{soup:true}},
+    {backgroundFile:"StLucia.png",defaultServings:2,favouriteRecipes:{soup:true}}
+  ]);
+  assert.equal(inventory.getSettings().backgroundFile,"StLucia.png");
+  assert.deepEqual(plain(app.favouriteRecipes()),{soup:true});
+});
+
+test("a rejected browser default is left out when retrying the first favourite save",async()=>{
+  const localStorage=storage();
+  localStorage.setItem("lecoookboook.settings.v1",JSON.stringify({backgroundFile:"StLucia.png",theme:"dark"}));
+  const {app,requests,inventory}=neonFavouriteSession({localStorage,preferences:null,
+    write:(_patch,initial)=>initial?.backgroundFile==="StLucia.png"
+      ?Response.json({reason:"invalidPreferences",invalidFields:["backgroundFile"]},{status:400}):undefined});
+  await app.init();
+  app.saveFavourite("soup",true);
+  await nextTurn();
+  assert.equal(requests.length,3);
+  assert.equal(requests[1][2].initialPreferences.backgroundFile,"StLucia.png");
+  assert.equal(Object.hasOwn(requests[2][2].initialPreferences,"backgroundFile"),false);
+  assert.deepEqual(requests[2][2].preferences,{favouriteRecipes:{soup:true}});
+  assert.equal(inventory.getSettings().theme,"dark");
+  assert.deepEqual(plain(app.favouriteRecipes()),{soup:true});
 });
 
 test("offline hearts wait and send one batch per reconnect until acknowledged",async()=>{

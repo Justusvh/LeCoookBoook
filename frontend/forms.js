@@ -669,7 +669,8 @@ function recipeId(value="") {
         <div class="field"><span>Ingredients</span><button type="button" class="button button-ghost step-ingredients" data-ids="${escapeHtml(ids.join(","))}" data-prepared-ids="${escapeHtml(JSON.stringify(prepared.map(item=>item.id)))}" title="Choose ingredients" aria-haspopup="dialog">${escapeDisplayText(selected)}</button></div>
         <label class="field"><span>Prepares (optional)</span><input class="input step-prepares" value="${escapeHtml(s.produces?.name||"")}" placeholder="e.g. Lemon sauce"></label>
         <label class="field"><span>Step timing</span><select class="input step-timing-kind">
-          <option value="">Hands-on or monitored</option>
+          <option value="">Automatic from instructions</option>
+          <option value="hands-on"${s.timing==="hands-on"?" selected":""}>Hands-on or monitored</option>
           <option value="hands-off"${s.timing==="hands-off"?" selected":""}>Hands-off timer</option>
           <option value="advance-wait"${advanceWait?" selected":""}>Advanced prep wait</option>
         </select></label>

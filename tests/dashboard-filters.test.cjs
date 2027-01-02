@@ -8,7 +8,9 @@ const dependencies = ["inventory.js","cookbookSettings.js","recipeUnits.js","rec
   .map(file => readFileSync(join(__dirname,"..","frontend",file),"utf8")).join("\n");
 const appSource = readFileSync(join(__dirname,"..","frontend","app.js"),"utf8");
 const instrumented = appSource.replace("return {init,toast};",
-  `return {refreshViewAfterConnection,markRendered:()=>{renderedHash=location.hash;},shell,renderDashboard,renderDetail,renderCook,renderHelp,renderPlanning,helpTopicContent,card,dietaryLabels,ingredientRows,detailSteps,advancePrepNotice,updateFilterSelection,getFilter:()=>filter,setRecipes:value=>{recipes=value;},setCatalogStatus:status=>{managedCatalogStatus=status;},setSession:session=>{managedAuthorization=session;catalogConnected=Boolean(session);},
+  `Forms.renderEditor=()=>"";
+  Forms.bindEditor=()=>()=>false;
+  return {renderEditor,refreshViewAfterConnection,markRendered:()=>{renderedHash=location.hash;},shell,renderDashboard,renderDetail,renderCook,renderHelp,renderPlanning,helpTopicContent,card,dietaryLabels,ingredientRows,detailSteps,advancePrepNotice,updateFilterSelection,getFilter:()=>filter,setRecipes:value=>{recipes=value;},setCatalogStatus:status=>{managedCatalogStatus=status;},setSession:session=>{managedAuthorization=session;catalogConnected=Boolean(session);},
     setGuestMode:()=>{stLuciaMode=true;},setDraft:(recipe,error)=>submittedRecipeDrafts.set(recipe.id,{recipe,error})};`);
 const plain = value => JSON.parse(JSON.stringify(value));
 const cardIds = html => [...html.matchAll(/<article\b[^>]*\bdata-id="([^"]*)"/g)].map(match=>match[1]);
@@ -26,9 +28,9 @@ function samples() {
   ];
 }
 function dashboard(recipes = samples(), config, {
-  mobile = false,deviceOnlyIds = [],storage = new Map(),navigator = {},href = "https://cook.example/LeCoookBoook/#/"
+  mobile = false,deviceOnlyIds = [],ghosts = [],storage = new Map(),navigator = {},href = "https://cook.example/LeCoookBoook/#/"
 } = {}) {
-  const nodes = new Map();
+  const nodes = new Map(), selections={};
   const messages = [];
   const selectors=new Map();
   const deviceOnly=new Set(deviceOnlyIds);
@@ -83,18 +85,24 @@ function dashboard(recipes = samples(), config, {
     RecipePhotos:{cover:recipe=>recipe.image_paths?.[0]||"",thumbnail:recipe=>recipe.coverThumbnail||""},
     RecipeService:{
       canModifyRecipe:recipe=>!config?.neonBackendUrl||(canCreateRecipe()&&recipe.canModify===true),
+      canDeleteRecipe:recipe=>!config?.neonBackendUrl||deviceOnly.has(recipe.id)||["writer","admin"].includes(session?.actor.role),
+      getGhostRecipe:id=>ghosts.find(recipe=>recipe.id===id),
       canRateRecipe:()=>["writer","admin"].includes(session?.actor.role),canCreateRecipe,canManageCookbook:()=>session?.actor.role==="admin",
       isDeviceOnlyRecipe:id=>deviceOnly.has(id),
       canUploadDeviceOnlyRecipe:id=>deviceOnly.has(id)&&canCreateRecipe()
     },
-    CookbookConnection:{loadRecipeCookCount:async()=>({peopleCooked:0})},
-    CookMode:{open(recipe,exit,help,showRating){showRating(document.getElementById("cook-rating"));}},
-    WeekPlanner:{mount(){}},
-    ShoppingList:{hasRecipe:()=>false,render:()=>"<main>Shopping list</main>",bind(){}}
+    CookbookConnection:{loadRecipeCookCount:async()=>({peopleCooked:0}),loadStLuciaAdmin:async()=>({recipeIds:[]})},
+    CookMode:{open(recipe,exit,help,showRating,{catalog}){
+      selections.anchor=recipe.id;
+      selections.cooking=catalog();
+      showRating(document.getElementById("cook-rating"));
+    }},
+    WeekPlanner:{mount(_root,options){selections.planner=options.recipes;}},
+    ShoppingList:{hasRecipe:()=>false,render:items=>{selections.shopping=items;return "<main>Shopping list</main>";},bind(){}}
   });
   api.setRecipes(recipes);
   return {
-    api,recipes,instructions,location,history,messages,selectors,document,element:id=>document.getElementById(id),
+    api,recipes,instructions,location,history,messages,selectors,selections,document,element:id=>document.getElementById(id),
     pendingTimers:()=>timers.length,
     tick(ms) {
       const end=now+ms;
@@ -204,6 +212,44 @@ test("Help opens over the rendered recipe with recipe-specific guidance",()=>{
   assert.doesNotMatch(help,/Finding recipes|Using the shopping list|Import a recipe/);
 });
 
+test("a direct ghost link can start cooking without adding the recipe to meal selection",async()=>{
+  const visible=recipe("soup");
+  const ghost=recipe("secret",{ghosted:true,canModify:false,contentVersion:"1"});
+  const page=dashboard([visible],{neonBackendUrl:"https://cookbook-api.neon.example"},{ghosts:[ghost]});
+  const detail=page.detail(ghost.id);
+  assert.match(detail,/Start coooking/);
+  assert.doesNotMatch(detail,/id="add-shopping-list"|data-favourite-recipe/);
+  assert.doesNotMatch(page.openHelp(),/Add to shopping list|Tap the heart/);
+  assert.deepEqual(page.ids(),["soup"]);
+  await page.api.renderPlanning(true);
+  await page.api.renderPlanning(false);
+  page.api.renderCook(ghost.id);
+  assert.equal(page.selections.anchor,"secret");
+  for(const key of ["planner","shopping","cooking"]) {
+    assert.deepEqual(Array.from(page.selections[key],item=>item.id),["soup"]);
+  }
+});
+
+test("reader owners can edit shared recipes but only contributors can delete or rate them",()=>{
+  const own=recipe("own",{canModify:true,contentVersion:"2"});
+  const other=recipe("other",{canModify:false,contentVersion:"1"});
+  const page=dashboard([own,other],{neonBackendUrl:"https://cookbook-api.neon.example"});
+  page.signIn("reader");
+  const details=page.detail(own.id);
+  assert.doesNotMatch(details,/id="edit-detail"[^>]*\bhidden\b|class="recipe-rating-star"/);
+  assert.doesNotMatch(page.openHelp(),/bin beside|delete this recipe/);
+  assert.match(page.detail(other.id),/id="edit-detail"[^>]*\bhidden\b/);
+  page.api.renderEditor(own);
+  assert.doesNotMatch(page.element("app").innerHTML,/id="delete-recipe"/);
+  assert.doesNotMatch(page.openHelp(),/bin beside/);
+  page.signIn("writer");
+  const header={querySelector:()=>({})};
+  page.element("recipe-form").closest=()=>({querySelector:()=>header});
+  page.api.renderEditor(own);
+  assert.match(page.element("app").innerHTML,/id="delete-recipe"/);
+  assert.match(page.openHelp(),/bin beside/);
+});
+
 test("the last cooking page shares recipe rating controls and permissions",()=>{
   const page=dashboard([recipe("soup",{myRating:4})],{neonBackendUrl:"https://cookbook-api.neon.example"});
   const finish=()=>{
@@ -307,21 +353,21 @@ test("recipe and draft guidance checks the current recipe's permissions each tim
   page.signIn("reader");
   assert.doesNotMatch(page.detail(own.id),/serving count in Edit/);
   assert.match(page.openHelp(),/<strong>Edit<\/strong>/);
-  assert.doesNotMatch(page.openHelp(),/Choose a star|Approve recipe|St Lucian/);
+  assert.doesNotMatch(page.openHelp(),/Choose a star|Approve recipe|St Lucia/);
   page.signIn("writer");
   page.detail(other.id);
   assert.match(page.openHelp(),/Choose a star/);
-  assert.doesNotMatch(page.openHelp(),/<strong>Edit<\/strong>|Approve recipe|St Lucian/);
+  assert.doesNotMatch(page.openHelp(),/<strong>Edit<\/strong>|Approve recipe|St Lucia/);
   page.detail(own.id);
   assert.match(page.openHelp(),/<strong>Edit<\/strong>/);
-  assert.doesNotMatch(page.openHelp(),/Approve recipe|St Lucian/);
+  assert.doesNotMatch(page.openHelp(),/Approve recipe|St Lucia/);
   page.signIn("admin");
   page.detail(own.id);
   assert.match(page.openHelp(),/Approve recipe/);
-  assert.match(page.openHelp(),/St Lucian/);
+  assert.match(page.openHelp(),/St Lucia/);
   assert.doesNotMatch(page.openHelp(),/Mark experimental/);
   page.signIn("admin",0);
-  assert.doesNotMatch(page.openHelp(),/Choose a star|<strong>Edit<\/strong>|Approve recipe|St Lucian/);
+  assert.doesNotMatch(page.openHelp(),/Choose a star|<strong>Edit<\/strong>|Approve recipe|St Lucia/);
 
   page.signIn("writer");
   page.api.setDraft(own,"Save failed");

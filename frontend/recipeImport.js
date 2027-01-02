@@ -23,7 +23,7 @@ const RecipeImport = (() => {
       {id: "heat", stage: "prep", action: "Preheat to 200°C conventional or 180°C fan. Slide in a tray of sweet potatoes.", ingredient_ids: ["potatoes"], duration_seconds: 0},
       {id: "bake", stage: "cook", action: "Bake the sweet potatoes for 45 minutes.", ingredient_ids: ["potatoes"], duration_seconds: 2700, timing: "hands-off"},
       {id: "check", action: "Check for tenderness and remove from the oven.", ingredient_ids: ["potatoes"], duration_seconds: 0},
-      {id: "grind", section: "Topping", action: "Grind the sesame seeds with salt for 30 seconds.", ingredient_ids: ["seeds","salt"], duration_seconds: 30, produces: {id: "topping", name: "Sesame salt"}, after: ["heat"], meanwhile: {step_id: "bake", minimum_seconds: 240}},
+      {id: "grind", section: "Topping", action: "Grind the sesame seeds with salt for 30 seconds.", ingredient_ids: ["seeds","salt"], duration_seconds: 30, timing: "hands-on", produces: {id: "topping", name: "Sesame salt"}, after: ["heat"], meanwhile: {step_id: "bake", minimum_seconds: 240}},
       {id: "serve", stage: "finish", action: "Split the sweet potatoes and sprinkle with sesame salt.", ingredient_ids: ["potatoes"], prepared_ids: ["topping"], duration_seconds: 0, after: ["check","grind"]}
     ]
   };
@@ -72,8 +72,8 @@ steps
 
 Scheduling
 - after lists required earlier step IDs. Omit for previous step, [] for independent. Join branches with both IDs. Components require their producer.
-- Omit timing for active work. Use "hands-off" only for a safe, confirmed positive countdown. Separate setup, wait and immediate untimed return/check. Frying, heating oil, stirring and bringing to boil need attention.
-- During each hands-off wait consider one independent hands-on task nearby. Write a safe sequential order, side task after return. On side task only, link meanwhile.step_id to wait and set explicit after independent of wait and return. minimum_seconds (time left to start) must fit inside wait and cover setup, full relaxed task (double chopping time), cleanup and at least 2 minutes to switch back. Skip unsafe or tight overlaps. Never extend cooking.
+- Set timing "hands-on" for monitored timers, "hands-off" for safe unattended waits. Separate setup, wait and immediate untimed return/check. Frying, heating oil, stirring and bringing to boil need attention.
+- For each hands-off wait consider one independent hands-on task. List it after the check. On side task only, link meanwhile.step_id to wait and set explicit after independent of wait and return. minimum_seconds (time left to start) must fit inside wait and cover setup, full relaxed task (double chopping time), cleanup and at least 2 minutes to switch back. Skip unsafe or tight overlaps. Never extend cooking.
 
 Check source fidelity, IDs, timings and every tsp/tbsp before replying.
 

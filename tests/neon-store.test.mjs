@@ -4,6 +4,7 @@ import {readFile} from "node:fs/promises";
 import test from "node:test";
 import {PGlite} from "@electric-sql/pglite";
 import {createNeonStore} from "../neon/store.mjs";
+import CookbookSettings from "../frontend/cookbookSettings.js";
 
 test("private import checks drafts and identity records before database writes", async () => {
   const store = createNeonStore({});
@@ -417,7 +418,7 @@ test("new recipes are experimental and only an admin can change their experiment
   }
 });
 
-test("signed-in readers can create recipes and cooking counts track distinct accounts", async () => {
+test("readers retain edit access to their own recipes and can record distinct cooks", async () => {
   const db = new PGlite();
   const query = async (statement, values) => {
     const result = await db.query(statement, values);
@@ -429,13 +430,126 @@ test("signed-in readers can create recipes and cooking counts track distinct acc
   const admin = {sub:"admin", email:"admin@example.com", role:"admin", authoritative:true};
   try {
     await db.exec(await readFile(new URL("../neon/schema.sql", import.meta.url), "utf8"));
-    const {recipe} = await store.createRecipe(reader, {id:"reader-soup", title:"Reader soup", servings:4});
+    const saveId = "reader_create_soup_001";
+    const {recipe} = await store.createRecipe(reader, {id:"reader-soup", title:"Reader soup", servings:4}, {saveId});
     assert.equal(recipe.experimental, true);
+    assert.deepEqual(await store.confirmSave(reader, recipe.id, saveId), {recipe});
+    assert.deepEqual(await store.confirmSave(secondReader, recipe.id, saveId), {recipe:null});
+    assert.deepEqual(await store.confirmSave(reader, "other-recipe", saveId), {recipe:null});
+    assert.equal(recipe.canModify, true);
+    assert.deepEqual((await store.bootstrap(reader)).overlay.editableIds, [recipe.id]);
+    assert.deepEqual((await store.bootstrap(secondReader)).overlay.editableIds, []);
+    const edit = {id:recipe.id, title:"Reader soup with herbs"};
+    const options = {contentVersion:recipe.contentVersion, saveId:"reader_update_soup_001"};
+    const otherOwner = {status:403, reason:"recipeOwnedByAnotherAuthor"};
+    await assert.rejects(() => store.assertRecipeWritable(secondReader, recipe.id, {...options, requestInput:edit}), otherOwner);
+    await assert.rejects(() => store.updateRecipe(secondReader, recipe.id, edit, options), otherOwner);
+    await assert.rejects(() => store.updateRecipe(reader, recipe.id, {...edit, experimental:false}, options),
+      {status:403, reason:"recipeApprovalAdminRequired"});
+    await assert.rejects(() => store.updateRecipe(reader, recipe.id, {...edit, human:true}, options),
+      {status:403, reason:"humanMarkerOwnerRequired"});
+    const {recipe:edited} = await store.updateRecipe(reader, recipe.id, edit, options);
+    assert.equal(edited.title, edit.title);
+    assert.equal(edited.canModify, true);
+    assert.deepEqual(await store.confirmSave(reader, recipe.id, options.saveId), {recipe:edited});
+    assert.deepEqual((await store.overlay(reader)).editableIds, [recipe.id]);
+    assert.deepEqual((await store.overlay(secondReader)).editableIds, []);
+    const contributor = {status:403, reason:"contributorRequired"};
+    await assert.rejects(() => store.removeRecipe(reader, recipe.id, {contentVersion:edited.contentVersion}), contributor);
+    await assert.rejects(() => store.rateRecipe(reader, recipe.id, 4), contributor);
     assert.deepEqual(await store.recordRecipeCook(reader, recipe.id), {peopleCooked:1});
     assert.deepEqual(await store.recordRecipeCook(reader, recipe.id), {peopleCooked:1});
     assert.deepEqual(await store.recordRecipeCook(secondReader, recipe.id), {peopleCooked:2});
     assert.deepEqual(await store.recipeCookCount(admin, recipe.id), {peopleCooked:2});
     await assert.rejects(() => store.recipeCookCount(reader, recipe.id), {status:403, reason:"cookbookAdminRequired"});
+  } finally {
+    await db.close();
+  }
+});
+
+test("ghost visibility changes only on admin toggles and signed-in ghost views keep account details", async () => {
+  const db = new PGlite();
+  const query = (statement, values) => db.query(statement, values);
+  const store = createNeonStore({query, connect:async () => ({query, release(){}})});
+  const writer = {sub:"writer", email:"writer@example.com", role:"writer", authoritative:true};
+  const other = {sub:"other", email:"other@example.com", role:"writer", authoritative:true};
+  const admin = {sub:"admin", email:"admin@example.com", role:"admin", authoritative:true};
+  const id = "soup";
+  const soup = {id, title:"Soup", servings:4};
+  try {
+    await db.exec(await readFile(new URL("../neon/schema.sql", import.meta.url), "utf8"));
+    await store.importCatalog({recipes:[], contributors:[writer, other]});
+    const {recipe:created} = await store.createRecipe(writer, {...soup, ghosted:true});
+    assert.notEqual(created.ghosted, true);
+    await store.setStLuciaRecipe(admin, id, true);
+    await store.rateRecipe(writer, id, 5);
+    await store.rateRecipe(other, id, 3);
+    await store.rateRecipe(admin, id, 4);
+    const before = await store.manifest();
+    await assert.rejects(() => store.setRecipeGhosted(writer, id, true, created.contentVersion),
+      {status:403, reason:"cookbookAdminRequired"});
+    await assert.rejects(() => store.setRecipeGhosted(admin, id, "true", created.contentVersion),
+      {status:400, reason:"invalidRecipe"});
+    const hidden = await store.setRecipeGhosted(admin, id, true, created.contentVersion);
+    assert.equal(hidden.ghosted, true);
+    assert.equal(hidden.isOwner, false);
+    assert.equal(hidden.canModify, true);
+    assert.equal(hidden.author, writer.email);
+    assert.ok(Number.isFinite(Date.parse(hidden.createdAt)));
+    assert.equal(hidden.myRating, 4);
+    assert.deepEqual(await store.manifest(null, {includeRecipes:true}), {revision:hidden.version, entries:[], recipes:[]});
+    assert.deepEqual(await store.changes(before.revision), {revision:hidden.version, recipes:[], ratings:[], removed:[id]});
+    assert.deepEqual(await store.stLuciaCatalog(), {recipes:[]});
+    await assert.rejects(() => store.batch({revision:hidden.version, ids:[id]}), {status:409, reason:"catalogChanged"});
+    await assert.rejects(() => store.setRecipeGhosted(admin, id, false, created.contentVersion),
+      {status:409, reason:"recipeConflict"});
+
+    const publicLink = await store.directGhostRecipe(id);
+    assert.equal(publicLink.canModify, false);
+    assert.equal(publicLink.rating, 4);
+    for (const field of ["author", "createdAt", "creator_sub", "author_email", "isOwner", "myRating"]) {
+      assert.equal(Object.hasOwn(publicLink, field), false);
+    }
+    const owner = {...publicLink, canModify:true, isOwner:true, myRating:5};
+    assert.deepEqual(await store.directGhostRecipe(id, writer), owner);
+    assert.deepEqual(await store.myGhostRecipes(writer), {recipes:[owner]});
+    assert.deepEqual(await store.directGhostRecipe(id, other), {...publicLink, isOwner:false, myRating:3});
+    assert.deepEqual(await store.myGhostRecipes(other), {recipes:[]});
+    assert.deepEqual(await store.directGhostRecipe(id, admin), hidden);
+    assert.deepEqual(await store.ghostRecipes(admin), {recipes:[hidden]});
+    assert.deepEqual(await store.myGhostRecipes(admin), {recipes:[]});
+    await assert.rejects(() => store.ghostRecipes(writer), {status:403, reason:"cookbookAdminRequired"});
+
+    const {recipe:rated} = await store.rateRecipe(writer, id, 4);
+    assert.equal(rated.isOwner, true);
+    assert.equal(rated.myRating, 4);
+    const options = {contentVersion:hidden.contentVersion, saveId:"hidden_soup_overwrite_001"};
+    const {recipe:edited} = await store.updateRecipe(writer, id, {...soup, servings:2, ghosted:false}, options);
+    assert.equal(edited.ghosted, true);
+    assert.equal(edited.isOwner, true);
+    assert.deepEqual(await store.confirmSave(writer, id, options.saveId), {recipe:edited});
+    const {recipe:overwritten} = await store.updateRecipe(admin, id, {...soup, ghosted:false}, {contentVersion:edited.contentVersion});
+    assert.equal(overwritten.ghosted, true);
+    assert.equal(overwritten.isOwner, false);
+    const visible = await store.setRecipeGhosted(admin, id, false, overwritten.contentVersion);
+    assert.equal(visible.ghosted, false);
+    assert.equal(Object.hasOwn(visible, "isOwner"), false);
+    const restored = await store.manifest(null, {includeRecipes:true});
+    assert.deepEqual(restored.entries, [{id, version:visible.version}]);
+    assert.deepEqual(await store.changes(overwritten.version),
+      {revision:visible.version, recipes:restored.recipes, ratings:[], removed:[]});
+    assert.deepEqual(await store.stLuciaCatalog(), {recipes:restored.recipes});
+    assert.equal(await store.directGhostRecipe(id), null);
+    const {recipe:updated} = await store.updateRecipe(admin, id, {...soup, servings:3, ghosted:true},
+      {contentVersion:visible.contentVersion});
+    assert.equal(updated.ghosted, false);
+    assert.deepEqual((await store.manifest()).entries, [{id, version:updated.version}]);
+
+    const {recipe:own} = await store.createRecipe(admin, {id:"pie", title:"Pie", servings:2, ghosted:true});
+    assert.notEqual(own.ghosted, true);
+    const ownGhost = await store.setRecipeGhosted(admin, own.id, true, own.contentVersion);
+    assert.equal(ownGhost.isOwner, true);
+    assert.deepEqual(await store.myGhostRecipes(admin), {recipes:[ownGhost]});
   } finally {
     await db.close();
   }
@@ -453,7 +567,7 @@ test("Neon saves, edits and publishes a recipe's Meanwhile schedule and advance 
       {id:"marinate", action:"Marinate the topping for 24 hours.", timing:"advance-wait", duration_seconds:0},
       {id:"boil", action:"Boil the pasta for 10 minutes.", timing:"hands-off", duration_seconds:600},
       {id:"drain", action:"Check and drain the pasta.", duration_seconds:0},
-      {id:"fry", action:"Fry the topping for 2 minutes.", duration_seconds:120, after:["marinate"],
+      {id:"fry", action:"Fry the topping for 2 minutes.", timing:"hands-on", duration_seconds:120, after:["marinate"],
         meanwhile:{step_id:"boil", minimum_seconds:240}, produces:{id:"topping", name:"Fried topping"}},
       {id:"plate", action:"Serve with the fried topping.", duration_seconds:0, after:["drain"], prepared_ids:["topping"]}
     ]
@@ -496,6 +610,32 @@ test("Neon saves, edits and publishes a recipe's Meanwhile schedule and advance 
   }
 });
 
+test("all built-in backgrounds sync alongside favourites and unknown files are rejected", async () => {
+  const db = new PGlite();
+  const query = (statement, values) => db.query(statement, values);
+  const store = createNeonStore({query, connect:async () => ({query, release(){}})});
+  const reader = {sub:"reader", email:"reader@example.com", role:"reader"};
+  try {
+    await db.exec(await readFile(new URL("../neon/schema.sql", import.meta.url), "utf8"));
+    const favouriteRecipes = {soup:true};
+    for (const {file} of CookbookSettings.backgrounds) {
+      const first = {...reader, sub:"new-"+file};
+      await store.savePreferences(first, {initial:{backgroundFile:file}, patch:{defaultServings:3}});
+      await store.savePreferences(first, {patch:{favouriteRecipes}});
+      assert.deepEqual(await store.getPreferences(first), {preferences:{backgroundFile:file, defaultServings:3, favouriteRecipes}});
+      await store.savePreferences(reader, {patch:{backgroundFile:file}});
+      await store.savePreferences(reader, {patch:{favouriteRecipes}});
+      assert.deepEqual(await store.getPreferences(reader), {preferences:{backgroundFile:file, favouriteRecipes}});
+    }
+    await assert.rejects(() => store.savePreferences(reader, {patch:{backgroundFile:"unknown.png"}}),
+      {status:400, reason:"invalidPreferences", invalidFields:["backgroundFile"]});
+    await assert.rejects(() => store.savePreferences(reader, {initial:{backgroundFile:"unknown.png"}, patch:{defaultServings:-1}}),
+      {status:400, reason:"invalidPreferences", invalidFields:["defaultServings","backgroundFile"]});
+  } finally {
+    await db.close();
+  }
+});
+
 test("private Drive import preserves preferences, visitor IDs, and verified edit permissions", async () => {
   const db = new PGlite();
   const query = async (statement, values) => {
@@ -532,6 +672,21 @@ test("private Drive import preserves preferences, visitor IDs, and verified edit
     assert.deepEqual((await store.overlay({...writer, authoritative:false})).editableIds, []);
     assert.deepEqual((await store.overlay(other)).editableIds, ["linked"]);
     assert.deepEqual((await store.overlay(other)).ratings, {linked:4});
+    const legacy = (await store.manifest()).entries.find(({id}) => id === "legacy");
+    const hidden = await store.setRecipeGhosted(admin, legacy.id, true, legacy.version);
+    const verified = {...writer, role:"reader"};
+    const unverified = {...verified, authoritative:false};
+    assert.deepEqual((await store.overlay(verified)).editableIds, [legacy.id]);
+    assert.deepEqual((await store.overlay(unverified)).editableIds, []);
+    const owner = await store.directGhostRecipe(legacy.id, verified);
+    assert.equal(owner.isOwner, true);
+    assert.equal(owner.canModify, true);
+    assert.deepEqual(await store.myGhostRecipes(verified), {recipes:[owner]});
+    const unverifiedView = await store.directGhostRecipe(legacy.id, unverified);
+    assert.equal(unverifiedView.isOwner, false);
+    assert.equal(unverifiedView.canModify, false);
+    assert.deepEqual(await store.myGhostRecipes(unverified), {recipes:[]});
+    await store.setRecipeGhosted(admin, legacy.id, false, hidden.contentVersion);
     const manifest = await store.manifest();
     const contentVersion = manifest.entries.find(({id}) => id === "legacy").version;
     await assert.rejects(() => store.updateRecipe({...writer, authoritative:false}, "legacy", recipe("legacy"), {contentVersion}),

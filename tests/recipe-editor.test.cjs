@@ -1011,6 +1011,23 @@ test("ordinary edits preserve unreviewed recipe times and can explicitly classif
   assert.equal(saved[1].steps[1].timing,"advance-wait");
 });
 
+test("the editor saves an explicit monitored timer and can restore automatic timing",async()=>{
+  const original=recipe({schema_version:5,steps:[{id:"simmer",action:"Simmer for 8 minutes.",duration_seconds:480}]});
+  const {api,form,steps,saved}=editor(original);
+  assert.match(api.renderEditor(original),/<option value="">Automatic from instructions<\/option>/);
+  const timing=steps[0].fields[".step-timing-kind"];
+  timing.value="hands-on";
+  await form.fire("change",{target:timing});
+  await form.fire("submit");
+  assert.equal(saved[0].steps[0].timing,"hands-on");
+  assert.match(api.renderEditor(saved[0]),/<option value="hands-on" selected>Hands-on or monitored<\/option>/);
+
+  timing.value="";
+  await form.fire("change",{target:timing});
+  await form.fire("submit");
+  assert.equal(Object.hasOwn(saved[1].steps[0],"timing"),false);
+});
+
 test("the editor links a hands-on Meanwhile step to a timer and keeps exact times and links through reordering",async()=>{
   const {fields,form,steps,saved,moveStep}=editor(recipe({cook_time:13,schema_version:3,steps:[
     {action:"Boil the pasta.",duration:10},

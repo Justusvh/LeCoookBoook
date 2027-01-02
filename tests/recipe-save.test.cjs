@@ -5,7 +5,8 @@ const {test} = require("node:test");
 const {runInNewContext} = require("node:vm");
 
 const source=readFileSync(join(__dirname,"..","frontend","app.js"),"utf8");
-const formsSource=readFileSync(join(__dirname,"..","frontend","forms.js"),"utf8");
+const dependencies=["cookbookSettings.js","forms.js"]
+  .map(file=>readFileSync(join(__dirname,"..","frontend",file),"utf8")).join("\n");
 const draft={id:"spinach",title:"Creamed Spinach",origin:"Unspecified",ingredients:[],steps:[]};
 const neonConfig={neonBackendUrl:"https://cookbook-api.neon.example"};
 
@@ -25,7 +26,7 @@ function saveWorkflow({shared=false,records=[],save=async recipe=>recipe,approve
     recovery:id=>submittedRecipeDrafts.get(id)
   };`);
   assert.notEqual(exposed,source);
-  const api=runInNewContext(`${formsSource}\n${exposed}\nApp;`,{
+  const api=runInNewContext(`${dependencies}\n${exposed}\nApp;`,{
     Error,console,location,history,confirm:()=>{confirmations++;return approve;},
     document:{
       getElementById:id=>id==="toast-region" ? {appendChild:node=>messages.push(node.textContent)} : {},
@@ -47,6 +48,8 @@ function saveWorkflow({shared=false,records=[],save=async recipe=>recipe,approve
         return saved;
       },
       canCreateRecipe:()=>true,
+      canManageCookbook:()=>false,
+      getGhostRecipe:()=>undefined,
       canModifyRecipe:()=>true
     }
   });
@@ -73,7 +76,7 @@ function deleteWorkflow(recipe,remove) {
     configure(recipe) { catalogConnected=true; recipes=[recipe]; },
     recipes:()=>recipes
   };`);
-  const api=runInNewContext(`${formsSource}\n${exposed}\nApp;`,{
+  const api=runInNewContext(`${dependencies}\n${exposed}\nApp;`,{
     location,confirm:message=>{confirmations.push(message);return true;},
     document:{
       getElementById:id=>id==="delete-recipe"?button:{appendChild:node=>messages.push(node.textContent)},
@@ -88,6 +91,7 @@ function deleteWorkflow(recipe,remove) {
     RecipeService:{
       canCreateRecipe:()=>true,
       canModifyRecipe:()=>true,
+      canDeleteRecipe:()=>true,
       isDeviceOnlyRecipe:()=>false,
       remove(id,{contentVersion}) {
         requests.push({id,contentVersion});

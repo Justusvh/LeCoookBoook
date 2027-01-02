@@ -13,6 +13,14 @@ const CookbookSettings = (() => {
     Vegan: "#047857"
   });
   const meatTypes = Object.freeze(Object.keys(meatTypeColors));
+  const backgrounds = Object.freeze([
+    ["default", "Default"],
+    ["christmas", "Christmas"],
+    ["easter", "Easter"],
+    ["StLucia", "St Lucia"]
+  ].map(([name,label]) => Object.freeze({
+    file:`${name}.png`, label, src:`assets/backgrounds/${name}.webp`, preview:`assets/backgrounds/${name}-preview.webp`
+  })));
 
   const clone = value => JSON.parse(JSON.stringify(value));
   const object = value => value !== null && typeof value === "object" && !Array.isArray(value);
@@ -42,7 +50,7 @@ const CookbookSettings = (() => {
     const version = Number.isSafeInteger(recipe.schema_version) && recipe.schema_version > 3 ? recipe.schema_version : 3;
     return {...clone(recipe),schema_version:version,category:categoryName(recipe.category)};
   }
-  return {categories,categoryName,categorySearchText,categoryFilter,normalizeRecipe,meatTypes,meatTypeColors};
+  return {backgrounds,categories,categoryName,categorySearchText,categoryFilter,normalizeRecipe,meatTypes,meatTypeColors};
 })();
 
 if (typeof module !== "undefined" && module.exports) module.exports = CookbookSettings;

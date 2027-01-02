@@ -25,7 +25,7 @@ const RecipeSchedule = (() => {
       }
 
       const timing = step.timing === undefined ? "hands-on" : step.timing;
-      if (step.timing !== undefined && timing !== "hands-off" && timing !== "advance-wait") {
+      if (timing !== "hands-on" && timing !== "hands-off" && timing !== "advance-wait") {
         throw invalid("has an invalid timing type.");
       }
       if (timing === "hands-off" && step.duration_seconds === 0) {

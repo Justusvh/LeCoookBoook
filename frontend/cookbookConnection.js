@@ -185,8 +185,8 @@ const CookbookConnection = (() => {
 
   function neonRecipeMap(recipes, entries) {
     if (!Array.isArray(recipes) || recipes.some(recipe => typeof recipe?.id !== "string" ||
-      recipe.pending || recipe.canModify !== false ||
-      ["author","creatorSub","ratings","myRating","pendingRevision","saveReceipts"].some(field => Object.hasOwn(recipe,field)))) {
+      recipe.pending || recipe.ghosted === true || recipe.canModify !== false ||
+      ["author","createdAt","creatorSub","isOwner","ratings","myRating","pendingRevision","saveReceipts"].some(field => Object.hasOwn(recipe,field)))) {
       throw invalidPublicCatalog();
     }
     const versions = new Map(entries.map(({id,version}) => [id,version]));
@@ -276,7 +276,7 @@ const CookbookConnection = (() => {
   }
 
   function rememberNeonRecipe(result) {
-    const {author,creatorSub,myRating,ratings,saveReceipts,...receipt} = result;
+    const {author,createdAt,creatorSub,isOwner,myRating,ratings,saveReceipts,...receipt} = result;
     const recipe = {...receipt,canModify:false};
     const version = recipe.version === undefined ? recipe.contentVersion : recipe.version;
     if (!validCatalogVersion(version) || recipe.pending) return;
@@ -504,7 +504,8 @@ const CookbookConnection = (() => {
 
   function responseError(status, detail) {
     const error = new Error(detail.message || `The cookbook server returned ${status}. Try again.`);
-    return Object.assign(error, {status, reason:detail.reason, savedRecipe:detail.savedRecipe, recipeSaved:Boolean(detail.savedRecipe)});
+    return Object.assign(error, {status, reason:detail.reason, invalidFields:detail.invalidFields,
+      savedRecipe:detail.savedRecipe, recipeSaved:Boolean(detail.savedRecipe)});
   }
 
   async function request(path, {token, method="GET", body, timeout=90000, saveId, keepalive=false, contentType="application/json"}={}) {

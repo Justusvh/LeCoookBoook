@@ -595,6 +595,7 @@ test("the schema 5 prompt describes sections, ingredient tags, Celsius and natur
   assert.match(prompt,/fan only, round to nearest 10°C then add 20°C/);
   assert.match(prompt,/first turn, stir or check \(lower range bound\)/);
   assert.match(prompt,/one independent hands-on task.*double chopping time.*at least 2 minutes to switch back/);
+  assert.match(prompt,/timing "hands-on".*"hands-off".*unattended/);
   assert.match(prompt,/immediate untimed return\/check.*Frying.*need attention/);
   const sample=promptExample(prompt);
   assert.equal(sample.schema_version,5);
@@ -616,7 +617,9 @@ test("the example joins the Meanwhile task to the main recipe and rejects a conf
   const side=steps.find(step=>step.id==="grind");
   assert.equal(host.timing,"hands-off");
   assert.equal(host.duration_seconds,2700);
+  assert.equal(side.timing,"hands-on");
   assert.equal(side.duration_seconds,30);
+  assert.throws(()=>parse({...sample,steps:steps.map(step=>step===side?{...side,timing:"unknown"}:step)}),/invalid timing type/);
   assert.deepEqual(side.meanwhile,{step_id:host.id,minimum_seconds:240});
   assert.deepEqual(side.after,["heat"]);
   assert.ok(steps.findIndex(step=>step.id==="check")<steps.indexOf(side));
