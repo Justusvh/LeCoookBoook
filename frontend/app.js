@@ -3,6 +3,8 @@ const App = (() => {
   const appInstall=typeof AppInstall==="undefined"?null:AppInstall;
   let recipes=[], ghostRecipes=[], ownedGhostIds=new Set(), layout="grid", recipeSort="title-asc", searchScope="all", searchMode="all", catalogConnected=false, connectingCookbook=false, filter={search:"",category:[],time:[],rating:[],cuisine:[],meat:[],pots:[]};
   let draftCheck=null, renderedHash=null, routeIndex=0, cookActionObserver=null;
+  const dashboardSearches=new WeakMap();
+  const searchModes={all:"Name or ingredient",name:"Name only",ingredient:"Ingredient only"};
   const pendingRatings=new Map();
   const submittedRecipeDrafts=new Map();
   const formRecipeDrafts=new WeakMap();
@@ -400,10 +402,13 @@ const App = (() => {
     </aside>`;
   }
   function shell(content) {
+    return `<div class="app-shell">${shellHeader()}${content}</div>`;
+  }
+  function shellHeader() {
     const helpActive=isActive("/help");
     const planner={hash:appHash(`#/${lastPlanningPage()}`),label:"Planner",icon:plannerIcon};
     const activeTab=isActive("/planning")||isActive("/shopping-list")?planner:recipeTab();
-    return `<div class="app-shell"><header class="navbar"><div class="nav-inner"><button class="brand" data-nav="${appHash("#/")}" aria-label="${stLuciaMode?"St Lucia recipes":"Le CoookBoook home"}"><img class="brand-mark" src="assets/app-icon-192.png" width="38" height="38" alt=""><span class="brand-name">Le CoookBoook</span></button>
+    return `<header class="navbar"><div class="nav-inner"><button class="brand" data-nav="${appHash("#/")}" aria-label="${stLuciaMode?"St Lucia recipes":"Le CoookBoook home"}"><img class="brand-mark" src="assets/app-icon-192.png" width="38" height="38" alt=""><span class="brand-name">Le CoookBoook</span></button>
       <nav class="recipe-tabs" aria-label="Main">
         ${[...cookbookRecipeTabs(),planner].map(tab=>`<a class="recipe-tab" href="${tab.hash}" data-nav="${tab.hash}" ${tab===activeTab?'aria-current="page"':""}>${tab.icon}${tab.label}</a>`).join("")}
       </nav>
@@ -418,8 +423,7 @@ const App = (() => {
         </div>
       </nav></div></header>
       ${planningAccount?'<div id="planning-sync" class="card shopping-warning" role="status" hidden></div>':""}
-      ${cookingReminder()}
-      ${content}</div>`;
+      ${cookingReminder()}`;
   }
   function bindShell(helpTopic="home",context) {
     if(planningAccount) updatePlanningStatus();
@@ -627,7 +631,7 @@ const App = (() => {
     const count=typeof value==="string"&&/^\d+$/.test(value.trim())?Number(value):value;
     return Number.isSafeInteger(count)&&count>=0?count:null;
   }
-  function dashboardContent(canAdd) {
+  function dashboardContent(canAdd,query=filter.search) {
     const categories=CookbookSettings.categories();
     const potCounts=[...new Set(recipes.map(recipePotCount).filter(value=>value!==null))].sort((a,b)=>a-b);
     filter.category=CookbookSettings.categoryFilter(filter.category);
@@ -648,8 +652,8 @@ const App = (() => {
     const experimentalOnly=collection==="#/experimental";
     const ghostOnly=collection==="#/ghosted";
     const sourceRecipes=ghostOnly?ghostRecipes:recipes.filter(recipe=>recipe.ghosted!==true||ownedGhostIds.has(recipe.id));
-    const matchesSearch=Forms.recipeSearch(filter.search,searchMode);
-    const searching=Boolean(filter.search.trim());
+    const matchesSearch=Forms.recipeSearch(query,searchMode);
+    const searching=Boolean(query.trim());
     const visibleRecipes=sourceRecipes.filter(recipe=>favouritesOnly
       ? favourites[recipe.id]===true
       : ghostOnly?true:stLuciaMode?true:searching
@@ -667,7 +671,7 @@ const App = (() => {
       excludedBy:activeFilters.filter(key=>!filter[key].some(value=>filterGroups[key].matches(item,value)))
     }));
     const filtered=searchMatches.filter(item=>item.excludedBy.length===0);
-    const groups=categories.map(category=>({category,items:filtered.filter(item=>item.category===category)})).filter(group=>group.items.length);
+    const groups=categories.map((category,index)=>({category,index,items:filtered.filter(item=>item.category===category)})).filter(group=>group.items.length);
     const compareTitles=(a,b)=>Forms.displayText(a.recipe.title).localeCompare(Forms.displayText(b.recipe.title));
     let compareRecipes=compareTitles;
     if(recipeSort==="time-asc") compareRecipes=(a,b)=>(a.cookMinutes-b.cookMinutes)||0;
@@ -684,16 +688,9 @@ const App = (() => {
       );
       return dashboardFilterGroup(key,label,visible);
     }).join("");
-    let results="";
-    if(filtered.length) {
-      results=`<div class="recipe-groups">${groups.map(({category,items},index)=>`
-        <section class="recipe-category-group" aria-labelledby="recipe-category-${index}">
-          <h2 class="recipe-category-heading" id="recipe-category-${index}">${Forms.escapeDisplayText(category)}</h2>
-          <div class="recipe-grid ${layout==="list"?"list":""}" id="${index?`recipe-grid-${index}`:"recipe-grid"}">
-            ${items.map(({recipe})=>card(recipe,favourites[recipe.id]===true,favouritesOnly)).join("")}
-          </div>
-        </section>`).join("")}</div>`;
-    } else if(recipes.length||!managedCatalogNotice()) {
+    let empty="";
+    const catalogReady=recipes.length>0||!managedCatalogNotice();
+    if(!filtered.length&&catalogReady) {
       let message=canAdd?"Add your first recipe to get started.":"No recipes have been added yet.";
       if(visibleRecipes.length) message="No recipes made the cut. Try a different search or fewer filters.";
       else if(favouritesOnly) message="Love at first bite? Tap the heart on a recipe to save it here.";
@@ -701,7 +698,7 @@ const App = (() => {
       else if(ghostOnly) message="No ghosted recipes.";
       else if(experimentalOnly) message="No experimental recipes yet.";
       else if(recipes.length) message="No approved recipes yet.";
-      results=`<div class="empty-state"><div class="empty-icon" aria-hidden="true">🥣</div><h2>${message}</h2>
+      empty=`<div class="empty-state"><div class="empty-icon" aria-hidden="true">🥣</div><h2>${message}</h2>
         ${canAdd&&!favouritesOnly?'<button class="button button-primary" id="empty-add">Add Recipe</button>':""}</div>`;
     }
     const chips=activeFilters.flatMap(key=>filter[key].map(value=>{
@@ -709,28 +706,107 @@ const App = (() => {
       return `<button type="button" class="filter-chip" data-remove-filter="${key}" value="${Forms.escapeHtml(value)}" aria-label="Remove ${Forms.escapeHtml(label)}">${Forms.escapeDisplayText(shortFilterLabel(key,value))} <span aria-hidden="true">×</span></button>`;
     })).join("");
     const countLabel=activeFilters.length?` (${activeFilters.length})`:"";
-    const showLabel=`Show ${filtered.length} ${filtered.length===1?"recipe":"recipes"}`;
-    return {chips,countLabel,showLabel,filterMenus,results,recipeCount:visibleRecipes.length};
+    const matches=`${filtered.length} ${filtered.length===1?"recipe":"recipes"}`;
+    const status=catalogReady&&(searching||activeFilters.length)?`${matches} found`:"";
+    const renderCard=({recipe})=>card(recipe,favourites[recipe.id]===true,favouritesOnly);
+    return {chips,countLabel,showLabel:`Show ${matches}`,status,filterMenus,groups,renderCard,empty,recipeCount:visibleRecipes.length};
   }
-  function renderDashboard() {
-    const canAdd=canAddRecipe();
-    const showFavouritesSort=!isActive("/favourites");
-    const visibleSort=!showFavouritesSort&&recipeSort==="favourites-first"?"title-asc":recipeSort;
-    const {chips,countLabel,showLabel,filterMenus,results,recipeCount}=dashboardContent(canAdd);
-    const focusedSearch=document.activeElement?.id==="search"?document.activeElement:null;
-    app.innerHTML=shell(`<main class="main dashboard-page">
+  function searchStatus(message) {
+    const mode=searchModes[searchMode];
+    return message?`${message} · ${mode}`:mode;
+  }
+  function searchPlaceholder() {
+    if(searchMode==="name") return "Search recipe names…";
+    if(searchMode==="ingredient") return "Search ingredients…";
+    return "Search recipes or ingredients…";
+  }
+  function dashboardGroup({category,items,index},renderCard) {
+    return `<section class="recipe-category-group" data-id="${Forms.escapeHtml(category)}" aria-labelledby="recipe-category-${index}">
+      <h2 class="recipe-category-heading" id="recipe-category-${index}">${Forms.escapeDisplayText(category)}</h2>
+      <div class="recipe-grid ${layout==="list"?"list":""}" id="${index?`recipe-grid-${index}`:"recipe-grid"}">
+        ${items.map(renderCard).join("")}
+      </div>
+    </section>`;
+  }
+  function dashboardResults({groups,renderCard,empty}) {
+    if(!groups.length) return empty;
+    return `<div class="recipe-groups">${groups.map(group=>dashboardGroup(group,renderCard)).join("")}</div>`;
+  }
+  // Remove missing siblings first so narrowing a search never moves retained photos.
+  function syncDashboardItems(parent,items,key,render,update) {
+    const wanted=new Set(items.map(key));
+    const existing=new Map();
+    for(const child of [...parent.children]) {
+      if(wanted.has(child.dataset.id)) existing.set(child.dataset.id,child);
+      else child.remove();
+    }
+    let next=parent.firstElementChild;
+    for(const item of items) {
+      const child=existing.get(key(item));
+      if(!child) {
+        if(next) next.insertAdjacentHTML("beforebegin",render(item));
+        else parent.insertAdjacentHTML("beforeend",render(item));
+        continue;
+      }
+      if(child!==next) parent.insertBefore(child,next);
+      next=child.nextElementSibling;
+      update(child,item);
+    }
+  }
+  function updateDashboardResults(results,content,background) {
+    const list=results.querySelector(".recipe-groups");
+    if(!list||!content.groups.length) {
+      results.innerHTML=dashboardResults(content);
+      return;
+    }
+    const {groups,renderCard}=content;
+    const template=background?document.createElement("template"):null;
+    syncDashboardItems(list,groups,group=>group.category,group=>dashboardGroup(group,renderCard),(section,group)=>{
+      syncDashboardItems(section.querySelector(".recipe-grid"),group.items,item=>item.recipe.id,renderCard,(element,item)=>{
+        // Only a catalog or account refresh can change an existing card's contents.
+        if(!background) return;
+        template.innerHTML=renderCard(item);
+        const replacement=template.content.firstElementChild;
+        if(!element.isEqualNode(replacement)) element.replaceWith(replacement);
+      });
+    });
+  }
+  function recipeTotal(count) {
+    return `${count.toLocaleString()} ${count===1?"recipe":"recipes"} total`;
+  }
+  function dashboardHeader(canAdd,recipeCount) {
+    return `
       <header class="dashboard-head">
         <div class="dashboard-title">
           <h1><img src="assets/recipes-title.webp" alt="${stLuciaMode?"St Lucia recipes":"Recipes"}"></h1>
-          ${recipeCount||!managedCatalogNotice()?`<p class="recipe-count">${recipeCount.toLocaleString()} ${recipeCount===1?"recipe":"recipes"} total</p>`:""}
+          ${recipeCount||!managedCatalogNotice()?`<p class="recipe-count">${recipeTotal(recipeCount)}</p>`:""}
         </div>
         ${canAdd?`<button class="button button-primary" id="add-recipe"><span aria-hidden="true">＋</span> Add Recipe</button>`:""}
       </header>
       ${renderManagedCatalogNotice()}
-      ${stLuciaMode?"":renderSubmittedRecipeDrafts()}
+      ${stLuciaMode?"":renderSubmittedRecipeDrafts()}`;
+  }
+  function bindDashboardHeader() {
+    bindShell();
+    document.getElementById("add-recipe")?.addEventListener("click",()=>location.hash="#/add");
+  }
+  function renderDashboard({preserveSearch=true}={}) {
+    const active=dashboardSearches.get(document.activeElement);
+    if(preserveSearch&&active?.hash===locationHash()) {
+      active.refreshBackground();
+      refreshStLuciaAdminMarkers();
+      return;
+    }
+    const canAdd=canAddRecipe();
+    const showFavouritesSort=!isActive("/favourites");
+    const visibleSort=!showFavouritesSort&&recipeSort==="favourites-first"?"title-asc":recipeSort;
+    const content=dashboardContent(canAdd);
+    const {chips,countLabel,showLabel,filterMenus,recipeCount,status}=content;
+    app.innerHTML=shell(`<main class="main dashboard-page">
+      ${dashboardHeader(canAdd,recipeCount)}
       <div class="recipe-search">
         <div class="search-toolbar">
-          <div class="search"><span class="search-icon" aria-hidden="true">${navIcon('<circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/>')}</span><input id="search" class="input" aria-label="Search recipes" placeholder="Search recipes or ingredients…" title="Try sugar or !sugar to exclude it" value="${Forms.escapeHtml(filter.search)}"></div>
+          <div class="search"><span class="search-icon" aria-hidden="true">${navIcon('<circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/>')}</span><input id="search" class="input" type="search" enterkeyhint="search" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" aria-label="Search recipes" aria-controls="recipe-results" aria-describedby="recipe-search-status" placeholder="${searchPlaceholder()}" title="Try sugar or !sugar to exclude it" value="${Forms.escapeHtml(filter.search)}"></div>
           ${!stLuciaMode&&!isActive("/favourites")&&!isActive("/ghosted")?`<select class="input recipe-search-scope" id="recipe-search-scope" aria-label="Search recipe collection"><option value="all" ${searchScope==="all"?"selected":""}>Search all</option><option value="approved" ${searchScope==="approved"?"selected":""}>Search approved</option><option value="experimental" ${searchScope==="experimental"?"selected":""}>Search experimental</option></select>`:""}
           <div class="quick-picks" role="group" aria-label="Quick picks">
             <button type="button" id="pick-meat" aria-controls="filter-panel" aria-expanded="false">${navIcon('<path d="M9 15c-3-3-1-8 3-11a6 6 0 0 1 8 8c-3 4-8 6-11 3Zm0 0-3 3a2 2 0 1 0-2 2 2 2 0 1 0 2-2"/>')}Meat</button>
@@ -747,10 +823,11 @@ const App = (() => {
           <button type="button" id="switch-layout" aria-label="${layout==="grid"?"List view":"Grid view"}">${layout==="grid"
             ?navIcon('<path d="M3 5h1m4 0h13M3 12h1m4 0h13M3 19h1m4 0h13"/>')
             :navIcon('<path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z"/>')}</button>
+          <p id="recipe-search-status" role="status" aria-atomic="true">${searchStatus(status)}</p>
         </div>
         <dialog id="filter-panel" aria-label="Recipe filters">
           <div class="filter-sheet-heading"><strong>Filters</strong><button type="button" id="close-filters" aria-label="Close filters">×</button></div>
-          <label class="filter-search-mode"><span>Search by</span><select class="input recipe-search-mode" id="recipe-search-mode" aria-label="Search by"><option value="all" ${searchMode==="all"?"selected":""}>Name or ingredient</option><option value="name" ${searchMode==="name"?"selected":""}>Name only</option><option value="ingredient" ${searchMode==="ingredient"?"selected":""}>Ingredient only</option></select></label>
+          <label class="filter-search-mode"><span>Search by</span><select class="input recipe-search-mode" id="recipe-search-mode" aria-label="Search by">${Object.entries(searchModes).map(([value,label])=>`<option value="${value}" ${searchMode===value?"selected":""}>${label}</option>`).join("")}</select></label>
           <div id="recipe-filters">${filterMenus}</div>
           <div class="filter-footer">
             <button type="button" id="reset-panel" ${chips?"":"disabled"}>Clear filters</button>
@@ -762,27 +839,21 @@ const App = (() => {
           <button type="button" id="clear-filters" ${chips?"":"hidden"}>Clear filters</button>
         </div>
       </div>
-      <div id="recipe-results">${results}</div></main>`);
-    bindShell();
-    document.getElementById("add-recipe")?.addEventListener("click",()=>location.hash="#/add");
-    bindDashboardFilters();
+      <div id="recipe-results">${dashboardResults(content)}</div></main>`);
+    bindDashboardHeader();
+    bindDashboardFilters(status);
     document.getElementById("recipe-sort").addEventListener("change",event=>{
       recipeSort=event.target.value;
-      renderDashboard();
+      renderDashboard({preserveSearch:false});
       document.getElementById("recipe-sort")?.focus({preventScroll:true});
     });
     document.getElementById("switch-layout").addEventListener("click",()=>{
       layout=layout==="grid"?"list":"grid";
-      renderDashboard();
+      renderDashboard({preserveSearch:false});
       document.getElementById("switch-layout").focus({preventScroll:true});
     });
     bindDashboardResults();
     refreshStLuciaAdminMarkers();
-    if(focusedSearch) {
-      const search=document.getElementById("search");
-      search.focus({preventScroll:true});
-      search.setSelectionRange(focusedSearch.selectionStart,focusedSearch.selectionEnd,focusedSearch.selectionDirection);
-    }
   }
   function refreshStLuciaAdminMarkers() {
     if(!canManageCookbook()||!managedAuthorization||stLuciaRecipeIds!==null||stLuciaAdminRequest||typeof CookbookConnection==="undefined") return;
@@ -794,7 +865,16 @@ const App = (() => {
       if(location.hash===hash&&!stLuciaMode) renderDashboard();
     }).catch(()=>{}).finally(()=>{stLuciaAdminRequest=null;});
   }
-  function bindDashboardFilters() {
+  function replaceBefore(anchor,html) {
+    while(anchor.previousSibling) anchor.previousSibling.remove();
+    anchor.insertAdjacentHTML("beforebegin",html);
+  }
+  function bindDashboardFilters(displayedStatus) {
+    const hash=locationHash();
+    const search=document.getElementById("search");
+    const status=document.getElementById("recipe-search-status");
+    const results=document.getElementById("recipe-results");
+    let timer=null,composing=false,displayedQuery=filter.search;
     const panel=document.getElementById("filter-panel");
     const groups=document.getElementById("recipe-filters");
     const chips=document.getElementById("filter-chips");
@@ -818,6 +898,7 @@ const App = (() => {
           closePanel();
           if(same) return;
         }
+        if(timer!==null) refresh();
         panel.dataset.mode=mode;
         button.setAttribute("aria-expanded","true");
         if(mode==="all"&&window.matchMedia("(max-width: 767px)").matches) panel.showModal();
@@ -831,21 +912,76 @@ const App = (() => {
     });
     document.getElementById("close-filters").addEventListener("click",closePanel);
     show.addEventListener("click",closePanel);
-    function refresh() {
-      const content=dashboardContent(canAddRecipe());
-      const scroll=groups.scrollTop;
+    function setStatus(message,busy=false) {
+      const text=searchStatus(message);
+      if(status.textContent!==text) status.textContent=text;
+      results.setAttribute("aria-busy",String(busy));
+    }
+    function cancelSearch() {
+      if(timer!==null) clearTimeout(timer);
+      timer=null;
+    }
+    function refresh(background=false) {
+      if(!background) {
+        cancelSearch();
+        displayedQuery=filter.search;
+      }
+      const canAdd=canAddRecipe();
+      const content=dashboardContent(canAdd,displayedQuery);
+      if(background) {
+        // Keep the focused input connected, including its native selection and IME session.
+        const toolbar=search.closest(".recipe-search");
+        replaceBefore(toolbar.parentElement,shellHeader());
+        replaceBefore(toolbar,dashboardHeader(canAdd,content.recipeCount));
+        bindDashboardHeader();
+      } else {
+        const total=document.querySelector(".recipe-count");
+        const label=recipeTotal(content.recipeCount);
+        if(total&&total.textContent!==label) total.textContent=label;
+      }
+      const scroll=panel.open?groups.scrollTop:0;
       groups.innerHTML=content.filterMenus;
-      groups.scrollTop=scroll;
+      if(scroll) groups.scrollTop=scroll;
       chips.innerHTML=content.chips;
       clear.hidden=reset.disabled=!content.chips;
       show.textContent=content.showLabel;
       document.getElementById("filter-count").textContent=content.countLabel;
-      document.getElementById("recipe-results").innerHTML=content.results;
-      bindDashboardResults();
+      updateDashboardResults(results,content,background);
+      displayedStatus=content.status;
+      if(timer===null) setStatus(displayedStatus);
     }
-    document.getElementById("search").addEventListener("input",event=>{
-      filter.search=event.target.value;
-      refresh();
+    dashboardSearches.set(search,{hash,refreshBackground:()=>refresh(true)});
+    function scheduleSearch(isComposing=false) {
+      if(!search.isConnected||locationHash()!==hash) return;
+      cancelSearch();
+      filter.search=search.value;
+      if(filter.search===displayedQuery) {
+        setStatus(displayedStatus);
+        return;
+      }
+      if(!isComposing&&!filter.search.trim()) {
+        refresh();
+        return;
+      }
+      setStatus("Searching…",true);
+      // Some mobile keyboards keep the whole last word composing until the next space.
+      timer=setTimeout(()=>{
+        if(search.isConnected&&locationHash()===hash) refresh();
+      },isComposing?500:200);
+    }
+    search.addEventListener("compositionstart",()=>{
+      composing=true;
+      if(timer!==null) scheduleSearch(true);
+    });
+    search.addEventListener("input",event=>scheduleSearch(composing||event.isComposing));
+    function finishComposition() {
+      composing=false;
+      scheduleSearch();
+    }
+    search.addEventListener("compositionend",finishComposition);
+    search.addEventListener("blur",()=>{ if(composing) finishComposition(); });
+    search.addEventListener("keydown",event=>{
+      if(event.key==="Enter"&&!composing&&!event.isComposing&&timer!==null) refresh();
     });
     document.getElementById("recipe-search-scope")?.addEventListener("change",event=>{
       searchScope=event.target.value;
@@ -853,6 +989,7 @@ const App = (() => {
     });
     document.getElementById("recipe-search-mode")?.addEventListener("change",event=>{
       searchMode=event.target.value;
+      search.placeholder=searchPlaceholder();
       refresh();
     });
     groups.addEventListener("change",event=>{
@@ -886,12 +1023,16 @@ const App = (() => {
     reset.addEventListener("click",clearFilters);
   }
   function bindDashboardResults() {
-    document.getElementById("empty-add")?.addEventListener("click",()=>location.hash="#/add");
-    document.querySelectorAll(".recipe-card").forEach(card=>card.addEventListener("click",()=>{
-      const hash=appHash(`#/recipe/${encodeURIComponent(card.dataset.id)}`);
-      openRecipe(hash,recipeTab()?.hash);
-    }));
-    bindFavouriteButtons();
+    document.getElementById("recipe-results").addEventListener("click",event=>{
+      const favourite=event.target.closest("[data-favourite-recipe]");
+      if(favourite) {
+        toggleFavourite(favourite,event);
+        return;
+      }
+      const card=event.target.closest(".recipe-card");
+      if(card) openRecipe(appHash(`#/recipe/${encodeURIComponent(card.dataset.id)}`),recipeTab()?.hash);
+      else if(event.target.closest("#empty-add")) location.hash="#/add";
+    });
   }
   function openRecipe(hash,origin) {
     history.replaceState({...history.state,recipeListReturn:{hash,scrollY:Math.max(0,window.scrollY)}},"");
@@ -1006,14 +1147,15 @@ const App = (() => {
       item.title=selected?"Remove from favourites":"Add to favourites";
     });
   }
+  function toggleFavourite(button,event) {
+    event.stopPropagation();
+    if(!canToggleFavourite()) return;
+    const id=button.dataset.favouriteRecipe;
+    const selected=favouriteRecipes()[id]!==true;
+    if(saveFavourite(id,selected)) refreshFavouriteView(button);
+  }
   function bindFavouriteButtons() {
-    document.querySelectorAll("[data-favourite-recipe]").forEach(button=>button.addEventListener("click",event=>{
-      event.stopPropagation();
-      if(!canToggleFavourite()) return;
-      const id=button.dataset.favouriteRecipe;
-      const selected=favouriteRecipes()[id]!==true;
-      if(saveFavourite(id,selected)) refreshFavouriteView(button);
-    }));
+    document.querySelectorAll("[data-favourite-recipe]").forEach(button=>button.addEventListener("click",event=>toggleFavourite(button,event)));
   }
   function card(r, selected=favouriteRecipes()[r.id]===true, showExperimental=false) {
     const {meatTypeColors}=CookbookSettings;
@@ -2169,8 +2311,9 @@ const App = (() => {
     switch(topic) {
       case "home":
         return helpCard("Finding recipes",`<p>${stLuciaMode?"Browse the recipes shared with St Lucia.":"<strong>Recipes</strong> shows approved recipes. <strong>Experimental</strong> shows recipes awaiting approval."} ${canToggleFavourite()?"Tap a heart to save a recipe to <strong>Favourites</strong>. Tap again to remove it.":""}</p>
-          <p>Search by name, cuisine, category or ingredient. Try <strong>garlic !sugar</strong> to find garlic and exclude recipes listing sugar. Put phrases in quotes, as in <strong>!"brown sugar"</strong>.</p>
-          <p>Use <strong>Time</strong> or <strong>Meat</strong> for quick picks, or open <strong>Filters</strong> for all six groups. Remove individual selections with ×. Choosing Vegetarian also selects Vegan. You can untick either. Set a maximum time or pot count, or a minimum rating. <strong>Clear filters</strong> keeps your search text.</p>
+          <p>${stLuciaMode?"":"In <strong>Recipes</strong> and <strong>Experimental</strong>, <strong>Search all</strong> looks in both collections as you type. "}The search shows which fields it checks. When <strong>Searching…</strong> changes to a match count, the results are ready.</p>
+          <p>In <strong>Filters → Search by</strong>, choose <strong>Name only</strong> or <strong>Ingredient only</strong> to narrow your search. The default, <strong>Name or ingredient</strong>, also checks cuisine, category and meat type. Try <strong>garlic !sugar</strong> to find garlic and exclude recipes listing sugar. Put phrases in quotes, as in <strong>!"brown sugar"</strong>.</p>
+          <p>Tap <strong>Meat</strong> for a quick pick or open <strong>Filters</strong> to set a maximum time or pot count, a minimum rating and more. Choosing Vegetarian also selects Vegan. You can untick either. Remove individual selections with ×. <strong>Clear filters</strong> keeps your search text.</p>
           <p>Switch between <strong>Grid view</strong> and <strong>List view</strong>. Sort each category by name, cook time or rating.${isActive("/favourites")?"":" Choose <strong>Favourites first</strong> to put saved recipes at the top of each category."}</p>
           <p>Open a recipe to see ingredients and steps. For a schedule or checklist, open <strong>Planner</strong> and choose <strong>Week planner</strong> or <strong>Shopping list</strong>.</p>
           ${canAddRecipe()?"<p>Choose <strong>Add Recipe</strong> to import a recipe or enter one manually.</p>":""}

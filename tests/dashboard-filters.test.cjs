@@ -8,7 +8,7 @@ const dependencies = ["inventory.js","cookbookSettings.js","recipeUnits.js","rec
   .map(file => readFileSync(join(__dirname,"..","frontend",file),"utf8")).join("\n");
 const appSource = readFileSync(join(__dirname,"..","frontend","app.js"),"utf8");
 const instrumented = appSource.replace("return {init,toast};",
-  `return {refreshViewAfterConnection,markRendered:()=>{renderedHash=location.hash;},shell,renderDashboard,renderDetail,renderCook,renderHelp,renderPlanning,helpTopicContent,card,dietaryLabels,ingredientRows,detailSteps,advancePrepNotice,updateFilterSelection,getFilter:()=>filter,setRecipes:value=>{recipes=value;},setSession:session=>{managedAuthorization=session;catalogConnected=Boolean(session);},
+  `return {refreshViewAfterConnection,markRendered:()=>{renderedHash=location.hash;},shell,renderDashboard,renderDetail,renderCook,renderHelp,renderPlanning,helpTopicContent,card,dietaryLabels,ingredientRows,detailSteps,advancePrepNotice,updateFilterSelection,getFilter:()=>filter,setRecipes:value=>{recipes=value;},setCatalogStatus:status=>{managedCatalogStatus=status;},setSession:session=>{managedAuthorization=session;catalogConnected=Boolean(session);},
     setGuestMode:()=>{stLuciaMode=true;},setDraft:(recipe,error)=>submittedRecipeDrafts.set(recipe.id,{recipe,error})};`);
 const plain = value => JSON.parse(JSON.stringify(value));
 const cardIds = html => [...html.matchAll(/<article\b[^>]*\bdata-id="([^"]*)"/g)].map(match=>match[1]);
@@ -34,6 +34,19 @@ function dashboard(recipes = samples(), config, {
   const deviceOnly=new Set(deviceOnlyIds);
   const instructions=[];
   const favouriteButtons=[];
+  const timers=[];
+  let now=0,timerId=0;
+  const clock={
+    setTimeout(callback,delay=0) {
+      timers.push({id:++timerId,at:now+delay,callback});
+      timers.sort((a,b)=>a.at-b.at);
+      return timerId;
+    },
+    clearTimeout(id) {
+      const index=timers.findIndex(timer=>timer.id===id);
+      if(index!==-1) timers.splice(index,1);
+    }
+  };
   let session=null;
   const canCreateRecipe=()=>["reader","writer","admin"].includes(session?.actor.role);
   const node = () => {
@@ -64,8 +77,8 @@ function dashboard(recipes = samples(), config, {
   const location=new URL(href);
   const history={state:null,returns:0,back(){this.returns++;}};
   const api = runInNewContext(`${dependencies}\n${instrumented}\nApp;`,{
-    document,window:{matchMedia:()=>({matches:mobile}),LECOOOKBOOOK_CONFIG:config,addEventListener(){},removeEventListener(){}},
-    location,history,Intl,URL,navigator,setTimeout:()=>0,
+    document,window:{...clock,matchMedia:()=>({matches:mobile}),LECOOOKBOOOK_CONFIG:config,addEventListener(){},removeEventListener(){}},
+    location,history,Intl,URL,navigator,...clock,
     localStorage:{getItem:key=>storage.get(key)??null,setItem:(key,value)=>storage.set(key,value)},
     RecipePhotos:{cover:recipe=>recipe.image_paths?.[0]||"",thumbnail:recipe=>recipe.coverThumbnail||""},
     RecipeService:{
@@ -81,7 +94,17 @@ function dashboard(recipes = samples(), config, {
   });
   api.setRecipes(recipes);
   return {
-    api,recipes,instructions,location,history,messages,selectors,element:id=>document.getElementById(id),
+    api,recipes,instructions,location,history,messages,selectors,document,element:id=>document.getElementById(id),
+    pendingTimers:()=>timers.length,
+    tick(ms) {
+      const end=now+ms;
+      while(timers.length&&timers[0].at<=end) {
+        const {at,callback}=timers.shift();
+        now=at;
+        callback();
+      }
+      now=end;
+    },
     signIn(role,expiresAt=Date.now()+60000) {
       session={actor:{role},expiresAt};
       api.setSession(session);
@@ -95,7 +118,9 @@ function dashboard(recipes = samples(), config, {
       if(detail) this.detail(id);
       else this.render();
       let stopped=false;
-      button.fire("click",{stopPropagation(){stopped=true;}});
+      button.closest=selector=>selector==="[data-favourite-recipe]"?button:null;
+      const target=detail?button:this.element("recipe-results");
+      target.fire("click",{target:button,stopPropagation(){stopped=true;}});
       favouriteButtons.pop();
       assert.equal(stopped,true);
     },
@@ -995,31 +1020,216 @@ test("the dashboard counts all recipes across searches, filters, and catalog cha
   assert.match(page.render(),/<p class="recipe-count">0 recipes total<\/p>/);
 });
 
-test("typing in the search field refreshes results and filter options in place",()=>{
+test("typing updates the query immediately and refreshes results and filter options after a pause",()=>{
   const page=dashboard();
   page.select("category","Main");
   const initialDashboard=page.render();
+  assert.match(initialDashboard,/id="recipe-search-status"/);
   const search=page.element("search");
+  const status=page.element("recipe-search-status");
   const results=page.element("recipe-results");
   const menus=page.element("recipe-filters");
+  const initialResults=results.innerHTML;
+  const initialMenus=menus.innerHTML;
 
   for(const query of ["v","ve","veg","vega","vegan"]) {
     search.value=query;
     search.fire("input");
+    assert.equal(page.api.getFilter().search,query);
+    page.tick(75);
+    assert.match(status.textContent,/Searching…/);
+    assert.ok(!status.hidden);
     assert.equal(page.element("app").innerHTML,initialDashboard);
+    assert.equal(results.innerHTML,initialResults);
+    assert.equal(menus.innerHTML,initialMenus);
   }
+  page.tick(125);
+  assert.equal(page.pendingTimers(),0);
   assert.deepEqual(cardIds(results.innerHTML),["vegan-dinner"]);
+  assert.match(status.textContent,/1 recipe found/);
+  assert.match(status.textContent,/Name or ingredient/);
+  assert.doesNotMatch(status.textContent,/Searching…/);
   assert.match(menus.innerHTML,/data-filter-option="cuisine" value="France"/);
   assert.doesNotMatch(menus.innerHTML,/data-filter-option="cuisine" value="Italy"/);
 
   search.value="veganx";
   search.fire("input");
+  page.tick(200);
   assert.match(results.innerHTML,/No recipes made the cut/);
+  assert.match(status.textContent,/0 recipes found/);
+
+  search.value="beef";
+  search.fire("input");
+  search.value="";
+  search.fire("input");
+  assert.equal(page.pendingTimers(),0);
+  assert.deepEqual(cardIds(results.innerHTML).sort(),["beef-dinner","vegan-dinner","vegetarian-dinner"]);
+  assert.match(status.textContent,/3 recipes found/);
+  assert.match(menus.innerHTML,/data-filter-option="cuisine" value="Italy"/);
+});
+
+test("Enter applies search immediately except while the keyboard is composing text",()=>{
+  const page=dashboard();
+  page.render();
+  const search=page.element("search");
+  const status=page.element("recipe-search-status");
+  const results=page.element("recipe-results");
+  search.value="vegan";
+  search.fire("input");
+  search.fire("keydown",{key:"Enter",preventDefault(){}});
+  assert.equal(page.pendingTimers(),0);
+  assert.deepEqual(cardIds(results.innerHTML).sort(),["vegan-dinner","vegan-sauce"]);
+  assert.match(status.textContent,/2 recipes found/);
+
+  search.fire("compositionstart");
+  search.value="";
+  search.fire("input",{isComposing:true});
+  assert.deepEqual(cardIds(results.innerHTML).sort(),["vegan-dinner","vegan-sauce"]);
+  search.value="fi";
+  search.fire("input",{isComposing:true});
+  search.fire("keydown",{key:"Enter",isComposing:true,preventDefault(){}});
+  page.tick(250);
+  assert.deepEqual(cardIds(results.innerHTML).sort(),["vegan-dinner","vegan-sauce"]);
+  search.value="fish";
+  search.fire("compositionend");
+  page.tick(200);
+  assert.deepEqual(cardIds(results.innerHTML),["fish-starter"]);
+  assert.equal(page.api.getFilter().search,"fish");
+  assert.match(status.textContent,/1 recipe found/);
 
   search.value="";
   search.fire("input");
-  assert.deepEqual(cardIds(results.innerHTML).sort(),["beef-dinner","vegan-dinner","vegetarian-dinner"]);
-  assert.match(menus.innerHTML,/data-filter-option="cuisine" value="Italy"/);
+  assert.equal(page.pendingTimers(),0);
+  assert.equal(cardIds(results.innerHTML).length,5);
+  assert.match(status.textContent,/Name or ingredient/);
+  assert.doesNotMatch(status.textContent,/Searching…|found/);
+});
+
+test("a keyboard can keep a word composing without leaving results stuck or searching twice",()=>{
+  const page=dashboard();
+  page.render();
+  const search=page.element("search");
+  const status=page.element("recipe-search-status");
+  const results=page.element("recipe-results");
+  const attributes=new Map();
+  results.setAttribute=(name,value)=>attributes.set(name,value);
+  search.value="v";
+  search.fire("input");
+  search.fire("compositionstart");
+  search.value="fish";
+  search.fire("input",{isComposing:true});
+  page.tick(250);
+  assert.equal(attributes.get("aria-busy"),"true");
+  assert.match(status.textContent,/Searching…/);
+  page.tick(250);
+  assert.equal(attributes.get("aria-busy"),"false");
+  assert.deepEqual(cardIds(results.innerHTML),["fish-starter"]);
+  assert.match(status.textContent,/1 recipe found/);
+  search.fire("compositionend");
+  search.fire("input");
+  assert.equal(page.pendingTimers(),0);
+  assert.doesNotMatch(status.textContent,/Searching…/);
+});
+
+test("narrowing and widening a search keeps matching cards and their photos mounted",()=>{
+  const page=dashboard([recipe("beef"),recipe("pasta",{coverThumbnail:"https://cook.example/pasta.webp"})]);
+  const html=page.render();
+  const search=page.element("search");
+  const results=page.element("recipe-results");
+  const photo={src:"https://cook.example/pasta.webp"};
+  const pasta={dataset:{id:"pasta"},photo};
+  const beef={dataset:{id:"beef"},nextElementSibling:pasta,remove(){grid.children.shift();}};
+  const grid={children:[beef,pasta],get firstElementChild(){return this.children[0];}};
+  pasta.insertAdjacentHTML=(where,markup)=>{
+    assert.equal(where,"beforebegin");
+    assert.deepEqual(cardIds(markup),["beef"]);
+    grid.children.unshift(beef);
+  };
+  const main={dataset:{id:"Main"},querySelector:selector=>selector===".recipe-grid"?grid:null};
+  const groups={children:[main],firstElementChild:main};
+  results.querySelector=selector=>selector===".recipe-groups"?groups:null;
+  assert.match(html,/pasta\.webp/);
+  for(const query of ["pa","pasta",""]) {
+    search.value=query;
+    search.fire("input");
+    page.tick(200);
+    assert.deepEqual(grid.children.map(el=>el.dataset.id),query?["pasta"]:["beef","pasta"]);
+    assert.equal(grid.children.at(-1),pasta);
+    assert.equal(pasta.photo,photo);
+  }
+});
+
+test("a same-page catalog refresh keeps the focused field and the pending word",()=>{
+  const page=dashboard([],{neonBackendUrl:"https://cookbook-api.neon.example"});
+  page.api.setCatalogStatus("loading");
+  const initial=page.render();
+  const search=page.element("search");
+  const status=page.element("recipe-search-status");
+  const results=page.element("recipe-results");
+  const headers=[];
+  const insertAdjacentHTML=(where,html)=>{assert.equal(where,"beforebegin");headers.push(html);};
+  const toolbar={insertAdjacentHTML,parentElement:{insertAdjacentHTML}};
+  search.closest=selector=>selector===".recipe-search"?toolbar:null;
+  page.document.activeElement=search;
+  search.value="tom";
+  search.fire("input");
+  page.tick(200);
+  assert.doesNotMatch(status.textContent,/0 recipes found/);
+  search.fire("compositionstart");
+  search.value="tomato";
+  search.selectionStart=3;
+  search.fire("input",{isComposing:true});
+  page.api.setRecipes([recipe("tomato-soup"),recipe("tom-yum")]);
+  page.api.setCatalogStatus("available");
+  page.render();
+  assert.equal(page.element("app").innerHTML,initial);
+  assert.match(headers.join(""),/2 recipes total/);
+  assert.equal(search.selectionStart,3);
+  assert.equal(search.value,"tomato");
+  assert.deepEqual(cardIds(results.innerHTML).sort(),["tom-yum","tomato-soup"]);
+  assert.match(status.textContent,/Searching…/);
+  search.fire("compositionend");
+  page.tick(200);
+  assert.deepEqual(cardIds(results.innerHTML),["tomato-soup"]);
+  assert.match(status.textContent,/1 recipe found/);
+});
+
+test("a delayed search cannot update a dashboard that has been left",()=>{
+  const page=dashboard();
+  page.render();
+  const search=page.element("search");
+  const results=page.element("recipe-results");
+  const before=results.innerHTML;
+  search.value="vegan";
+  search.fire("input");
+  search.isConnected=false;
+  page.tick(200);
+  assert.equal(results.innerHTML,before);
+});
+
+test("changing collection, search mode or filters applies the pending search once",()=>{
+  for(const [id,target,expected,mode] of [
+    ["recipe-search-scope",{value:"approved"},["curry","tomato-soup"],/Name or ingredient/],
+    ["recipe-search-mode",{value:"name"},["tomato-salad","tomato-soup"],/Name only/],
+    ["recipe-search-mode",{value:"ingredient"},["curry"],/Ingredient only/],
+    ["recipe-filters",{dataset:{filterOption:"meat"},value:"Beef",checked:true},["curry"],/Name or ingredient/]
+  ]) {
+    const page=dashboard([
+      recipe("tomato-soup"),recipe("tomato-salad",{experimental:true}),
+      recipe("curry",{meat_type:"Beef",ingredients:[{name:"tomato"}]}),recipe("bread")
+    ]);
+    page.render();
+    const search=page.element("search");
+    const status=page.element("recipe-search-status");
+    search.value="tomato";
+    search.fire("input");
+    assert.match(status.textContent,/Searching…/);
+    page.element(id).fire("change",{target});
+    assert.equal(page.pendingTimers(),0);
+    assert.deepEqual(cardIds(page.element("recipe-results").innerHTML).sort(),expected);
+    assert.match(status.textContent,mode);
+    assert.doesNotMatch(status.textContent,/Searching…/);
+  }
 });
 
 test("available options follow both the search and the other active filter groups",() => {
@@ -1126,7 +1336,8 @@ test("recipe tabs group shared status and personal favourites independently",()=
   const search=page.element("search");
   search.value="carrot";
   search.fire("input");
-  assert.deepEqual(page.ids(),["carrot"]);
+  page.tick(200);
+  assert.deepEqual(cardIds(page.element("recipe-results").innerHTML),["carrot"]);
   page.toggleFavourite("carrot");
   assert.match(page.render(),/No recipes made the cut/);
   search.value="";
