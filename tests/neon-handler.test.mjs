@@ -59,17 +59,19 @@ function fixture({bootstrapFailure, ...overrides} = {}) {
       calls.push(["changes", since]);
       return {revision:"7", recipes:[], ratings:[], removed:["salad"]};
     },
-    async stLuciaCatalog() {
-      calls.push(["stLuciaCatalog"]);
-      return {recipes:[{id:"soup", canModify:false}]};
+    async stLuciaCatalog(since) {
+      calls.push(["stLuciaCatalog", since]);
+      const revision = "guest-1";
+      if (since === revision) return {revision, unchanged:true};
+      return {revision, recipes:[{id:"soup", canModify:false}]};
     },
     async getStLuciaAccess(actor) {
       calls.push(["getStLuciaAccess", actor.role]);
-      return {recipeIds:["soup"]};
+      return {recipeIds:["soup"], enabledRecipeIds:["hidden", "soup"]};
     },
     async setStLuciaRecipe(actor, id, enabled) {
       calls.push(["setStLuciaRecipe", actor.role, id, enabled]);
-      return {enabled};
+      return {enabled, visible:false};
     },
     async directGhostRecipe(id, actor) {
       calls.push(["directGhostRecipe", id, actor?.role]);
@@ -256,8 +258,11 @@ test("St Lucia guests can read the catalog without signing in", async () => {
   const response = await handler(request("/api/guest/st-lucia"));
   assert.equal(response.status, 200);
   assert.equal(response.headers.get("cache-control"), "no-store");
-  assert.deepEqual(await response.json(), {recipes:[{id:"soup", canModify:false}]});
-  assert.deepEqual(calls, [["stLuciaCatalog"]]);
+  assert.deepEqual(await response.json(), {revision:"guest-1", recipes:[{id:"soup", canModify:false}]});
+  const refresh = await handler(request("/api/guest/st-lucia?since=guest-1"));
+  assert.equal(refresh.status, 200);
+  assert.deepEqual(await refresh.json(), {revision:"guest-1", unchanged:true});
+  assert.deepEqual(calls, [["stLuciaCatalog", null], ["stLuciaCatalog", "guest-1"]]);
 });
 
 test("St Lucia recipe sharing requires an administrator and a writable backend", async () => {
@@ -280,11 +285,11 @@ test("St Lucia recipe sharing requires an administrator and a writable backend",
 
   const adminSubjects = [actor.sub];
   const preview = makeHandler({adminSubjects, readOnly:true});
-  assert.deepEqual(await (await preview(read())).json(), {recipeIds:["soup"]});
+  assert.deepEqual(await (await preview(read())).json(), {recipeIds:["soup"], enabledRecipeIds:["hidden", "soup"]});
   assert.equal((await preview(share())).status, 503);
 
   const admin = makeHandler({adminSubjects});
-  assert.deepEqual(await (await admin(share())).json(), {enabled:true});
+  assert.deepEqual(await (await admin(share())).json(), {enabled:true, visible:false});
   assert.deepEqual(calls.slice(1), [
     ["getStLuciaAccess", "admin"],
     ["setStLuciaRecipe", "admin", recipe, true]

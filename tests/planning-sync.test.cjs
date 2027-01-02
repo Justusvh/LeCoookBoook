@@ -7,16 +7,99 @@ const {runInNewContext} = require("node:vm");
 const source = readFileSync(join(__dirname,"..","frontend","planningSync.js"),"utf8");
 const nextTurn = () => new Promise(resolve=>setImmediate(resolve));
 
-function setup(request,showRecovered) {
+function setup(request,showRecovered,timers) {
   const values = new Map();
   const localStorage = {
     get length() { return values.size; },key:index=>[...values.keys()][index],
     setItem:(key,value)=>values.set(key,value),getItem:key=>values.get(key),removeItem:key=>values.delete(key)
   };
-  const create = runInNewContext(source+"\ncreatePlanningSync;",{crypto,structuredClone,localStorage,CookbookConnection:{request}});
+  const create = runInNewContext(source+"\ncreatePlanningSync;",{crypto,structuredClone,localStorage,CookbookConnection:{request},...timers});
   return {values,session:(sub="reader",collection="family",origin="https://api.example")=>
     create({origin,actor:{sub},token:"session"},collection,()=>{},showRecovered)};
 }
+
+test("typing backs up immediately, batches account writes and survives leaving before the timer fires",async()=>{
+  const timers=new Set(), writes=[];
+  const {session,values}=setup(async(path,{method,body})=>{
+    if(!method) return {version:0,state:null};
+    writes.push([body.version,body.state.note]);
+    return {version:body.version+1};
+  },null,{
+    setTimeout(fn,delay) { assert.equal(delay,300); timers.add(fn); return fn; },
+    clearTimeout:fn=>timers.delete(fn)
+  });
+  const sync=session();
+  await sync.load("shopping");
+  const type=note=>sync.save("shopping",{note},{typing:true});
+  for(const note of ["f","fr","fre","fres","fresh"]) {
+    type(note);
+    assert.equal(values.size,1);
+    assert.equal(JSON.parse([...values.values()][0]).state.note,note);
+  }
+  assert.equal(writes.length,0);
+  assert.equal(timers.size,1);
+  await [...timers][0]();
+  assert.deepEqual(writes,[[0,"fresh"]]);
+  assert.equal(values.size,0);
+  type("fresh eggs");
+  sync.save("shopping",{note:"fresh eggs",checked:true});
+  assert.equal(timers.size,0);
+  await nextTurn();
+  assert.deepEqual(writes,[[0,"fresh"],[1,"fresh eggs"]]);
+  type("free range");
+  sync.close();
+  assert.equal(timers.size,0);
+  session().restore();
+  await nextTurn();
+  assert.deepEqual(writes,[[0,"fresh"],[1,"fresh eggs"],[2,"free range"]]);
+  assert.equal(values.size,0);
+});
+
+test("an earlier request finishing while a note is being typed leaves the new edit queued",async()=>{
+  const first=Promise.withResolvers(), writes=[];
+  let delayed;
+  const {session,values}=setup(async(path,{method,body})=>{
+    if(!method) return {version:4,state:{}};
+    writes.push([body.version,body.state.note]);
+    return writes.length===1 ? first.promise : {version:6};
+  },null,{
+    setTimeout(fn) { delayed=fn; return fn; },
+    clearTimeout(){ delayed=null; }
+  });
+  const sync=session();
+  await sync.load("planner");
+  sync.save("planner",{note:"old"});
+  sync.save("planner",{note:"new"},{typing:true});
+  first.resolve({version:5});
+  await nextTurn();
+  assert.deepEqual(writes,[[4,"old"]]);
+  assert.equal(JSON.parse([...values.values()][0]).version,5);
+  await delayed();
+  assert.deepEqual(writes,[[4,"old"],[5,"new"]]);
+  assert.equal(values.size,0);
+});
+
+test("creating a named checklist uses version zero and preserves a conflicting backup until explicit resolution",async()=>{
+  const writes=[];
+  const {session,values}=setup(async(path,{method,body})=>{
+    if(!method) return {version:3,state:{items:["account"]}};
+    writes.push(body.version);
+    if(body.version===0) throw Object.assign(Error("changed"),{reason:"planningConflict"});
+    return {version:4};
+  });
+  const sync=session(), draft={items:["draft"]};
+  sync.save("plan-id",draft,{create:true});
+  await nextTurn();
+  assert.equal(sync.conflict(sync.pending()[0]),true);
+  assert.throws(()=>sync.save("plan-id",{items:["other"]},{create:true}),/pending checklist/);
+  assert.deepEqual(await sync.load("plan-id"),draft);
+  assert.equal(values.size,1);
+  assert.deepEqual(writes,[0]);
+  await sync.replace(sync.pending()[0]);
+  await nextTurn();
+  assert.deepEqual(writes,[0,3]);
+  assert.equal(values.size,0);
+});
 
 test("pending planning changes replay in order only for the same account, host and collection",async()=>{
   const requests = [];

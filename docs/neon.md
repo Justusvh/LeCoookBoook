@@ -27,7 +27,7 @@ To enable sign-in and writes, configure a Google web application OAuth client fo
 
 Sign-in verifies the Google identity and restores the current role through an indexed lookup. The private session response can also include preferences, editable recipe IDs, and personal ratings. Public catalog loading runs independently. Check sign-in, role changes, preference sync, and recipe saving in staging before releasing the Function.
 
-The contributor directory in Administration keeps the latest verified Google sign-in for each account so an admin can grant contributor access after the person signs out or the session expires. The schema migration seeds the directory from session records still present in Neon. Accounts whose sessions were already deleted need to sign in again to appear in the history. Check that a test reader remains in the directory after logout and can be added as a contributor. The directory is available only to cookbook admins.
+The admin-only contributor API keeps the latest verified Google sign-in for each account so access can be granted after logout. Settings shows aggregate counts only. **Browsers** counts distinct browser IDs visiting the main cookbook, **Signed-in accounts** counts distinct Google accounts, and **Authors** counts recipe authors. These groups can overlap. The app can still request the contributor directory to obtain the account count when an older visitor response omits it.
 
 ## Week planner and Google Calendar
 
@@ -75,6 +75,8 @@ Leave Drive edits paused after switching to Neon so old browser tabs cannot keep
 
 ## Where work happens
 
+- St Lucia checks `GET /api/guest/st-lucia?since=<revision>` while the guest tab is visible. The revision covers guest-visible IDs and their display versions, so tagging, untagging, ratings and visibility changes can invalidate it. An unchanged response has no recipe bodies. The admin API returns both enabled recipe IDs and currently visible IDs. Release this Function before the corresponding Pages controls.
+- A signed-in **I cooked this** action stores one row per recipe and Google account, including the first mark time. Repeating the request leaves that row unchanged. Browser repeat counts remain local.
 - The browser renders its cached catalog immediately. A new tab can reuse a complete catalog that another tab checked within the last minute. Reload the page to check for external changes. A signed-in session response can confirm the cached public catalog with no separate public request.
 - A first visit can receive the manifest and recipes in one response. A warm refresh requests changes since its saved revision. One response can carry new or edited recipes, rating-only patches, deleted IDs, and new settings. Revisions outside the delta limits fall back to the manifest and missing-recipe batches. Both paths preserve local drafts.
 - An unchanged check reads one Postgres catalog row. Recipe edits and deletes compare with the editor's saved content version. Ratings update the public recipe version so cards refresh while the editor's content version stays valid.

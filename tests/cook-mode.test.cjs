@@ -69,7 +69,7 @@ function cooking(durations=[5,2,0],options={}) {
   function open(saved) {
     api.open(recipe,()=>{exits++;},options.onHelp,options.showRating,{
       catalog:()=>options.catalog||[],favourites:()=>options.favourites||{},scope:options.scope,saved,
-      selections:options.selections
+      selections:options.selections,cookRecorder:options.cookRecorder
     });
   }
   open();
@@ -95,6 +95,13 @@ function cooking(durations=[5,2,0],options={}) {
         now+=1000;
         for(const callback of [...intervals.values()]) callback();
       }
+    },
+    runTimeout(delay){
+      const timeout=[...timeouts].find(([,ms])=>ms===delay);
+      assert.ok(timeout,`Expected a timeout after ${delay} ms`);
+      timeouts.delete(timeout[0]);
+      now+=delay;
+      timeout[0]();
     },
     returnAfter(seconds){now+=seconds*1000;documentEvents.get("visibilitychange")?.();},
     get exits(){return exits;}
@@ -944,6 +951,9 @@ test("the last page offers ratings and records at most one cook per session",()=
   assert.equal(session.exits,0);
   assert.equal(rating,session.element("cook-rating"));
   assert.equal(session.element("cook-record").textContent,"I cooked this");
+  assert.match(session.element("cook-record-note").textContent,/browser counts how often/);
+  assert.doesNotMatch(session.element("cook-record-note").textContent,/Neon/);
+  assert.equal(session.element("cook-shared-retry").hidden,true);
   assert.equal(session.count(),0);
   session.click("cook-record");
   assert.equal(session.element("cook-record").textContent,"✓");
@@ -977,6 +987,66 @@ test("finishing without recording is optional and a failed write can be retried"
   full=false;
   session.click("cook-record");
   assert.equal(session.count(),1);
+});
+
+test("a failed shared mark can be retried after reload without another local cook or automatic send",async()=>{
+  let account="cook@example.org";
+  const first=Promise.withResolvers(),sends=[];
+  const ui=dinner({selections:undefined,recipe:{id:"soup",steps:[]},cookRecorder:id=>account?{
+    account,send(){sends.push([id,account]);return sends.length===1?first.promise:{peopleCooked:2};}
+  }:null});
+  ui.click("cook-next");
+  assert.match(ui.element("cook-record-note").textContent,/cook@example.org.*recipe ID.*Google account ID.*time you first marked/);
+  ui.click("cook-record");
+  ui.click("cook-record");
+  assert.equal(ui.cookCount("soup"),1);
+  assert.equal(ui.read().dishes[0].sharedPending,true);
+  assert.doesNotMatch(JSON.stringify(ui.read()),/cook@example.org/);
+  assert.equal(ui.element("cook-shared-retry").hidden,true);
+  first.reject(Error("Offline"));
+  await new Promise(setImmediate);
+  assert.match(ui.element("cook-shared-status").textContent,/unconfirmed/);
+  assert.equal(ui.element("cook-shared-retry").hidden,false);
+  account=null;
+  ui.reload();
+  assert.equal(ui.element("cook-record").disabled,true);
+  assert.equal(ui.element("cook-shared-retry").hidden,true);
+  assert.match(ui.element("cook-shared-status").textContent,/Sign in/);
+  account="next@example.org";
+  ui.api.refreshRecord();
+  assert.match(ui.element("cook-record-note").textContent,/next@example.org/);
+  assert.deepEqual(sends,[["soup","cook@example.org"]]);
+  ui.click("cook-shared-retry");
+  ui.click("cook-shared-retry");
+  await new Promise(setImmediate);
+  assert.deepEqual(sends,[["soup","cook@example.org"],["soup","next@example.org"]]);
+  assert.equal(ui.cookCount("soup"),1);
+  assert.match(ui.element("cook-count").textContent,/Cooked once/);
+  assert.match(ui.element("cook-shared-status").textContent,/2 signed-in people/);
+  assert.equal(ui.element("cook-shared-retry").hidden,true);
+  assert.equal(ui.read().dishes[0].sharedPending,false);
+  ui.reload();
+  assert.equal(ui.element("cook-shared-retry").hidden,true);
+});
+
+test("a late shared cook response belongs only to its original dish",async()=>{
+  const pending=Promise.withResolvers();
+  const selections=["soup","salad"].map(id=>({recipe:{id,title:id,steps:[]}}));
+  const ui=dinner({recipe:selections[0].recipe,selections,cookRecorder:id=>id==="soup"?
+    {account:"cook@example.org",send:()=>pending.promise}:null});
+  ui.click("dish-tab-1");
+  ui.click("cook-next");
+  ui.click("cook-record");
+  ui.click("dish-tab-2");
+  ui.click("cook-next");
+  pending.resolve({peopleCooked:1});
+  await new Promise(setImmediate);
+  assert.equal(ui.element("cook-shared-status").hidden,true);
+  assert.equal(ui.element("cook-record").disabled,false);
+  assert.equal(ui.cookCount("salad"),0);
+  ui.click("dish-tab-1");
+  assert.match(ui.element("cook-shared-status").textContent,/1 signed-in person/);
+  assert.equal(ui.cookCount("soup"),1);
 });
 
 test("exiting cooking confirms before clearing the active countdown",()=>{
@@ -1155,6 +1225,73 @@ test("completed steps keep their timers accessible while moving back and forth",
   assert.equal(ui.intervals.size,0);
   ui.click("cook-back");
   assert.equal(ui.text(),"10:00");
+});
+
+function reusedCountdown(finalStep) {
+  const recipe={id:"sauce",title:"Sauce",ingredients:[],schema_version:5,steps:[
+    {id:"fry",action:"Fry the garlic",duration_seconds:60},
+    {id:"finish",...finalStep}
+  ]};
+  const side={id:"rice",title:"Rice",steps:[{action:"Stir the rice",duration_seconds:180}]};
+  const ui=dinner({selections:undefined,recipe,catalog:[side]});
+  ui.click("cook-next");
+  ui.click("cook-back");
+  ui.click("timer-toggle");
+  ui.click("cook-next");
+  return ui;
+}
+
+test("finishing the last scheduled step confirms before stopping a reused countdown",()=>{
+  const ui=reusedCountdown({action:"Serve",duration_seconds:0});
+  ui.click("cook-next");
+  assert.match(ui.element("cook-confirm-message").textContent,/other timers/);
+  ui.click("cook-confirm-cancel");
+  assert.deepEqual(Array.from(ui.read().dishes[0].completed),[1]);
+  ui.tick(3);
+  assert.equal(ui.element("meal-time-1-1").textContent,"00:57");
+  ui.click("cook-next");
+  ui.click("cook-confirm-action");
+  assert.equal(ui.read().dishes[0].finished,true);
+  assert.equal(ui.read().dishes[0].timers.length,0);
+  assert.equal(ui.intervals.size,0);
+});
+
+test("the timer panel checks a scheduled dish's other timers and leaves a second dish running",()=>{
+  const ui=reusedCountdown({action:"Whisk the sauce",duration_seconds:10});
+  ui.click("timer-toggle");
+  ui.click("meal-add");
+  ui.choose(0);
+  ui.click("dish-tab-2");
+  ui.click("timer-toggle");
+  ui.returnAfter(10);
+  for(const action of ["cancel","action"]) {
+    ui.click("meal-timer-1-2");
+    ui.click("background-finish");
+    assert.equal(ui.element("cook-confirm").open,true);
+    assert.match(ui.element("cook-confirm-message").textContent,/other timers/);
+    ui.click("cook-confirm-"+action);
+    if(action==="cancel") {
+      assert.equal(ui.read().dishes[0].timers.length,2);
+      assert.equal(ui.read().dishes[0].finished,false);
+    }
+  }
+  assert.equal(ui.read().active,2);
+  assert.equal(ui.read().dishes[0].finished,true);
+  assert.equal(ui.read().dishes[0].timers.length,0);
+  ui.tick();
+  assert.equal(ui.text(),"02:49");
+});
+
+test("ending a final scheduled wait early includes the reused timer in the warning",()=>{
+  const ui=reusedCountdown({action:"Simmer",timing:"hands-off",duration_seconds:120});
+  ui.click("meal-add");
+  ui.choose(0);
+  ui.click("dish-tab-1");
+  ui.click("meal-end-wait");
+  assert.match(ui.element("cook-confirm-message").textContent,/other timers/);
+  ui.click("cook-confirm-cancel");
+  ui.tick();
+  assert.equal(ui.element("meal-time-1-1").textContent,"00:59");
 });
 
 test("a fresh forward arrow confirms a running step and reverse arrows cancel",()=>{
@@ -1677,6 +1814,58 @@ function dinner(options={}) {
     selections:[{recipe:dishes[0],servings:4},{recipe:dishes[1],servings:2}],...options
   });
 }
+
+test("idle forecasts wake once a minute and format only visible steps until expanded",()=>{
+  let formatters=0,labels=0;
+  const measured=Object.create(Intl);
+  measured.DateTimeFormat=class {
+    constructor(){formatters++;}
+    format(value){labels++;return String(Math.floor(value/60000));}
+  };
+  const selections=["Soup","Rice"].map(title=>({recipe:{id:title,title,steps:Array.from({length:8},(_,index)=>({
+    action:"Stir "+title+" "+(index+1),duration_seconds:60
+  }))}}));
+  const ui=dinner({recipe:selections[0].recipe,selections,alertGlobals:{Intl:measured}});
+  assert.equal(ui.intervals.size,0);
+  assert.equal(labels,6); // One finish, two dishes and three visible steps.
+  const finish=ui.element("meal-finish").textContent;
+  ui.runTimeout(59000);
+  assert.notEqual(ui.element("meal-finish").textContent,finish);
+  assert.equal(labels,12);
+  assert.deepEqual([...ui.timeouts.values()],[60000]);
+  const later=ui.element("meal-later");
+  later.open=true;
+  later.fire("toggle");
+  assert.equal(labels,12+3+16);
+  assert.equal(ui.element("meal-order").innerHTML.match(/<li>/g).length,13);
+  later.open=false;
+  ui.click("dish-tab-1");
+  ui.click("timer-toggle");
+  assert.equal(ui.intervals.size,1);
+  assert.equal(ui.timeouts.size,0);
+  ui.click("meal-ingredients");
+  const running=labels;
+  ui.tick(3);
+  assert.equal(labels-running,3*6);
+  assert.equal(ui.element("meal-time-1-1").textContent,"00:57");
+  assert.equal(formatters,1);
+  ui.click("dish-tab-1");
+  ui.click("timer-toggle");
+  assert.equal(ui.intervals.size,0);
+  assert.deepEqual([...ui.timeouts.values()],[57000]);
+  ui.api.close();
+  assert.equal(ui.timeouts.size,0);
+});
+
+test("inferred piece counts are pinned instead of scanning unrelated instructions again",()=>{
+  const {CookSession}=runInNewContext(scheduling+"\n({CookSession});",{});
+  const recipe={id:"rolls",servings:2,steps:[{action:"Shape 4 rolls."},{action:"Serve."}]};
+  const [dish]=CookSession.create([{recipe,servings:4}]).dishes;
+  let reads=0;
+  Object.defineProperty(dish.steps[1],"action",{get(){reads++;return "Serve.";}});
+  assert.equal(CookSession.action(dish,1),"Shape 8 rolls.");
+  assert.equal(reads,0);
+});
 
 test("the meal plan staggers hands-off timers and budgets five minutes for ordinary untimed work",()=>{
   const {CookSession,MealSchedule}=runInNewContext(scheduling+"\n({CookSession,MealSchedule});",{});
@@ -2551,24 +2740,50 @@ test("visible and permission-blocked timers keep the in-app alarm without system
   }
 });
 
-test("the notification worker uses the Pages scope and focuses an open cooking tab",async()=>{
+test("the notification worker returns to the originating cooking tab and falls back when it closes",async()=>{
   const handlers={},actions=[];
   const scope="https://example.test/LeCoookBoook/";
   const self={
     addEventListener:(name,handler)=>handlers[name]=handler,
     registration:{scope},
     clients:{
-      async matchAll(){return ["https://example.test/other/",scope,scope+"#/cook/pasta"].map(url=>({url,focus:()=>actions.push(url)}));},
+      async matchAll(){
+        return [
+          {id:"outside",url:"https://example.test/other/"},
+          {id:"home",url:scope},
+          {id:"first",url:scope+"#/cook/pasta"},
+          {id:"origin",url:scope+"#/cook/pasta"}
+        ].map(client=>({...client,focus:()=>actions.push(client.id)}));
+      },
       openWindow:url=>actions.push(url)
     }
   };
   runInNewContext(readFileSync(join(__dirname,"..","timer-worker.js"),"utf8"),{self,URL});
+  const {shown,options}=timerNotifications("granted");
+  options.alertGlobals.MessageChannel=class {
+    port1={close(){}};
+    port2={postMessage:data=>this.port1.onmessage({data})};
+  };
+  const registration=await options.navigator.serviceWorker.ready;
+  registration.active={postMessage:(data,ports)=>handlers.message({data,ports,source:{id:"origin"}})};
+  const ui=cooking([1],options);
+  ui.click("cook-next");
+  ui.click("timer-toggle");
+  await settleAlerts();
+  ui.returnAfter(60);
+  await settleAlerts();
+  assert.equal(shown[0].data.clientId,"origin");
   let pending;
-  const click={waitUntil:promise=>{pending=promise;},notification:{close(){}}};
-  handlers.notificationclick(click);
-  await pending;
+  async function click(data) {
+    handlers.notificationclick({waitUntil:promise=>{pending=promise;},notification:{data,close(){}}});
+    await pending;
+  }
+  await click(shown[0].data);
+  await click({clientId:"outside"});
+  await click();
+  self.clients.matchAll=async()=>[{id:"other",url:scope+"#/cook/rice",focus:()=>actions.push("other")}];
+  await click(shown[0].data);
   self.clients.matchAll=async()=>[];
-  handlers.notificationclick(click);
-  await pending;
-  assert.deepEqual(actions,[scope+"#/cook/pasta",scope]);
+  await click(shown[0].data);
+  assert.deepEqual(actions,["origin","first","first","other",scope]);
 });

@@ -29,7 +29,7 @@ function page({path="", hash="#/recipe/a%20b", neonBackendUrl="", legacyGuestFav
       renderDetail=id=>render({id,recipes,recipe:recipeById(id),draft:submittedRecipeDrafts.has(id)});
       renderDashboard=()=>render({recipes});
       renderStLuciaStatus=()=>{};
-      return {init,route,toggleRecipeStatus,saveAndOpen,submit:recipe=>submittedRecipeDrafts.set(recipe.id,{recipe})};
+      return {init,route,refreshStLucia,toggleRecipeStatus,saveAndOpen,submit:recipe=>submittedRecipeDrafts.set(recipe.id,{recipe})};
     ` : `
       route=()=>{
         ${settingsPage ? "renderSettings();" : ""}
@@ -95,15 +95,33 @@ const nextTurn = () => new Promise(resolve=>setImmediate(resolve));
 test("St Lucia loads its scoped catalog anonymously without touching the family cache",async()=>{
   const localStorage=storage();
   const requests=[];
-  let guestResponse=response({recipes:[neonSoup],settings:legacyPalette});
+  let guestResponse=response({revision:"guest-1",recipes:[neonSoup],settings:legacyPalette});
   const {connection}=page({neonBackendUrl,localStorage,fetchImpl:async(url,options)=>{
     requests.push({url,headers:options.headers,cache:options.cache,credentials:options.credentials});
     return guestResponse;
   }});
-  assert.deepEqual(plain(await connection.loadStLucia()),{recipes:[neonSoup]});
-  assert.deepEqual(plain(requests),[{url:`${neonBackendUrl}/api/guest/st-lucia`,headers:{},cache:"no-store",credentials:"omit"}]);
+  assert.deepEqual(plain(await connection.loadStLucia()),{revision:"guest-1",recipes:[neonSoup]});
+  guestResponse=response({revision:"guest-1",unchanged:true});
+  assert.deepEqual(plain(await connection.loadStLucia("guest-1")),{revision:"guest-1",unchanged:true});
+  guestResponse=response({revision:"guest-2",recipes:[]});
+  assert.deepEqual(plain(await connection.loadStLucia("guest-1")),{revision:"guest-2",recipes:[]});
+  assert.deepEqual(plain(requests),["","?since=guest-1","?since=guest-1"].map(query=>({
+    url:`${neonBackendUrl}/api/guest/st-lucia${query}`,headers:{},cache:"no-store",credentials:"omit"
+  })));
   assert.equal(connection.cachedPublicCatalog(),null);
-  guestResponse=response({recipes:[{...neonSoup,canModify:true}]});
+  guestResponse=response({recipes:[neonSoup]});
+  assert.deepEqual(plain(await connection.loadStLucia()),{revision:null,recipes:[neonSoup]});
+  for (const invalid of [
+    {revision:"guest-2",unchanged:true},
+    {revision:"guest-1",unchanged:true,recipes:[]},
+    {revision:"",recipes:[neonSoup]},
+    {revision:42,recipes:[neonSoup]},
+    {revision:"guest-2",recipes:[{...neonSoup,canModify:true}]}
+  ]) {
+    guestResponse=response(invalid);
+    await assert.rejects(connection.loadStLucia("guest-1"),/invalid format/);
+  }
+  guestResponse=response({revision:"guest-1",unchanged:true});
   await assert.rejects(connection.loadStLucia(),/invalid format/);
   guestResponse=new Response(JSON.stringify({reason:"cookbookUnavailable"}),{status:503});
   await assert.rejects(connection.loadStLucia(),{status:503,reason:"cookbookUnavailable"});
@@ -138,19 +156,36 @@ test("opening St Lucia skips a warm family catalog and the normal administrator 
 
 test("St Lucia shares a stable path and only sends credentials for admin recipe controls",async()=>{
   const requests=[];
-  const state={recipeIds:["soup & pasta"]};
+  const state={recipeIds:["soup & pasta"],enabledRecipeIds:["hidden","soup & pasta"]};
   const {connection}=page({neonBackendUrl,path:"?preview=1",hash:"#/settings",fetchImpl:async(url,options)=>{
     requests.push({path:new URL(url).pathname,method:options.method,authorization:options.headers.Authorization,
       body:options.body && JSON.parse(options.body)});
-    return response(options.method==="GET" ? state : {enabled:true});
+    return response(options.method==="GET" ? state : {enabled:true,visible:false});
   }});
   assert.equal(connection.stLuciaUrl(),`${frontend}stLucia`);
   assert.deepEqual(plain(await connection.loadStLuciaAdmin({token})),state);
-  await connection.setStLuciaRecipe({token},"soup & pasta",true);
+  assert.deepEqual(plain(await connection.setStLuciaRecipe({token},"soup & pasta",true)),{enabled:true,visible:false});
   assert.deepEqual(requests,[
     {path:"/api/admin/st-lucia",method:"GET",authorization:`Bearer ${token}`,body:undefined},
     {path:"/api/admin/st-lucia/recipes/soup%20%26%20pasta",method:"PUT",authorization:`Bearer ${token}`,body:{enabled:true}}
   ]);
+});
+
+test("St Lucia controls reject contradictory or incomplete sharing responses",async()=>{
+  let result;
+  const {connection}=page({neonBackendUrl,fetchImpl:async()=>response(result)});
+  for(const invalid of [
+    {recipeIds:["soup"]},
+    {recipeIds:["soup"],enabledRecipeIds:[]},
+    {recipeIds:[],enabledRecipeIds:[null]}
+  ]) {
+    result=invalid;
+    await assert.rejects(connection.loadStLuciaAdmin({token}),/valid St Lucia settings/);
+  }
+  for(const invalid of [{enabled:true},{enabled:true,visible:"yes"},{enabled:false,visible:true}]) {
+    result=invalid;
+    await assert.rejects(connection.setStLuciaRecipe({token},"soup",invalid.enabled),/confirm the St Lucia tag/);
+  }
 });
 
 test("the public cookbook share URL keeps the deployment path and drops page state",()=>{
@@ -707,6 +742,26 @@ test("a cold ghost link waits for the public catalog and leaves it intact",async
   await app.route();
   assert.equal(views.at(-1).draft,true);
   assert.deepEqual(requests,["/api/catalog/manifest","/api/recipes/hidden"]);
+});
+
+test("guest tabs skip redraws on unchanged checks and update on a sharing change",async()=>{
+  const requests=[],views=[];
+  const replies=[{revision:"guest-1",recipes:[neonSoup]},{revision:"guest-1",unchanged:true},
+    {revision:"guest-2",recipes:[neonSalad]}];
+  const {app}=page({neonBackendUrl,hash:"#/guest/st-lucia",recipePage:true,
+    render:view=>views.push(plain(view.recipes)),fetchImpl:async url=>{
+      requests.push(new URL(url).search);
+      return response(replies.shift());
+    }});
+  await app.init();
+  const rendered=views.length;
+  assert.equal(views.at(-1)[0].id,"soup");
+  await app.refreshStLucia();
+  assert.equal(views.length,rendered);
+  await app.refreshStLucia();
+  assert.equal(views.length,rendered+1);
+  assert.deepEqual(views.at(-1).map(item=>item.id),["salad"]);
+  assert.deepEqual(requests,["","?since=guest-1","?since=guest-1"]);
 });
 
 test("a missing St Lucia link never falls back to the main cookbook’s ghost endpoint",async()=>{

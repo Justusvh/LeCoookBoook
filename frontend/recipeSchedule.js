@@ -110,10 +110,10 @@ const RecipeSchedule = (() => {
     return scaleCount(baseYield(recipe), scale);
   }
 
-  function instruction(step, recipe, count) {
+  function instruction(step, recipe, count, basePieces) {
     const action = step.action || "";
     if (!count) return action;
-    const base = baseYield(recipe);
+    const base = basePieces ?? baseYield(recipe);
     return action.replace(production, (match, prefix, number) => Number(number) === base ? prefix + count : match)
       .replaceAll("{count}", String(count));
   }

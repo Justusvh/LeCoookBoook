@@ -6,12 +6,12 @@ const CookMode = (() => {
   const {secondsLeft,ingredientPrepNote,prepWindow}=CookSession;
   function open(recipe,onExit,onHelp,showRating,options={}) {
     close();
-    const {saved,scope,catalog=()=>[],favourites=()=>({}),selections,onCooked}=options;
+    const {saved,scope,catalog=()=>[],favourites=()=>({}),selections,cookRecorder}=options;
     const session=saved?CookSession.restore(saved):CookSession.create(selections||[{recipe}]);
     Object.assign(session,{
       anchor:recipe.id,scope,catalog,favourites,onExit,onHelp,showRating,ticker:null,
       wakeLock:null,wakeRequest:null,wakeRelease:null,wakeStatus:wakeLockSupported()?"off":"unavailable",
-      fullscreen:false,audioContext:null,alarmSource:null,alarm:false,onCooked
+      fullscreen:false,audioContext:null,alarmSource:null,alarm:false,cookRecorder
     });
     meal=session;
     TimerAlerts.restore();
@@ -698,6 +698,13 @@ const CookMode = (() => {
     else if(action.local) meanwhile();
     else if(action.resume) resumeStep(action.resume);
   }
+  // Finishing clears every timer on this dish, including timers restarted during review.
+  function stopsOtherTimers(dish,index) {
+    const last=dish.plan?index>0&&!dish.completed.has(index)&&!dish.deferred&&
+      dish.completed.size+1===dish.steps.length:index===dish.steps.length;
+    return last&&[...dish.timers].some(([key,timer])=>key!==index&&
+      (timer.startedAt!==null||timer.paused||timer.finished));
+  }
   function nextStep() {
     if(guidedWait()) {
       const now=Date.now();
@@ -706,7 +713,9 @@ const CookMode = (() => {
     if(moreBatches(state,state.index)) return nextBatch(state,state.index);
     // The check action itself acknowledges this alarm, including on the
     // last step of a written-order recipe. Leave unrelated timers alone.
-    if(interruptedDish()&&state.timers.get(state.index)?.finished) state.timers.get(state.index).alert=false;
+    if(interruptedDish()&&state.timers.get(state.index)?.finished&&!stopsOtherTimers(state,state.index)) {
+      state.timers.get(state.index).alert=false;
+    }
     completeStep();
   }
   function completeStep() {
@@ -731,6 +740,9 @@ const CookMode = (() => {
       return goToStep(state.index+1,state.index>0);
     }
     if(isReviewing()) return resumeStep(state.resumeIndex||nextReady());
+    if(stopsOtherTimers(state,state.index)) {
+      return confirmTimerStop("Finish recipe?","This will stop this dish’s other timers.","Finish recipe",advanceSchedule);
+    }
     const timer=state.timers.get(state.index);
     if(timer&&timer.startedAt!==null&&secondsLeft(timer)>0) {
       confirmTimerStop(`Complete step ${state.index}?`,"This will stop the timer early.","Complete step",advanceSchedule);
@@ -755,7 +767,7 @@ const CookMode = (() => {
   function finishTimerStep(dish,index) {
     const timer=dish.timers.get(index);
     const last=!dish.plan&&index===dish.steps.length;
-    const stopsOthers=last&&[...dish.timers.keys()].some(key=>key!==index);
+    const stopsOthers=stopsOtherTimers(dish,index);
     const complete=()=>{
       if(dish.completed.has(index)) {
         dish.timers.delete(index);
@@ -1123,6 +1135,9 @@ const CookMode = (() => {
     });
     CookMealView.bind(meal,state,{select,overview,add,remove,resize,checkpoint});
     document.getElementById("meal-order-link")?.addEventListener("click",overview);
+    document.getElementById("meal-later")?.addEventListener("toggle",event=>{
+      if(event.target.open) updateTimers();
+    });
     document.getElementById("cook-confirm-cancel").addEventListener("click",()=>document.getElementById("cook-confirm").close());
     document.getElementById("cook-silence").addEventListener("click",()=>{
       for(const dish of meal.dishes) for(const timer of dish.timers.values()) timer.alert=false;
@@ -1151,8 +1166,11 @@ const CookMode = (() => {
     document.getElementById("cook-next").addEventListener("click",nextStep);
     document.getElementById("meal-end-wait")?.addEventListener("click",()=>{
       if(!guidedWait()) return;
-      confirmTimerStop("End wait early?","Only continue if you have already checked the food. This ends the wait for this dish.","End wait",()=>{
+      const stopsOthers=stopsOtherTimers(state,state.index);
+      const message=stopsOthers?"This will finish the recipe and stop its other timers.":"This ends the wait for this dish.";
+      confirmTimerStop("End wait early?","Only continue if you have already checked the food. "+message,stopsOthers?"Finish recipe":"End wait",()=>{
         if(state.plan) return advanceSchedule();
+        if(stopsOthers) return finish();
         state.timers.delete(state.index);
         completeStep();
       });
@@ -1299,7 +1317,15 @@ const CookMode = (() => {
       }
     }
     const guidance=updatePlan(now);
-    const ticking=running||state.work?.start!=null||(meal.dishes.length>1&&!allFinished());
+    // Countdown and active work estimates need seconds. Idle forecasts only show wall-clock minutes.
+    const ticking=running||state.work?.start!=null;
+    if(meal.idleTimer!=null) {
+      clearTimeout(meal.idleTimer);
+      meal.idleTimer=null;
+    }
+    if(!ticking&&meal.dishes.length>1&&!allFinished()) {
+      meal.idleTimer=setTimeout(updateTimers,60000-now%60000);
+    }
     if(ticking&&meal.ticker===null) meal.ticker=setInterval(updateTimers,1000);
     if(!ticking&&meal.ticker!==null) {
       clearInterval(meal.ticker);
@@ -1427,6 +1453,7 @@ const CookMode = (() => {
     checkpoint();
   }
   function clearTimers(session) {
+    clearTimeout(session.idleTimer);
     if(session.ticker!==null) clearInterval(session.ticker);
     session.ticker=null;
     for(const dish of session.dishes) dish.timers.clear();
@@ -1481,9 +1508,11 @@ const CookMode = (() => {
           <section class="step-card cook-finish-card">
             <span class="recipe-mark" aria-hidden="true">${Forms.escapeDisplayText(imageEmoji||"🍽️")}</span>
             <h2 tabindex="-1" id="cook-step-heading">${Forms.escapeDisplayText(title||"Recipe complete")}</h2>
-            <button type="button" class="button button-primary" id="cook-record" aria-label="I cooked this"
-              aria-pressed="${state.recorded}" ${state.recorded?"disabled":""}>${state.recorded?"✓":"I cooked this"}</button>
+            <p class="small" id="cook-record-note"></p>
+            <button type="button" class="button button-primary" id="cook-record" aria-label="I cooked this" aria-describedby="cook-record-note">I cooked this</button>
             <p id="cook-count" role="status">${count?Inventory.cookCountLabel(count)+" in this browser.":""}</p>
+            <p class="small" id="cook-shared-status" role="status" hidden></p>
+            <button type="button" class="button button-ghost" id="cook-shared-retry" aria-describedby="cook-record-note" hidden>Retry shared count</button>
             <div class="cook-finish-rating" id="cook-rating"></div>
           </section>
         </div>
@@ -1492,35 +1521,66 @@ const CookMode = (() => {
           <button type="button" class="button button-ghost" id="cook-next" aria-keyshortcuts="ArrowRight ArrowDown">${!allFinished()?"Continue meal →":meal.dishes.length>1?"Finish meal":"Return"}</button>
         </footer>`;
   }
-  function bindFinish() {
-    const {id}=state.recipe;
-    meal.showRating?.(document.getElementById("cook-rating"),id);
+  async function shareCook(session,dish,recorder) {
+    if(dish.sendingCook||!dish.sharedPending) return;
+    dish.sendingCook=true;
+    refreshRecord();
+    try {
+      const result=await recorder.send();
+      dish.peopleCooked=result.peopleCooked;
+      dish.sharedPending=false;
+    } catch { /* Leave the shared mark available for an explicit retry. */ }
+    dish.sendingCook=false;
+    if(meal!==session||!meal.dishes.includes(dish)) return;
+    checkpoint();
+    if(state===dish) refreshRecord();
+  }
+  function refreshRecord() {
     const record=document.getElementById("cook-record");
+    if(!record||!state?.finished) return;
+    const dish=state,session=meal;
+    const {id}=dish.recipe;
+    const recorder=meal.cookRecorder?.(id);
+    const retry=document.getElementById("cook-shared-retry");
+    const shared=document.getElementById("cook-shared-status");
+    const note=document.getElementById("cook-record-note");
+    note.textContent="This browser counts how often you cook this recipe.";
+    if(recorder&&(!dish.recorded||dish.sharedPending)) {
+      note.textContent+=` For ${recorder.account}, Neon also stores the recipe ID, your Google account ID and the time you first marked this recipe cooked. Each account counts once.`;
+    }
+    record.disabled=Boolean(dish.recorded);
+    record.setAttribute("aria-pressed",String(dish.recorded));
+    record.textContent=dish.recorded?"✓":"I cooked this";
+    const count=dish.peopleCooked;
+    if(dish.sendingCook) shared.textContent="Updating the shared count…";
+    else if(dish.sharedPending) shared.textContent=recorder?
+      "Shared count unconfirmed. Retry without adding another cook in this browser.":
+      "Shared count unconfirmed. Sign in to retry.";
+    else shared.textContent=count?`Marked cooked by ${count} signed-in ${count===1?"person":"people"}.`:"";
+    shared.hidden=!shared.textContent;
+    retry.hidden=!dish.sharedPending||dish.sendingCook||!recorder;
+    retry.disabled=retry.hidden;
+    retry.onclick=()=>shareCook(session,dish,recorder);
     record.onclick=()=>{
-      if(state.recorded) return;
+      if(dish.recorded) return;
       const status=document.getElementById("cook-count");
       try {
         const total=Inventory.completeCooking(id);
-        state.recorded=true;
-        checkpoint();
-        record.textContent="✓";
-        record.setAttribute("aria-pressed","true");
-        record.disabled=true;
         status.textContent=Inventory.cookCountLabel(total)+" in this browser.";
-        if(meal.onCooked) {
-          void Promise.resolve(meal.onCooked(id)).then(result=>{
-            if(Number.isSafeInteger(result?.peopleCooked)&&status.isConnected&&state.recipe.id===id) {
-              const count=result.peopleCooked;
-              status.textContent=`Marked cooked by ${count} signed-in ${count===1?"person":"people"}.`;
-            }
-          }).catch(()=>{
-            if(status.isConnected&&state.recipe.id===id) status.textContent="Saved in this browser. Could not update the shared people-cooked count.";
-          });
-        }
       } catch {
         status.textContent="Could not save your cooking history in this browser. Try again.";
+        return;
       }
+      dish.recorded=true;
+      dish.sharedPending=Boolean(recorder);
+      checkpoint();
+      if(recorder) void shareCook(session,dish,recorder);
+      else refreshRecord();
     };
+  }
+  function bindFinish() {
+    meal.showRating?.(document.getElementById("cook-rating"),state.recipe.id);
+    refreshRecord();
     document.getElementById("cook-back").onclick=()=>{
       if(meal.dishes.length>1) return moveHistory(-1);
       state.finished=false;
@@ -1533,5 +1593,5 @@ const CookMode = (() => {
       else exitCooking();
     };
   }
-  return {open,close};
+  return {open,close,refreshRecord};
 })();

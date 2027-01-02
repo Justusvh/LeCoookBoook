@@ -10,12 +10,15 @@ const formsSource = readFileSync(join(__dirname,"..","frontend","forms.js"),"utf
 const shoppingSource = readFileSync(join(__dirname,"..","frontend","shoppingList.js"),"utf8");
 const KEY = "lecoookboook.shopping-list.v1";
 
-function shopping({storage = new Map(),failRead = false,failWrite = false,clipboard,document} = {}) {
+function shopping({storage = new Map(),failRead = false,failWrite = false,clipboard,document,observeUnits} = {}) {
   const localStorage = {
     getItem:key => { if(failRead) throw Error("Denied"); return storage.get(key) ?? null; },
     setItem:(key,value) => { if(failWrite) throw Error("Quota exceeded"); storage.set(key,value); }
   };
-  return runInNewContext(`${unitsSource}\n${inventorySource}\n${formsSource}\n${shoppingSource}\nShoppingList;`,{localStorage,Intl,structuredClone,document,navigator:{clipboard}});
+  const {ShoppingList,RecipeUnits} = runInNewContext(`${unitsSource}\n${inventorySource}\n${formsSource}\n${shoppingSource}\n({ShoppingList,RecipeUnits});`,
+    {localStorage,Intl,structuredClone,document,navigator:{clipboard}});
+  observeUnits?.(RecipeUnits);
+  return ShoppingList;
 }
 const recipe = (id,ingredients,servings = 2) => ({id,title:id,servings,ingredients:ingredients.map(([name,quantity]) => ({name,quantity}))});
 
@@ -788,6 +791,87 @@ test("plan removals sync separately from ticks and stay out of progress, copies 
   assert.match((await open("two")).html,/0 of 2 picked up/);
   resumed.querySelector("#shopping-removed").click({target:{closest:()=>({dataset:{restore:carrot.id}})}});
   assert.equal((await open("one")).querySelector(".shopping-printout").textContent,"Carrot — 2");
+});
+
+test("editing a 90-day draft uses displayed units and does not reconvert meals while typing, checking or copying",async()=>{
+  const page=shoppingPage(), storage=new Map();
+  let copied, conversions=0;
+  const list=shopping({storage,clipboard:{writeText:value=>{copied=value;}},observeUnits(units){
+    const format=units.formatShoppingQuantity;
+    units.formatShoppingQuantity=(...args)=>{ conversions++; return format(...args); };
+  }});
+  const dish=recipe("Toast",[["Butter","10 g"]]);
+  const [{id}]=list.generate([],[dish]);
+  const meals=Array.from({length:90},(_,i)=>({recipe:dish,dayNumber:i+1,day:"Day "+(i+1),start:"2027-01-04"}));
+  const draft={checklist:null,save(data,options){ this.checklist=structuredClone(data); this.typing=options?.typing; }};
+  list.setAccount({load:assert.fail,save:assert.fail});
+  const open=()=>list.showPlanList(page,{id:"draft"},meals,assert.fail,()=>{},draft);
+  await open();
+  assert.equal(page.querySelector(".shopping-printout").textContent,"Butter — 900 g");
+  page.querySelector("#shopping-unit-toggle").click();
+  const amount=page.html.match(/class="shopping-item-quantity">([^<]+)</)[1];
+  assert.match(amount,/ lb$/);
+  assert.ok(conversions>=90);
+  conversions=0;
+  const rows=page.querySelector(".shopping-items"), visible={};
+  const input={matches:()=>true,dataset:{itemNote:id},hidden:true,focus(){},closest:()=>({querySelector:()=>visible})};
+  const button={classList:{contains:()=>true},setAttribute(){},closest:()=>({querySelector:()=>input})};
+  const pencil=()=>rows.click({target:{closest:()=>button}});
+  pencil();
+  assert.equal(input.value,amount);
+  for(const value of ["s","sa","sal","salt","salted",""]) {
+    input.value=value;
+    rows.input({target:input});
+    assert.equal(draft.typing,true);
+    assert.equal(visible.textContent,value || amount);
+    assert.equal(page.querySelector(".shopping-printout").textContent,"Butter — "+(value || amount));
+  }
+  pencil();
+  pencil();
+  assert.equal(input.value,amount);
+  await page.querySelector("#shopping-copy").click();
+  assert.equal(copied,"Butter — "+amount);
+  rows.change({target:{matches:()=>true,dataset:{shoppingItemId:id},checked:true}});
+  assert.equal(page.querySelector(".shopping-printout").textContent,"");
+  assert.equal(conversions,0);
+  assert.deepEqual(draft.checklist.items,[{id,quantity:"900 g"}]);
+  assert.equal(storage.size,0);
+  await open();
+  assert.match(page.html,/1 of 1 picked up/);
+  list.setAccount(null);
+  list.saveBrowserPlanList("draft",draft.checklist);
+  await list.showPlanList(page,{id:"draft"},meals,assert.fail);
+  assert.match(page.html,/1 of 1 picked up/);
+});
+
+test("a serving change updates the quantity editor and the fallback after clearing a custom note",()=>{
+  const page=shoppingPage(), fields=new Map();
+  const row={querySelector(selector){
+    if(!fields.has(selector)) fields.set(selector,{dataset:{},setAttribute(){}});
+    return fields.get(selector);
+  }};
+  const servings={dataset:{shoppingServings:"Toast"},value:"4",reportValidity:()=>true,
+    addEventListener(type,fn){this[type]=fn;}};
+  page.querySelectorAll=selector=>selector==="[data-shopping-servings]" ? [servings] : [];
+  const rows=page.querySelector(".shopping-items");
+  rows.children=[row];
+  const list=shopping({document:{getElementById:()=>page}});
+  const dish=recipe("Toast",[["Butter","200 g"]]);
+  list.setRecipe(dish);
+  list.setUnitSystem("imperial");
+  list.bind([dish]);
+  servings.change();
+  const editor=row.querySelector("[data-item-note]"), visible=row.querySelector(".shopping-item-quantity");
+  assert.equal(editor.value,"14.1 oz");
+  Object.assign(editor,{matches:()=>true,closest:()=>row,value:"one pack"});
+  rows.input({target:editor});
+  servings.value="2";
+  servings.change();
+  assert.equal(editor.value,"one pack");
+  editor.value="";
+  rows.input({target:editor});
+  assert.equal(visible.textContent,"7.05 oz");
+  assert.equal(page.querySelector(".shopping-printout").textContent,"Butter — 7.05 oz");
 });
 
 test("item notes follow scaled amounts, sync without ticking, and dismiss the last undo",async()=>{

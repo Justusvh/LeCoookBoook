@@ -107,30 +107,43 @@ const CookbookConnection = (() => {
     return `${backend()}${path}`;
   }
 
-  async function loadStLucia() {
-    const {recipes} = await request("/api/guest/st-lucia", {timeout:30000});
+  async function loadStLucia(since = null) {
+    const query = since ? `?since=${encodeURIComponent(since)}` : "";
+    const {revision, recipes, unchanged} = await request("/api/guest/st-lucia" + query, {timeout:30000}) ?? {};
+    if (revision !== undefined && (typeof revision !== "string" || !/^[\w-]{1,128}$/.test(revision))) {
+      throw invalidPublicCatalog();
+    }
+    if (unchanged === true) {
+      if (!since || revision !== since || recipes !== undefined) throw invalidPublicCatalog();
+      return {revision, unchanged:true};
+    }
     if (!Array.isArray(recipes) || recipes.some(recipe => !validCatalogVersion(recipe?.version ?? recipe?.contentVersion))) {
       throw invalidPublicCatalog();
     }
     neonRecipeMap(recipes,recipes.map(recipe => ({id:recipe.id,version:recipe.version ?? recipe.contentVersion})));
-    return {recipes};
+    return {revision:revision ?? null, recipes};
   }
 
   const stLuciaAdminPath = "/api/admin/st-lucia";
 
   async function loadStLuciaAdmin(session) {
-    const state = await request(stLuciaAdminPath, {token:session.token});
-    if (!Array.isArray(state?.recipeIds) || state.recipeIds.some(id => typeof id !== "string" || !id)) {
+    const {recipeIds, enabledRecipeIds} = await request(stLuciaAdminPath, {token:session.token}) ?? {};
+    const validIds = ids => Array.isArray(ids) && ids.every(id => typeof id === "string" && id);
+    const enabled = validIds(enabledRecipeIds) && new Set(enabledRecipeIds);
+    if (!enabled || !validIds(recipeIds) || recipeIds.some(id => !enabled.has(id))) {
       throw new Error("The cookbook server did not return valid St Lucia settings.");
     }
-    return state;
+    return {recipeIds, enabledRecipeIds};
   }
 
   async function setStLuciaRecipe(session, id, enabled) {
     const result = await request(`${stLuciaAdminPath}/recipes/${encodeURIComponent(id)}`,
       {token:session.token,method:"PUT",body:{enabled}});
-    if (result?.enabled !== enabled) throw new Error("The cookbook server did not confirm the St Lucia tag.");
-    return result;
+    if (typeof enabled !== "boolean" || result?.enabled !== enabled ||
+        typeof result.visible !== "boolean" || (result.visible && !enabled)) {
+      throw new Error("The cookbook server did not confirm the St Lucia tag.");
+    }
+    return {enabled, visible:result.visible};
   }
 
   function stLuciaUrl() {

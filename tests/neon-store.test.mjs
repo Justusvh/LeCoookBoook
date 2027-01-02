@@ -93,6 +93,28 @@ test("sign-in history backfills sessions and lets admins promote accounts after 
   }
 });
 
+test("repeat visits and sign-ins on one browser count one browser, one account and one author", async () => {
+  const db = new PGlite();
+  const query = (statement, values) => db.query(statement, values);
+  const store = createNeonStore({query, connect:async () => ({query, release(){}})});
+  const admin = {sub:"admin", email:"admin@example.com", role:"admin"};
+  const reader = {sub:"reader", email:"reader@example.com", role:"reader"};
+  const browser = "00000000-0000-4000-8000-000000000001";
+  const now = Date.now();
+  try {
+    await db.exec(await readFile(new URL("../neon/schema.sql", import.meta.url), "utf8"));
+    for (const [index, title] of ["Soup", "Bread"].entries()) {
+      await store.recordVisitor(browser);
+      await store.putAuthRecord("session", title, {identity:reader, signedInAt:now + index}, now + 60_000);
+      await store.createRecipe(reader, {id:title.toLowerCase(), title, servings:2});
+      assert.deepEqual(await store.visitorStats(admin), {visitorCount:1, googleAccountCount:1, recipeAuthorCount:1});
+    }
+    await assert.rejects(() => store.visitorStats(reader), {status:403, reason:"cookbookAdminRequired"});
+  } finally {
+    await db.close();
+  }
+});
+
 test("public catalog bootstraps a bounded snapshot and keeps batch revisions consistent", async () => {
   const db = new PGlite();
   const store = createNeonStore(db);
@@ -154,40 +176,54 @@ test("St Lucia guests see only admin-tagged recipes while the normal catalog is 
     const schema = await readFile(new URL("../neon/schema.sql", import.meta.url), "utf8");
     await db.exec(schema);
     await db.query("INSERT INTO cookbook_contributors (subject, email) VALUES ($1, $2)", [writer.sub, writer.email]);
-    const soup = {id:"soup", title:"Soup", servings:4};
+    const soup = {id:"soup", title:"Soup", servings:4, advance_prep:true, advance_prep_note:"Prepare ahead. ".repeat(200)};
     await store.createRecipe(writer, soup);
     await store.createRecipe(writer, {id:"salad", title:"Salad", servings:2, stLucia:true});
     const normal = await store.manifest(null, {includeRecipes:true});
     assert.deepEqual(normal.recipes.map(recipe => recipe.id), ["salad", "soup"]);
-    assert.deepEqual(await store.getStLuciaAccess(admin), {recipeIds:[]});
-    assert.deepEqual(await store.stLuciaCatalog(), {recipes:[]});
+    assert.deepEqual(await store.getStLuciaAccess(admin), {recipeIds:[], enabledRecipeIds:[]});
+    const empty = await store.stLuciaCatalog();
+    assert.deepEqual(empty.recipes, []);
+    assert.deepEqual(await store.stLuciaCatalog(empty.revision), {revision:empty.revision, unchanged:true});
     await assert.rejects(() => store.getStLuciaAccess(writer), adminRequired);
     await assert.rejects(() => store.setStLuciaRecipe(writer, "soup", true), adminRequired);
     await assert.rejects(() => store.setStLuciaRecipe(admin, "soup", "true"), {status:400, reason:"invalidGuestRecipeAccess"});
     await assert.rejects(() => store.setStLuciaRecipe(admin, "missing", true), {status:404, reason:"recipeNotFound"});
 
-    assert.deepEqual(await store.setStLuciaRecipe(admin, "soup", true), {enabled:true});
-    assert.deepEqual(await store.setStLuciaRecipe(admin, "soup", true), {enabled:true});
-    const onlySoup = {recipes:[normal.recipes[1]]};
-    assert.deepEqual(await store.stLuciaCatalog(), onlySoup);
+    assert.deepEqual(await store.setStLuciaRecipe(admin, "soup", true), {enabled:true, visible:true});
+    const onlySoup = await store.stLuciaCatalog(empty.revision);
+    assert.notEqual(onlySoup.revision, empty.revision);
+    assert.deepEqual(onlySoup.recipes, [normal.recipes[1]]);
     assert.deepEqual(await store.manifest(null, {includeRecipes:true}), normal);
+    assert.deepEqual(await store.setStLuciaRecipe(admin, "soup", true), {enabled:true, visible:true});
+    const unchanged = await store.stLuciaCatalog(onlySoup.revision);
+    assert.deepEqual(unchanged, {revision:onlySoup.revision, unchanged:true});
+    assert.ok(Buffer.byteLength(JSON.stringify(unchanged)) * 10 < Buffer.byteLength(JSON.stringify(onlySoup)));
 
     await db.exec(schema);
-    assert.deepEqual(await store.getStLuciaAccess(admin), {recipeIds:["soup"]});
+    assert.deepEqual(await store.getStLuciaAccess(admin), {recipeIds:["soup"], enabledRecipeIds:["soup"]});
     assert.deepEqual(await store.stLuciaCatalog(), onlySoup);
+    await store.createRecipe(admin, {id:"bread", title:"Bread", servings:2});
+    assert.deepEqual(await store.stLuciaCatalog(onlySoup.revision), unchanged);
 
     const {recipe:updated} = await store.updateRecipe(writer, "soup", {...soup, title:"Cook-up soup"},
       {contentVersion:normal.recipes[1].contentVersion});
-    assert.equal((await store.stLuciaCatalog()).recipes[0].title, "Cook-up soup");
-    assert.deepEqual(await store.setStLuciaRecipe(admin, "soup", false), {enabled:false});
-    assert.deepEqual((await store.stLuciaCatalog()).recipes, []);
+    const edited = await store.stLuciaCatalog(onlySoup.revision);
+    assert.equal(edited.recipes[0].title, "Cook-up soup");
+    await store.rateRecipe(admin, "soup", 5);
+    const rated = await store.stLuciaCatalog(edited.revision);
+    assert.equal(rated.recipes[0].rating, 5);
+    assert.equal(rated.recipes[0].contentVersion, updated.contentVersion);
+    assert.notEqual(rated.revision, edited.revision);
+    assert.deepEqual(await store.setStLuciaRecipe(admin, "soup", false), {enabled:false, visible:false});
+    assert.deepEqual(await store.stLuciaCatalog(rated.revision), empty);
     await store.setStLuciaRecipe(admin, "soup", true);
     await store.removeRecipe(admin, "soup", {contentVersion:updated.contentVersion});
     await store.createRecipe(writer, soup);
-    assert.deepEqual((await store.stLuciaCatalog()).recipes, []);
+    assert.deepEqual(await store.stLuciaCatalog(rated.revision), empty);
     await store.setStLuciaRecipe(admin, "salad", true);
-    assert.deepEqual(await store.getStLuciaAccess(admin), {recipeIds:["salad"]});
-    assert.deepEqual(await store.stLuciaCatalog(), {recipes:[normal.recipes[0]]});
+    assert.deepEqual(await store.getStLuciaAccess(admin), {recipeIds:["salad"], enabledRecipeIds:["salad"]});
+    assert.deepEqual((await store.stLuciaCatalog(empty.revision)).recipes, [normal.recipes[0]]);
   } finally {
     await db.close();
   }
@@ -486,6 +522,7 @@ test("ghost visibility changes only on admin toggles and signed-in ghost views k
     await store.rateRecipe(other, id, 3);
     await store.rateRecipe(admin, id, 4);
     const before = await store.manifest();
+    const guestBefore = await store.stLuciaCatalog();
     await assert.rejects(() => store.setRecipeGhosted(writer, id, true, created.contentVersion),
       {status:403, reason:"cookbookAdminRequired"});
     await assert.rejects(() => store.setRecipeGhosted(admin, id, "true", created.contentVersion),
@@ -499,7 +536,13 @@ test("ghost visibility changes only on admin toggles and signed-in ghost views k
     assert.equal(hidden.myRating, 4);
     assert.deepEqual(await store.manifest(null, {includeRecipes:true}), {revision:hidden.version, entries:[], recipes:[]});
     assert.deepEqual(await store.changes(before.revision), {revision:hidden.version, recipes:[], ratings:[], removed:[id]});
-    assert.deepEqual(await store.stLuciaCatalog(), {recipes:[]});
+    const guestHidden = await store.stLuciaCatalog(guestBefore.revision);
+    assert.deepEqual(guestHidden.recipes, []);
+    assert.deepEqual(await store.getStLuciaAccess(admin), {recipeIds:[], enabledRecipeIds:[id]});
+    assert.deepEqual(await store.setStLuciaRecipe(admin, id, false), {enabled:false, visible:false});
+    assert.deepEqual(await store.getStLuciaAccess(admin), {recipeIds:[], enabledRecipeIds:[]});
+    assert.deepEqual(await store.setStLuciaRecipe(admin, id, true), {enabled:true, visible:false});
+    assert.deepEqual(await store.stLuciaCatalog(guestHidden.revision), {revision:guestHidden.revision, unchanged:true});
     await assert.rejects(() => store.batch({revision:hidden.version, ids:[id]}), {status:409, reason:"catalogChanged"});
     await assert.rejects(() => store.setRecipeGhosted(admin, id, false, created.contentVersion),
       {status:409, reason:"recipeConflict"});
@@ -538,7 +581,8 @@ test("ghost visibility changes only on admin toggles and signed-in ghost views k
     assert.deepEqual(restored.entries, [{id, version:visible.version}]);
     assert.deepEqual(await store.changes(overwritten.version),
       {revision:visible.version, recipes:restored.recipes, ratings:[], removed:[]});
-    assert.deepEqual(await store.stLuciaCatalog(), {recipes:restored.recipes});
+    assert.deepEqual((await store.stLuciaCatalog(guestHidden.revision)).recipes, restored.recipes);
+    assert.deepEqual(await store.getStLuciaAccess(admin), {recipeIds:[id], enabledRecipeIds:[id]});
     assert.equal(await store.directGhostRecipe(id), null);
     const {recipe:updated} = await store.updateRecipe(admin, id, {...soup, servings:3, ghosted:true},
       {contentVersion:visible.contentVersion});
@@ -834,5 +878,32 @@ test("planner drafts and shopping lists are private, independently versioned and
       ["shopping",{...main,selections:[{...main.selections[0],servings:0}]}],["shopping",{...main,unitSystem:"bad"}]]) {
       await assert.rejects(save(slot,state),{reason:"invalidPlanningState"});
     }
+  } finally { await db.close(); }
+});
+
+test("an unsaved plan keeps its validated checklist inside the private draft until replaced",async()=>{
+  const db = new PGlite();
+  try {
+    await db.exec(await readFile(new URL("../neon/schema.sql",import.meta.url),"utf8"));
+    const store = createNeonStore(db);
+    const actor = {sub:"reader",email:"reader@example.com",role:"reader"};
+    const read = slot => store.getPlanningState(actor,"family",slot);
+    const save = (state,version=0) => store.savePlanningState(actor,"family","planner",{state,version});
+    const planId = "2ff1298d-d4b4-4a82-bf45-5764fc33088b";
+    const draft = {id:planId,version:0,name:"",days:["soup"],start:"2027-01-11"};
+    const checklist = {unitSystem:"imperial",defaultUnitSystem:"original",showRecipes:true,showDays:true,
+      items:[{id:"onion",quantity:"2",note:"red",checked:false}],sortBy:"date",notes:"Bring bags"};
+    const state = {planId,draft,shopping:true,checklist};
+    await assert.rejects(save({...state,checklist:{...checklist,showDays:1}}),{reason:"invalidPlanningState"});
+    await assert.rejects(save({...state,draft:{...draft,version:1}}),{reason:"invalidPlanningState"});
+    await assert.rejects(save({...state,draft:null}),{reason:"invalidPlanningState"});
+    await save(state);
+    assert.deepEqual(await read("planner"),{version:1,state});
+    assert.deepEqual(await read(planId),{version:0,state:null});
+    const next = "d421df77-c28b-4481-a453-11a1b6419ccb";
+    const fresh = {planId:next,draft:{...draft,id:next,days:[null]},shopping:false,checklist:null};
+    await save(fresh,1);
+    assert.deepEqual(await read("planner"),{version:2,state:fresh});
+    assert.deepEqual(await read(planId),{version:0,state:null});
   } finally { await db.close(); }
 });

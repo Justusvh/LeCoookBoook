@@ -186,7 +186,7 @@ export function createNeonHandler({frontendURL, backendOrigin, googleClientId, g
       if (!pathname.startsWith("/api/")) throw notFound();
 
       if (method === "GET" && pathname === "/api/guest/st-lucia") {
-        return send(200, await store.stLuciaCatalog());
+        return send(200, await store.stLuciaCatalog(searchParams.get("since")));
       }
       if (method === "GET" && pathname === "/api/catalog/manifest") {
         const catalog = await store.manifest(searchParams.get("revision") ?? undefined, {

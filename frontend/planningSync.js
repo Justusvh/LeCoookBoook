@@ -56,21 +56,41 @@ function createPlanningSync({origin,actor,token},collection,notify,showRecovered
     return entry.loading;
   }
 
-  function save(slot,value) {
+  function cancelDelay(entry) {
+    if(entry.delay!==undefined) {
+      clearTimeout(entry.delay);
+      delete entry.delay;
+    }
+  }
+
+  function save(slot,value,{typing=false,create=false}={}) {
+    // The first named save promotes the draft's checklist. Version zero
+    // ensures a checklist already created on another device wins a conflict.
+    if(active && create && !entries.get(slot)?.state) entries.set(slot,{slot,version:0});
     const entry = entries.get(slot);
     if(!active || entry?.version===undefined) throw new Error("Reload your cookbook account before saving.");
+    if(create && entry.state) {
+      if(JSON.stringify(entry.state)===JSON.stringify(value)) return;
+      throw new Error("Resolve the pending checklist changes before saving this plan.");
+    }
     entry.state = structuredClone(value);
     persist(entry);
-    void flush(entry);
+    // Only the network request waits. An edit that could not be backed up
+    // goes straight to the account, even while the user is still typing.
+    cancelDelay(entry);
+    if(typing && !entry.volatile && !conflict(entry)) entry.delay = setTimeout(()=>flush(entry),300);
+    else void flush(entry);
     notify();
   }
 
   async function flush(entry) {
-    if(!active || entry.sending || !entry.state || conflict(entry)) return;
+    if(!active || entries.get(entry.slot)!==entry) return;
+    cancelDelay(entry);
+    if(entry.sending || !entry.state || conflict(entry)) return;
     entry.sending = true;
     entry.error = null;
     try {
-      while(active && entry.state) {
+      while(active && entry.state && entry.delay===undefined) {
         entry.submitted ??= entry.state;
         const body = {version:entry.version,state:entry.submitted};
         const {version} = await CookbookConnection.request(endpoint(entry.slot),{token,method:"PUT",body,timeout:20000,keepalive:true});
@@ -129,6 +149,7 @@ function createPlanningSync({origin,actor,token},collection,notify,showRecovered
   }
   function forgetChecklist(id) {
     for(let entry=entries.get(id);entry;entry=entry.next) {
+      cancelDelay(entry);
       entry.state = null;
       persist(entry);
     }
@@ -137,6 +158,7 @@ function createPlanningSync({origin,actor,token},collection,notify,showRecovered
   }
   function discard(entry) {
     if(entry.sending || entries.get(entry.slot)!==entry) return;
+    cancelDelay(entry);
     entry.state = null;
     persist(entry);
     if(!advance(entry)) entries.delete(entry.slot);
@@ -155,5 +177,9 @@ function createPlanningSync({origin,actor,token},collection,notify,showRecovered
     } finally { entry.sending = false; }
     retry();
   }
-  return {load,save,restore,retry,pending,conflict,discard,forgetChecklist,replace,close(){ active = false; }};
+  function close() {
+    active = false;
+    for(const entry of pending()) cancelDelay(entry);
+  }
+  return {load,save,restore,retry,pending,conflict,discard,forgetChecklist,replace,close};
 }

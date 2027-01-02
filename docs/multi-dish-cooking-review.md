@@ -1,8 +1,6 @@
 # Phase 2 review — cooking several dishes
 
-Branch `codex/multi-dish-cooking-phase-2` starts at `9a3f148` on `main`. Phase 1 already provided dish tabs. This branch adds guidance across dishes, a shared forecast, and piece and batch scaling. It is a review snapshot. The regression suite, browser checks and deployment are pending.
-
-Read the [workspace rules](../AGENTS.md) and [development guide](development.md#measurements-shopping-and-cooking) before continuing. For the complete branch diff, use `git diff 9a3f148...HEAD` from the Neon worktree. A branch push does not release Pages.
+This historical review covers the `codex/multi-dish-cooking-phase-2` branch starting at `9a3f148`. The notes and open questions describe that development stage. See the [development guide](development.md#measurements-shopping-and-cooking) for current behaviour and the [workspace rules](../AGENTS.md) for the release workflow.
 
 ## What the cook expects
 

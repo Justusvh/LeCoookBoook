@@ -166,18 +166,30 @@ function recipeId(value="") {
     }
     return terms;
   }
-  function recipeSearch(query, mode="all") {
+  function searchText(value) {
+    const raw=String(value||"").toLowerCase();
+    return raw+"\n"+displayText(raw);
+  }
+  function recipeSearch(query, mode="all", cache=null) {
     const terms=recipeSearchTerms(query.toLowerCase());
     return (recipe,description="")=>{
       if(!terms.length) return true;
-      const names=recipeIngredientNames(recipe).join("\n").toLowerCase();
-      const ingredientText=names+"\n"+displayText(names);
-      const nameText=String(recipe.title||"").toLowerCase()+"\n"+displayText(recipe.title||"");
-      const metadata=description.toLowerCase()+"\n"+displayText(description).toLowerCase();
-      const searchable=mode==="name"?nameText:mode==="ingredient"?ingredientText:
-        ingredientText+"\n"+metadata;
+      // The dashboard replaces recipe objects on edits. Other callers can use
+      // mutable drafts by leaving the optional index out.
+      let fields=cache?.get(recipe);
+      if(!fields) {
+        fields={};
+        cache?.set(recipe,fields);
+      }
+      if(mode==="name") fields.name??=searchText(recipe.title);
+      else fields.ingredients??=searchText(recipeIngredientNames(recipe).join("\n"));
+      if(mode==="all"&&fields.description!==description) {
+        fields.description=description;
+        fields.all=fields.ingredients+"\n"+searchText(description);
+      }
+      const searchable=mode==="name"?fields.name:mode==="ingredient"?fields.ingredients:fields.all;
       return terms.every(({term,exclude})=>exclude?
-        !(mode==="all"?ingredientText:searchable).includes(term):searchable.includes(term));
+        !(mode==="all"?fields.ingredients:searchable).includes(term):searchable.includes(term));
     };
   }
   function permanentIngredients(settings=Inventory.getSettings()) {

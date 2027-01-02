@@ -50,7 +50,7 @@ const App = (() => {
   let viewAsNonAdmin=false;
   let managedAuthorization=null, managedExpired=false, managedCatalogStatus=null, managedWriteUnavailable=false;
   let leavingForGoogle=false, neonSessionReady=false;
-  let stLuciaMode=false, stLuciaStatus=null, stLuciaRequest=null, stLuciaSnapshot=null;
+  let stLuciaMode=false, stLuciaStatus=null, stLuciaRequest=null, stLuciaRevision=null;
   let stLuciaAccountFavourites=null;
   let stLuciaRecipeIds=null, stLuciaAdminRequest=null;
 
@@ -87,25 +87,25 @@ const App = (() => {
   }
   function stLuciaPagePath(hash) {
     const path=hash.slice(ST_LUCIA_ROOT.length);
-    if(!/^\/(?:favourites|planning|shopping-list|settings|help|(?:recipe|cook)\/[^/]+)$/.test(path)) return "/";
+    if(!/^\/(?:favourites|planning|shopping-list|settings|help|recipe\/[^/]+(?:\/edit)?|cook\/[^/]+)$/.test(path)) return "/";
     try { decodeURIComponent(path); return path; }
     catch { return "/"; }
   }
   async function loadStLucia() {
+    const previous=recipes;
     try {
-      const snapshot=await CookbookConnection.loadStLucia();
-      const signature=JSON.stringify(snapshot);
-      if(signature===stLuciaSnapshot) return;
+      const snapshot=await CookbookConnection.loadStLucia(stLuciaRevision);
+      if(snapshot.unchanged||recipes!==previous||pendingRecipeSaves.size) return;
       recipes=snapshot.recipes.map(recipe=>CookbookSettings.normalizeRecipe(recipe));
       ShoppingList.setGuestRecipes(recipes);
       stLuciaStatus="available";
-      stLuciaSnapshot=signature;
+      stLuciaRevision=snapshot.revision;
       if(managedAuthorization) retryAccountPreferences();
       if(document.getElementById("cooking-overlay")) return;
     } catch {
-      if(document.getElementById("cooking-overlay")) return;
+      if(recipes!==previous||pendingRecipeSaves.size||document.getElementById("cooking-overlay")||draftCheck?.()) return;
       stLuciaStatus="error";
-      stLuciaSnapshot=null;
+      stLuciaRevision=null;
       recipes=[];
     } finally {
       stLuciaRequest=null;
@@ -130,7 +130,8 @@ const App = (() => {
   }
   function refreshStLuciaAccountView() {
     updateConnectionControls();
-    if(stLuciaStatus!=="available"||document.getElementById("cooking-overlay")) return;
+    if(stLuciaStatus!=="available") return;
+    if(document.getElementById("cooking-overlay")) return CookMode.refreshRecord?.();
     if(isActive("/settings")||isActive("/help")||isActive("/planning")||isActive("/shopping-list")||isActive("/recipe")) route();
     else refreshFavouriteView();
   }
@@ -171,7 +172,7 @@ const App = (() => {
     stLuciaStatus="loading";
     route();
     const revalidate=()=>{
-      if(!document.hidden) void refreshStLucia();
+      if(!document.hidden&&!pendingRecipeSaves.size&&!draftCheck?.()) void refreshStLucia();
     };
     document.addEventListener("visibilitychange",revalidate);
     window.addEventListener("pageshow",event=>{ if(event.persisted) revalidate(); });
@@ -322,7 +323,7 @@ const App = (() => {
   }
   function isCookbookAdmin() { return neonCookbook()&&!stLuciaMode&&catalogConnected&&!sessionExpired()&&RecipeService.canManageCookbook(); }
   function canManageCookbook() { return isCookbookAdmin()&&!viewAsNonAdmin; }
-  function canManageContributors() { return neonCookbook()&&managedAuthorization?.actor.role==="admin"&&canManageCookbook(); }
+  function canUseAdminTools() { return neonCookbook()&&managedAuthorization?.actor.role==="admin"&&canManageCookbook(); }
   function canSignOut() {
     return (stLuciaMode?Boolean(managedAuthorization):(catalogConnected||signedInReader()))&&!sessionExpired();
   }
@@ -367,7 +368,7 @@ const App = (() => {
     if(preferenceFields) preferenceFields.inert=connectingCookbook||managedCatalogStatus==="loading";
     document.querySelectorAll("[data-favourite-recipe]").forEach(button=>{button.disabled=!canToggleFavourite();});
     const adminSettings=document.getElementById("admin-settings");
-    if(adminSettings) adminSettings.hidden=!canManageContributors();
+    if(adminSettings) adminSettings.hidden=!canUseAdminTools();
     const importButton=document.getElementById("import-guest-favourites");
     if(importButton) importButton.disabled=!canToggleFavourite();
   }
@@ -479,6 +480,7 @@ const App = (() => {
     route();
   }
   function canModifyRecipe(recipe) {
+    if(stLuciaMode&&(managedAuthorization?.actor.role!=="admin"||!RecipeService.canManageCookbook())) return false;
     if(viewAsNonAdmin&&isCookbookAdmin()) {
       const owner=typeof recipe?.author==="string"?recipe.author.trim().toLowerCase():"";
       return Boolean(recipe&&owner&&owner===managedAuthorization?.actor.email?.toLowerCase());
@@ -588,7 +590,7 @@ const App = (() => {
       const [encodedId,query]=parts[2].split("?");
       const id=decodeURIComponent(encodedId);
       const plannedServings=query && RecipeUnits.servingCount(new URLSearchParams(query).get("servings"));
-      const draft=stLuciaMode?null:submittedRecipeDrafts.get(id);
+      const draft=submittedRecipeDrafts.get(id);
       let recipe=recipeById(id);
       // Loading the catalog or restoring a session routes here again with the correct access.
       if(!recipe&&!draft&&!stLuciaMode&&neonCookbook()&&managedCatalogStatus!=="loading"&&!connectingCookbook) {
@@ -605,7 +607,7 @@ const App = (() => {
       if(parts[3]==="edit" && (recipe||draft)) {
         if(recipeWritePending(id)) {
           toast("This recipe is still saving. You can reopen its editor when the save finishes.");
-          renderedHash=`#/recipe/${encodeURIComponent(id)}`;
+          renderedHash=appHash(`#/recipe/${encodeURIComponent(id)}`);
           history.replaceState(history.state,"",renderedHash);
           renderDetail(id);
         } else if(connectingCookbook&&!catalogConnected) renderDetail(id);
@@ -658,6 +660,18 @@ const App = (() => {
     const count=typeof value==="string"&&/^\d+$/.test(value.trim())?Number(value):value;
     return Number.isSafeInteger(count)&&count>=0?count:null;
   }
+  const dashboardSearchFields=new WeakMap();
+  const dashboardCuisines=new WeakMap();
+  function cuisineIndex(source) {
+    if(!dashboardCuisines.has(source)) {
+      const names=cuisineOptions(source);
+      const keys=new Map(names.map(name=>[name,Inventory.originKey(name)]));
+      const byKey=new Map(names.map(name=>[keys.get(name),name]));
+      dashboardCuisines.set(source,{names,keys,byKey});
+    }
+    return dashboardCuisines.get(source);
+  }
+  const experimentalBadge='<span class="card-experimental">Experimental</span>';
   function dashboardContent(canAdd,query=filter.search) {
     const categories=CookbookSettings.categories();
     const collection=recipeTab()?.hash;
@@ -666,12 +680,12 @@ const App = (() => {
     const potCounts=[...new Set(sourceRecipes.map(recipePotCount).filter(value=>value!==null))].sort((a,b)=>a-b);
     filter.category=CookbookSettings.categoryFilter(filter.category);
     filter.pots=filter.pots.filter(value=>potCounts.includes(Number(value)));
-    const cuisineNames=cuisineOptions(sourceRecipes);
+    const {names:cuisineNames,keys:cuisineKeys,byKey}=cuisineIndex(sourceRecipes);
     const filterGroups={
       category:{label:"Category",options:categories,matches:(item,value)=>item.category===value},
       time:{label:"Time",options:timeOptions,matches:({cookMinutes},value)=>cookMinutes<=Number(value)},
       rating:{label:"Rating",options:["3","4","5"],matches:({recipe},value)=>recipeRating(recipe)>=Number(value)},
-      cuisine:{label:"Cuisine",options:cuisineNames,matches:(item,value)=>item.cuisineKey===Inventory.originKey(value)},
+      cuisine:{label:"Cuisine",options:cuisineNames,matches:(item,value)=>item.cuisineKey===(cuisineKeys.get(value)??Inventory.originKey(value))},
       meat:{label:"Meat",options:CookbookSettings.meatTypes,matches:({recipe},value)=>recipe.meat_type===value},
       pots:{label:"Pot count",options:potCounts.map(String),matches:({potCount},value)=>potCount!==null&&potCount<=Number(value)}
     };
@@ -679,7 +693,7 @@ const App = (() => {
     const favourites=favouriteRecipes();
     const favouritesOnly=collection===appHash("#/favourites");
     const experimentalOnly=collection==="#/experimental";
-    const matchesSearch=Forms.recipeSearch(query,searchMode);
+    const matchesSearch=Forms.recipeSearch(query,searchMode,dashboardSearchFields);
     const searching=Boolean(query.trim());
     const visibleRecipes=sourceRecipes.filter(recipe=>favouritesOnly
       ? favourites[recipe.id]===true
@@ -687,10 +701,12 @@ const App = (() => {
         ? searchScope==="all"||searchScope===(recipe.experimental===true?"experimental":"approved")
         : (recipe.experimental===true)===experimentalOnly);
     const searchMatches=visibleRecipes.map(recipe=>{
-      const cuisine=Inventory.originName(recipe.origin,cuisineNames);
+      const cuisineKey=Inventory.originKey(recipe.origin);
+      const cuisine=byKey.get(cuisineKey)||"";
       const cookMinutes=Forms.recipeFilterMinutes(recipe);
-      return {recipe,cuisine,cuisineKey:Inventory.originKey(cuisine),potCount:recipePotCount(recipe),category:CookbookSettings.categoryName(recipe.category),cookMinutes};
+      return {recipe,cuisine,cuisineKey,potCount:recipePotCount(recipe),category:CookbookSettings.categoryName(recipe.category),cookMinutes};
     }).filter(({recipe,cuisine,category})=>{
+      if(!searching||searchMode!=="all") return matchesSearch(recipe);
       const text=`${recipe.title} ${recipe.origin} ${cuisine} ${dietaryLabels(recipe.meat_type).join(" ")} ${CookbookSettings.categorySearchText(category)}`;
       return matchesSearch(recipe,text);
     }).map(item=>({
@@ -710,8 +726,9 @@ const App = (() => {
     for(const {items} of groups) items.sort(compareRecipes);
     const filterMenus=Object.entries(filterGroups).map(([key,{label,options,matches}])=>{
       const compatible=searchMatches.filter(item=>item.excludedBy.every(group=>group===key));
+      const cuisines=key==="cuisine"?new Set(compatible.map(item=>item.cuisineKey)):null;
       const visible=[...new Set([...options,...filter[key]])].filter(value=>
-        filter[key].includes(value)||compatible.some(item=>matches(item,value))
+        filter[key].includes(value)||(cuisines?cuisines.has(cuisineKeys.get(value)):compatible.some(item=>matches(item,value)))
       );
       return dashboardFilterGroup(key,label,visible);
     }).join("");
@@ -735,8 +752,9 @@ const App = (() => {
     const countLabel=activeFilters.length?` (${activeFilters.length})`:"";
     const matches=`${filtered.length} ${filtered.length===1?"recipe":"recipes"}`;
     const status=catalogReady&&(searching||activeFilters.length)?`${matches} found`:"";
-    const renderCard=({recipe})=>card(recipe,favourites[recipe.id]===true,favouritesOnly);
-    return {chips,countLabel,showLabel:`Show ${matches}`,status,filterMenus,groups,renderCard,empty,recipeCount:visibleRecipes.length};
+    const showExperimental=favouritesOnly||ghostOnly||stLuciaMode||(searching&&searchScope==="all");
+    const renderCard=({recipe})=>card(recipe,favourites[recipe.id]===true,showExperimental);
+    return {chips,countLabel,showLabel:`Show ${matches}`,status,filterMenus,groups,renderCard,showExperimental,empty,recipeCount:visibleRecipes.length};
   }
   function searchStatus(message) {
     const mode=searchModes[searchMode];
@@ -790,8 +808,15 @@ const App = (() => {
     const template=background?document.createElement("template"):null;
     syncDashboardItems(list,groups,group=>group.category,group=>dashboardGroup(group,renderCard),(section,group)=>{
       syncDashboardItems(section.querySelector(".recipe-grid"),group.items,item=>item.recipe.id,renderCard,(element,item)=>{
-        // Only a catalog or account refresh can change an existing card's contents.
-        if(!background) return;
+        if(!background) {
+          // A retained card can cross between mixed search results and a single tab.
+          if(item.recipe.experimental===true) {
+            const badge=element.querySelector(".card-experimental");
+            if(!content.showExperimental) badge?.remove();
+            else if(!badge) element.querySelector(".card-meta").insertAdjacentHTML("beforeend",experimentalBadge);
+          }
+          return;
+        }
         template.innerHTML=renderCard(item);
         const replacement=template.content.firstElementChild;
         if(!element.isEqualNode(replacement)) element.replaceWith(replacement);
@@ -811,7 +836,7 @@ const App = (() => {
         ${canAdd?`<button class="button button-primary" id="add-recipe"><span aria-hidden="true">＋</span> Add Recipe</button>`:""}
       </header>
       ${renderManagedCatalogNotice()}
-      ${stLuciaMode?"":renderSubmittedRecipeDrafts()}`;
+      ${renderSubmittedRecipeDrafts()}`;
   }
   function bindDashboardHeader() {
     bindShell();
@@ -886,11 +911,15 @@ const App = (() => {
     if(!canManageCookbook()||!managedAuthorization||stLuciaRecipeIds!==null||stLuciaAdminRequest||typeof CookbookConnection==="undefined") return;
     const authorization=managedAuthorization;
     const hash=location.hash;
-    stLuciaAdminRequest=CookbookConnection.loadStLuciaAdmin(authorization).then(({recipeIds})=>{
-      if(managedAuthorization?.token!==authorization.token) return;
+    const request=CookbookConnection.loadStLuciaAdmin(authorization);
+    stLuciaAdminRequest=request;
+    request.then(({recipeIds})=>{
+      if(stLuciaAdminRequest!==request||managedAuthorization!==authorization) return;
       stLuciaRecipeIds=new Set(recipeIds);
       if(location.hash===hash&&!stLuciaMode) renderDashboard();
-    }).catch(()=>{}).finally(()=>{stLuciaAdminRequest=null;});
+    }).catch(()=>{}).finally(()=>{
+      if(stLuciaAdminRequest===request) stLuciaAdminRequest=null;
+    });
   }
   function replaceBefore(anchor,html) {
     while(anchor.previousSibling) anchor.previousSibling.remove();
@@ -1192,7 +1221,7 @@ const App = (() => {
     const rating=recipeRatingLabel(r);
     const note=typeof r.advance_prep_note==="string"?r.advance_prep_note.trim():"";
     const badge=r.advance_prep===true?`<span class="advance-prep-badge" title="${Forms.escapeDisplayText(note||"Prepare some steps hours or a day before cooking.")}"><span aria-hidden="true">◷</span> Advanced prep</span>`:"";
-    const experimental=showExperimental&&r.experimental===true?'<span class="card-experimental">Experimental</span>':"";
+    const experimental=showExperimental&&r.experimental===true?experimentalBadge:"";
     const spicy=r.spicy===true?`<span class="recipe-card-markers" role="img" aria-label="Spicy" title="Spicy">🌶️</span>`:"";
     const stLuciaMarker=canManageCookbook()&&r.ghosted!==true&&stLuciaRecipeIds?.has(r.id)?'<span class="st-lucia-card-marker" role="img" aria-label="Available on St Lucia version" title="Available on St Lucia version"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 21V10m0 2c-2-3-4-4-7-4 1 3 3 5 7 5m0-4c1-3 3-5 6-6 0 3-2 6-6 7m0-2c-1-3-3-4-6-5 0 3 2 5 6 6m0 0c2-2 4-2 6-2-1 2-3 3-6 3M8 21h8"/></svg></span>':"";
     return `<article class="card recipe-card" data-id="${Forms.escapeHtml(r.id)}"><div class="meat-type-stripe" style="background:${Forms.escapeHtml(stripeColor)}"></div><div class="card-image">${recipeArtwork(r,"card-placeholder",{lazy:true})}${badge}${stLuciaMarker}${favouriteButton(r,selected,{card:true})}</div><div class="card-body"><div class="card-title-row"><h3>${Forms.escapeDisplayText(r.title)}</h3>${rating?`<span class="rating" title="${recipeRatingSource(r)}">${rating}</span>`:""}</div><div class="card-meta">${length?`<span class="time-mention">${length}</span>`:""}<span class="card-diets">${Forms.escapeHtml(r.meat_type)}</span>${experimental}${spicy}</div></div></article>`;
@@ -1569,11 +1598,12 @@ const App = (() => {
       <ul>${[...submittedRecipeDrafts].map(([id,{recipe,error,attemptId}])=>{
         const routeId=encodeURIComponent(id);
         const status=attemptId?"Save not confirmed":error?"Save needs attention":pendingRecipeSaves.get(id)?.status||"Saving…";
-        return `<li><a href="#/recipe/${routeId}">${Forms.escapeDisplayText(recipe.title)}</a> <span id="recipe-draft-status-${routeId}">${status}</span></li>`;
+        return `<li><a href="${appHash(`#/recipe/${routeId}`)}">${Forms.escapeDisplayText(recipe.title)}</a> <span id="recipe-draft-status-${routeId}">${status}</span></li>`;
       }).join("")}</ul>
     </section>`;
   }
   function canRetryRecipeUpload(id,draft) {
+    if(stLuciaMode) return Boolean(draft&&canModifyRecipe(recipeById(id)));
     if(!catalogConnected||sessionExpired()||!canAddRecipe()) return false;
     if(!draft) return RecipeService.canUploadDeviceOnlyRecipe(id);
     const saved=recipeById(id);
@@ -1630,6 +1660,7 @@ const App = (() => {
       if((saved[field]===true)!==next) throw new Error("The cookbook did not confirm the recipe status change.");
       if(ghost) {
         stLuciaRecipeIds=null;
+        stLuciaAdminRequest=null;
         toast(next?"Recipe ghosted.":"Recipe unghosted.");
       }
       else toast(next?"Recipe moved to Experimental.":"Recipe approved.");
@@ -1648,8 +1679,7 @@ const App = (() => {
     }
   }
   function renderStLuciaRecipeControl(recipe) {
-    if(!recipe?.contentVersion||!canManageContributors()||RecipeService.isDeviceOnlyRecipe(recipe.id)) return "";
-    if(recipe.ghosted) return '<p class="small">Ghost recipes are hidden from St Lucia.</p>';
+    if(!recipe?.contentVersion||!canUseAdminTools()||RecipeService.isDeviceOnlyRecipe(recipe.id)||recipeWritePending(recipe.id)) return "";
     return `<div class="st-lucia-recipe-sharing" id="st-lucia-recipe-sharing">
       <button type="button" class="button button-ghost" id="st-lucia-recipe" disabled>Loading St Lucia…</button>
       <p class="small" id="st-lucia-recipe-status" role="status"></p>
@@ -1658,41 +1688,53 @@ const App = (() => {
   }
   function bindStLuciaRecipeControl(id) {
     const panel=document.getElementById("st-lucia-recipe-sharing");
-    if(!panel||!canManageContributors()) return;
+    if(!panel||!canUseAdminTools()) return;
     const authorization=managedAuthorization;
     const hash=location.hash;
     const toggle=document.getElementById("st-lucia-recipe");
     const status=document.getElementById("st-lucia-recipe-status");
     const retry=document.getElementById("st-lucia-recipe-retry");
     const isCurrent=()=>panel.isConnected&&location.hash===hash&&
-      managedAuthorization?.token===authorization.token&&canManageContributors();
-    let busy=false;
-    let enabled=false;
-    async function update(request,message,success="",focusFrom=null) {
+      managedAuthorization?.token===authorization.token&&canUseAdminTools();
+    let busy=false,enabled=false;
+    async function update(requested,focusFrom) {
       if(busy||!isCurrent()) return;
       const hadFocus=focusFrom&&document.activeElement===focusFrom;
+      const saving=requested!==undefined;
       busy=true;
       toggle.disabled=true;
       retry.hidden=true;
-      status.textContent=message;
+      status.textContent=saving?"Saving guest access…":"Loading guest access…";
       try {
-        const confirmed=await request();
-        if(!isCurrent()) return;
-        enabled=confirmed;
-        if(stLuciaRecipeIds instanceof Set) {
-          if(enabled) stLuciaRecipeIds.add(id);
-          else stLuciaRecipeIds.delete(id);
+        let visible;
+        if(saving) {
+          const result=await CookbookConnection.setStLuciaRecipe(authorization,id,requested);
+          if(managedAuthorization!==authorization) return;
+          ({enabled,visible}=result);
+          // The admin may already be back on the dashboard when the write finishes.
+          stLuciaAdminRequest=null;
+          if(visible) stLuciaRecipeIds?.add(id);
+          else stLuciaRecipeIds?.delete(id);
+          if(!isCurrent()) return refreshDashboardIfVisible();
+        } else {
+          const {recipeIds,enabledRecipeIds}=await CookbookConnection.loadStLuciaAdmin(authorization);
+          if(!isCurrent()) return;
+          enabled=enabledRecipeIds.includes(id);
+          visible=recipeIds.includes(id);
+          stLuciaAdminRequest=null;
+          stLuciaRecipeIds=new Set(recipeIds);
         }
-        toggle.textContent=enabled?"Remove from St Lucia":"Add to St Lucia";
-        toggle.setAttribute("aria-label",`${enabled?"Remove from":"Add to"} the St Lucia guest cookbook`);
+        const ghost=recipeById(id)?.ghosted===true;
+        toggle.textContent=enabled?"Remove from St Lucia":ghost?"Share when unghosted":"Add to St Lucia";
         toggle.setAttribute("aria-pressed",String(enabled));
         toggle.disabled=false;
-        status.textContent=typeof success==="function"?success(confirmed):success;
+        status.textContent=visible?"Currently shared with St Lucia guests."
+          :enabled?"Sharing is saved. Guests will see this recipe when it is unghosted."
+          :ghost?"Ghost recipes are hidden from St Lucia. Sharing is off."
+          :"Not currently shared with St Lucia guests.";
       } catch(error) {
         if(!isCurrent()) return;
-        toggle.textContent=enabled?"Remove from St Lucia":"Add to St Lucia";
-        toggle.setAttribute("aria-label",`${enabled?"Remove from":"Add to"} the St Lucia guest cookbook`);
-        toggle.setAttribute("aria-pressed",String(enabled));
+        toggle.textContent=enabled?"Remove from St Lucia":"St Lucia sharing";
         status.textContent=cookbookErrorMessage(error);
         retry.hidden=false;
         void reconcileContributorError(error,authorization);
@@ -1703,19 +1745,9 @@ const App = (() => {
         }
       }
     }
-    function load(focusFrom) {
-      return update(async()=>{
-        const {recipeIds}=await CookbookConnection.loadStLuciaAdmin(authorization);
-        return recipeIds.includes(id);
-      },"Loading guest access…",confirmed=>confirmed?"Currently shared with St Lucia guests.":"Not currently shared with St Lucia guests.",focusFrom);
-    }
-    toggle.addEventListener("click",()=>{
-      const requested=!enabled;
-      return update(async()=>(await CookbookConnection.setStLuciaRecipe(authorization,id,requested)).enabled,
-        "Saving guest access…",requested?"Recipe added to St Lucia.":"Recipe removed from St Lucia.",toggle);
-    });
-    retry.addEventListener("click",()=>load(retry));
-    void load();
+    toggle.addEventListener("click",()=>update(!enabled,toggle));
+    retry.addEventListener("click",()=>update(undefined,retry));
+    void update();
   }
   function bindRecipeCookCount(id) {
     const count=document.getElementById("recipe-people-cooked");
@@ -1803,7 +1835,7 @@ const App = (() => {
   }
   function renderDetail(id,plannedServings) {
     const saved=recipeById(id);
-    const draft=stLuciaMode?null:submittedRecipeDrafts.get(id);
+    const draft=submittedRecipeDrafts.get(id);
     const source=draft?.recipe||saved;
     const r=plannedServings && source?.servings ? {...source,plannedServings} : source;
     if(!r){renderMissingRecipe();return;}
@@ -1939,13 +1971,13 @@ const App = (() => {
     document.getElementById("back-detail").addEventListener("click",()=>{
       navigate(recipeListOrigin()||(!stLuciaMode&&r.experimental===true?"#/experimental":"#/"));
     });
-    document.getElementById("edit-detail")?.addEventListener("click",()=>location.hash=`#/recipe/${encodeURIComponent(id)}/edit`);
+    document.getElementById("edit-detail")?.addEventListener("click",()=>navigate(`#/recipe/${encodeURIComponent(id)}/edit`));
     document.getElementById("discard-recipe-draft")?.addEventListener("click",()=>{
       if(!confirm("Discard this recipe draft?")) return;
       submittedRecipeDrafts.delete(id);
       syncDraftWarning();
       if(saved) route();
-      else location.hash="#/";
+      else location.hash=appHash("#/");
     });
     const cookButton=document.getElementById("cook-detail");
     cookButton.addEventListener("click",()=>{
@@ -1982,6 +2014,7 @@ const App = (() => {
         </div>
         ${Forms.renderEditorActions()}
       </header>
+      ${stLuciaMode?'<p class="small">Saving changes this recipe in both the main cookbook and St Lucia.</p>':""}
       ${draft?.error?`<p class="recipe-save-status" data-state="error">${Forms.escapeDisplayText(draft.error)}</p>`:""}
       ${Forms.renderEditor(recipe,cuisineNames)}
     </main>`);
@@ -2257,7 +2290,7 @@ const App = (() => {
     </ol>`)
     +helpCard("Change a meal",`<p>Tap two dates to swap meals, or drag a handle, date or photo onto another day. Tap a recipe title to read it. The back arrow returns to your plan.</p>
       <p>Use × to free up a day, then pick a replacement or choose <strong>Fill empty days</strong>. Changing filters only affects empty days. <strong>Clear all</strong> removes every meal and keeps your dates and filters.</p>
-      <p>Once you’ve added a meal, the <strong>Shopping list</strong> button beside the schedule opens a checklist just for this plan. The tab at the top opens your regular list.</p>`)
+      <p>Once you’ve added a meal, the <strong>Shopping list</strong> button beside the schedule opens a checklist just for this plan. The tab at the top opens your regular list. Until you save the plan, discarding the draft also discards its checklist.</p>`)
     +helpCard("Save and reopen plans",`<p>Enter a <strong>Plan name</strong> and choose <strong>Save</strong> before switching plans. ${signedIn?"Your account syncs drafts and checklists across devices. Save to update the named plan.":"Your draft stays in this tab. Saved plans stay in this browser."}</p>
       <p>In <strong>Your plans</strong>, grey means past, white includes today and mint means upcoming. Choose <strong>Delete</strong> beside a plan and confirm <strong>Delete plan</strong> to permanently remove it and its shopping list. Recipes and calendar events stay unchanged.</p>
       ${signedIn&&(overview||document.querySelector("#plan-picker [data-copy]"))?"<p>If you have plans saved locally, choose one under <strong>Copy from this browser</strong> and save it to your account.</p>":""}
@@ -2268,7 +2301,7 @@ const App = (() => {
   function shoppingHelp(planned,signedIn,overview) {
     const intro=planned?`<p>This checklist combines the meals in one plan. Choose <strong>← Week planner</strong> to change meals. Adjust your default servings or individual days in the week planner.</p>
       <p>Use <strong>Sort by</strong> to switch from <strong>Alphabetically</strong> to <strong>Priority by date</strong>. Each ingredient appears under the first day you need it.</p>
-      <p><strong>Show days needed</strong> lists every date beside each item. Green marks days 1–3, orange marks days 4–5 and red marks day 6 onwards.</p>`:
+      <p><strong>Show days needed</strong> lists every date beside each item and includes dates in copied text. Printouts omit dates. Green marks days 1–3, orange marks days 4–5 and red marks day 6 onwards.</p>`:
       `<p>In <strong>Planner → Shopping list</strong>, search by recipe name or ingredient and select a result. Recipes already on your list drop out of the results. Adjust <strong>Servings</strong> where available or choose <strong>Remove</strong> to take a recipe off the list.</p>
       <p><strong>Clear list</strong> removes the selected recipes and their checklist. Each week plan keeps its own separate list.</p>
       ${signedIn&&(overview||document.getElementById("import-shopping"))?"<p>When your account list is empty and this browser has a saved list, choose <strong>Copy list from this browser</strong> to bring it over.</p>":""}`;
@@ -2295,14 +2328,17 @@ const App = (() => {
       ${overview||inRecipeCollection(recipe)?"<p>Choose <strong>Add to shopping list</strong> to add the current amounts to your regular list. Tap <strong>Added ✓</strong> to open it.</p>":""}
       <p><strong>Start coooking</strong> opens the prep checklist and step-by-step instructions.</p>
       <p>${canToggleFavourite()&&(overview||inRecipeCollection(recipe))?"Tap the heart to add or remove a favourite. ":""}<strong>Share</strong> sends ${device?"the recipe text":"a recipe link"} or lets you copy it.${overview&&!stLuciaMode?" Device-only recipes are shared as text.":""}</p>
-      ${overview&&neonCookbook()?`${RecipeService.canRateRecipe(recipe)?"<p>You can rate shared recipes with the stars.</p>":""}<p><strong>Edit</strong> is available on ${canManageCookbook()?"all shared recipes.":"shared recipes you created."}</p>`:""}
-      ${overview&&canManageContributors()?"<p>On a shared recipe, choose <strong>Approve recipe</strong> or <strong>Mark experimental</strong> to change its collection. The <strong>St Lucia</strong> control sets guest access separately. Ghost recipes stay hidden from guests.</p>":""}
+      ${overview&&stLuciaMode&&managedAuthorization?.actor.role==="admin"&&!sessionExpired()?"<p>Choose <strong>Edit</strong> to update the shared recipe and return to St Lucia.</p>":""}
+      ${overview&&neonCookbook()&&!stLuciaMode?`${RecipeService.canRateRecipe(recipe)?"<p>You can rate shared recipes with the stars.</p>":""}<p><strong>Edit</strong> is available on ${canManageCookbook()?"all shared recipes.":"shared recipes you created."}</p>`:""}
+      ${overview&&canUseAdminTools()?"<p>On a shared recipe, choose <strong>Approve recipe</strong> or <strong>Mark experimental</strong> to change its collection. The <strong>St Lucia</strong> control sets guest access separately. Ghost recipes stay hidden from guests.</p>":""}
       ${canAct&&!stLuciaMode&&RecipeService.canRateRecipe(recipe)?"<p>Choose a star to rate this recipe from 1 to 5. Select another star to change your rating.</p>":""}
       ${editable?"<p>Choose <strong>Edit</strong> to change this recipe.</p>":""}
       ${editable&&canDeleteRecipe(recipe)?"<p>The bin beside the editor heading lets you delete this recipe after confirmation.</p>":""}
       ${device&&canRetryRecipeUpload(recipe.id)&&canAct?"<p>Use the upload button to check or retry sharing this device’s copy with the cookbook.</p>":""}
       ${review?`<p>${recipe.experimental?"<strong>Approve recipe</strong> moves this recipe to Recipes.":"<strong>Mark experimental</strong> moves this recipe to Experimental."}</p>`:""}
-      ${canManageContributors()&&recipe?.contentVersion&&!recipe.ghosted&&!device?"<p>Choose <strong>Add to St Lucia</strong> to share this recipe with guests or <strong>Remove from St Lucia</strong> to stop sharing it.</p>":""}`);
+      ${canUseAdminTools()&&recipe?.contentVersion&&!device?recipe.ghosted
+        ?"<p><strong>Share when unghosted</strong> saves the St Lucia setting. Guests cannot see a ghost recipe. Choose <strong>Remove from St Lucia</strong> to clear the setting.</p>"
+        :"<p>Choose <strong>Add to St Lucia</strong> to share this recipe with guests or <strong>Remove from St Lucia</strong> to stop sharing it.</p>":""}`);
   }
   function draftHelp(recipe,draft) {
     if(!draft.error&&!draft.uploadFailed) return helpCard("Saving your recipe","<p>Wait for the save to finish. You can start coooking or add ingredients to your list once the recipe is saved.</p>");
@@ -2314,14 +2350,15 @@ const App = (() => {
   }
   function cookingHelp(features) {
     const {steps=true,timers=true,early=true,parallel=true,awake=true}=features||{};
-    return helpCard("Coooking mode",`<p>If prep appears, check off any tasks and choose <strong>Next</strong>. ${steps?"Use the orange button to complete each step and finish the recipe.":""} On the last page, choose <strong>I cooked this</strong> to update the count on the recipe page. A tick confirms it was saved in this browser. You’ll also see the same rating options as on the recipe page.</p>
+    return helpCard("Coooking mode",`<p>If prep appears, check off any tasks and choose <strong>Next</strong>. ${steps?"Use the orange button to complete each step and finish the recipe.":""} On the last page, choose <strong>I cooked this</strong> to update this browser’s count. A tick confirms the local save. You’ll also see the same rating options as on the recipe page.</p>
+      ${neonCookbook()?"<p>For a shared recipe, marking it while signed in also records your Google account ID, the recipe ID and the time of your first mark in the cookbook. Admins see a count of distinct cooks. If that update fails, retry it without adding another cook to this browser’s count.</p>":""}
       ${steps?"<p>Tap <strong>Steps</strong> at the top to read ahead. Expand any step to see the instructions and ingredients. Close the list to return to your place.</p>":""}
       <p>Press → or ↓ to advance or confirm. Press ← or ↑ to go back or cancel a confirmation. ${awake?"<strong>Screen awake</strong> keeps the screen on when supported.":""}</p>`)
     +helpCard("Coook together",`<p>Use <strong>+ Add dish</strong> during prep to find another recipe. Later, open <strong>Ingredients</strong> or the <strong>•••</strong> menu on a small screen to add another dish. You can also tick recipes on your shopping list and choose <strong>Coook selected dishes</strong>. Each extra dish starts with the first dish’s serving count, and ingredient amounts scale to match.</p>
       <p>Open <strong>Ingredients</strong> to prepare all the recipes on one checklist. Changing the first dish’s servings updates matching dishes. Edit another dish to override it, or use <strong>Match</strong> to link it again.</p>
       <p><strong>Finish together</strong> estimates a start and finish for each dish after prep. Untimed steps get five minutes, or two minutes for Finish. Complete a step to open the next task across the meal. <strong>Back</strong> retraces the steps you visited, including dish switches. Use <strong>Next</strong> to return to the live task. Choose <strong>Start wait &amp; continue</strong> to keep the timer running and open the next task when it’s time. The guide can start prep during a wait and bring you back when the timer ends. Check the dish and choose <strong>Checked · Resume</strong> to pick up the interrupted step. Other timers keep running. Overlapping time counts once in the meal estimate.</p>
       <p>For recipes that make individual pieces, you can set <strong>Pieces</strong> under Ingredients. This scales the amounts for this meal. Tap <strong>Next batch</strong> when a batch is done and start the timer again when ready.</p>
-      <p>Reloading restores this meal in the same tab. If you navigate away, choose <strong>Resume coooking</strong>. Keep coooking mode open to hear alarms. The exit arrow ends the meal.</p>`)
+      <p>Reloading restores this meal in the same tab. If you navigate away, choose <strong>Resume coooking</strong>. Keep coooking mode open to hear alarms. Finishing a dish asks for confirmation if it would stop another timer on that dish. The exit arrow ends the meal.</p>`)
     +(timers?helpCard("Timers",`<p>Tap the centre of the timer or press <strong>Space</strong> to start or pause. Drag the dot in 30-second steps. One turn equals the recipe time. Drag clockwise past the top to add extra time. On desktop, the buttons also adjust by one minute or ten seconds. Use <strong>Undo</strong> within 10 seconds to reverse the last adjustment. Timers keep running while you look ahead. Go back to a completed step to use its timer again.</p>
       <p>Your browser may ask once about notifications when you start your first timer. Change your choice in <strong>Settings → Timer notifications</strong>. Leave coooking mode open when switching apps. If your phone locks or the browser suspends the page, alerts may arrive late or only when you return.</p>
       <p>Tap a timer strip at the top to pause or adjust that timer. Choose <strong>Go to step</strong> to switch tasks, <strong>Finish step</strong> to complete the timed step, or <strong>Resume</strong> to keep working where you were. Use <strong>Silence</strong> or <strong>Stop alarm</strong> when the countdown ends. Check the food before completing the step. Exiting coooking mode stops the timers.</p>`):"")
@@ -2337,11 +2374,10 @@ const App = (() => {
       <p>Add a name under <strong>Permanent ingredients</strong> to highlight it throughout instructions and coooking mode. This doesn’t add it to your shopping list.</p>
       ${canInstallCookbook()?"<p>Choose <strong>Download</strong> to add the cookbook icon to your home screen or desktop.</p>":""}
       ${neonCookbook()&&!stLuciaMode?"<p>Choose <strong>Share cookbook</strong>, select <strong>Main cookbook</strong> or <strong>St Lucia</strong>, then choose <strong>Copy link</strong> or <strong>Download QR code</strong>.</p>":""}`)
-    +(neonCookbook()?helpCard("Google sign-in",`<p>${signedIn?"Your account syncs":"Sign in with Google to sync"} ${stLuciaMode?"favourites, plans and shopping lists. Guest plans and lists stay separate from the main cookbook. Your appearance and serving preferences stay on this device.":"preferences, favourites, plans and shopping lists across devices."} Coooking history stays in this browser.</p>
+    +(neonCookbook()?helpCard("Google sign-in",`<p>${signedIn?"Your account syncs":"Sign in with Google to sync"} ${stLuciaMode?"favourites, plans and shopping lists. Guest plans and lists stay separate from the main cookbook. Your appearance and serving preferences stay on this device.":"preferences, favourites, plans and shopping lists across devices."} Your repeat counts stay in this browser. Marking a shared recipe as cooked while signed in also saves your first mark for that recipe to your account.</p>
       ${signedIn&&(overview||(importButton&&!importButton.hidden&&!importButton.disabled))?"<p>If this browser has favourites you saved while signed out, choose <strong>Import browser favourites</strong> to add them to your account.</p>":""}
       ${signedIn&&accountPreferencesFailed&&pendingAccountPreferences?"<p>Check your connection and choose <strong>Retry sync</strong> to send your pending changes.</p>":""}`):"")
-    +(canManageContributors()?helpCard("Administration",`<p>Open <strong>Contributors → Sign-in history</strong> and search by email. A reader needs to sign in with Google once before you can choose <strong>Add</strong>. Ask them to reload after you grant access.</p>
-      <p><strong>Current access</strong> lists admins and contributors. Choose <strong>Remove</strong> beside a contributor to return them to reader access.</p>
+    +(canUseAdminTools()?helpCard("Administration",`<p><strong>Browsers</strong> counts browsers that opened the main cookbook. <strong>Signed-in accounts</strong> counts each Google account once. <strong>Authors</strong> counts people who contributed recipes. These groups can overlap.</p>
       <p>Use <strong>Refresh</strong> to update the visitor or Neon usage figures. <strong>Dev: Refresh app</strong> reloads the app files and keeps saved data and sign-in.</p>`):"");
   }
   function helpTopicContent(topic,{overview=false,recipe,draft,features}={}) {
@@ -2794,178 +2830,6 @@ const App = (() => {
     showBook(books.main);
   }
 
-  function renderContributorSettings() {
-    return `<details class="admin-disclosure" id="contributor-settings">
-      <summary>Contributors</summary>
-      <div class="admin-disclosure-body">
-        <div class="contributor-toolbar">
-          <div class="contributor-views" role="group" aria-label="People to show">
-            <button type="button" class="button" id="current-contributors" aria-pressed="true" aria-controls="contributor-list">Current access</button>
-            <button type="button" class="button" id="contributor-history" aria-pressed="false" aria-controls="contributor-list">Sign-in history</button>
-          </div>
-          <div class="contributor-filters">
-            <div class="contributor-search">
-              <label for="contributor-search" class="sr-only">Search by email</label>
-              <input type="search" class="input" id="contributor-search" placeholder="Search by email" autocomplete="off" aria-controls="contributor-list">
-            </div>
-            <button type="button" class="button button-ghost" id="refresh-contributors" aria-label="Refresh contributors and sign-in history">Refresh</button>
-          </div>
-        </div>
-        <div id="contributor-list" tabindex="-1"></div>
-        <div class="contributor-pages" id="contributor-pages" hidden>
-          <p class="sr-only" id="contributor-page-status" role="status"></p>
-          <button type="button" class="button button-ghost" id="contributor-previous" aria-label="Previous page of people" aria-controls="contributor-list">Previous</button>
-          <button type="button" class="button button-ghost" id="contributor-next" aria-label="Next page of people" aria-controls="contributor-list">Next</button>
-        </div>
-        <p class="contributor-status small" id="contributor-status" role="status"></p>
-      </div>
-    </details>`;
-  }
-  function bindContributorSettings() {
-    const panel=document.getElementById("contributor-settings");
-    if(!panel||!canManageContributors()) return;
-    const authorization=managedAuthorization;
-    const isCurrent=()=>panel.isConnected&&isActive("/settings")&&managedAuthorization?.token===authorization.token&&canManageContributors();
-    const list=document.getElementById("contributor-list");
-    const contributorsView=document.getElementById("current-contributors");
-    const historyView=document.getElementById("contributor-history");
-    const search=document.getElementById("contributor-search");
-    const pageStatus=document.getElementById("contributor-page-status");
-    const pages=document.getElementById("contributor-pages");
-    const previous=document.getElementById("contributor-previous");
-    const next=document.getElementById("contributor-next");
-    const refreshButton=document.getElementById("refresh-contributors");
-    const status=document.getElementById("contributor-status");
-    const pageSize=5;
-    const roles={admin:"Administrator",writer:"Contributor"};
-    let roster=null;
-    let history=false;
-    let page=1;
-    let busy=false;
-    function draw() {
-      if(!roster||!isCurrent()) return;
-      const query=search.value.trim().toLowerCase();
-      const people=history?roster.signInHistory.filter(entry=>entry.role==="reader"):roster.contributors;
-      const entries=people.filter(entry=>entry.email.toLowerCase().includes(query));
-      const lastPage=Math.max(1,Math.ceil(entries.length/pageSize));
-      page=Math.min(page,lastPage);
-      const start=(page-1)*pageSize;
-      const results=entries.slice(start,start+pageSize);
-      const lastSignIns=new Map(roster.signInHistory.map(entry=>[entry.id,entry.signedInAt]));
-      const emptyMessage=query?"No matching email addresses."
-        :history?"No reader sign-ins to show.":"No accounts with access.";
-      const rows=results.map(entry=>{
-        const address=Forms.escapeHtml(entry.email);
-        const id=Forms.escapeHtml(entry.id||"");
-        const signedInAt=lastSignIns.get(entry.id);
-        const date=signedInAt==null?null:new Date(signedInAt);
-        const lastSignIn=date&&!Number.isNaN(date.getTime())
-          ? `<time datetime="${date.toISOString()}">${Forms.escapeHtml(date.toLocaleString(undefined,{dateStyle:"medium",timeStyle:"short"}))}</time>`
-          : '<span aria-hidden="true">—</span><span class="sr-only">None recorded</span>';
-        const action=entry.role==="reader"
-          ? `<button type="button" class="button button-ghost" aria-label="Add as contributor (${address})" data-add-contributor="${id}">Add</button>`
-          : entry.role==="writer"
-            ? `<button type="button" class="button button-ghost" aria-label="Remove contributor ${address}" data-remove-contributor="${id}">Remove</button>`
-            : "";
-        return `<li class="contributor-entry">
-          <span class="contributor-email">${address}</span>
-          <div class="contributor-meta">
-            ${history?"":`<span class="contributor-role">${roles[entry.role]}</span>`}
-            <span class="contributor-sign-in"><span class="sr-only">Last sign-in: </span>${lastSignIn}</span>
-          </div>
-          <div class="contributor-action">${action}</div>
-        </li>`;
-      }).join("");
-      list.innerHTML=results.length?`<div class="contributor-directory${history?" contributor-directory-readers":""}">
-        <div class="contributor-roster-head" aria-hidden="true"><span>Email</span>${history?"":"<span>Role</span>"}<span>Last sign-in</span><span>Access</span></div>
-        <ul class="contributor-roster" role="list">${rows}</ul>
-      </div>`:`<p class="small contributor-empty">${emptyMessage}</p>`;
-      pages.hidden=lastPage===1;
-      const pageMessage=pages.hidden?"":`Page ${page} of ${lastPage}`;
-      if(pageStatus.textContent!==pageMessage) pageStatus.textContent=pageMessage;
-      previous.setAttribute("aria-disabled",String(page===1));
-      next.setAttribute("aria-disabled",String(page===lastPage));
-    }
-    function selectView(showHistory) {
-      if(history===showHistory) return;
-      history=showHistory;
-      contributorsView.setAttribute("aria-pressed",String(!history));
-      historyView.setAttribute("aria-pressed",String(history));
-      page=1;
-      draw();
-    }
-    async function refresh() {
-      const entries=await CookbookConnection.contributorRequest("contributors",authorization);
-      if(!isCurrent()) return;
-      roster=entries;
-      draw();
-    }
-    async function run(message,action,focusFrom=null) {
-      if(busy||!isCurrent()) return;
-      const hadFocus=focusFrom&&document.activeElement===focusFrom;
-      busy=true;
-      panel.setAttribute("aria-busy","true");
-      refreshButton.setAttribute("aria-disabled","true");
-      status.textContent=message;
-      try {
-        const result=await action();
-        if(isCurrent()) status.textContent=result||"";
-      } catch(error) {
-        if(isCurrent()) status.textContent=cookbookErrorMessage(error);
-        await reconcileContributorError(error,authorization);
-      } finally {
-        busy=false;
-        panel.removeAttribute("aria-busy");
-        refreshButton.removeAttribute("aria-disabled");
-        if(hadFocus&&isCurrent()&&document.activeElement===document.body) list.focus({preventScroll:true});
-      }
-    }
-    panel.addEventListener("toggle",()=>{
-      if(panel.open&&!roster) void run("Loading contributors…",refresh);
-    });
-    refreshButton.addEventListener("click",()=>void run("Refreshing contributors…",refresh));
-    contributorsView.addEventListener("click",()=>selectView(false));
-    historyView.addEventListener("click",()=>selectView(true));
-    search.addEventListener("input",()=>{
-      page=1;
-      draw();
-    });
-    previous.addEventListener("click",()=>{
-      if(previous.getAttribute("aria-disabled")==="true") return;
-      page--;
-      draw();
-    });
-    next.addEventListener("click",()=>{
-      if(next.getAttribute("aria-disabled")==="true") return;
-      page++;
-      draw();
-    });
-    list.addEventListener("click",event=>{
-      const button=event.target.closest("[data-add-contributor], [data-remove-contributor]");
-      if(!button||busy||!isCurrent()) return;
-      const adding=Boolean(button.dataset.addContributor);
-      const id=adding?button.dataset.addContributor:button.dataset.removeContributor;
-      const entry=(history?roster.signInHistory:roster.contributors).find(person=>person.id===id);
-      if(!entry||(!adding&&!confirm(`Remove contributor access for ${entry.email}?`))) return;
-      const success=adding?"Contributor added. Ask them to reload the cookbook to rate recipes and delete their own.":"Contributor removed.";
-      void run(adding?"Adding contributor…":"Removing contributor…",async()=>{
-        await CookbookConnection.contributorRequest(adding?"addContributor":"removeContributor",authorization,{id});
-        if(!isCurrent()) return;
-        // Keep both views consistent after a confirmed change, even if reloading the roster fails.
-        roster.contributors=adding
-          ? [...roster.contributors,{id,email:entry.email,role:"writer"}].sort((a,b)=>a.email.localeCompare(b.email))
-          : roster.contributors.filter(person=>person.id!==id);
-        roster.signInHistory=roster.signInHistory.map(person=>person.id===id?{...person,role:adding?"writer":"reader"}:person);
-        try { await refresh(); }
-        catch(error) {
-          draw();
-          await reconcileContributorError(error,authorization);
-          return `${success} Could not refresh the list. ${cookbookErrorMessage(error)}`;
-        }
-        return success;
-      },button);
-    });
-  }
   function renderVisitorSettings() {
     return `<section class="admin-section visitor-settings" id="visitor-settings" aria-labelledby="visitor-settings-heading">
       <div class="settings-section-heading">
@@ -2978,12 +2842,12 @@ const App = (() => {
   }
   function bindVisitorSettings() {
     const panel=document.getElementById("visitor-settings");
-    if(!panel||!canManageContributors()) return;
+    if(!panel||!canUseAdminTools()) return;
     const authorization=managedAuthorization;
     const list=document.getElementById("visitor-list");
     const status=document.getElementById("visitor-status");
     const refreshButton=document.getElementById("refresh-visitor-count");
-    const isCurrent=()=>panel.isConnected&&location.hash==="#/settings"&&managedAuthorization?.token===authorization.token&&canManageContributors();
+    const isCurrent=()=>panel.isConnected&&location.hash==="#/settings"&&managedAuthorization?.token===authorization.token&&canUseAdminTools();
     let busy=false;
     async function refresh() {
       if(busy||!isCurrent()) return;
@@ -2997,8 +2861,8 @@ const App = (() => {
         const recipeAuthorCount=Number.isSafeInteger(stats.recipeAuthorCount)?stats.recipeAuthorCount:
           new Set(RecipeService.getCache().map(recipe=>typeof recipe.author==="string"?recipe.author.trim().toLowerCase():"").filter(Boolean)).size;
         list.innerHTML=`<dl class="visitor-summary">
-          <div class="visitor-metric"><dt>Visitors</dt><dd>${(visitorCount+googleAccountCount).toLocaleString()}</dd></div>
-          <div class="visitor-metric"><dt>Sign-ins</dt><dd>${googleAccountCount.toLocaleString()}</dd></div>
+          <div class="visitor-metric"><dt>Browsers</dt><dd>${visitorCount.toLocaleString()}</dd></div>
+          <div class="visitor-metric"><dt>Signed-in accounts</dt><dd>${googleAccountCount.toLocaleString()}</dd></div>
           <div class="visitor-metric"><dt>Authors</dt><dd>${recipeAuthorCount.toLocaleString()}</dd></div>
         </dl>`;
         status.textContent="";
@@ -3062,13 +2926,13 @@ const App = (() => {
   }
   function bindNeonUsageSettings() {
     const panel=document.getElementById("neon-usage-settings");
-    if(!panel||!canManageContributors()) return;
+    if(!panel||!canUseAdminTools()) return;
     const authorization=managedAuthorization;
     const metrics=document.getElementById("neon-usage-metrics");
     const status=document.getElementById("neon-usage-status");
     const refreshButton=document.getElementById("refresh-neon-usage");
     const consoleLink=document.getElementById("neon-usage-console");
-    const isCurrent=()=>panel.isConnected&&isActive("/settings")&&managedAuthorization?.token===authorization.token&&canManageContributors();
+    const isCurrent=()=>panel.isConnected&&isActive("/settings")&&managedAuthorization?.token===authorization.token&&canUseAdminTools();
     async function refresh() {
       if(refreshButton.disabled||!isCurrent()) return;
       refreshButton.disabled=true;
@@ -3320,7 +3184,7 @@ const App = (() => {
     const button=document.getElementById("dev-refresh");
     const status=document.getElementById("dev-refresh-status");
     button?.addEventListener("click",async()=>{
-      if(!canManageContributors()||refreshingApp||button.disabled) return;
+      if(!canUseAdminTools()||refreshingApp||button.disabled) return;
       if(sendingAccountPreferences||anyRecipeWritePending()||pendingRatings.size||connectingCookbook) {
         toast("Wait for the current save or cookbook connection to finish, then refresh the app.");
         return;
@@ -3336,7 +3200,7 @@ const App = (() => {
       app.inert=true;
       try {
         await DevRefresh.refresh({navigate:url=>{
-          if(canManageContributors()&&button.isConnected&&location.hash===startHash) location.replace(url);
+          if(canUseAdminTools()&&button.isConnected&&location.hash===startHash) location.replace(url);
         }});
       } catch(error) {
         if(status.isConnected) {
@@ -3392,8 +3256,8 @@ const App = (() => {
     route();
   }
   function renderCook(id) {
-    if(!stLuciaMode&&submittedRecipeDrafts.has(id)) {
-      history.replaceState({recipeRouteIndex:routeIndex},"",`#/recipe/${encodeURIComponent(id)}`);
+    if(submittedRecipeDrafts.has(id)) {
+      history.replaceState({recipeRouteIndex:routeIndex},"",appHash(`#/recipe/${encodeURIComponent(id)}`));
       route();
       return;
     }
@@ -3427,8 +3291,14 @@ const App = (() => {
       container.dataset.recipeId=dishId;
       renderCookRating(container);
     },{scope:planningCollection(),saved,selections,catalog,favourites:favouriteRecipes,
-      onCooked:dishId=>managedAuthorization&&!sessionExpired()&&!RecipeService.isDeviceOnlyRecipe(dishId)
-        ? CookbookConnection.recordCookedRecipe(managedAuthorization,dishId) : null});
+      cookRecorder(dishId) {
+        const authorization=managedAuthorization;
+        if(!authorization||sessionExpired()||!recipeById(dishId)||(!stLuciaMode&&RecipeService.isDeviceOnlyRecipe(dishId))) return null;
+        return {account:authorization.actor.email,send() {
+          if(managedAuthorization!==authorization||sessionExpired()) throw new Error("Sign in again to sync this cook.");
+          return CookbookConnection.recordCookedRecipe(authorization,dishId);
+        }};
+      }});
   }
   function renderCookRating(container) {
     const id=container.dataset.recipeId;
@@ -3458,6 +3328,15 @@ const App = (() => {
     return await RecipeService.save({...recipe,origin:cuisine},options);
   }
   function rememberSavedRecipe(saved) {
+    if(stLuciaMode) {
+      // Keep guest membership authoritative and account fields out of the guest view.
+      const {author,createdAt,isOwner,myRating,...content}=saved;
+      recipes=saved.ghosted?recipes.filter(item=>item.id!==saved.id)
+        :recipes.map(item=>item.id===saved.id?{...content,canModify:false}:item);
+      ShoppingList.setGuestRecipes(recipes);
+      stLuciaRevision=null;
+      return;
+    }
     const replace=item=>item.id===saved.id?saved:item;
     const other=item=>item.id!==saved.id;
     if(!inRecipeCollection(saved)) recipes=recipes.filter(other);
@@ -3496,7 +3375,7 @@ const App = (() => {
     } catch(error) { toast(error.message); }
   }
   function openRecipeAfterSubmission(id,recipeEntryMode) {
-    location.hash=`#/recipe/${encodeURIComponent(id)}`;
+    location.hash=appHash(`#/recipe/${encodeURIComponent(id)}`);
     if(recipeEntryMode) history.replaceState({recipeEntryMode},"",location.hash);
   }
   async function saveAndOpen(recipe,message,form,{isCurrent=()=>true,editingId,recoveryId,retryUpload=false,recipeEntryMode}={}) {
@@ -3510,8 +3389,13 @@ const App = (() => {
     if(pendingRecipeSaves.has(saveId)||[...pendingRecipeSaves.values()].some(save=>save.name===name)) {
       throw new Error("This recipe is already saving. Wait for it to finish, then try again.");
     }
+    if(stLuciaMode) {
+      // Guest URLs can edit just the selected shared recipe, never create or overwrite another.
+      if(editingId!==recipe.id||!canModifyRecipe(recipeById(recipe.id))) throw new Error(editPermissionMessage());
+      if(conflict) throw new Error("Another recipe has that name. Choose a different title.");
+    }
     if(!approveRecipeOverwrite(conflict,recipe.title)) return false;
-    const shared=catalogConnected;
+    const shared=catalogConnected||stLuciaMode;
     const authorization=managedAuthorization;
     if(pendingRatings.has(saveId)) throw new Error("Wait for this recipe’s rating to finish saving, then try again.");
     const previousDraft=formRecipeDrafts.get(form);
@@ -3533,7 +3417,7 @@ const App = (() => {
       else delete submitted[field];
     }
     const showPreview=onStartingPage()&&isCurrent();
-    const detailHash=`#/recipe/${encodeURIComponent(saveId)}`;
+    const detailHash=appHash(`#/recipe/${encodeURIComponent(saveId)}`);
     const draft=deviceUpload?null:{recipe:{...submitted,experimental:current?current.experimental===true:true},editingId,error:""};
     const confirmationStatus="Checking whether the recipe saved…";
     const saving={name,status:retryAttemptId?confirmationStatus:retryUpload?"Uploading recipe…":"Saving recipe…"};
@@ -3624,7 +3508,7 @@ const App = (() => {
     return error?.message||"The cookbook could not complete the request. Try again.";
   }
   function refreshViewAfterConnection() {
-    if(!canManageContributors()) {
+    if(!canUseAdminTools()) {
       document.getElementById("admin-settings")?.remove();
       document.getElementById("st-lucia-recipe-sharing")?.remove();
     }
@@ -3634,6 +3518,7 @@ const App = (() => {
     }
     if(neonCookbook()&&location.hash===renderedHash&&document.getElementById("cooking-overlay")) {
       refreshCookRating();
+      CookMode.refreshRecord?.();
       return;
     }
     route();
@@ -3755,6 +3640,7 @@ const App = (() => {
     if(!authorization||managedAuthorization?.token!==authorization.token) return;
     if(cookbookErrorStatus(error)===401) await expireManagedConnection(authorization.token);
     else if(cookbookErrorStatus(error)===403&&["contributorRequired","cookbookAdminRequired","contributorRosterAdminRequired","recipeApprovalAdminRequired"].includes(error.reason)) {
+      if(stLuciaMode) return expireManagedConnection(authorization.token);
       document.getElementById("admin-settings")?.remove();
       document.getElementById("st-lucia-recipe-sharing")?.remove();
       await connectManagedOnLoad(null);
@@ -3763,12 +3649,15 @@ const App = (() => {
   function resetManagedCatalog() {
     catalogConnected=false;
     ghostRecipes=[];
+    stLuciaRecipeIds=null;
+    stLuciaAdminRequest=null;
     RecipeService.disconnect();
     recipes=RecipeService.getCache();
   }
   function resetManagedConnection({keepPublished=false}={}) {
     clearTimeout(sessionExpiryTimer);
     managedAuthorization=null;
+    if(stLuciaMode) RecipeService.disconnect();
     planningAccount?.close();
     planningAccount=null;
     ShoppingList.setAccount(null);
@@ -3834,11 +3723,15 @@ const App = (() => {
   async function connectStLuciaAccount() {
     if(stLuciaStatus!=="available"||!canLeaveDraft()) return;
     if(!canSignOut()) {
+      if(submittedRecipeDrafts.size&&!confirm("Signing in leaves this page and discards unsaved recipe drafts. Continue?")) return;
       await startGoogleSignIn();
       return;
     }
     if(hasVolatileAccountPreferences()&&!confirm("Discard your unsynced favourites and sign out?")) return;
+    if(submittedRecipeDrafts.size&&!confirm("Discard your unsaved recipe drafts and sign out?")) return;
     const token=managedAuthorization.token;
+    submittedRecipeDrafts.clear();
+    watchDraft();
     resetManagedConnection({keepPublished:true});
     refreshStLuciaAccountView();
     try { await CookbookConnection.logout(token,{guest:true}); toast("Signed out. You can still browse St Lucia recipes."); }

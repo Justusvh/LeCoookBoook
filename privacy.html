@@ -23,15 +23,19 @@
   <main>
     <a class="brand" href="./"><img src="assets/app-icon-192.png" width="40" height="40" alt="">Le CoookBoook</a>
     <h1>Privacy policy</h1>
-    <time datetime="2026-12-26">Updated 26 December 2026</time>
+    <time datetime="2027-01-02">Updated 2 January 2027</time>
     <p>You can browse recipes, plan meals and make shopping lists without an account. Google sign-in lets you sync plans, shopping lists, favourites and preferences across devices. Adding meals to Google Calendar is optional.</p>
 
     <h2>What stays in your browser</h2>
-    <p>Your browser stores signed-out shopping lists, cooking history, local plans, settings and a copy of the recipe collection. It keeps an unfinished plan in the current tab and can store pending changes for your account until they sync. It also stores a random visitor ID. The cookbook sends this ID to Neon to count distinct browsers separately from Google accounts. Clearing site data removes local copies, including any plans you saved only on that device.</p>
+    <p>Your browser stores signed-out shopping lists, the number of times you mark each recipe cooked, local plans, settings and a copy of the recipe collection. It keeps an unfinished plan in the current tab and can store pending changes for your account until they sync. It also stores a random visitor ID. The cookbook sends this ID to Neon to count distinct browsers separately from Google accounts. Clearing site data removes local copies, including any plans you saved only on that device.</p>
 
     <h2>When you sign in with Google</h2>
     <p>The cookbook requests basic Google profile and email permissions. It uses your Google account ID and verified email to identify your account, check your role and load your saved data. Neon stores your account details, most recent sign-in, permissions, preferences, favourites, saved plans, your current planner draft and any ratings or contributions. It also stores shopping lists, including selected recipe names, ingredients, quantities, serving counts, checked items and display options. Cookbook administrators can see account emails, latest sign-ins, roles and recipe authorship to manage access.</p>
     <p>Your browser keeps a cookbook session token. Sessions expire after seven days or end when you sign out. Signing out leaves your account records and saved content in place.</p>
+
+    <h2>When you mark a recipe cooked</h2>
+    <p>Choosing <strong>I cooked this</strong> adds one to the count in this browser. If you’re signed in and the recipe is shared, Neon also stores the recipe ID, your Google account ID and the time you first marked it cooked. This lets the cookbook count each account once per recipe. The app shows the total to cookbook administrators and to you when you mark the recipe cooked.</p>
+    <p>If the shared update can’t be confirmed, the current tab remembers that you can retry it. <strong>Retry shared count</strong> sends the mark for the account shown without increasing the browser count again. Clearing browser data doesn’t remove a mark stored in Neon.</p>
 
     <h2>When you enable timer notifications</h2>
     <p>Your browser remembers your choice and shows timer notifications locally. The recipe title and step number may appear on your lock screen. You can turn notifications off under <strong>Settings → Timer notifications</strong> or in your device settings.</p>

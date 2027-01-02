@@ -10,7 +10,7 @@ const dependencies=["cookbookSettings.js","forms.js"]
 const exposed=source.replace("return {init,toast};",`route=()=>{};
 return {
   renderRecipeRating,bindRecipeRating,setRatingControls,bindDevRefresh,applyCookingTextColors,bindPermanentIngredients,bindGlobal,updateConnectionControls,
-  privacyPolicyUrl,renderSettingsActions,renderAdminSettings,bindContributorSettings,bindVisitorSettings,bindNeonUsageSettings,helpTopicContent,refreshViewAfterConnection,
+  privacyPolicyUrl,renderSettingsActions,renderAdminSettings,bindVisitorSettings,bindNeonUsageSettings,helpTopicContent,refreshViewAfterConnection,
   applyTheme,
   configure(options) {
     if(Object.hasOwn(options,"recipes")) recipes=options.recipes;
@@ -87,7 +87,7 @@ function controls(options={}) {
       addEventListener(name,listener){browserEvents.set(name,listener);},
       removeEventListener(name){browserEvents.delete(name);}
     },
-    CookbookConnection:{contributorRequest:options.contributorRequest,loadVisitorStats:options.loadVisitorStats,request:options.request},
+    CookbookConnection:{loadVisitorStats:options.loadVisitorStats,request:options.request},
     RecipeService:{
       canManageCookbook:()=>options.admin??false,
       canCreateRecipe:()=>options.connected??false,
@@ -544,6 +544,8 @@ test("Administration shows visitor tools and omits the contributor roster",()=>{
       assert.ok(markup.indexOf(`id="${id}"`)>panel,id);
     }
     assert.doesNotMatch(markup,/contributor-settings|contributor-list/);
+    assert.doesNotMatch(help,/Sign-in history|Current access/);
+    assert.match(help,/These groups can overlap/);
     assert.match(markup,/id="toggle-admin-preview">View as non-admin<\/button>/);
     assert.doesNotMatch(markup,/id="st-lucia-settings"/);
     assert.doesNotMatch(markup,/cookbook-settings|Meat type colors|add-category|cookbook-categories/i);
@@ -637,8 +639,8 @@ test("visitor stats can refresh in place and discard results when administrator 
   await refresh.fire("click");
   assert.equal(document.activeElement,refresh);
   assert.match(list.innerHTML,/visitor-summary/);
-  assert.match(list.innerHTML,/<dt>Visitors<\/dt><dd>9<\/dd>/);
-  assert.match(list.innerHTML,/<dt>Sign-ins<\/dt><dd>2<\/dd>/);
+  assert.match(list.innerHTML,/<dt>Browsers<\/dt><dd>7<\/dd>/);
+  assert.match(list.innerHTML,/<dt>Signed-in accounts<\/dt><dd>2<\/dd>/);
   assert.match(list.innerHTML,/<dt>Authors<\/dt><dd>1<\/dd>/);
   assert.equal(status.textContent,"");
   assert.equal(refresh.getAttribute("aria-disabled"),null);
@@ -653,148 +655,4 @@ test("visitor stats can refresh in place and discard results when administrator 
   assert.equal(list.innerHTML,previousTotals);
   await refresh.fire("click");
   assert.deepEqual(requests,[authorization,authorization,authorization]);
-});
-
-function mountContributorPanel({api,node}) {
-  const panel=node("contributor-settings");
-  const list=node("contributor-list");
-  const refresh=node("refresh-contributors");
-  const contributors=node("current-contributors");
-  const history=node("contributor-history");
-  const search=node("contributor-search");
-  const pages=node("contributor-pages");
-  const pageStatus=node("contributor-page-status");
-  const previous=node("contributor-previous");
-  const next=node("contributor-next");
-  const status=node("contributor-status");
-  search.value="";
-  api.bindContributorSettings();
-  return {panel,list,refresh,contributors,history,search,pages,pageStatus,previous,next,status};
-}
-
-test("the administrator roster shows full email addresses and is removed when access changes",async()=>{
-  const reload=deferred(), requests=[];
-  const roster={
-    contributors:[{id:"member",email:"member&family@example.org",role:"writer"}],
-    signInHistory:[{id:"reader",email:"reader@example.org",role:"reader",signedInAt:Date.UTC(2024,0,1)}]
-  };
-  const ui=controls({neon:true,connected:true,admin:true,hash:"#/settings",contributorRequest:async action=>{
-    requests.push(action);
-    return requests.length===1?roster:reload.promise;
-  }});
-  const {api,node}=ui;
-  const authorization={actor:{role:"admin"},token:"session",expiresAt:Date.now()+60_000};
-  api.configure({managedAuthorization:authorization,renderedHash:"#/settings"});
-  const adminPanel=node("admin-settings");
-  const {panel,list,history,contributors,refresh}=mountContributorPanel(ui);
-  await settle();
-  assert.deepEqual(requests,[]);
-  panel.open=true;
-  await panel.fire("toggle");
-  await settle();
-  assert.ok(list.innerHTML.includes('aria-label="Remove contributor member&amp;family@example.org"'));
-  assert.ok(list.innerHTML.includes('<span class="contributor-email">member&amp;family@example.org</span>'));
-  await history.fire("click");
-  assert.ok(list.innerHTML.includes('<span class="contributor-email">reader@example.org</span>'));
-  assert.ok(list.innerHTML.includes('aria-label="Add as contributor (reader@example.org)"'));
-  assert.match(list.innerHTML,/Last sign-in/);
-  assert.match(list.innerHTML,/<time\b[^>]*datetime="2024-01-01T00:00:00\.000Z"/);
-  await contributors.fire("click");
-
-  panel.open=false;
-  await panel.fire("toggle");
-  panel.open=true;
-  await panel.fire("toggle");
-  assert.deepEqual(requests,["contributors"]);
-  await refresh.fire("click");
-  api.configure({managedAuthorization:{...authorization,actor:{role:"writer"}}});
-  api.refreshViewAfterConnection();
-  assert.equal(adminPanel.isConnected,false);
-  reload.resolve({...roster,contributors:[{id:"new",email:"new@example.org",role:"writer"}]});
-  await settle();
-  assert.equal(list.innerHTML.includes("new@example.org"),false);
-  await refresh.fire("click");
-  assert.deepEqual(requests,["contributors","contributors"]);
-});
-
-test("paginated contributor views show sign-ins and move readers as their access changes",async()=>{
-  const members=Array.from({length:7},(_,index)=>({id:`member-${index}`,email:`cook${index}@example.org`,role:"writer"}));
-  const pastReaders=Array.from({length:6},(_,index)=>({id:`reader-${index}`,email:`reader${index}@example.org`,role:"reader"}));
-  const signedInAt=Date.UTC(2024,0,2);
-  const readerSignIn=Date.UTC(2024,0,1);
-  const reader={id:"offline-reader",email:"away@example.org",role:"reader"};
-  const admin={id:"admin",email:"admin@example.org",role:"admin"};
-  const requests=[];
-  let added=false;
-  const ui=controls({neon:true,connected:true,admin:true,hash:"#/settings",confirm:()=>true,
-    contributorRequest:async (action,_authorization,fields)=>{
-      requests.push([action,fields?.id]);
-      if(action==="addContributor") { added=true; return {added:true}; }
-      if(action==="removeContributor") { added=false; return {removed:true}; }
-      const currentReader={...reader,role:added?"writer":"reader"};
-      return {
-        contributors:[admin,...members,...(added?[currentReader]:[])],
-        signInHistory:[admin,...members.slice(0,-1),...pastReaders].map(account=>({...account,signedInAt}))
-          .concat({...currentReader,signedInAt:readerSignIn})
-      };
-    }
-  });
-  const {panel,list,contributors,history,search,pages,pageStatus,previous,next,status}=mountContributorPanel(ui);
-  panel.open=true;
-  await panel.fire("toggle");
-  await settle();
-  assert.equal(pages.hidden,false);
-  assert.equal(pageStatus.textContent,"Page 1 of 2");
-  assert.equal(list.innerHTML.match(/<li\b/g)?.length,5);
-  assert.equal(previous.getAttribute("aria-disabled"),"true");
-  assert.match(list.innerHTML,/>Administrator</);
-  assert.match(list.innerHTML,/<time\b[^>]*datetime="2024-01-02T00:00:00\.000Z"/);
-  assert.doesNotMatch(list.innerHTML,/data-add-contributor|reader0@example\.org/);
-  assert.doesNotMatch(list.innerHTML,/data-remove-contributor="admin"/);
-  await next.fire("click");
-  assert.equal(pageStatus.textContent,"Page 2 of 2");
-  assert.equal(list.innerHTML.match(/<li\b/g)?.length,3);
-  assert.equal(next.getAttribute("aria-disabled"),"true");
-  assert.match(list.innerHTML,/cook6@example.org/);
-  const cookWithoutSignIn=list.innerHTML.split(/<li\b/).find(row=>row.includes("cook6@example.org"));
-  assert.doesNotMatch(cookWithoutSignIn,/<time\b/);
-  await previous.fire("click");
-  assert.equal(pageStatus.textContent,"Page 1 of 2");
-
-  await history.fire("click");
-  assert.equal(history.getAttribute("aria-pressed"),"true");
-  assert.equal(contributors.getAttribute("aria-pressed"),"false");
-  assert.equal(pageStatus.textContent,"Page 1 of 2");
-  assert.equal(list.innerHTML.match(/<li\b/g)?.length,5);
-  assert.match(list.innerHTML,/reader0@example\.org/);
-  assert.doesNotMatch(list.innerHTML,/cook\d|admin@example|data-remove-contributor/);
-  await next.fire("click");
-  assert.equal(pageStatus.textContent,"Page 2 of 2");
-  assert.equal(list.innerHTML.match(/<li\b/g)?.length,2);
-  assert.match(list.innerHTML,/reader5@example\.org/);
-  search.value=" AWAY ";
-  await search.fire("input");
-  assert.equal(pages.hidden,true);
-  assert.equal(pageStatus.textContent,"");
-  assert.equal(list.innerHTML.match(/<li\b/g)?.length,1);
-  assert.doesNotMatch(list.innerHTML,/cook\d|admin@example/);
-  assert.match(list.innerHTML,/data-add-contributor="offline-reader"/);
-  await list.fire("click",{target:{closest:()=>({dataset:{addContributor:reader.id}})}});
-  await settle();
-  assert.deepEqual(requests.slice(-2),[["addContributor",reader.id],["contributors",undefined]]);
-  assert.match(status.textContent,/Contributor added/);
-  assert.doesNotMatch(list.innerHTML,/away@example\.org/);
-  await contributors.fire("click");
-  assert.equal(pages.hidden,true);
-  assert.equal(pageStatus.textContent,"");
-  assert.match(list.innerHTML,/away@example\.org/);
-  assert.match(list.innerHTML,/data-remove-contributor="offline-reader"/);
-  assert.match(list.innerHTML,/<time\b[^>]*datetime="2024-01-01T00:00:00\.000Z"/);
-  await list.fire("click",{target:{closest:()=>({dataset:{removeContributor:reader.id}})}});
-  await settle();
-  assert.deepEqual(requests.slice(-2),[["removeContributor",reader.id],["contributors",undefined]]);
-  assert.match(status.textContent,/Contributor removed/);
-  assert.doesNotMatch(list.innerHTML,/away@example\.org/);
-  await history.fire("click");
-  assert.match(list.innerHTML,/data-add-contributor="offline-reader"/);
 });

@@ -1,6 +1,7 @@
 // Meal controls are independent of the recipe step renderer.
 const CookMealView = (() => {
   const text=Forms.escapeDisplayText;
+  let timeFormatter;
   const title=dish=>text(dish.recipe.title||"Untitled dish");
   function navigation(meal,active,preparing) {
     const addButton=`<button type="button" class="button button-ghost" id="meal-add" aria-haspopup="dialog" aria-label="Add dish">+ Add dish</button>`;
@@ -99,7 +100,8 @@ const CookMealView = (() => {
   function updatePlan(active,plan,now,open) {
     const {finish,rows,order,focus}=plan;
     const duration=seconds=>Forms.formatStepDuration(Math.ceil(seconds))||"0 min";
-    const clock=offset=>new Date(now+offset*1000).toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"});
+    timeFormatter??=new Intl.DateTimeFormat([],{hour:"2-digit",minute:"2-digit"});
+    const clock=offset=>timeFormatter.format(now+offset*1000);
     const when=offset=>offset?`in ${duration(offset)}`:"now";
     const name=job=>Forms.displayText(job.dish.recipe.title||"dish");
     for(const {dish,start,queue} of rows) {
@@ -135,8 +137,7 @@ const CookMealView = (() => {
           ${queue.length?`<span>Ready ~${clock(end)}</span>`:""}</div>`;
       }).join("");
       if(forecast.innerHTML!==summary) forecast.innerHTML=summary;
-      const list=document.getElementById("meal-order");
-      const steps=order.map(job=>{
+      const renderStep=job=>{
         const {dish,index,start,duration:seconds}=job;
         const step=dish.steps[index-1];
         const time=step.timing==="advance-wait"?"advance wait":
@@ -144,13 +145,17 @@ const CookMealView = (() => {
         const parallel=job.parallel.map(n=>`<span>Meanwhile · Step ${n} · ${text(CookSession.action(dish,n))}</span>`).join("");
         return `<li><strong>${clock(start)} · ${title(dish)} · ${job.resuming?"Resume step":"Step"} ${index} · ${time}${job.wait?" wait":""}</strong>
           <span>${text(CookSession.action(dish,index))}</span>${parallel}</li>`;
-      });
+      };
       const upcoming=document.getElementById("meal-upcoming");
-      const preview=steps.slice(0,3).join("");
+      const preview=order.slice(0,3).map(renderStep).join("");
       if(upcoming.innerHTML!==preview) upcoming.innerHTML=preview;
-      document.getElementById("meal-later").hidden=steps.length<=3;
-      const html=steps.slice(3).join("");
-      if(list.innerHTML!==html) list.innerHTML=html;
+      const later=document.getElementById("meal-later");
+      later.hidden=order.length<=3;
+      if(later.open) {
+        const list=document.getElementById("meal-order");
+        const html=order.slice(3).map(renderStep).join("");
+        if(list.innerHTML!==html) list.innerHTML=html;
+      }
     }
     const cue=document.getElementById("meal-cue");
     if(!cue) return;

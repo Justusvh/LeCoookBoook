@@ -5,7 +5,7 @@ const TimerAlerts = (() => {
     navigator.platform==="MacIntel"&&navigator.maxTouchPoints>1;
   const install=apple&&!navigator.standalone&&!globalThis.matchMedia?.("(display-mode: standalone)").matches;
   const supported=globalThis.isSecureContext&&"serviceWorker" in navigator&&globalThis.Notification?.requestPermission;
-  let choice=null,pending=false,worker,warning="";
+  let choice=null,pending=false,worker,clientId,warning="";
   try { choice=localStorage.getItem(preference); } catch {}
 
   function available() { return !install&&supported&&Notification.permission!=="denied"; }
@@ -29,7 +29,20 @@ const TimerAlerts = (() => {
   }
 
   async function prepare() {
-    worker??=navigator.serviceWorker.register("./timer-worker.js").then(()=>navigator.serviceWorker.ready);
+    worker??=navigator.serviceWorker.register("./timer-worker.js").then(()=>navigator.serviceWorker.ready).then(registration=>{
+      // Ask the active worker even if this page predates its registration. An
+      // older worker can ignore this message without delaying an alarm.
+      if(registration.active&&globalThis.MessageChannel) {
+        const {port1,port2}=new MessageChannel();
+        port1.onmessage=event=>{
+          clientId=event.data;
+          port1.close();
+        };
+        try { registration.active.postMessage("timer-client-id",[port2]); }
+        catch { port1.close(); }
+      }
+      return registration;
+    });
     return worker;
   }
   function failed() {
@@ -80,7 +93,7 @@ const TimerAlerts = (() => {
       if(!enabled()||!document.hidden) return;
       const body=expired.map(({dish,index})=>Forms.displayText(dish.recipe.title||"Coooking")+" · Step "+index).join("\n");
       await registration.showNotification(expired.length===1?"Timer finished":expired.length+" timers finished",{
-        body,icon:"./assets/app-icon-192.png"
+        body,icon:"./assets/app-icon-192.png",data:{clientId}
       });
     } catch { failed(); }
   }

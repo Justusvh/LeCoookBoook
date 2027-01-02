@@ -232,7 +232,7 @@ const WeekPlanner = (() => {
         localStorage.setItem(key,JSON.stringify(plans.filter(item => item.id!==id)));
         ShoppingList.removePlanList(id);
       },
-      async save(plan) {
+      async save(plan,checklist) {
         if(token) return (await CookbookConnection.request(endpoint,{token,method:"PUT",body:plan})).plan;
         const plans = localPlans();
         const previous = plans.find(item => item.id===plan.id);
@@ -240,7 +240,12 @@ const WeekPlanner = (() => {
           throw Object.assign(new Error("This plan changed in another tab. Reload it or save a copy."),{reason:"planConflict"});
         }
         const saved = {...plan,version:plan.version+1};
-        localStorage.setItem(key,JSON.stringify([saved,...plans.filter(item => item.id!==plan.id)]));
+        if(checklist) ShoppingList.saveBrowserPlanList(saved.id,checklist);
+        try { localStorage.setItem(key,JSON.stringify([saved,...plans.filter(item => item.id!==plan.id)])); }
+        catch(error) {
+          if(checklist) ShoppingList.removePlanList(saved.id);
+          throw error;
+        }
         return saved;
       }
     };
@@ -288,17 +293,18 @@ const WeekPlanner = (() => {
     // A plan deleted in another tab must not reappear as an editable draft or checklist.
     if(!selected && resume?.draft?.version!==0) resume = null;
 
-    let lastBackup, backedUp = true;
+    let lastBackup, draftChecklist, backedUp = true;
     const modified = () => JSON.stringify(plan)!==baseline;
-    const dirty = () => saving || modified();
+    const dirty = () => saving || modified() || Boolean(draftChecklist);
     const progress = shopping => ({planId:plan.id,draft:modified() || !plan.version ? plan : null,shopping,
+      ...(!plan.version && {checklist:draftChecklist}),
       ...(!token && {filters:settings})});
-    function backup(shopping = false) {
+    function backup(shopping = false,options) {
       const state = progress(shopping);
       const value = JSON.stringify(state);
       if(lastBackup===value || !drafts) return;
       lastBackup = value;
-      try { backedUp = drafts.save("planner",state)!==false; }
+      try { backedUp = drafts.save("planner",state,options)!==false; }
       catch { backedUp = false; }
     }
     const matches = () => matchingIds(settings,recipes,favourites());
@@ -307,10 +313,10 @@ const WeekPlanner = (() => {
       // Plans are sorted by last save, so new plans inherit the last saved length.
       const draft = restore && resume?.draft;
       const source = draft || saved;
+      draftChecklist = draft?.version===0 ? resume.checklist : null;
       if(source) {
         const {id,version,name,start,days} = source;
         plan = {id,version,name,start,days:days.slice()};
-        if(!version && !days.some(Boolean)) plan.start = localDate(new Date());
         if(source.dayServings) plan.dayServings = {...source.dayServings};
       } else plan = newPlan(plans[0]?.days.length);
       if(copy) plan = {...plan,id:crypto.randomUUID(),version:0};
@@ -475,7 +481,6 @@ const WeekPlanner = (() => {
         clearDialog.close();
         removed = plan.days;
         plan.days = Array(plan.days.length).fill(null);
-        resetEmptyStart();
         drawDays();
         (find(".plan-empty:enabled") || find("#save-plan")).focus();
       };
@@ -519,11 +524,6 @@ const WeekPlanner = (() => {
         find("#plan-max-time").reportValidity() && find("#plan-servings").reportValidity() &&
         [...root.querySelectorAll("[data-day-servings]")].every(input => input.reportValidity());
     }
-    function resetEmptyStart() {
-      if(plan.version || plan.days.some(Boolean)) return;
-      plan.start = localDate(new Date());
-      find("#plan-start").value = plan.start;
-    }
     function resize(event) {
       const input = event.target;
       if(!input.reportValidity()) return;
@@ -538,7 +538,6 @@ const WeekPlanner = (() => {
         if(Number(index)>=length) delete plan.dayServings[index];
       }
       if(!Object.keys(plan.dayServings || {}).length) delete plan.dayServings;
-      if(droppedMeals) resetEmptyStart();
       removed = removed.slice(0,length);
       drawDays();
     }
@@ -572,7 +571,7 @@ const WeekPlanner = (() => {
     function updateSave() {
       find("#save-plan").disabled = saving || (plan.version>0 && !dirty());
       backup();
-      onDirty(() => saving || (!backedUp && modified()));
+      onDirty(() => saving || (!backedUp && dirty()));
     }
     function recipeChoices() {
       return matches().map(id => byId.get(id)).sort((a,b) => a.title.localeCompare(b.title));
@@ -659,7 +658,6 @@ const WeekPlanner = (() => {
           const index = Number(remove.dataset.remove);
           removed[index] = plan.days[index];
           plan.days[index] = null;
-          resetEmptyStart();
           drawDays();
           return;
         }
@@ -708,7 +706,15 @@ const WeekPlanner = (() => {
     function shop() {
       backup(true);
       root.innerHTML = '<div class="shopping-page plan-list"></div>';
-      ShoppingList.showPlanList(find(".plan-list"),plan,scheduledMeals(plan,byId,defaultServings),toast,draw);
+      const draft = !plan.version && {
+        checklist:draftChecklist,
+        save(data,options) {
+          draftChecklist = data;
+          backup(true,options);
+          onDirty(() => saving || !backedUp);
+        }
+      };
+      ShoppingList.showPlanList(find(".plan-list"),plan,scheduledMeals(plan,byId,defaultServings),toast,draw,draft);
       root.scrollIntoView({block:"start"});
     }
     function confirmDelete(item,button) {
@@ -764,20 +770,22 @@ const WeekPlanner = (() => {
       root.inert = true;
       const feedback = find("#plan-feedback");
       feedback.textContent = "Saving…";
+      let saved;
       try {
-        const saved = await store.save(submission);
+        saved = await store.save(submission,draftChecklist);
+        if(token && draftChecklist) drafts.save(saved.id,draftChecklist,{create:true});
         if(!root.isConnected) return;
         plans = [saved,...plans.filter(item => item.id!==saved.id)];
         open(saved);
         toast("Plan saved. Thyme well spent!");
       } catch(error) {
-        feedback.textContent = "Could not save. "+error.message;
+        feedback.textContent = (saved ? "Plan saved. Your checklist is still in the draft. " : "Could not save. ")+error.message;
         if(error.reason==="planConflict") {
           feedback.insertAdjacentHTML("beforeend",'<button class="button button-ghost" id="plan-reload">Reload plans</button> <button class="button button-ghost" id="plan-copy">Save a copy</button>');
           find("#plan-copy").onclick = () => save({copy:true});
           find("#plan-reload").onclick = () => {
             if(!discard()) return;
-            drafts?.save("planner",{...progress(false),draft:null});
+            drafts?.save("planner",{planId:plan.id,draft:null,shopping:false,...(!token && {filters:settings})});
             mount(root,options);
           };
         }

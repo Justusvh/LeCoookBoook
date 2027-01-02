@@ -15,7 +15,7 @@ function plannerPage() {
       validity:{valid:true},reportValidity(){return this.validity.valid;}});
     return nodes.get(selector);
   }
-  const root = {isConnected:true,querySelector,querySelectorAll:()=>[]};
+  const root = {isConnected:true,querySelector,querySelectorAll:()=>[],scrollIntoView(){}};
   return {root,nodes};
 }
 
@@ -398,7 +398,7 @@ test("plan portions apply to repeated meals with independent overrides by day",a
   assert.equal(soup.plannedServings,undefined);
 });
 
-test("empty drafts start today and new plans inherit the user count without changing saved dates",async()=>{
+test("drafts and saved plans keep their dates while new plans start today and inherit the user count",async()=>{
   class LocalDate extends Date {
     constructor(...args) { super(...(args.length ? args : ["2027-01-05T00:15:00"])); }
   }
@@ -413,7 +413,7 @@ test("empty drafts start today and new plans inherit the user count without chan
     await ui.mount(root,{collection:"family",defaultServings:count,saveDefaultServings:value=>{ count=value; },
       favourites:()=>({}),filterSelect:()=>"",onDirty(){},recipes:[]});
     const start = () => root.innerHTML.match(/id="plan-start"[^>]*value="([^"]+)"/)[1];
-    assert.equal(start(),!draft ? old.start : draft.days.some(Boolean) ? draft.start : "2027-01-05");
+    assert.equal(start(),draft?.start ?? old.start);
     if(!draft) {
       const field = nodes.get("#plan-servings");
       field.oninput({target:{value:"6",valueAsNumber:6,validity:{valid:true}}});
@@ -424,6 +424,100 @@ test("empty drafts start today and new plans inherit the user count without chan
       assert.match(root.innerHTML,/id="plan-servings"[^>]*value="6"/);
       assert.doesNotMatch(root.innerHTML,/plan-servings-tip/);
     }
+  }
+});
+
+test("removing, clearing or trimming the last meal preserves an explicit future start through reload",async()=>{
+  let backup;
+  const localStorage = {getItem:()=>null};
+  const sessionStorage = {getItem:()=>backup,setItem:(key,value)=>{backup=value;}};
+  const load = () => runInNewContext(source+"\nWeekPlanner;",{Intl,crypto,localStorage,sessionStorage,confirm:()=>true});
+  const options = {collection:"family",recipes:[{id:"soup",category:"Main",title:"Soup"}],
+    favourites:()=>({}),filterSelect:()=>"",onDirty(){},recipeURL:()=>"#",artwork:()=>"",formatTime:()=>""};
+  const {root,nodes} = plannerPage();
+  await load().mount(root,options);
+  const start = nodes.get("#plan-start"), days = nodes.get("#plan-days");
+  start.value = "2099-12-01";
+  start.onchange({target:start});
+  const add = () => days.onchange({target:{matches:()=>true,value:"soup",closest:()=>({dataset:{day:"3"}})}});
+  const expectEmpty = () => {
+    assert.equal(start.value,"2099-12-01");
+    const {draft} = JSON.parse(backup);
+    assert.equal(draft.start,start.value);
+    assert.equal(draft.days.some(Boolean),false);
+  };
+  add();
+  days.onclick({target:{closest:selector=>selector==="[data-remove]"?{dataset:{remove:"3"}}:null}});
+  expectEmpty();
+  add();
+  nodes.get("#plan-clear-dialog").close=()=>{};
+  nodes.get("#plan-clear-confirm").onclick();
+  expectEmpty();
+  add();
+  const length = nodes.get("#plan-length");
+  length.valueAsNumber=2;
+  length.onchange({target:length});
+  expectEmpty();
+  const next=plannerPage();
+  await load().mount(next.root,options);
+  assert.match(next.root.innerHTML,/id="plan-start"[^>]*value="2099-12-01"/);
+  assert.equal(next.nodes.get("#plan-progress").textContent,"0 of 2 days filled");
+});
+
+test("draft checks follow planner recovery and discard, and move to a new checklist only on named save",async()=>{
+  for(const token of [null,"signed-in"]) {
+    const browser=new Map(), slots=new Map();
+    let draft,back,session;
+    const localStorage={getItem:key=>browser.get(key),setItem:(key,value)=>browser.set(key,value)};
+    const sessionStorage={getItem:()=>session,setItem:(key,value)=>{session=value;}};
+    const account={
+      load:async slot=>slots.get(slot),
+      save(slot,state,options){ slots.set(slot,structuredClone(state)); if(slot!=="planner") assert.equal(options.create,true); }
+    };
+    const CookbookConnection={request:async(path,{method,body})=>method ? {plan:{...body,version:1}} : {plans:[]}};
+    const ShoppingList={
+      showPlanList(page,plan,meals,toast,backToPlan,source){ draft=source; back=backToPlan; },
+      saveBrowserPlanList(id,data){ slots.set(id,structuredClone(data)); }
+    };
+    const options={collection:"family",token,account,isSignedIn:()=>true,toast(){},favourites:()=>({}),
+      recipes:[{id:"soup",category:"Main",title:"Soup"}],filterSelect:()=>"",onDirty(){},
+      recipeURL:()=>"#",artwork:()=>"",formatTime:()=>""};
+    async function open() {
+      const {root,nodes}=plannerPage();
+      const ui=runInNewContext(source+"\nWeekPlanner;",{Intl,crypto,structuredClone,localStorage,sessionStorage,
+        ShoppingList,CookbookConnection,confirm:()=>true});
+      await ui.mount(root,options);
+      return nodes;
+    }
+    const progress=()=>token ? slots.get("planner") : JSON.parse(session);
+    let nodes=await open();
+    const checks={items:[{id:"onion",quantity:"2"}],notes:"Bring bags"};
+    function edit() {
+      nodes.get("#plan-fill").onclick();
+      nodes.get("#plan-shop").onclick();
+      assert.equal(draft.checklist,null);
+      draft.save(checks,{typing:true});
+      assert.deepEqual(progress().checklist,checks);
+      assert.equal(slots.has(progress().planId),false);
+    }
+    edit();
+    const discarded=progress().planId;
+    back();
+    nodes.get("#new-plan").onclick();
+    assert.equal(progress().checklist,null);
+    assert.notEqual(progress().planId,discarded);
+    edit();
+    const id=progress().planId;
+    draft=null;
+    nodes=await open();
+    assert.deepEqual(structuredClone(draft.checklist),checks);
+    back();
+    nodes.get("#plan-name").value="Week";
+    await nodes.get("#save-plan").onclick();
+    assert.deepEqual(slots.get(id),checks);
+    assert.equal(slots.has(discarded),false);
+    assert.equal(progress().draft,null);
+    assert.equal(Object.hasOwn(progress(),"checklist"),false);
   }
 });
 

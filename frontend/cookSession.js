@@ -39,7 +39,7 @@ const CookSession = (() => {
     return dish.servings?dish.servings/dish.recipe.servings:1;
   }
   function action(dish,index) {
-    return RecipeSchedule.instruction(dish.steps[index-1],dish.recipe,count(dish));
+    return RecipeSchedule.instruction(dish.steps[index-1],dish.recipe,count(dish),dish.basePieces);
   }
   function batch(dish,index) {
     const step=dish.steps[index-1];
@@ -171,9 +171,9 @@ const CookSession = (() => {
   // Keep the tab's unfinished meal separate from synced shopping lists and plans.
   const storageKey=scope=>"lecoookboook.cooking.v1."+scope;
   function save(scope,meal,active) {
-    const dishes=meal.dishes.map(({key,recipe,servings,independent,pieces,batchesDone,work,index,prepared,deferred,completed,resumeIndex,overlap,timers,recorded,finished})=>({
+    const dishes=meal.dishes.map(({key,recipe,servings,independent,pieces,batchesDone,work,index,prepared,deferred,completed,resumeIndex,overlap,timers,recorded,sharedPending,finished})=>({
       key,recipe,servings,independent,pieces,batchesDone:[...batchesDone],work,index,prepared:[...prepared],deferred,completed:[...completed],resumeIndex,overlap,
-      timers:[...timers],recorded,finished
+      timers:[...timers],recorded,sharedPending,finished
     }));
     sessionStorage.setItem(storageKey(scope),JSON.stringify({dishes,active:active.key,overview:meal.overview,anchor:meal.anchor,trail:meal.trail,cursor:meal.cursor,interrupted:meal.interrupted}));
   }
@@ -208,6 +208,8 @@ const CookSession = (() => {
     const dishes=data.dishes.map(saved=>{
       const {key,recipe,servings,index,deferred,resumeIndex,overlap,recorded,finished}=saved;
       return {...createDish(key,recipe,dishServings(recipe,servings)),index,deferred,resumeIndex,overlap,recorded,finished,
+        // A reload cannot confirm an in-flight mark. Offer a retry without saving account details.
+        sharedPending:recorded===true&&saved.sharedPending===true,
         independent:saved.independent??(servings!==data.dishes[0].servings),
         pieces:saved.pieces??null,batchesDone:new Map(saved.batchesDone),work:saved.work,
         prepared:new Set(saved.prepared),completed:new Set(saved.completed),timers:new Map(saved.timers)};

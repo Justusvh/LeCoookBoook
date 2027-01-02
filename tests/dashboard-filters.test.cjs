@@ -9,9 +9,9 @@ const dependencies = ["inventory.js","cookbookSettings.js","recipeUnits.js","rec
 const appSource = readFileSync(join(__dirname,"..","frontend","app.js"),"utf8");
 const instrumented = appSource.replace("return {init,toast};",
   `Forms.renderEditor=()=>"";
-  Forms.bindEditor=()=>()=>false;
-  return {renderEditor,refreshViewAfterConnection,markRendered:()=>{renderedHash=location.hash;},shell,renderDashboard,renderDetail,renderCook,renderHelp,renderPlanning,helpTopicContent,card,dietaryLabels,ingredientRows,detailSteps,advancePrepNotice,updateFilterSelection,getFilter:()=>filter,setRecipes:value=>{recipes=value;},setCatalogStatus:status=>{managedCatalogStatus=status;},setSession:session=>{managedAuthorization=session;catalogConnected=Boolean(session);},
-    setGuestMode:()=>{stLuciaMode=true;},setDraft:(recipe,error)=>submittedRecipeDrafts.set(recipe.id,{recipe,error})};`);
+  Forms.bindEditor=(_recipe,options)=>{editor.options=options;return ()=>false;};
+  return {route,renderEditor,refreshViewAfterConnection,markRendered:()=>{renderedHash=location.hash;},shell,renderDashboard,renderDetail,renderCook,renderHelp,renderPlanning,helpTopicContent,card,dietaryLabels,ingredientRows,detailSteps,advancePrepNotice,updateFilterSelection,getFilter:()=>filter,setRecipes:value=>{recipes=value;},setCatalogStatus:status=>{managedCatalogStatus=status;},setSession:session=>{managedAuthorization=session;catalogConnected=Boolean(session);},
+    setGuestMode:()=>{stLuciaMode=true;stLuciaStatus="available";},setDraft:(recipe,error)=>submittedRecipeDrafts.set(recipe.id,{recipe,error})};`);
 const plain = value => JSON.parse(JSON.stringify(value));
 const cardIds = html => [...html.matchAll(/<article\b[^>]*\bdata-id="([^"]*)"/g)].map(match=>match[1]);
 
@@ -28,9 +28,9 @@ function samples() {
   ];
 }
 function dashboard(recipes = samples(), config, {
-  mobile = false,deviceOnlyIds = [],ghosts = [],storage = new Map(),navigator = {},href = "https://cook.example/LeCoookBoook/#/"
+  mobile = false,deviceOnlyIds = [],ghosts = [],connection = {},storage = new Map(),navigator = {},href = "https://cook.example/LeCoookBoook/#/"
 } = {}) {
-  const nodes = new Map(), selections={};
+  const nodes = new Map(), selections={}, editor={};
   const messages = [];
   const selectors=new Map();
   const deviceOnly=new Set(deviceOnlyIds);
@@ -77,32 +77,44 @@ function dashboard(recipes = samples(), config, {
     querySelector:selector => [".navbar",".detail-header"].includes(selector)?{offsetHeight:64}:selectors.get(selector)??null,activeElement:null
   };
   const location=new URL(href);
-  const history={state:null,returns:0,back(){this.returns++;}};
+  const history={state:null,returns:0,back(){this.returns++;},replaceState(state,_title,url){
+    this.state=state;
+    location.href=new URL(url,location).href;
+  }};
+  document.baseURI=location.href;
+  document.documentElement={dataset:{},style:{setProperty(){},removeProperty(){}}};
   const api = runInNewContext(`${dependencies}\n${instrumented}\nApp;`,{
-    document,window:{...clock,matchMedia:()=>({matches:mobile}),LECOOOKBOOOK_CONFIG:config,addEventListener(){},removeEventListener(){}},
+    document,editor,matchMedia:()=>({matches:false}),EmojiPicker:{close(){}},
+    window:{...clock,scrollTo(){},matchMedia:()=>({matches:mobile}),LECOOOKBOOOK_CONFIG:config,addEventListener(){},removeEventListener(){}},
     location,history,Intl,URL,navigator,...clock,
     localStorage:{getItem:key=>storage.get(key)??null,setItem:(key,value)=>storage.set(key,value)},
     RecipePhotos:{cover:recipe=>recipe.image_paths?.[0]||"",thumbnail:recipe=>recipe.coverThumbnail||""},
     RecipeService:{
-      canModifyRecipe:recipe=>!config?.neonBackendUrl||(canCreateRecipe()&&recipe.canModify===true),
+      canModifyRecipe:recipe=>!config?.neonBackendUrl||session?.actor.role==="admin"||(canCreateRecipe()&&recipe.canModify===true),
+      save:async recipe=>{
+        editor.saved=recipe;
+        return {...recipe,contentVersion:"2",canModify:true};
+      },
       canDeleteRecipe:recipe=>!config?.neonBackendUrl||deviceOnly.has(recipe.id)||["writer","admin"].includes(session?.actor.role),
       getGhostRecipe:id=>ghosts.find(recipe=>recipe.id===id),
       canRateRecipe:()=>["writer","admin"].includes(session?.actor.role),canCreateRecipe,canManageCookbook:()=>session?.actor.role==="admin",
       isDeviceOnlyRecipe:id=>deviceOnly.has(id),
       canUploadDeviceOnlyRecipe:id=>deviceOnly.has(id)&&canCreateRecipe()
     },
-    CookbookConnection:{loadRecipeCookCount:async()=>({peopleCooked:0}),loadStLuciaAdmin:async()=>({recipeIds:[]})},
-    CookMode:{open(recipe,exit,help,showRating,{catalog}){
+    CookbookConnection:{loadRecipeCookCount:async()=>({peopleCooked:0}),
+      loadStLuciaAdmin:async()=>({recipeIds:[],enabledRecipeIds:[]}),...connection},
+    CookMode:{close(){},open(recipe,exit,help,showRating,{catalog,cookRecorder}){
+      selections.cookRecorder=cookRecorder;
       selections.anchor=recipe.id;
       selections.cooking=catalog();
       showRating(document.getElementById("cook-rating"));
     }},
     WeekPlanner:{mount(_root,options){selections.planner=options.recipes;}},
-    ShoppingList:{hasRecipe:()=>false,render:items=>{selections.shopping=items;return "<main>Shopping list</main>";},bind(){}}
+    ShoppingList:{setGuestRecipes(){},hasRecipe:()=>false,render:items=>{selections.shopping=items;return "<main>Shopping list</main>";},bind(){}}
   });
   api.setRecipes(recipes);
   return {
-    api,recipes,instructions,location,history,messages,selectors,selections,document,element:id=>document.getElementById(id),
+    api,editor,recipes,instructions,location,history,messages,selectors,selections,document,element:id=>document.getElementById(id),
     pendingTimers:()=>timers.length,
     tick(ms) {
       const end=now+ms;
@@ -158,12 +170,60 @@ test("the St Lucia dashboard uses the Recipes artwork with a guest-specific head
   assert.match(guest,/<p class="recipe-count">5 recipes total<\/p>/);
 });
 
-test("St Lucia admins can edit recipes in the guest collection",()=>{
-  const shared=recipe("sauce",{canModify:true,contentVersion:1});
-  const page=dashboard([shared],{neonBackendUrl:"https://cookbook-api.neon.example"});
-  page.api.setGuestMode();
+test("St Lucia admins can edit, cancel and save without leaving either guest URL",async()=>{
+  for(const path of ["stLucia",""]) {
+    const hash="#/guest/st-lucia/recipe/sauce";
+    const shared=recipe("sauce",{canModify:false,contentVersion:"1"});
+    const page=dashboard([shared],{neonBackendUrl:"https://cookbook-api.neon.example"},{
+      href:"https://cook.example/LeCoookBoook/"+path+hash
+    });
+    page.api.setGuestMode();
+    page.signIn("reader");
+    assert.match(page.detail(shared.id),/id="edit-detail"[^>]*\bhidden\b/);
+    page.signIn("admin");
+    await page.api.route();
+    for(const cancel of [true,false]) {
+      assert.doesNotMatch(page.element("app").innerHTML,/id="edit-detail"[^>]*\bhidden\b/);
+      page.click("edit-detail");
+      assert.equal(page.location.hash,hash+"/edit");
+      await page.api.route();
+      assert.match(page.element("app").innerHTML,/Edit Recipe/);
+      assert.doesNotMatch(page.element("app").innerHTML,/id="delete-recipe"/);
+      const {onCancel,onSave}=page.editor.options;
+      if(cancel) onCancel();
+      else {
+        const saved=await onSave({...shared,title:"Fresh sauce"},()=>true,"sauce");
+        assert.equal(page.editor.saved.contentVersion,"1");
+        assert.equal(saved.contentVersion,"2");
+      }
+      assert.equal(page.location.hash,hash);
+      assert.equal(page.location.pathname,"/LeCoookBoook/"+path);
+      await page.api.route();
+    }
+    assert.match(page.element("app").innerHTML,/Fresh sauce/);
+  }
+});
+
+test("saved St Lucia sharing and guest visibility are separate for a ghost",async()=>{
+  const hidden=recipe("soup",{ghosted:true,contentVersion:"1"});
+  const changes=[];
+  const page=dashboard([],{neonBackendUrl:"https://cookbook-api.neon.example"},{
+    ghosts:[hidden],connection:{
+      loadStLuciaAdmin:async()=>({recipeIds:[],enabledRecipeIds:["soup"]}),
+      async setStLuciaRecipe(_auth,id,enabled) { changes.push([id,enabled]); return {enabled,visible:false}; }
+    }
+  });
   page.signIn("admin");
-  assert.doesNotMatch(page.detail(shared.id),/id="edit-detail"[^>]*\bhidden\b/);
+  page.detail(hidden.id);
+  await new Promise(resolve=>setImmediate(resolve));
+  const status=page.element("st-lucia-recipe-status");
+  assert.match(status.textContent,/Guests will see this recipe when it is unghosted/);
+  await page.click("st-lucia-recipe");
+  assert.match(status.textContent,/Sharing is off/);
+  assert.equal(page.element("st-lucia-recipe").textContent,"Share when unghosted");
+  await page.click("st-lucia-recipe");
+  assert.match(status.textContent,/Sharing is saved/);
+  assert.deepEqual(changes,[["soup",false],["soup",true]]);
 });
 
 test("recipe creation shortcuts follow the signed-in account's access",()=>{
@@ -272,6 +332,26 @@ test("the last cooking page shares recipe rating controls and permissions",()=>{
   page.signIn("writer");
   page.api.setGuestMode();
   assert.doesNotMatch(finish(),/role="radio"/);
+});
+
+test("the shared cook action requires a signed-in shared recipe and keeps its original account",async()=>{
+  const marks=[];
+  const page=dashboard([recipe("soup"),recipe("local")],{neonBackendUrl:"https://cookbook-api.neon.example"},{
+    deviceOnlyIds:["local"],connection:{recordCookedRecipe:async(auth,id)=>marks.push([auth.actor.role,id])}
+  });
+  page.api.renderCook("soup");
+  const recorder=page.selections.cookRecorder;
+  assert.equal(recorder("soup"),null);
+  page.signIn("reader");
+  assert.equal(recorder("local"),null);
+  assert.equal(recorder("missing"),null);
+  const mark=recorder("soup");
+  await mark.send();
+  page.signIn("writer");
+  assert.throws(()=>mark.send(),/Sign in again/);
+  page.signIn("reader",0);
+  assert.equal(recorder("soup"),null);
+  assert.deepEqual(marks,[["reader","soup"]]);
 });
 
 test("recipe details show the number of cooks saved in this browser",()=>{
@@ -1392,6 +1472,54 @@ test("recipe tabs group shared status and personal favourites independently",()=
   assert.match(page.render("#/"),/data-favourite-recipe="carrot"[^>]*aria-pressed="false"/);
 });
 
+test("Name only matches the displayed spelling without reading ingredients",()=>{
+  let reads=0;
+  const book=recipe("book",{title:"Cook Book"});
+  Object.defineProperty(book,"ingredients",{get(){reads++;return [{name:"Sage"}];}});
+  const page=dashboard([book]);
+  page.render();
+  const mode=page.element("recipe-search-mode");
+  mode.value="name";
+  mode.fire("change");
+  page.api.getFilter().search="coook boook";
+  assert.deepEqual(page.ids(),["book"]);
+  assert.equal(reads,0);
+  page.api.getFilter().search="sage";
+  mode.value="ingredient";
+  mode.fire("change");
+  assert.deepEqual(page.ids(),["book"]);
+  const first=reads;
+  assert.ok(first>0);
+  page.api.getFilter().search="sa";
+  assert.deepEqual(page.ids(),["book"]);
+  assert.equal(reads,first);
+  page.api.setRecipes([recipe("book",{ingredients:[{name:"Thyme"}]})]);
+  assert.deepEqual(page.ids(),[]);
+});
+
+test("a retained Experimental card gains and loses its badge in mixed search",()=>{
+  const page=dashboard([recipe("soup",{experimental:true})]);
+  assert.doesNotMatch(page.render("#/experimental"),/class="card-experimental"/);
+  let badge=null;
+  const meta={insertAdjacentHTML(position,markup){
+    assert.match(markup,/class="card-experimental">Experimental/);
+    badge={remove(){badge=null;}};
+  }};
+  const card={dataset:{id:"soup"},querySelector:selector=>selector===".card-meta"?meta:badge};
+  const grid={children:[card],firstElementChild:card};
+  const group={dataset:{id:"Main"},querySelector:()=>grid};
+  const groups={children:[group],firstElementChild:group};
+  const results=page.element("recipe-results");
+  results.querySelector=selector=>selector===".recipe-groups"?groups:null;
+  const search=page.element("search");
+  for(const query of ["s","soup",""]) {
+    search.value=query;
+    search.fire("input");
+    page.tick(200);
+    assert.equal(Boolean(badge),Boolean(query));
+  }
+});
+
 test("manual search collection scope works from Recipes and Experimental",()=>{
   const page=dashboard([
     recipe("family-soup",{title:"Tomato soup",meat_type:"Vegetarian"}),
@@ -1400,6 +1528,7 @@ test("manual search collection scope works from Recipes and Experimental",()=>{
   ]);
   page.api.getFilter().search="tomato";
   assert.deepEqual(page.ids(),["family-soup","test-soup"]);
+  assert.match(page.render(),/class="card-experimental">Experimental/);
 
   page.select("meat","Vegetarian");
   assert.deepEqual(page.ids(),["family-soup","test-soup"]);

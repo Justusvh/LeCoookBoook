@@ -13,6 +13,7 @@ const recipeVersionSql = "GREATEST(content_version, catalog_version)";
 const publicRecipeVersion = `${recipeVersionSql}::text`;
 const publicRecipeColumns = `id, content_version::text, ${publicRecipeVersion} AS catalog_version,
   content, legacy_rating, legacy_rating_count, vote_sum, vote_count`;
+const visibleToGuests = "st_lucia AND content->>'ghosted' IS DISTINCT FROM 'true'";
 const accountGhostQuery = `SELECT ${publicRecipeColumns}, creator_sub, legacy_author_fallback, author_email, created_at,
          vote.stars AS my_rating
   FROM cookbook_recipes r
@@ -307,11 +308,14 @@ function validatedPlanningState(slot, input) {
   if (!object(input)) throw invalid();
   if (slot === "filters") return validatedFilters(input);
   if (slot === "planner") {
-    const {planId, draft, shopping} = input;
-    if (!uuid(planId) || !flag(shopping)) throw invalid();
+    const {planId, draft, shopping, checklist} = input;
+    if (!uuid(planId) || !flag(shopping) || (checklist !== undefined && draft?.version !== 0)) throw invalid();
     if (draft === null) return {planId, draft, shopping};
     if (!object(draft) || draft.id !== planId) throw invalid();
-    return {planId, shopping, draft:{...validatedPlan(draft, true), id:planId, version:draft.version}};
+    const state = {planId, shopping, draft:{...validatedPlan(draft, true), id:planId, version:draft.version}};
+    // Until the first named save the checklist shares the draft's lifetime.
+    if (checklist !== undefined) state.checklist = checklist === null ? null : validatedPlanningState(planId, checklist);
+    return state;
   }
 
   const {unitSystem, defaultUnitSystem, showRecipes, items, sortBy, showDays, selections} = input;
@@ -483,17 +487,34 @@ function importRecipe(input) {
 }
 
 export function createNeonStore(pool) {
-  async function stLuciaCatalog() {
-    const {rows} = await pool.query(
-      `SELECT ${publicRecipeColumns} FROM cookbook_recipes WHERE st_lucia AND content->>'ghosted' IS DISTINCT FROM 'true' ORDER BY id`
+  async function stLuciaCatalog(since = null) {
+    // Sharing changes leave the family revision untouched. Compare visible IDs and
+    // display versions, then fetch changed snapshots in the same SQL statement.
+    const {rows: [row]} = await pool.query(
+      `WITH visible AS MATERIALIZED (
+         SELECT id, ${publicRecipeVersion} AS version FROM cookbook_recipes WHERE ${visibleToGuests}
+       ), catalog AS (
+         SELECT encode(sha256(convert_to(
+           COALESCE(jsonb_agg(jsonb_build_array(id, version) ORDER BY id), '[]'::jsonb)::text,
+           'UTF8')), 'hex') AS revision
+         FROM visible
+       )
+       SELECT revision, CASE WHEN revision IS DISTINCT FROM $1 THEN
+         (SELECT COALESCE(jsonb_agg(to_jsonb(r) ORDER BY id), '[]'::jsonb)
+          FROM (SELECT ${publicRecipeColumns} FROM cookbook_recipes JOIN visible USING (id)) r)
+       END AS recipes FROM catalog`,
+      [token(since) ? since : null]
     );
-    return {recipes:rows.map(recipe => viewRecipe(recipe))};
+    if (row.recipes === null) return {revision:row.revision, unchanged:true};
+    return {revision:row.revision, recipes:row.recipes.map(recipe => viewRecipe(recipe))};
   }
 
   async function getStLuciaAccess(actor) {
     requireAdmin(actor);
     const {rows: [row]} = await pool.query(
-      `SELECT COALESCE(jsonb_agg(id ORDER BY id), '[]'::jsonb) AS "recipeIds" FROM cookbook_recipes WHERE st_lucia AND content->>'ghosted' IS DISTINCT FROM 'true'`
+      `SELECT COALESCE(jsonb_agg(id ORDER BY id) FILTER (WHERE ${visibleToGuests}), '[]'::jsonb) AS "recipeIds",
+              COALESCE(jsonb_agg(id ORDER BY id), '[]'::jsonb) AS "enabledRecipeIds"
+       FROM cookbook_recipes WHERE st_lucia`
     );
     return row;
   }
@@ -503,7 +524,8 @@ export function createNeonStore(pool) {
     if (!validId(id)) throw invalidRecipe("A recipe needs a valid ID.");
     if (!flag(enabled)) throw failure(400, "invalidGuestRecipeAccess", "Choose whether to share this recipe with St Lucia guests.");
     const {rows: [row]} = await pool.query(
-      "UPDATE cookbook_recipes SET st_lucia = $2 WHERE id = $1 RETURNING st_lucia AS enabled",
+      `UPDATE cookbook_recipes SET st_lucia = $2 WHERE id = $1
+       RETURNING st_lucia AS enabled, (${visibleToGuests}) AS visible`,
       [id, enabled]
     );
     if (!row) throw missingRecipe();

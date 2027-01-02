@@ -169,7 +169,6 @@ textarea { min-height:96px; padding:12px; resize:vertical; }
 #recipe-filters { display:grid; gap:16px; grid-template-columns:repeat(3,minmax(0,1fr)); }
 #recipe-filters fieldset { min-width:0; margin:0; padding:0; border:0; }
 #recipe-filters legend { margin-bottom:6px; padding:0; font-size:14px; font-weight:700; }
-#filter-panel[data-mode="time"] [data-filter]:not([data-filter="time"]),
 #filter-panel[data-mode="meat"] [data-filter]:not([data-filter="meat"]),
 #filter-panel:not(:modal) #reset-panel { display:none; }
 #filter-panel:not([data-mode="all"]) .filter-search-mode { display:none; }
@@ -773,8 +772,6 @@ button.plan-empty { display:none; min-height:44px; text-align:left; }
 .shopping-recipe-controls .input { width:88px; min-height:44px; }
 .shopping-list-card ul { margin:0; padding:0; list-style:none; }
 .shopping-item { display:flex; flex-wrap:wrap; align-items:flex-start; padding:4px 0; border-top:1px solid var(--border); overflow-wrap:anywhere; }
-.shopping-item-note { display:block; font-size:14px; color:var(--text-secondary); }
-.shopping-item:has(.shopping-note-input:not([hidden])) .shopping-item-note { display:none; }
 .shopping-note-input { flex:0 0 calc(100% - 32px); margin:0 0 8px 32px; min-width:0; font-size:16px; }
 .shopping-edit-note:is(:hover,:focus-visible,[aria-expanded="true"]) { color:var(--text-green); background:var(--surface-raised); }
 .shopping-edit-note,.shopping-dismiss { display:grid; place-items:center; flex:none; min-width:44px; min-height:44px; background:transparent; color:var(--text-secondary); border:0; border-radius:8px; }
@@ -849,7 +846,7 @@ button.plan-empty { display:none; min-height:44px; text-align:left; }
 @media(min-width:760px) {
   .admin-utilities { grid-template-columns:repeat(2,minmax(0,1fr)); }
 }
-.admin-section,.admin-disclosure { border:1px solid var(--border); border-radius:var(--radius-md); background:var(--surface); }
+.admin-section { border:1px solid var(--border); border-radius:var(--radius-md); background:var(--surface); }
 .admin-section { padding:16px; }
 .settings-card .admin-section h3 { margin:0 0 12px; }
 .admin-section > :last-child { margin-bottom:0; }
@@ -857,10 +854,6 @@ button.plan-empty { display:none; min-height:44px; text-align:left; }
 .admin-utilities .settings-section-heading { gap:4px 12px; margin-bottom:4px; }
 .admin-utilities .settings-section-heading .button { padding-inline:12px; }
 .admin-utilities > .admin-section > p.small { margin:0; }
-.admin-disclosure summary { padding:12px 16px; border-radius:var(--radius-md); font-weight:600; cursor:pointer; }
-.admin-disclosure summary:hover { background:var(--surface-raised); }
-.admin-disclosure summary:focus-visible { outline-offset:-2px; }
-.admin-disclosure-body { padding:4px 16px 16px; }
 .cookbook-share-options { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:4px; min-inline-size:0; margin:0 0 12px; padding:3px; border:1px solid var(--border); border-radius:var(--radius-md); background:var(--surface-raised); }
 .cookbook-share-options label { position:relative; display:grid; place-items:center; min-height:40px; padding:4px 8px; border:1px solid transparent; border-radius:6px; color:var(--text-secondary); font-size:14px; font-weight:600; text-align:center; cursor:pointer; }
 .cookbook-share-options label:has(input:checked) { border-color:var(--border); background:var(--surface); color:var(--text-primary); box-shadow:var(--shadow-sm); }
@@ -875,9 +868,6 @@ button.plan-empty { display:none; min-height:44px; text-align:left; }
 .cookbook-share-status:empty { display:none; }
 .cookbook-share-qr .cookbook-share-status { max-width:200px; margin:0; }
 .settings-preferences { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr)); gap:24px; }
-.visitor-count { display:flex; flex-wrap:wrap; align-items:baseline; gap:0 12px; margin:0; }
-.visitor-count strong { font-size:28px; line-height:1.2; font-variant-numeric:tabular-nums; }
-.visitor-count :empty { display:none; }
 .visitor-settings .button[aria-disabled="true"] { opacity:.5; cursor:default; }
 .visitor-summary { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px; margin:0; }
 .visitor-metric { min-width:0; padding:8px; border:1px solid var(--border); border-radius:var(--radius-md); }
@@ -946,49 +936,6 @@ button.plan-empty { display:none; min-height:44px; text-align:left; }
 @media(max-width:700px) {
   .neon-usage-metrics { grid-template-columns:minmax(0,1fr); gap:0; border-top:1px solid var(--border); }
   .neon-usage-metrics > div { padding:7px 0; border:0; border-bottom:1px solid var(--border); border-radius:0; background:transparent; }
-}
-.contributor-toolbar,.contributor-filters { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
-.contributor-toolbar { gap:8px 16px; margin-bottom:12px; }
-.contributor-filters { flex:1 1 27rem; min-width:0; }
-.contributor-search { flex:1 1 10rem; min-width:0; }
-.contributor-filters .input { min-height:40px; font-size:.875rem; }
-.contributor-pages { justify-content:flex-end; margin-top:10px; }
-.contributor-views,.contributor-pages { display:flex; flex-wrap:wrap; gap:4px; }
-.contributor-views { padding:3px; border:1px solid var(--border); border-radius:var(--radius-md); background:var(--surface-raised); }
-.contributor-views .button { background:transparent; color:var(--text-secondary); }
-.contributor-views .button[aria-pressed="true"] { border-color:var(--border); background:var(--surface); color:var(--text-primary); box-shadow:var(--shadow-sm); }
-.contributor-toolbar .button,.contributor-pages .button,.contributor-entry .button { min-height:40px; padding-inline:10px; font-size:.875rem; }
-#contributor-settings .button[aria-disabled="true"] { opacity:.5; cursor:default; }
-.contributor-directory {
-  --contributor-columns:minmax(0,1.4fr) minmax(7rem,.65fr) minmax(10rem,1fr) 5rem;
-  border:1px solid var(--border);
-  border-radius:var(--radius-md);
-}
-.contributor-directory-readers { --contributor-columns:minmax(0,1.4fr) minmax(10rem,1fr) 5rem; }
-.contributor-roster-head,.contributor-entry {
-  display:grid;
-  grid-template-columns:var(--contributor-columns);
-  align-items:center;
-  gap:4px 12px;
-  padding:8px 12px;
-}
-.contributor-roster-head { border-bottom:1px solid var(--border); background:var(--surface-raised); border-radius:var(--radius-md) var(--radius-md) 0 0; color:var(--text-secondary); font-size:.8125rem; font-weight:600; }
-.contributor-roster-head > :last-child,.contributor-action { text-align:right; }
-.contributor-roster { margin:0; padding:0; list-style:none; }
-.contributor-entry { min-height:56px; }
-.contributor-entry + .contributor-entry { border-top:1px solid var(--border); }
-.contributor-email { min-width:0; overflow-wrap:anywhere; font-size:.875rem; font-weight:600; }
-.contributor-meta { display:contents; }
-.contributor-role { width:fit-content; padding:1px 8px; border-radius:999px; background:var(--surface-raised); font-size:.75rem; font-weight:600; }
-.contributor-sign-in { color:var(--text-secondary); font-size:.8125rem; }
-.contributor-empty,.contributor-status { margin:0; }
-.contributor-status:not(:empty) { margin-top:10px; }
-@media(max-width:620px) {
-  .contributor-roster-head { display:none; }
-  .contributor-entry { grid-template-columns:minmax(0,1fr) auto; grid-template-areas:"email action" "metadata action"; }
-  .contributor-email { grid-area:email; }
-  .contributor-meta { display:flex; flex-wrap:wrap; align-items:center; gap:4px 8px; grid-area:metadata; }
-  .contributor-action { grid-area:action; }
 }
 .settings-defaults {
   --settings-default-color:color-mix(in srgb,var(--text-primary) 64%,var(--surface));
@@ -1175,6 +1122,7 @@ body:has(.cooking-overlay) .help-dialog button:focus-visible { outline:none; }
 #cook-record { color:#1c1917; min-width:180px; min-height:52px; font-size:18px; }
 #cook-record[aria-pressed="true"] { opacity:1; font-size:26px; background:var(--accent); color:#1c1917; }
 #cook-count { margin:0; color:var(--text-secondary); }
+#cook-record-note,#cook-shared-status { margin:0; max-width:100%; overflow-wrap:anywhere; }
 #cook-count:empty,.cook-finish-rating:empty { display:none; }
 .cook-finish-rating { display:grid; gap:10px; justify-items:center; border-top:1px solid var(--border); padding-top:16px; width:100%; }
 .cook-finish button:focus-visible { outline:3px solid var(--text-primary); outline-offset:2px; }

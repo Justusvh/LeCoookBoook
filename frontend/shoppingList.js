@@ -69,7 +69,7 @@ const ShoppingList = (() => {
     state.showRecipes = saved?.showRecipes===true;
     return state;
   }
-  function getState() {
+  function currentState() {
     if(memory === null) {
       if(account) return blank();
       try { memory = browserList(); }
@@ -82,11 +82,14 @@ const ShoppingList = (() => {
         try { save(memory); } catch { /* The restricted list is still available in memory. */ }
       }
     }
-    return JSON.parse(JSON.stringify(memory));
+    return memory;
   }
-  function save(state) {
+  function getState() {
+    return JSON.parse(JSON.stringify(currentState()));
+  }
+  function save(state,options) {
     if(account && !memory) throw new Error("Load the account shopping list before editing it.");
-    if(account) account.save("shopping",{...checklistData(state),selections:state.selections});
+    if(account) account.save("shopping",{...checklistData(state),selections:state.selections},options);
     else localStorage.setItem(key,JSON.stringify(state));
     memory = state;
     readError = false;
@@ -214,9 +217,13 @@ const ShoppingList = (() => {
     save(updated);
     return updated;
   }
+  const displayedAmount = item => item.note || item.quantity;
   function listText(state = getState(),showDays = false) {
-    return displayItems(state).filter(item => !item.checked && !item.removed).map(item =>
-      Forms.displayText(`${item.name} — ${item.note || item.quantity}`) +
+    return itemsText(displayItems(state),showDays);
+  }
+  function itemsText(items,showDays = false) {
+    return items.filter(item => !item.checked && !item.removed).map(item =>
+      Forms.displayText(`${item.name} — ${displayedAmount(item)}`) +
       (showDays && item.days ? " · "+item.days.map(day => day.label).join(", ") : "")).join("\n");
   }
   function sourceText(item) {
@@ -235,7 +242,7 @@ const ShoppingList = (() => {
     return `<li class="shopping-item">
       <label class="shopping-item-label">
         <input type="checkbox" data-shopping-check="${index}" data-shopping-item-id="${escape(item.id)}" ${item.checked ? "checked" : ""}><span>
-          <strong>${Forms.escapeDisplayText(item.name)}</strong> <span class="shopping-item-quantity">${Forms.escapeDisplayText(item.note || item.quantity)}</span>
+          <strong>${Forms.escapeDisplayText(item.name)}</strong> <span class="shopping-item-quantity">${Forms.escapeDisplayText(displayedAmount(item))}</span>
           <small class="shopping-item-warning"${item.warning ? "" : " hidden"}>${Forms.escapeDisplayText(item.warning)}</small>
           <small class="shopping-item-sources">${Forms.escapeDisplayText(sourceText(item))}</small>
         </span>
@@ -245,7 +252,7 @@ const ShoppingList = (() => {
       <button type="button" class="shopping-edit-note" aria-label="Edit note for ${Forms.escapeDisplayText(item.name)}" title="Edit note" aria-expanded="false">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 5 4 4M4 20l5-1L21 7a2.83 2.83 0 0 0-4-4L5 15z"/></svg>
       </button>
-      <input class="input shopping-note-input" type="text" maxlength="250" data-item-note="${escape(item.id)}" value="${escape(item.note || item.quantity)}" aria-label="Quantity or note for ${Forms.escapeDisplayText(item.name)}" placeholder="Edit quantity or add a note" hidden>
+      <input class="input shopping-note-input" type="text" maxlength="250" data-item-note="${escape(item.id)}" value="${escape(displayedAmount(item))}" aria-label="Quantity or note for ${Forms.escapeDisplayText(item.name)}" placeholder="Edit quantity or add a note" hidden>
     </li>`;
   }
   function renderRemoved(all) {
@@ -273,8 +280,7 @@ const ShoppingList = (() => {
     const progress = `${picked} of ${items.length} picked up`;
     return picked > 0 && picked === items.length ? `${progress}. Aisle done!` : progress;
   }
-  function renderChecklist(state,title,syncError = false,fixed = false,undo) {
-    const all = displayItems(state);
+  function renderChecklist(state,title,syncError = false,fixed = false,undo,all = displayItems(state)) {
     const items = all.filter(item => !item.removed);
     const rows = undo ? all.filter(item => !item.removed || item.id === undo) : items;
     const unitSystem = shoppingSystem(state);
@@ -355,7 +361,7 @@ const ShoppingList = (() => {
     const available = [...new Map(recipes.map(recipe => [String(recipe.id),recipe])).values()]
       .filter(recipe => !selectedIds.has(String(recipe.id)))
       .sort((a,b) => a.title.localeCompare(b.title));
-    const {checklist,refreshProgress,update} = bindChecklist(page,{toast,onChange,redraw,printDraft,read:getState,write:save});
+    const {checklist,refreshProgress,update} = bindChecklist(page,{toast,onChange,redraw,printDraft,read:currentState,write:save});
 
     function updateSearch() {
       const query = search.value.trim().toLocaleLowerCase();
@@ -381,9 +387,9 @@ const ShoppingList = (() => {
         const check = row.querySelector("[data-shopping-check]");
         const warning = row.querySelector(".shopping-item-warning");
         const editor = row.querySelector("[data-item-note]");
-        editor.value = item.note;
+        editor.value = displayedAmount(item);
         editor.dataset.itemNote = item.id;
-        editor.setAttribute("aria-label",`Note for ${Forms.displayText(item.name)}`);
+        editor.setAttribute("aria-label",`Quantity or note for ${Forms.displayText(item.name)}`);
         row.querySelector(".shopping-edit-note").setAttribute("aria-label",`Edit note for ${Forms.displayText(item.name)}`);
         const dismiss = row.querySelector("[data-dismiss]");
         dismiss.dataset.dismiss = item.id;
@@ -391,7 +397,7 @@ const ShoppingList = (() => {
         check.dataset.shoppingItemId = item.id;
         check.checked = item.checked;
         row.querySelector("strong").textContent = Forms.displayText(item.name);
-        row.querySelector(".shopping-item-quantity").textContent = Forms.displayText(item.note || item.quantity);
+        row.querySelector(".shopping-item-quantity").textContent = Forms.displayText(displayedAmount(item));
         row.querySelector(".shopping-item-sources").textContent = Forms.displayText(sourceText(item));
         warning.textContent = Forms.displayText(item.warning);
         warning.hidden = !item.warning;
@@ -469,7 +475,7 @@ const ShoppingList = (() => {
       });
     });
   }
-  function bindChecklist(page,{toast,onChange,redraw,printDraft,savePrint,read,write}) {
+  function bindChecklist(page,{toast,onChange,redraw,printDraft,savePrint,read,write,displayed = displayItems(read())}) {
     const checklist = page.querySelector(".shopping-items");
     const progress = page.querySelector(".shopping-progress");
     const copyButton = page.querySelector("#shopping-copy");
@@ -485,8 +491,10 @@ const ShoppingList = (() => {
     notes.value = printDraft.notes ?? "";
     options.addEventListener("toggle",() => { printDraft.open = options.open; });
 
-    // Keep browser printing and the Print button in sync, even with the options closed.
-    let remainingItems = listText(read());
+    // Recipe, unit, date and sort changes redraw the list. Serving changes
+    // replace these rows in place. Notes and checks need no quantity conversion.
+    let rows = displayed.filter(item => !item.removed);
+    let remainingItems = itemsText(rows);
     function refreshPrint() {
       printDraft.extras = extras.value;
       printDraft.notes = notes.value;
@@ -505,10 +513,11 @@ const ShoppingList = (() => {
     refreshPrint();
 
     function refreshProgress(items) {
-      remainingItems = listText(read());
+      rows = items;
+      remainingItems = itemsText(rows);
       refreshPrint();
-      progress.textContent = progressText(items);
-      copyButton.disabled = items.every(item => item.checked);
+      progress.textContent = progressText(rows);
+      copyButton.disabled = rows.every(item => item.checked);
       copyFallback.hidden = true;
     }
 
@@ -531,13 +540,15 @@ const ShoppingList = (() => {
         group.remove();
       }
     }
-    function setRemoved(id,removed,checked = false) {
+    function editItem(id,changes,options) {
       const state = read();
-      const item = state.items.find(item => item.id === id);
-      if(!item) return;
-      item.removed = removed;
-      if(!removed) item.checked = checked;
-      update(() => write(state),() => redraw(removed ? "[data-undo]" : undefined,removed ? id : undefined));
+      const items = state.items.map(item => item.id===id ? {...item,...changes} : item);
+      return update(() => write({...state,items},options));
+    }
+    function setRemoved(id,removed,checked = false) {
+      if(editItem(id,{removed,...(!removed && {checked})})) {
+        redraw(removed ? "[data-undo]" : undefined,removed ? id : undefined);
+      }
     }
     checklist.addEventListener("click",event => {
       const button = event.target.closest("[data-dismiss],[data-undo],.shopping-edit-note");
@@ -547,7 +558,11 @@ const ShoppingList = (() => {
         const input = button.closest(".shopping-item").querySelector("[data-item-note]");
         input.hidden = !input.hidden;
         button.setAttribute("aria-expanded",String(!input.hidden));
-        if(!input.hidden) input.focus();
+        if(!input.hidden) {
+          const item = rows.find(row => row.id===input.dataset.itemNote);
+          if(item) input.value = displayedAmount(item);
+          input.focus();
+        }
         return;
       }
       if(button.dataset.undo) setRemoved(button.dataset.undo,false,button.dataset.checked === "true");
@@ -559,17 +574,15 @@ const ShoppingList = (() => {
     });
     checklist.addEventListener("input",({target}) => {
       if(!target.matches("[data-item-note]")) return;
-      const state = read();
-      const item = state.items.find(item => item.id === target.dataset.itemNote);
-      if(!item) return;
-      item.note = target.value.trim();
-      update(() => write(state),() => {
-        dismissUndo();
-        target.closest(".shopping-item").querySelector(".shopping-item-quantity").textContent = Forms.displayText(item.note || item.quantity);
-        remainingItems = listText(state);
-        refreshPrint();
-        copyFallback.hidden = true;
-      });
+      const item = rows.find(row => row.id === target.dataset.itemNote);
+      const note = target.value.trim();
+      if(!item || !editItem(item.id,{note},{typing:true})) return;
+      item.note = note;
+      dismissUndo();
+      target.closest(".shopping-item").querySelector(".shopping-item-quantity").textContent = Forms.displayText(displayedAmount(item));
+      remainingItems = itemsText(rows);
+      refreshPrint();
+      copyFallback.hidden = true;
     });
     checklist.addEventListener("keydown",event => {
       if(event.key!=="Enter" || event.isComposing || !event.target.matches("[data-item-note]")) return;
@@ -583,16 +596,15 @@ const ShoppingList = (() => {
     checklist.addEventListener("change",event => {
       const input = event.target;
       if(!input.matches("[data-shopping-check]")) return;
-      if(!update(() => {
-        const state = read();
-        const item = state.items.find(item => item.id === input.dataset.shoppingItemId);
-        if(item) item.checked = input.checked;
-        write(state);
-      },() => {
-        dismissUndo();
-        refreshProgress(read().items.filter(item => !item.removed));
-        onChange();
-      })) input.checked = !input.checked;
+      const item = rows.find(row => row.id === input.dataset.shoppingItemId);
+      if(!item || !editItem(item.id,{checked:input.checked})) {
+        input.checked = !input.checked;
+        return;
+      }
+      item.checked = input.checked;
+      dismissUndo();
+      refreshProgress(rows);
+      onChange();
     });
     page.querySelector("#shopping-unit-toggle").addEventListener("click",() => {
       const state = read();
@@ -617,14 +629,14 @@ const ShoppingList = (() => {
     });
     copyButton.addEventListener("click",async () => {
       const showDays = page.querySelector("#shopping-show-days")?.checked;
-      const text = listText(read(),showDays);
+      const text = itemsText(rows,showDays);
       if(!text) return;
       try {
         await navigator.clipboard.writeText(text);
         copyFallback.hidden = true;
         toast("Shopping list copied");
       } catch {
-        const remaining = listText(read(),showDays);
+        const remaining = itemsText(rows,showDays);
         if(!page.isConnected || !remaining) return;
         copyFallback.value = remaining;
         copyFallback.hidden = false;
@@ -637,14 +649,22 @@ const ShoppingList = (() => {
     return {checklist,refreshProgress,update};
   }
 
+  function saveBrowserPlanList(id,data) {
+    localStorage.setItem(`${key}.plan.${id}`,JSON.stringify(data));
+  }
   function removePlanList(id) {
     localStorage.removeItem(`${key}.plan.${id}`);
   }
-  async function showPlanList(page,plan,meals,toast,backToPlan) {
+  async function showPlanList(page,plan,meals,toast,backToPlan,draft) {
     const storageKey = `${key}.plan.${plan.id}`;
     const current = account;
+    // A null checklist is a fresh draft. An older draft may already have
+    // a separate list, so check that slot once before choosing where to save.
+    const nested = draft && draft.checklist!==undefined;
     let saved;
-    if(current) {
+    if(nested) {
+      if(Array.isArray(draft.checklist?.items)) saved = restoreChecks(draft.checklist);
+    } else if(current) {
       page.innerHTML = '<p class="card planner-message" role="status">Loading shopping list…</p>';
       try {
         const data = await current.load(plan.id);
@@ -656,18 +676,19 @@ const ShoppingList = (() => {
           <button class="button button-ghost" id="back-to-plan">← Week planner</button>
           <button class="button button-ghost" id="retry-list">Retry</button></div>`;
         page.querySelector("#back-to-plan").onclick = backToPlan;
-        page.querySelector("#retry-list").onclick = () => showPlanList(page,plan,meals,toast,backToPlan);
+        page.querySelector("#retry-list").onclick = () => showPlanList(page,plan,meals,toast,backToPlan,draft);
         return;
       }
     }
     // Existing browser checks for this exact plan ID predate account sync.
     const importing = current && !saved;
-    if(!saved) {
+    if(!nested && !saved) {
       try { saved = JSON.parse(localStorage.getItem(storageKey)); }
       catch { if(!current) toast("Could not read the checks for this plan."); }
       if(Array.isArray(saved?.items)) saved = restoreChecks(saved);
       else saved = null;
     }
+    const useDraft = draft && (nested || !saved || importing);
     const printDraft = {
       extras:typeof saved?.extras === "string" ? saved.extras : "",
       notes:typeof saved?.notes === "string" ? saved.notes : ""
@@ -677,11 +698,12 @@ const ShoppingList = (() => {
     const sortBy = saved?.sortBy === "date" ? "date" : "name";
     const days = meals.map(meal => ({number:meal.dayNumber,label:meal.day,date:meal.start}));
     let state = {...generatedState([],selections,{...saved,items:previous}),days,sortBy,showDays:saved?.showDays===true};
-    function write(next) {
+    function write(next,options) {
       const data = {...checklistData(next),sortBy:next.sortBy,showDays:next.showDays,
         extras:printDraft.extras,notes:printDraft.notes};
-      if(current) current.save(plan.id,data);
-      else localStorage.setItem(storageKey,JSON.stringify(data));
+      if(useDraft) draft.save(data,options);
+      else if(current) current.save(plan.id,data,options);
+      else saveBrowserPlanList(plan.id,data);
       state = next;
     }
     // A repeat can be added and removed without another checklist interaction.
@@ -693,12 +715,14 @@ const ShoppingList = (() => {
       catch { toast("Could not save your updated shopping list."); }
     }
     function redraw(focus,undo) {
-      page.innerHTML = renderChecklist(state,plan.name || "Plan shopping list",false,true,undo);
+      const displayed = displayItems(state);
+      page.innerHTML = renderChecklist(state,plan.name || "Plan shopping list",false,true,undo,displayed);
       page.querySelector("#back-to-plan").onclick = backToPlan;
-      bindChecklist(page,{toast,onChange:() => {},redraw,printDraft,savePrint:() => write(state),read:() => structuredClone(state),write});
+      bindChecklist(page,{toast,onChange:() => {},redraw,printDraft,displayed,
+        savePrint:() => write(state,{typing:true}),read:() => state,write});
       if(focus) page.querySelector(focus)?.focus();
     }
     redraw();
   }
-  return {render,bind,showPlanList,removePlanList,setAccount,loadAccount,setGuestCollection,setGuestRecipes,setRecipe,hasRecipe,setUnitSystem,resetUnitsToDefault,getState,generate,listText};
+  return {render,bind,showPlanList,saveBrowserPlanList,removePlanList,setAccount,loadAccount,setGuestCollection,setGuestRecipes,setRecipe,hasRecipe,setUnitSystem,resetUnitsToDefault,getState,generate,listText};
 })();
